@@ -532,8 +532,9 @@ names:
   # The brand is written in lowercase, also at the start of a sentence and in
   # a title. The paths are the text people read: the guides, the ui, the
   # command line, the chart's values and install notes, and the bundled
-  # login's configuration. Code names that need the capital, such as an HTTP header,
-  # lie outside them. NOTICE keeps the legal name.
+  # login's configuration. Code names that need the capital, such as an HTTP header
+  # or the Go field protoc writes for a message field named continuo, lie outside
+  # them. NOTICE keeps the legal name.
   - pattern: 'Continuo'
     use: continuo
     paths:
@@ -547,6 +548,11 @@ names:
       - "deploy/*/*.md"
       - "deploy/*/values.yaml"
       - "deploy/*/templates"
-      - cli
+      - "cli/*.*"
+      - cli/Dockerfile
+      - cli/Makefile
+      - cli/cmd
+      - cli/internal
+      - "cli/proto/**/*.proto"
       - ui
       - tests/e2e/dex

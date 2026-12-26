@@ -458,7 +458,7 @@ Every other internal write arrives through a Redis consumer or the attempt recon
 Under the chart's NetworkPolicies the port admits `agent-chat` (whose CLI subprocess calls it) and `ui` only; no other component calls `run-controller` over gRPC.
 
 The handlers in `run-controller/internal/grpc/runservice` are thin: they take the tenant from `identity.TenantFromContext` (a request with none is `INTERNAL`), validate the request and delegate.
-The reads are `run-controller/service/runreads` (`RunDetails`, `Attempts`, `QueryLists`, `Nodes`, `ScheduleGraphs`, `RebasePreviewer`) over read ports in `run-controller/domain/repository`; the commands are `RunCommands` in `run-controller/service/handlers`; the schedule commands and `ListSchedules` are `schedules.Service` (`run-controller/service/schedules`), reached through the port-typed `runservice.Schedules` interface.
+The reads are `run-controller/service/runreads` (`RunDetails`, `Attempts`, `QueryLists`, `Nodes`, `ScheduleGraphs`, `ScheduleTimes`, `RebasePreviewer`) over read ports in `run-controller/domain/repository`; the commands are `RunCommands` in `run-controller/service/handlers`; the schedule commands and `ListSchedules` are `schedules.Service` (`run-controller/service/schedules`), reached through the port-typed `runservice.Schedules` interface.
 Statuses, run kinds and operations travel as lowercase strings of the contract's `run_status`, `task_status` and `operation` vocabularies (see `docs/arch/streams.md`, "Vocabularies"), not as enums; the `status` filter of `ListTasks` is a `task_status` value and an unknown one is `INVALID_ARGUMENT`.
 
 | Group | Methods |
@@ -468,7 +468,7 @@ Statuses, run kinds and operations travel as lowercase strings of the contract's
 | Schedule commands (take no `request_id`) | `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
 | Run and task reads | `GetRun`, `ListRuns`, `ListActiveRunDrifts`, `ListTasks`, `ListRunAttempts`, `ListAttemptQueries`, `GetRunGraph`, `PreviewRebase`, `PreviewSingleNodeRun` |
 | Node reads | `ListNodeTasks`, `ListNodes`, `ListNodeNames`, `ListNodeProjects` |
-| Schedule reads | `ListSchedules`, `GetScheduleGraph`, `ListScheduleTopologies` |
+| Schedule reads | `ListSchedules`, `GetScheduleGraph`, `GetSchedulePerformance`, `ListScheduleTopologies` |
 
 #### Idempotent commands
 
@@ -622,8 +622,9 @@ The three fields are empty on every task that waits for nothing, a dispatched ta
 #### The stages of an attempt
 
 `ListRunAttempts` and `ListNodeTasks` return with each attempt where its time went: its stages, one after the other, each named after the system that spent it.
-`run-controller/domain/stages` works them out for both, so every reader of `RunService` gets the same numbers.
-`service/runreads` calls it on each of the two reads, over the times of `task_attempts` and `attempt_telemetry`; no stage is stored.
+`GetSchedulePerformance` returns them added up per system ("Schedule reads" below).
+`run-controller/domain/stages` works them out for all three, so every reader of `RunService` gets the same numbers.
+`service/runreads` calls it on each of these reads, over the times of `task_attempts` and `attempt_telemetry`; no stage is stored.
 While an attempt runs, `run-controller` is not told how the time of its runtime splits up: the node's page takes that from the live numbers of the attempt's pod ("Where an attempt's time went" in `ui.md`).
 
 | Stage | It starts when | It ends when |
@@ -814,7 +815,7 @@ Error contract: an empty or non-matching filter set yields an empty `nodes` list
 
 #### Schedule reads
 
-`ListSchedules` is served by `schedules.Service.List`, and `GetScheduleGraph` and `ListScheduleTopologies` by `runreads.ScheduleGraphs`.
+`ListSchedules` is served by `schedules.Service.List`, `GetScheduleGraph` and `ListScheduleTopologies` by `runreads.ScheduleGraphs`, and `GetSchedulePerformance` by `runreads.ScheduleTimes`.
 
 - `ListSchedules` returns one `ScheduleSummary` per schedule name of the tenant that the live release carries (a model's `topology_nodes.schedule_name`, counted by `LiveScheduleModels.CountByScheduleName`) or that has a row in `schedules`, ordered by `schedule_name` in byte order.
   Each carries `schedule_name`; the row's `cron`, `timezone`, `description`, `paused`, `next_fire_at` (unset while paused or when the cron fires no more), `version`, `updated_by` and `updated_at`; `model_count`, the models of the live release with the name (0 for a row whose models are gone: such a schedule, while not paused, records a failed run at each fire until a release brings its models back, it is paused, or its cron is removed); `cron_words`, the cron in English (empty when `CronParser.Describe` cannot read it); `has_active_run` (a `pending`, `running` or `cancelling` run holds the schedule); and the last run: `last_run_id`, `last_run_status` (a `run_status` value) and `last_run_at`, empty or unset when the schedule never ran.
@@ -834,6 +835,22 @@ Error contract: an empty or non-matching filter set yields an empty `nodes` list
 - `ListScheduleTopologies` returns one row per schedule of the live release: its `node_count` (nodes with an empty `schedule_name` are not counted, so an `unknown-external` or a dormant node adds neither a schedule nor a model to any count) and `last_updated_at`, the live release's `topology_releases.loaded_at`, the time `run-controller` loaded it; and, once for the response, `dormant_node_count` (field 2), the live release's nodes `dormantNodeCondition` keeps: an empty `schedule_name` and a type of `dormantNodeTypeNames`, the types `model.IsDormant` calls dormant, the condition the `dormant_only` filter of `ListNodes` uses too.
   One statement (`summariesQuery`) reads the schedules and the count, so both are of the same release; a live release whose every node is dormant returns no schedule and its count.
   It is empty, with a count of 0, when no release is live.
+- `GetSchedulePerformance(schedule_name, runs)` tells where the time of the schedule's last runs went.
+  It is of the newest completed runs of operation `run`, whatever their status and kind, the newest first: a run that only tests, or that builds, does other work with the same nodes and is left out.
+  `runs` is how many: 0 or less means 14 (`DefaultPerformanceRuns`), and more than 30 means 30 (`MaxPerformanceRuns`).
+  - `runs` holds each run (`RunSummary`) with its `node_time` (`NodeTime`): the time of every attempt of every node of the run, added up (`whole_milliseconds`) and split by system, each stage counted for the system it is named after (`stages.Split`).
+    The time of a `runtime` stage, which nobody split between the runtime and the warehouse, stands apart in `no_breakdown_milliseconds`, and the time that went to stages of unknown length in `unknown_milliseconds`.
+    A system (`SystemTime`) with no stage of known length has no `milliseconds`, and `unknown` says that a stage of its has no known length; an unknown `runtime` stage makes both the runtime and the warehouse unknown.
+    `whole_incomplete` says that the whole leaves out a time nobody recorded: a `continuo_lease_wait` or the end of an attempt.
+    `node_time` is unset when no attempt of the run was dispatched.
+  - `nodes` holds each node that has a task in one of these runs (`NodeSystemMedians`), the one with the longest median whole time first, the ones with none last, and then by name.
+    Its medians are of the runs in which the latest attempt of its task succeeded (`runs` says in how many), each with the times of that attempt: the whole time, each system, and the runtime and the warehouse together where nobody told the split.
+    A time the attempt does not have, a system with a stage of unknown length included, takes no place in its median, and each median says how many runs it is of, as in `ListNodeTasks`.
+    `node_type` is the node's type in the newest of the runs it has a task in, empty when that run's release is not stored.
+  - One SQL statement reads the runs, their tasks and every attempt of theirs (`postgres.TimedRunReadRepository`), so the medians are of the runs returned.
+    It reads the tasks run by run through a `LATERAL` join, and `run-controller` adds the times up on each read and stores none.
+  - A schedule with no such run returns no run and no node, and an empty `schedule_name` is `INVALID_ARGUMENT`.
+  - The ui adds up the attempts of the run page itself (`splitTime`): `run-controller/domain/stages/testdata/time_split.json` holds cases of attempts and their split, and a test of each side reads them, so the two add up the same way.
 
 #### Schedule commands
 
@@ -1723,7 +1740,7 @@ See "Promoted topologies and the live release" for the pointer outcomes and the 
 
 | Component | Methods used |
 |---|---|
-| `ui` | `ListSchedules`, `GetScheduleGraph`, `ListScheduleTopologies`, `ListRuns`, `StartRun`, `GetRun`, `ListTasks`, `ListRunAttempts`, `ListAttemptQueries`, `GetRunGraph`, `StartRerun`, `PreviewRebase`, `StartRebase`, `CancelRun`, `ListNodes`, `ListNodeNames`, `ListNodeProjects`, `ListNodeTasks`, `StartSingleNodeRun`, `PreviewSingleNodeRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
+| `ui` | `ListSchedules`, `GetScheduleGraph`, `GetSchedulePerformance`, `ListScheduleTopologies`, `ListRuns`, `StartRun`, `GetRun`, `ListTasks`, `ListRunAttempts`, `ListAttemptQueries`, `GetRunGraph`, `StartRerun`, `PreviewRebase`, `StartRebase`, `CancelRun`, `ListNodes`, `ListNodeNames`, `ListNodeProjects`, `ListNodeTasks`, `StartSingleNodeRun`, `PreviewSingleNodeRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
 | `continuo CLI` | `ListSchedules`, `GetScheduleGraph`, `GetRun`, `ListRuns`, `GetRunGraph`, `ListRunAttempts`, `ListAttemptQueries`, `ListTasks`, `CancelRun`, `StartRerun`, `PreviewRebase`, `StartRebase`, `StartRun`, `CancelActiveRun`, `ListNodes`, `ListNodeTasks`, `StartSingleNodeRun`, `PreviewSingleNodeRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
 | `tests/e2e` | `StartRun`, `StartRerun`, `StartRebase`, `PreviewRebase`, `CancelRun`, `CancelActiveRun`, `StartSingleNodeRun`, `GetRun`, `ListRuns`, `ListTasks`, `ListRunAttempts`, `ListAttemptQueries`, `ListNodes`, `ListNodeTasks`, `GetRunGraph`, `ListActiveRunDrifts`, `ListSchedules`, `ListScheduleTopologies`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule` |
 

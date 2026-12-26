@@ -74,16 +74,22 @@ function tasksOfNode(state: MockState, nodeId: string): { run: MockRun; task: Mo
     .flatMap((run) => run.tasks.filter((t) => t.node_id === nodeId).map((task) => ({ run, task })));
 }
 
+// The median of what is told of some attempts, null when nothing is. A number nobody told of
+// an attempt takes no place in it.
+function medianOf(told: (number | null | undefined)[]): { value: number; runs: number } | null {
+  const values = told.filter((v) => typeof v === 'number').sort((a, b) => a - b);
+  if (values.length === 0) return null;
+  const middle = values.length / 2;
+  return { value: Math.round((values[Math.ceil(middle) - 1] + values[Math.floor(middle)]) / 2), runs: values.length };
+}
+
+// The attempt of a task that succeeded, which is its last one.
+const succeededAttemptOf = (t: MockTask) => t.attempts[t.attempts.length - 1].telemetry;
+
 // The medians of a node's last 10 tasks that succeeded, given all its tasks, the newest
-// first. A number nobody told of an attempt takes no place in its median.
+// first.
 function mediansOf(tasks: MockTask[]) {
-  const attempts = tasks.filter((t) => t.status === 'succeeded').slice(0, 10).map((t) => t.attempts[t.attempts.length - 1].telemetry);
-  const medianOf = (told: (number | null | undefined)[]) => {
-    const values = told.filter((v) => typeof v === 'number').sort((a, b) => a - b);
-    if (values.length === 0) return null;
-    const middle = values.length / 2;
-    return { value: Math.round((values[Math.ceil(middle) - 1] + values[Math.floor(middle)]) / 2), runs: values.length };
-  };
+  const attempts = tasks.filter((t) => t.status === 'succeeded').slice(0, 10).map(succeededAttemptOf);
   const endedIn = (t: MockAttempt['telemetry'], stage: AttemptStage) =>
     t.stages.find((s) => s.stage === stage && s.state === 'ended')?.milliseconds;
   return {
@@ -95,6 +101,53 @@ function mediansOf(tasks: MockTask[]) {
     whole_milliseconds: medianOf(attempts.map((t) => (endedIn(t, 'continuo_lease_wait') === undefined ? null : t.whole_milliseconds))),
     cpu_time_milliseconds: medianOf(attempts.map((t) => t.cpu_time_milliseconds)),
     memory_peak_bytes: medianOf(attempts.map((t) => t.memory_peak_bytes)),
+  };
+}
+
+// What each system spent of the given attempts, added up: a run-controller NodeTime. It is
+// null when there is no attempt.
+function nodeTimeOf(attempts: MockAttempt['telemetry'][]) {
+  if (attempts.length === 0) return null;
+  const stages = attempts.flatMap((t) => t.stages);
+  const sumOf = (of: MockAttempt['telemetry']['stages']) => {
+    const known = of.filter((s) => s.state !== 'unknown');
+    return known.length === 0 ? null : known.reduce((sum, s) => sum + s.milliseconds, 0);
+  };
+  const isUnknown = (named: (stage: AttemptStage) => boolean) => stages.some((s) => s.state === 'unknown' && named(s.stage));
+  const system = (prefix: string) => ({
+    milliseconds: sumOf(stages.filter((s) => s.stage.startsWith(prefix))),
+    // An unknown runtime can hold warehouse time too.
+    unknown: isUnknown((stage) => stage.startsWith(prefix) || (prefix === 'warehouse_' && stage === 'runtime')),
+  });
+  const whole = attempts.reduce((sum, t) => sum + t.whole_milliseconds, 0);
+  return {
+    whole_milliseconds: whole,
+    continuo: system('continuo_'),
+    kubernetes: system('kubernetes_'),
+    runtime: { ...system('runtime_'), unknown: isUnknown((stage) => stage.startsWith('runtime')) },
+    warehouse: system('warehouse_'),
+    no_breakdown_milliseconds: sumOf(stages.filter((s) => s.stage === 'runtime')),
+    unknown_milliseconds: whole - (sumOf(stages) ?? 0),
+    whole_incomplete: isUnknown((stage) => stage === 'continuo_lease_wait') || attempts.some((t) => t.end_recorded_at === null),
+  };
+}
+
+// The medians of one node over some runs, given its tasks in them, the newest first: a
+// run-controller NodeSystemMedians.
+function nodeSystemMediansOf(tasks: MockTask[]) {
+  const times = tasks.filter((t) => t.status === 'succeeded').map((t) => nodeTimeOf([succeededAttemptOf(t)])!);
+  const medianOfSystem = (system: 'continuo' | 'kubernetes' | 'runtime' | 'warehouse') =>
+    medianOf(times.map((t) => (t[system].unknown ? null : t[system].milliseconds)));
+  return {
+    ...splitNodeId(tasks[0].node_id),
+    node_type: tasks[0].node_type,
+    runs: times.length,
+    whole_milliseconds: medianOf(times.map((t) => (t.whole_incomplete ? null : t.whole_milliseconds))),
+    continuo_milliseconds: medianOfSystem('continuo'),
+    kubernetes_milliseconds: medianOfSystem('kubernetes'),
+    runtime_milliseconds: medianOfSystem('runtime'),
+    warehouse_milliseconds: medianOfSystem('warehouse'),
+    no_breakdown_milliseconds: medianOf(times.map((t) => t.no_breakdown_milliseconds)),
   };
 }
 
@@ -174,6 +227,17 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
     cancellation_reason: run.status === 'cancelled' ? 'Stopped from the mock' : '',
   });
 
+  const toRunSummary = (run: MockRun) => ({
+    run_id: run.run_id,
+    schedule_name: run.schedule_name,
+    status: run.status,
+    created_at: run.created_at.toISOString(),
+    completed_at: run.completed_at?.toISOString() ?? '',
+    failure_reason: '',
+    kind: 'cron',
+    release_id: MOCK_RELEASE_ID,
+  });
+
   return {
     ListSchedules: (_call, callback) => {
       callback(null, {
@@ -226,17 +290,26 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
       const schedule = state.schedules.find((s) => s.schedule_name === schedule_name);
       const completed = schedule ? schedule.runs.filter((r) => !isActive(r)) : [];
       callback(null, {
-        runs: page(completed, page_size, page_offset, 50).map((r) => ({
-          run_id: r.run_id,
-          schedule_name: r.schedule_name,
-          status: r.status,
-          created_at: r.created_at.toISOString(),
-          completed_at: r.completed_at?.toISOString() ?? '',
-          failure_reason: '',
-          kind: 'cron',
-          release_id: MOCK_RELEASE_ID,
-        })),
+        runs: page(completed, page_size, page_offset, 50).map(toRunSummary),
         total_count: completed.length,
+      });
+    },
+
+    GetSchedulePerformance: (call, callback) => {
+      const { schedule_name, runs } = call.request;
+      const schedule = state.schedules.find((s) => s.schedule_name === schedule_name);
+      const last = (schedule?.runs ?? []).filter((r) => !isActive(r)).slice(0, runs || 14);
+      const tasksByNode = new Map<string, MockTask[]>();
+      for (const task of last.flatMap((r) => r.tasks)) {
+        tasksByNode.set(task.node_id, [...(tasksByNode.get(task.node_id) ?? []), task]);
+      }
+      callback(null, {
+        runs: last.map((r) => ({
+          run: toRunSummary(r),
+          node_time: nodeTimeOf(r.tasks.flatMap((t) => t.attempts.map((a) => a.telemetry))),
+        })),
+        nodes: [...tasksByNode.values()].map(nodeSystemMediansOf)
+          .sort((a, b) => (b.whole_milliseconds?.value ?? -1) - (a.whole_milliseconds?.value ?? -1)),
       });
     },
 

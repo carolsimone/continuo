@@ -1,13 +1,24 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import {
   formatMilliseconds, runtimeName, sharedRuntimeName, splitTime, stageLabel, stageParts, systemOf, SYSTEMS, systemTimeText,
 } from '../../../src/client/attempt-stages/stages';
 import { ATTEMPT_STAGES, NODE_TYPES } from '../../../src/server/generated/vocabulary.gen';
-import type { AttemptTelemetry, TaskAttempt } from '../../../src/client/types';
+import type { AttemptTelemetry, StageTime, TaskAttempt } from '../../../src/client/types';
 import {
   anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START, IN_RUNTIME,
   NO_BREAKDOWN, NOTHING_KEPT, UNKNOWN_TWICE,
 } from '../fixtures/attempt-telemetry';
+
+// Attempts and how their time splits up, which a test of run-controller reads too.
+const SPLIT_CASES: {
+  name: string;
+  attempts: { stages: Pick<StageTime, 'stage' | 'milliseconds'>[]; whole_milliseconds: number; end_recorded: boolean }[];
+  split: Record<string, unknown>;
+}[] = JSON.parse(readFileSync(
+  fileURLToPath(new URL('../../../../run-controller/domain/stages/testdata/time_split.json', import.meta.url)), 'utf8',
+)).cases;
 
 describe('formatMilliseconds', () => {
   it.each([
@@ -125,6 +136,24 @@ describe('splitTime', () => {
   it('has nothing to split when no attempt was dispatched', () => {
     expect(split()).toBeNull();
     expect(split(ended(null))).toBeNull();
+  });
+
+  it.each(SPLIT_CASES)('adds up as run-controller does: $name', ({ attempts, split }) => {
+    const time = splitTime(attempts.map(({ stages, whole_milliseconds, end_recorded }) => ended({
+      ...EVERY_STAGE_KNOWN, whole_milliseconds,
+      stages: stages.map(s => ({ ...s, state: s.milliseconds === null ? 'unknown' : 'ended' })),
+      end_recorded_at: end_recorded ? EVERY_STAGE_KNOWN.end_recorded_at : null,
+    })))!;
+    expect({
+      whole: time.whole,
+      continuo: time.systems.continuo,
+      kubernetes: time.systems.Kubernetes,
+      runtime: time.systems.runtime,
+      warehouse: time.systems.warehouse,
+      no_breakdown: time.noBreakdown && time.noBreakdown.milliseconds,
+      unknown: time.unknown,
+      whole_incomplete: time.wholeIncomplete,
+    }).toEqual(split);
   });
 });
 

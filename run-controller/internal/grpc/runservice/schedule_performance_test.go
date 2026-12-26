@@ -180,14 +180,14 @@ func TestGetSchedulePerformance_ListsEachNodeOnce(t *testing.T) {
 		return projection.TimedTask{ProjectName: project, SchemaName: schema, TableName: table, NodeType: nodeType}
 	}
 	store.putTimedRun(t, 1, node("svc", "sch", "orders", "dbt-seed"), node("crm", "sch", "orders", "dbt-model"), node("svc", "raw", "orders", "dbt-model"))
-	store.putTimedRun(t, 0, node("svc", "sch", "orders", "python-model"), node("svc", "sch", "customers", "dbt-model"))
+	store.putTimedRun(t, 0, node("svc", "sch", "orders", "python-node"), node("svc", "sch", "customers", "dbt-model"))
 
 	var got []string
 	for _, n := range performanceOf(t, store, 0).GetNodes() {
 		got = append(got, fmt.Sprintf("%s %s.%s %s", n.GetProjectName(), n.GetSchemaName(), n.GetTableName(), n.GetNodeType()))
 	}
 
-	assert.Equal(t, []string{"crm sch.orders dbt-model", "svc raw.orders dbt-model", "svc sch.customers dbt-model", "svc sch.orders python-model"}, got)
+	assert.Equal(t, []string{"crm sch.orders dbt-model", "svc raw.orders dbt-model", "svc sch.customers dbt-model", "svc sch.orders python-node"}, got)
 }
 
 // A request asks for the newest runs up to 30, and for 14 when it names no count. The
@@ -199,7 +199,7 @@ func TestGetSchedulePerformance_ReadsAsManyRunsAsAskedFor(t *testing.T) {
 		ids = append(ids, store.putTimedRun(t, i, timed("orders", took{warehouse: 1000 * (i + 1)}.attempt("succeeded"))).RunID.String())
 	}
 
-	for asked, want := range map[int32]int{-1: 14, 0: 14, 1: 1, 7: 7, 14: 14, 30: 30, 31: 30} {
+	for asked, want := range map[int32]int32{-1: 14, 0: 14, 1: 1, 7: 7, 14: 14, 30: 30, 31: 30} {
 		got := performanceOf(t, store, asked)
 
 		var read []string
@@ -208,7 +208,7 @@ func TestGetSchedulePerformance_ReadsAsManyRunsAsAskedFor(t *testing.T) {
 		}
 		assert.Equal(t, ids[:want], read, "runs %d", asked)
 		require.Len(t, got.GetNodes(), 1)
-		assert.Equal(t, int32(want), got.GetNodes()[0].GetWholeMilliseconds().GetRuns(), "runs %d", asked)
+		assert.Equal(t, want, got.GetNodes()[0].GetWholeMilliseconds().GetRuns(), "runs %d", asked)
 	}
 }
 

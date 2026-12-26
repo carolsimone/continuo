@@ -119,7 +119,7 @@ func RunTimedRunContract(t *testing.T, newStore func(t *testing.T) TimedRunStore
 			projection.TimedTask{ProjectName: "crm", SchemaName: "sales", TableName: "accounts", NodeType: "dbt-seed", Attempts: []stages.Moments{untold}},
 			projection.TimedTask{ProjectName: "crm", SchemaName: "sales", TableName: "inherited", NodeType: "dbt-model"},
 			projection.TimedTask{ProjectName: "erp", SchemaName: "sales", TableName: "orders", NodeType: "dbt-model", Attempts: []stages.Moments{lost, retried}},
-			projection.TimedTask{ProjectName: "erp", SchemaName: "ledger", TableName: "refused", NodeType: "python-model", Attempts: []stages.Moments{refused}},
+			projection.TimedTask{ProjectName: "erp", SchemaName: "ledger", TableName: "refused", NodeType: "python-node", Attempts: []stages.Moments{refused}},
 		)
 		full.Kind, full.Status, full.FailureReason = run.KindRebase, run.RunStatusFailed, run.RunFailureStalled
 		empty := completed("daily", 0)

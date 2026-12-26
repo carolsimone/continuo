@@ -168,7 +168,7 @@ export function systemTimeText({ systems, noBreakdown }: TimeSplit, system: Syst
 // noBreakdownMark is the mark of a runtime that is one part, as nobody told how long its
 // start, its queries and its work took. yet tells that the attempt goes on: somebody can
 // still tell it.
-function noBreakdownMark(yet: boolean): string {
+export function noBreakdownMark(yet: boolean): string {
   return yet ? 'no breakdown yet' : 'no breakdown';
 }
 

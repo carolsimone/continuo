@@ -35,6 +35,7 @@ function renderRunView(overrides: Partial<React.ComponentProps<typeof RunView>> 
       runs: [], liveRunId: null, liveStatus: null, selectedRunId: null,
       onSelectRun: vi.fn(), page: 0, pageSize: 10, total: 0, onPageChange: vi.fn(),
     },
+    performance: { schedule: 's', performance: null, runs: 14, setRuns: () => {}, readFailed: false },
     ...overrides,
   };
   return render(<MemoryRouter initialEntries={[path]}><RunView {...props} /></MemoryRouter>);

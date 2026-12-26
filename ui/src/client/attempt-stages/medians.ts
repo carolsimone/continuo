@@ -1,6 +1,6 @@
 import { latestAttempt } from '../detail-page-helpers';
 import type { Median, NodeMedians, TaskAttempt } from '../types';
-import { formatMilliseconds, splitTime } from './stages';
+import { formatMilliseconds, noBreakdownMark, splitTime } from './stages';
 
 // p95WholeTime is the 95th percentile, in milliseconds, of how long the runs of a node took
 // that succeeded, each given by its attempts: the whole time of the attempt that succeeded.
@@ -34,9 +34,17 @@ export function wholeMedianText(medians: NodeMedians | undefined): string {
 
 // medianText writes the median of one number of a node: "6.100s", and "6.100s (3 runs)" when
 // only some of the runs that medians are of have the number. It is "—" when none has.
-export function medianText(median: Median | null | undefined, { runs }: NodeMedians, format: (n: number) => string): string {
+export function medianText(median: Median | null | undefined, { runs }: Pick<NodeMedians, 'runs'>, format: (n: number) => string): string {
   if (!median) return '—';
   return `${format(median.value)}${median.runs < runs ? ` (${runsText(median.runs)})` : ''}`;
+}
+
+// noBreakdownMedianText writes the median of a runtime that has no breakdown:
+// "41.027s (no breakdown)", and "41.027s (no breakdown, 3 runs)" when only some of the runs
+// that medians are of have none. It is null when all of them have one.
+export function noBreakdownMedianText(median: Median | null, { runs }: Pick<NodeMedians, 'runs'>): string | null {
+  if (!median) return null;
+  return `${formatMilliseconds(median.value)} (${noBreakdownMark(false)}${median.runs < runs ? `, ${runsText(median.runs)}` : ''})`;
 }
 
 // medianBeside writes a median behind the number it is the median of:

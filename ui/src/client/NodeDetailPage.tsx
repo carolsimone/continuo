@@ -182,7 +182,7 @@ export default function NodeDetailPage() {
   let backPath = '/?tab=nodes';
   if (from?.type === 'schedule') {
     backLabel = `← Back to ${from.name}`;
-    backPath = from.mode === 'latest' ? `/schedule/${from.name}/latest` : `/schedule/${from.name}`;
+    backPath = (from.mode === 'latest' ? `/schedule/${from.name}/latest` : `/schedule/${from.name}`) + (from.search ?? '');
   }
   const [runs, setRuns] = useState<NodeRun[]>([]);
   // Whether runs holds the answer of the latest history read: false while a
@@ -606,8 +606,8 @@ export default function NodeDetailPage() {
             {runs.length === 0 ? (
               <p className="empty">No runs yet on this node.</p>
             ) : (
-              <div className="history-table-wrap">
-                <table className="nodes-table history-table">
+              <div className="times-table-wrap">
+                <table className="nodes-table times-table">
                   <thead>
                     <tr>
                       <th>Run created</th>

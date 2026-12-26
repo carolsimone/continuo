@@ -324,6 +324,58 @@ export interface NodeMedians {
   memory_peak_bytes: Median | null;
 }
 
+// What one system spent in a run: the stages of known length added up, null when it has none,
+// and whether a stage of its is unknown.
+export interface RunSystemTime {
+  milliseconds: number | null;
+  unknown: boolean;
+}
+
+// The time of every attempt of every node of a run, added up and split by system.
+export interface RunNodeTime {
+  whole_milliseconds: number;
+  continuo: RunSystemTime;
+  kubernetes: RunSystemTime;
+  runtime: RunSystemTime;
+  warehouse: RunSystemTime;
+  // The runtime and the warehouse together, of the attempts of which nobody told how the time
+  // splits between the two; null when there are none.
+  no_breakdown_milliseconds: number | null;
+  // The part of the whole that went to stages of unknown length.
+  unknown_milliseconds: number;
+  // Whether the whole leaves a time out that nobody recorded.
+  whole_incomplete: boolean;
+}
+
+// A completed run of a schedule with its node time, null when no node of it started.
+export interface TimedRun extends RunSummary {
+  kind: string;
+  node_time: RunNodeTime | null;
+}
+
+// The medians of a node's times over the runs of a SchedulePerformance in which it succeeded:
+// runs says in how many. A median is null when none of them has the number.
+export interface NodeSystemMedians {
+  project_name: string;
+  schema_name: string;
+  table_name: string;
+  node_type: string;
+  runs: number;
+  whole_milliseconds: Median | null;
+  continuo_milliseconds: Median | null;
+  kubernetes_milliseconds: Median | null;
+  runtime_milliseconds: Median | null;
+  warehouse_milliseconds: Median | null;
+  no_breakdown_milliseconds: Median | null;
+}
+
+// Where the time of a schedule's last completed runs went: the runs, the newest first, and
+// the medians of each node over them, the slowest node first.
+export interface SchedulePerformance {
+  runs: TimedRun[];
+  nodes: NodeSystemMedians[];
+}
+
 // One version of a node's data contract. catalog numbers a node's versions 1, 2, 3
 // and so on, one for each promotion that changed its contract. same_as_version
 // is the earlier version a revert repeats, null on any other version. The
@@ -552,9 +604,10 @@ export interface ProjectsResponse {
   projects: string[];
 }
 
-// Where the user arrived at /node/:fqn from — drives the back link.
+// Where the user arrived at /node/:fqn from — drives the back link. search is the query
+// string of the schedule's page, which names its open tab.
 export type NodeDetailFrom =
-  | { type: 'schedule'; name: string; mode: 'run' | 'latest' }
+  | { type: 'schedule'; name: string; mode: 'run' | 'latest'; search?: string }
   | { type: 'nodes' };
 
 // One file a fix changes. content_uri and diff_uri address S3 objects

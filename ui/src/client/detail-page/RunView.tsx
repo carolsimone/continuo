@@ -2,6 +2,7 @@ import { useState, type ComponentProps } from 'react';
 import { useActiveTab } from '../Tabs';
 import Tabs from '../Tabs';
 import PastRunsPanel from '../PastRunsPanel';
+import PerformanceView from '../performance/PerformanceView';
 import RunNodeTable from '../RunNodeTable';
 import RunProgressHeader from '../RunProgressHeader';
 import RunSwimlane from '../RunSwimlane';
@@ -10,14 +11,14 @@ import { useOpenAttempts } from '../attempt-stages/useOpenAttempts';
 import { toggled } from '../toggled';
 import type { RunGraph, ScheduleGraph, Task, TaskAttempt } from '../types';
 
-// The run layout: full-width tabs, status first (Run) then history (Past
-// runs). The Run tab summarises the shown run's task set as a list or a
+// The run layout: full-width tabs, status first (Run), then history (Past
+// runs) and where its time went (Performance). The Run tab summarises the shown run's task set as a list or a
 // swimlane, or says why there is none to summarise: no run yet, the run still
 // loading, its reads failing, or a run with no tasks. The Past runs tab lists
 // the schedule's runs.
 export default function RunView({
   state, selectedRunId, releaseId, run, tasks, attemptsByTask, activeGraph, runGraph, projects, expandedProjects, onProjectToggle,
-  pastRuns,
+  pastRuns, performance,
 }: {
   state: ReturnType<typeof runTabState>;
   selectedRunId: string | null;
@@ -36,6 +37,7 @@ export default function RunView({
   expandedProjects: Set<string>;
   onProjectToggle: (project: string) => void;
   pastRuns: ComponentProps<typeof PastRunsPanel>;
+  performance: ComponentProps<typeof PerformanceView>;
 }) {
   const [runView, setRunView] = useState<'list' | 'graph'>('list');
   const [laneCollapsed, setLaneCollapsed] = useState<Set<string>>(new Set());
@@ -43,6 +45,7 @@ export default function RunView({
   const pageTabSpecs = [
     { slug: 'run', label: 'Run' },
     { slug: 'runs', label: 'Past runs', count: pastRuns.total },
+    { slug: 'performance', label: 'Performance' },
   ];
   const activePage = useActiveTab('panel', 'run', pageTabSpecs.map(t => t.slug));
 
@@ -109,6 +112,7 @@ export default function RunView({
         </div>
       )}
       {activePage === 'runs' && <PastRunsPanel {...pastRuns} />}
+      {activePage === 'performance' && <PerformanceView {...performance} />}
     </div>
   );
 }
