@@ -69,6 +69,10 @@ type Record struct {
 	Telemetry     Telemetry
 	NodeTelemetry pkgmodel.NodeTelemetry
 	ClockOffset   clock.Reading
+	// Runtime is the runtime that ran the node, as its pod told it, empty when it did
+	// not. It is for node telemetry export alone: the worker does not send it to
+	// execution-controller.
+	Runtime pkgmodel.NodeRuntime
 	// Digest identifies what the record says; Sealed sets it.
 	Digest string
 }
@@ -306,7 +310,7 @@ func (r Record) KilledAtOnce() bool {
 // started: that moment divides the runtime's time, and nobody knows how it splits
 // up.
 func (r Record) Measured(t Telemetry, taken *telemetry.Taken, c clock.Reading) Record {
-	r.Telemetry, r.NodeTelemetry = t, taken.Final(r.KilledAtOnce())
+	r.Telemetry, r.NodeTelemetry, r.Runtime = t, taken.Final(r.KilledAtOnce()), taken.Program()
 	if !r.NodeTelemetry.HasBreakdown() {
 		r.Telemetry.CodeStartedAt = time.Time{}
 	}
@@ -372,6 +376,7 @@ func (r Record) Sealed() Record {
 	}
 	field(r.ClockOffset.Known)
 	field(r.ClockOffset.Offset)
+	field(r.Runtime)
 	n := r.NodeTelemetry
 	for _, v := range []any{valueOf(n.CPUTime), valueOf(n.MemoryPeakBytes), valueOf(n.RuntimeStart), valueOf(n.WarehouseTime), valueOf(n.RuntimeWork)} {
 		field(v)

@@ -115,10 +115,10 @@ apply_admission_policy() {
 }
 
 # prepare_namespace makes namespace ns ready for a worker and its Jobs: the
-# namespace itself, no ResourceQuota a killed test run left behind, and the
-# Secret the Job pods read their S3 keys from. It prints each project's
-# WORKER_SECRET_ROLES (warehouse-logins.sh), whose logins and Secrets it
-# creates there.
+# namespace itself, no ResourceQuota a killed test run left behind, the Secret
+# the Job pods read their S3 keys from and the Secret of the headers the worker
+# exports its spans with. It prints each project's WORKER_SECRET_ROLES
+# (warehouse-logins.sh), whose logins and Secrets it creates there.
 prepare_namespace() {
     local ns=$1
     # A namespace cleanup-worker.sh is still deleting takes no new object.
@@ -144,6 +144,14 @@ prepare_namespace() {
     # Job pod referencing a missing Secret never starts.
     kubectl apply -n "${ns}" -f job-s3-secret.yaml >&2 || {
         log_error "Failed to apply the Job S3 Secret in ${ns}"
+        exit 1
+    }
+
+    # The header the worker sends its spans with (node telemetry export): one
+    # key for each file of tests/e2e/telemetry-headers.
+    kubectl create secret generic worker-telemetry-headers -n "${ns}" \
+        --from-file="${SCRIPT_DIR}/telemetry-headers" --dry-run=client -o yaml | kubectl apply -f - >&2 || {
+        log_error "Failed to apply the Secret of the export's headers in ${ns}"
         exit 1
     }
 
@@ -251,7 +259,8 @@ pinned_worker_chart() {
 # it reaches through worker-proxy, the tenant's standing registration token
 # and the worker certificate authority from the worker PKI above, each
 # project's secret roles, the policy file of k8s/worker-policy.yaml, the
-# compose MinIO's bucket and the Job network's destinations. Helm refuses to
+# compose MinIO's bucket, the compose receiver stub-otlp as the address its
+# spans go to, and the Job network's destinations. Helm refuses to
 # take over an object no release of it owns, such as a worker a deploy of
 # k8s/worker-deployment.yaml left in that namespace: the install then stops,
 # naming cleanup-worker.sh, which deletes the namespace.
@@ -290,6 +299,8 @@ install_worker_chart() {
         --set worker.logBucket.bucket=continuo-worker-logs \
         --set worker.logBucket.endpointUrl="http://${DOCKER_BRIDGE_IP}:9000" \
         --set worker.logBucket.existingSecret=continuo-worker-log-bucket \
+        --set worker.nodeTelemetryExport.endpoint="http://${DOCKER_BRIDGE_IP}:9300" \
+        --set worker.nodeTelemetryExport.headersSecret=worker-telemetry-headers \
         --set-json "networkPolicy.jobs.destinations=[{\"cidr\":\"${DOCKER_BRIDGE_IP}/32\",\"ports\":[5432,9000]}]" || {
         log_error "Failed to install the chart continuo-worker in ${ns}; when Helm names an object it may not take over, run tests/e2e/cleanup-worker.sh, which deletes the namespace ${ns}, and deploy again"
         exit 1

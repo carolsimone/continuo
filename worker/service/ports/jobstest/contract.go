@@ -10,6 +10,7 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,6 +58,26 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		}
 	})
 
+	t.Run("a Job lists the attempt of a task it was created for", func(t *testing.T) {
+		c := newCluster(t)
+		ready := time.Date(2026, 12, 26, 9, 0, 0, 123_000_000, time.UTC)
+		task := protocol.TaskAttempt{Tenant: "acme", Project: "sales", Schema: "analytics", Table: "fct_orders", Schedule: "daily", Run: "r-1", Task: "t-1",
+			Number: 2, Release: "rel-7", TaskReadyAt: ready, DispatchedAt: ready.Add(1500 * time.Millisecond)}
+		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"), &task)
+		require.NoError(t, err)
+		_, _, err = c.Create(ctx, "a-2", 2, recipeOf("job-2"), nil)
+		require.NoError(t, err)
+
+		listed, err := c.List(ctx)
+
+		require.NoError(t, err)
+		tasks := map[string]*protocol.TaskAttempt{}
+		for _, j := range listed {
+			tasks[j.Name] = j.Task
+		}
+		assert.Equal(t, map[string]*protocol.TaskAttempt{"job-1": &task, "job-2": nil}, tasks, "a worker that restarted knows whose Job it finds")
+	})
+
 	t.Run("a Job the watch's copy does not hold reads live", func(t *testing.T) {
 		c := newCluster(t)
 		c.HoldUnwatched(t, "job-x")
@@ -71,7 +92,7 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 
 	t.Run("a deleted Job reads deleting or gone live at once and from the watch's copy once it arrived", func(t *testing.T) {
 		c := newCluster(t)
-		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"))
+		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"), nil)
 		require.NoError(t, err)
 		ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return o.JobPresent })
 		require.NoError(t, c.Delete(ctx, "job-1"))
@@ -84,7 +105,7 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 
 	t.Run("a pod has its machine since the watch showed it", func(t *testing.T) {
 		c := newCluster(t)
-		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"))
+		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"), nil)
 		require.NoError(t, err)
 		c.AddPod(t, "job-1")
 		waiting := ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 })
@@ -108,7 +129,7 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 	t.Run("a change shows live at once and from the watch's copy once it arrived", func(t *testing.T) {
 		c := newCluster(t)
 		r := recipeOf("job-1")
-		_, adopted, err := c.Create(ctx, "a-1", 1, r)
+		_, adopted, err := c.Create(ctx, "a-1", 1, r, nil)
 		require.NoError(t, err)
 		require.False(t, adopted)
 		live, err := c.ObserveLive(ctx, "job-1")

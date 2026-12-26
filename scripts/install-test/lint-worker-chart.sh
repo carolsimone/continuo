@@ -23,11 +23,13 @@ render() {
   local name=$1; shift
   helm template continuo "$CHART" --namespace acme "$@" > "${tmp}/${name}.yaml"
 }
-# refuse WANT HELM-ARGS...: the render fails, and its error holds WANT.
-refuse() {
-  local want="$1"; shift
-  if helm template continuo "$CHART" --namespace acme "$@" > /dev/null 2> "${tmp}/refuse.err"; then
-    echo "FAIL: rendering continuo-worker with $* must fail: ${want}"; exit 1
+# refuse_in CHART WANT HELM-ARGS...: the render of CHART fails, and its error holds
+# WANT; refuse WANT HELM-ARGS... is that of continuo-worker.
+refuse() { refuse_in "$CHART" "$@"; }
+refuse_in() {
+  local chart="$1" want="$2"; shift 2
+  if helm template continuo "$chart" --namespace acme "$@" > /dev/null 2> "${tmp}/refuse.err"; then
+    echo "FAIL: rendering ${chart} with $* must fail: ${want}"; exit 1
   fi
   grep -qF -- "$want" "${tmp}/refuse.err" || { echo "FAIL: unexpected error for $*:"; cat "${tmp}/refuse.err"; exit 1; }
 }
@@ -97,6 +99,34 @@ done
 for port in 8099 8101; do
   render "metrics-${port}" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set "metrics.port=${port}"
   uv run --project scripts scripts/install-test/assert-worker-chart.py --job-ports "${tmp}/metrics-${port}.yaml"
+done
+
+echo "--- node telemetry export in both charts"
+# values-worker-settings.yaml sets an address and a Secret, and the default is
+# neither. A release from before the setting (helm upgrade --reuse-values) has no
+# such block.
+for render in agree main-agree; do
+  uv run --project scripts scripts/install-test/assert-worker-chart.py --export https://otlp.acme.example/otlp otel-headers "${tmp}/${render}.yaml"
+done
+render export-unset --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.nodeTelemetryExport=null
+render export-no-headers --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.nodeTelemetryExport.endpoint=http://collector:4318
+uv run --project scripts scripts/install-test/assert-worker-chart.py --export http://collector:4318 "" "${tmp}/export-no-headers.yaml"
+for render in agree-default main-agree-default export-unset; do
+  uv run --project scripts scripts/install-test/assert-worker-chart.py --export "" "" "${tmp}/${render}.yaml"
+done
+main_example=(--set-json 'networkPolicy.jobs.destinations=[{"cidr":"10.20.0.0/16","ports":[5432]}]')
+for chart in "$CHART" "$MAIN"; do
+  example=(-f "$EXAMPLE")
+  if [ "$chart" = "$MAIN" ]; then example=("${main_example[@]}"); fi
+  # An address the worker would refuse at its start, and a Secret with no address.
+  refuse_in "$chart" "worker.nodeTelemetryExport.headersSecret is set without worker.nodeTelemetryExport.endpoint" "${example[@]}" \
+    --set worker.nodeTelemetryExport.headersSecret=otel-headers
+  for bad in collector:4318 grpc://collector:4317 http://collector:4318/v1/traces http://collector:70000 'https://key@otlp.acme.example' \
+    'https://otlp.acme.example?key=1'; do
+    refuse_in "$chart" "/worker/nodeTelemetryExport/endpoint'" "${example[@]}" --set-string "worker.nodeTelemetryExport.endpoint=${bad}"
+  done
+  refuse_in "$chart" 'worker.nodeTelemetryExport.headersSecret="continuo-api-otel" is inside the reserved "continuo-api-" prefix' "${example[@]}" \
+    --set worker.nodeTelemetryExport.endpoint=http://collector:4318 --set worker.nodeTelemetryExport.headersSecret=continuo-api-otel
 done
 
 echo "--- the worker's connection, its registration and its settings"

@@ -43,7 +43,8 @@
       "github.existingSecret" $v.github.existingSecret
       "ingress.tls.secretName" $v.ingress.tls.secretName
       "worker.pki.existingSecret" (dig "pki" "existingSecret" "" ($v.worker | default dict))
-      "worker.registration.existingSecret" (dig "registration" "existingSecret" "" ($v.worker | default dict)) -}}
+      "worker.registration.existingSecret" (dig "registration" "existingSecret" "" ($v.worker | default dict))
+      "worker.nodeTelemetryExport.headersSecret" (dig "nodeTelemetryExport" "headersSecret" "" ($v.worker | default dict)) -}}
 {{- include "continuo.assertOutsideApiPrefix" (merge $names (include "continuo.worker.secretRoleSecrets" . | fromJson)) -}}
 {{- end -}}
 

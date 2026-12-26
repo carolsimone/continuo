@@ -97,7 +97,7 @@ func (o *Owner) answerFromJobs(ctx context.Context, c pendingClaim, att string, 
 		o.mu.Unlock()
 	default:
 		log.Info("The worker holds no Job and no exit record of the attempt")
-		o.noJob(attempt.Record{Attempt: att, Intent: c.number, Ending: pkgmodel.WorkerEndingUnknownAttempt,
+		o.noJob(nil, attempt.Record{Attempt: att, Intent: c.number, Ending: pkgmodel.WorkerEndingUnknownAttempt,
 			PlatformText: "the worker holds no Job and no exit record of the attempt"})
 	}
 }

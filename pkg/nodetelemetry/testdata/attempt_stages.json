@@ -1,0 +1,70 @@
+[
+  {
+    "name": "a first attempt that ran to its end",
+    "first": true, "task_ready_ms": 0, "dispatched_ms": 1500, "job_created_ms": 1620, "pod_has_machine_ms": 2020,
+    "main_container_started_ms": 4318, "code_started_ms": 5318, "runtime_exited_ms": 9102,
+    "runtime_start_ms": 800, "warehouse_time_ms": 3000, "runtime_work_ms": 984,
+    "ended_ms": 9350,
+    "stages": {"continuo_lease_wait": 1500, "continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 2298, "runtime_start": 800, "warehouse_time": 3000, "runtime_work": 984, "continuo_end": 248}
+  },
+  {
+    "name": "a later attempt, which waited for no lease",
+    "dispatched_ms": 100, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "main_container_started_ms": 1000, "code_started_ms": 2000, "runtime_exited_ms": 4000,
+    "runtime_start_ms": 1000, "warehouse_time_ms": 1500, "runtime_work_ms": 500,
+    "ended_ms": 4300,
+    "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 380, "runtime_start": 1000, "warehouse_time": 1500, "runtime_work": 500, "continuo_end": 300}
+  },
+  {
+    "name": "a runtime that does not tell how its time splits up",
+    "dispatched_ms": 100, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "main_container_started_ms": 1000, "runtime_exited_ms": 4000,
+    "ended_ms": 4300,
+    "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 380, "runtime": 3000, "continuo_end": 300}
+  },
+  {
+    "name": "a pod that told nothing, so Kubernetes' whole seconds stand",
+    "dispatched_ms": 100, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "container_started_ms": 1000, "container_finished_ms": 4000,
+    "ended_ms": 4300,
+    "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 380, "runtime": 3000, "continuo_end": 300}
+  },
+  {
+    "name": "a main container that was killed, whose last send does not cover its end",
+    "failed": true,
+    "dispatched_ms": 100, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "main_container_started_ms": 1000, "code_started_ms": 2000, "container_started_ms": 1000, "container_finished_ms": 6000,
+    "runtime_start_ms": 1000, "warehouse_time_ms": 1500, "runtime_work_ms": 500,
+    "ended_ms": 6200,
+    "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 380, "runtime_start": 1000, "warehouse_time": 1500, "runtime_work": 2500, "continuo_end": 200}
+  },
+  {
+    "name": "a main container that Kubernetes says ended before the pod's last words",
+    "failed": true,
+    "dispatched_ms": 100, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "main_container_started_ms": 1000, "code_started_ms": 2000, "container_started_ms": 1000, "container_finished_ms": 3000,
+    "runtime_start_ms": 1000, "warehouse_time_ms": 1500, "runtime_work_ms": 200,
+    "ended_ms": 4100,
+    "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 380, "runtime_start": 1000, "warehouse_time": 1500, "runtime_work": 200, "continuo_end": 400}
+  },
+  {
+    "name": "an image that could not be pulled",
+    "failed": true,
+    "dispatched_ms": 100, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "ended_ms": 9000,
+    "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 8380}
+  },
+  {
+    "name": "a Run the worker refused",
+    "failed": true, "first": true, "task_ready_ms": 0, "dispatched_ms": 100,
+    "ended_ms": 400,
+    "stages": {"continuo_lease_wait": 100, "continuo_wait": 300}
+  },
+  {
+    "name": "clocks that disagree, so a stage would end before it starts",
+    "dispatched_ms": 500, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "main_container_started_ms": 1000, "runtime_exited_ms": 4500,
+    "ended_ms": 4300,
+    "stages": {"continuo_wait": 0, "kubernetes_wait": 120, "kubernetes_start": 380, "runtime": 3300, "continuo_end": 0}
+  }
+]

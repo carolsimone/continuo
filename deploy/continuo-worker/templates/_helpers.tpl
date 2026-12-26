@@ -162,12 +162,14 @@ reach the warehouse. */}}
 
 {{/* Fails the render on a Secret the chart is told to use whose name lies
 inside the reserved "continuo-api-" prefix (continuo.assertOutsideApiPrefix):
-the registration Secret, the logs bucket's Secret and the Secret of each
-project's role but api_secret, which lists those Secrets. */}}
+the registration Secret, the logs bucket's Secret, the Secret with the headers of
+node telemetry export and the Secret of each project's role but api_secret, which
+lists those Secrets. */}}
 {{- define "continuo.worker.assertSecretNamesOutsideApiPrefix" -}}
 {{- $w := .Values.worker | default dict -}}
 {{- $names := dict
       "worker.registration.existingSecret" (dig "registration" "existingSecret" "" $w)
-      "worker.logBucket.existingSecret" (dig "logBucket" "existingSecret" "" $w) -}}
+      "worker.logBucket.existingSecret" (dig "logBucket" "existingSecret" "" $w)
+      "worker.nodeTelemetryExport.headersSecret" (dig "nodeTelemetryExport" "headersSecret" "" $w) -}}
 {{- include "continuo.assertOutsideApiPrefix" (merge $names (include "continuo.worker.secretRoleSecrets" . | fromJson)) -}}
 {{- end -}}

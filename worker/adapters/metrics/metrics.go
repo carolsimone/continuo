@@ -12,6 +12,7 @@ import (
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/worker/domain/filefolder"
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
+	"github.com/carolsimone/continuo/worker/domain/telemetryexport"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/prometheus/client_golang/prometheus"
 	clientmetrics "k8s.io/client-go/tools/metrics"
@@ -38,6 +39,10 @@ type Metrics struct {
 	// telemetryRefused the ones it refused, by reason.
 	telemetryTaken   *prometheus.CounterVec
 	telemetryRefused *prometheus.CounterVec
+	// spansSent counts the spans of node telemetry export that the tenant's address
+	// took, and spansDropped the ones that never got there, by reason.
+	spansSent    prometheus.Counter
+	spansDropped *prometheus.CounterVec
 
 	// reg registers clockOffset with the first offset the worker measures,
 	// so no offset shows before there is one.
@@ -51,6 +56,7 @@ var (
 	_ ports.Refusals        = (*Metrics)(nil)
 	_ ports.FolderGauges    = (*Metrics)(nil)
 	_ ports.TelemetryCounts = (*Metrics)(nil)
+	_ ports.SpanCounts      = (*Metrics)(nil)
 )
 
 // New registers continuo_worker_connection_open,
@@ -58,6 +64,8 @@ var (
 // continuo_worker_refusals_total,
 // continuo_worker_node_telemetry_requests_total,
 // continuo_worker_node_telemetry_refusals_total,
+// continuo_worker_node_telemetry_export_spans_sent_total,
+// continuo_worker_node_telemetry_export_spans_dropped_total,
 // continuo_worker_kubernetes_api_throttle_seconds, once the worker measured
 // one, continuo_worker_local_clock_offset_seconds, and, once it measured its
 // file folder, continuo_worker_file_folder_bytes and
@@ -105,6 +113,14 @@ func New(reg *pkgmetrics.Registry) *Metrics {
 			Name: "continuo_worker_node_telemetry_refusals_total",
 			Help: "Requests the worker's telemetry port refused, by reason.",
 		}, []string{"reason"}),
+		spansSent: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "continuo_worker_node_telemetry_export_spans_sent_total",
+			Help: "Spans of node telemetry export that the tenant's address took.",
+		}),
+		spansDropped: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "continuo_worker_node_telemetry_export_spans_dropped_total",
+			Help: "Spans of node telemetry export that never got to the tenant's address, by reason: queue_full (the worker's queue had no room), refused (the address will not take them), gave_up (the address took them at no try) or stopping (the worker stopped first).",
+		}, []string{"reason"}),
 	}
 	for _, r := range ports.ConnectionResults() {
 		m.connections.WithLabelValues(string(r))
@@ -118,7 +134,10 @@ func New(reg *pkgmetrics.Registry) *Metrics {
 	for _, reason := range telemetry.Reasons() {
 		m.telemetryRefused.WithLabelValues(string(reason))
 	}
-	reg.Register(m.open, m.connections, m.intents, m.refusals, m.kubeWaits, m.telemetryTaken, m.telemetryRefused)
+	for _, why := range telemetryexport.Drops() {
+		m.spansDropped.WithLabelValues(string(why))
+	}
+	reg.Register(m.open, m.connections, m.intents, m.refusals, m.kubeWaits, m.telemetryTaken, m.telemetryRefused, m.spansSent, m.spansDropped)
 	return m
 }
 
@@ -135,6 +154,14 @@ func (m *Metrics) TelemetryTaken(kind telemetry.Kind) {
 // TelemetryRefused counts one request the telemetry port refused for reason.
 func (m *Metrics) TelemetryRefused(reason telemetry.Reason) {
 	m.telemetryRefused.WithLabelValues(string(reason)).Inc()
+}
+
+// SpansSent counts spans of node telemetry export that the tenant's address took.
+func (m *Metrics) SpansSent(spans int) { m.spansSent.Add(float64(spans)) }
+
+// SpansDropped counts spans of node telemetry export that never got there.
+func (m *Metrics) SpansDropped(why telemetryexport.Drop, spans int) {
+	m.spansDropped.WithLabelValues(string(why)).Add(float64(spans))
 }
 
 // Connection counts one connection that ended up with result.

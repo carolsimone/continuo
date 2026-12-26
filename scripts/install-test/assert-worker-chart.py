@@ -4,6 +4,7 @@
   assert-worker-chart.py --labels RENDER
   assert-worker-chart.py --file-folder LIMIT RENDER
   assert-worker-chart.py --job-ports RENDER
+  assert-worker-chart.py --export ENDPOINT SECRET RENDER
 
 WORKER_RENDER is `helm template` of continuo-worker, MAIN_RENDER of continuo,
 both with the same worker settings (the worker block, the images, the
@@ -41,8 +42,13 @@ telemetry port, which the pods of its Jobs reach, are each a port of the
 worker's container and of the Service worker, are the port of the URL the worker
 gives those pods, and are no other port of the worker.
 
+With --export it checks one render alone: the worker sends node telemetry to
+ENDPOINT, with the headers of the Secret SECRET, which its pod mounts read-only and
+its Role does not name. An empty ENDPOINT or SECRET is none.
+
 test-assert-worker-chart.py runs check(), label_problems(),
-file_folder_problems() and job_port_problems() on hand-made renders.
+file_folder_problems(), job_port_problems() and export_problems() on hand-made
+renders.
 """
 import argparse
 import copy
@@ -252,6 +258,40 @@ def job_port_problems(docs):
     return problems
 
 
+def export_problems(docs, endpoint, secret):
+    """Returns a sentence for each way the worker of the render would not send node
+    telemetry to endpoint with the headers of the Secret secret, each empty when
+    there is none."""
+    objects = {key(d): d for d in docs}
+    worker, role = objects.get(("Deployment", "worker")), objects.get(("Role", "worker"))
+    if worker is None or role is None:
+        return ["the render has no Deployment worker or no Role worker"]
+    spec = worker["spec"]["template"]["spec"]
+    container = spec["containers"][0]
+    env = {e["name"]: e.get("value") for e in container.get("env", [])}
+    problems = []
+    got = env.get("WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT")
+    if got != (endpoint or None):
+        problems.append(f"the worker gets WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT {got}, not {endpoint or None}")
+    folder = env.get("WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR")
+    if not secret:
+        if folder is not None:
+            problems.append(f"the worker gets WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR {folder}, and there is no Secret with headers")
+        return problems
+    mount = next((m for m in container.get("volumeMounts", []) if m.get("mountPath") == folder), None)
+    if mount is None:
+        problems.append(f"the worker reads the headers in {folder}, where no volume is mounted")
+    else:
+        if not mount.get("readOnly"):
+            problems.append("the folder of the headers is not mounted read-only")
+        volume = next((v for v in spec.get("volumes", []) if v["name"] == mount["name"]), {}).get("secret")
+        if volume != {"secretName": secret}:
+            problems.append(f"the folder of the headers holds the Secret {volume}, not {secret}, which the pod needs to start")
+    if any(secret in rule.get("resourceNames", []) for rule in role.get("rules", [])):
+        problems.append(f"the Role worker names the Secret {secret}, which the kubelet mounts: the worker needs no permission to read it")
+    return problems
+
+
 def load(path):
     with open(path) as f:
         return [d for d in yaml.safe_load_all(f) if d]
@@ -279,6 +319,14 @@ def main():
             logger.error("FAIL: %s:\n%s", sys.argv[2], "\n".join("- " + p for p in problems))
             sys.exit(1)
         logger.info("the pods of the worker's Jobs reach its file port and its telemetry port in %s", sys.argv[2])
+        return
+    if sys.argv[1:2] == ["--export"] and len(sys.argv) == 5:
+        endpoint, secret, render = sys.argv[2:]
+        problems = export_problems(load(render), endpoint, secret)
+        if problems:
+            logger.error("FAIL: %s:\n%s", render, "\n".join("- " + p for p in problems))
+            sys.exit(1)
+        logger.info("the worker of %s exports node telemetry to %s with the headers of %s", render, endpoint or "no address", secret or "no Secret")
         return
     p = argparse.ArgumentParser()
     p.add_argument("worker")

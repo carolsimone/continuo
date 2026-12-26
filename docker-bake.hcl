@@ -107,6 +107,7 @@ group "e2e" {
     "streams-init",
     "stub-github",
     "stub-llm",
+    "stub-otlp",
     "topology-controller",
     "ui",
     "worker-proxy",
@@ -256,6 +257,13 @@ target "stub-llm" {
   tags       = tags("stub-llm", "${STACK_PROJECT}-stub-llm")
   cache-from = cache_from("stub-llm")
   cache-to   = cache_to("stub-llm")
+}
+
+target "stub-otlp" {
+  inherits   = ["_run-label"]
+  tags       = tags("stub-otlp", "${STACK_PROJECT}-stub-otlp")
+  cache-from = cache_from("stub-otlp")
+  cache-to   = cache_to("stub-otlp")
 }
 
 target "topology-controller" {

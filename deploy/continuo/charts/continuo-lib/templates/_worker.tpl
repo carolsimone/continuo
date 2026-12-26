@@ -23,6 +23,20 @@
 {{- $burst -}}
 {{- end -}}
 
+{{/* Where node telemetry export goes (worker.nodeTelemetryExport), as JSON:
+endpoint, empty while the export is off, and headersSecret, empty when there is
+none. A Secret with no endpoint fails the render, as the worker would refuse to
+start on it. */}}
+{{- define "continuo.worker.nodeTelemetryExport" -}}
+{{- $export := dig "nodeTelemetryExport" dict (.Values.worker | default dict) | default dict -}}
+{{- $endpoint := $export.endpoint | default "" -}}
+{{- $headersSecret := $export.headersSecret | default "" -}}
+{{- if and $headersSecret (not $endpoint) -}}
+{{- fail "worker.nodeTelemetryExport.headersSecret is set without worker.nodeTelemetryExport.endpoint: there is no address to send the headers to" -}}
+{{- end -}}
+{{- dict "endpoint" $endpoint "headersSecret" $headersSecret | toJson -}}
+{{- end -}}
+
 {{- define "continuo.worker.identitySecretName" -}}
 {{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-identity") -}}
 {{- end -}}

@@ -1,0 +1,256 @@
+// Package otlpexport sends the spans of node telemetry export to the address the
+// tenant set, as OpenTelemetry over HTTP: a POST with binary protobuf, not
+// compressed, to <address>/v1/traces.
+//
+// It follows no redirect, so the headers of the tenant's Secret, which can hold a
+// key, go to that address alone. No error holds the value of a header or a text the
+// address answered with.
+package otlpexport
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"golang.org/x/net/http/httpguts"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/carolsimone/continuo/pkg/nodetelemetry"
+	"github.com/carolsimone/continuo/worker/domain/telemetryexport"
+	"github.com/carolsimone/continuo/worker/service/ports"
+)
+
+// Sender implements ports.SpanReceiver over HTTP.
+type Sender struct {
+	client     *http.Client
+	url        string
+	headersDir string
+}
+
+var _ ports.SpanReceiver = (*Sender)(nil)
+
+// New returns a Sender to the base address endpoint, through the proxy that
+// HTTPS_PROXY and NO_PROXY name for it. headersDir is the folder of the tenant's
+// Secret, whose every key is the name of a header and its value the header's; empty
+// when there is none. New reads them once, so headers that cannot be sent show at
+// start, and each request reads them again, so a key that is changed in the Secret
+// needs no restart.
+func New(endpoint, headersDir string) (*Sender, error) {
+	to, err := url.JoinPath(endpoint, nodetelemetry.PortTracesPath)
+	if err != nil {
+		return nil, fmt.Errorf("the address of node telemetry export: %w", err)
+	}
+	s := &Sender{url: to, headersDir: headersDir, client: &http.Client{
+		Transport:     http.DefaultTransport.(*http.Transport).Clone(),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+	if _, err := s.headers(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// maxAnswerBytes is how much of an answer is read, more than any receiver needs to
+// say how many spans it refused.
+const maxAnswerBytes = 64 << 10
+
+// Send implements ports.SpanReceiver.
+func (s *Sender) Send(ctx context.Context, traces []telemetryexport.Trace) (refused int, err error) {
+	headers, err := s.headers()
+	if err != nil {
+		return 0, err
+	}
+	data, spans := encode(traces)
+	body, err := proto.Marshal(data)
+	if err != nil {
+		return 0, fmt.Errorf("%w: they cannot be written as protobuf: %w", ports.ErrSpansRefused, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("User-Agent", "continuo-worker")
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	req.Header.Set("Content-Type", nodetelemetry.PortContentType)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		// The error of the client names the whole address, which the reader knows.
+		if failed := (*url.Error)(nil); errors.As(err, &failed) {
+			err = failed.Err
+		}
+		return 0, fmt.Errorf("no answer from the address: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	// An answer that breaks off still said, with its status, what became of the spans.
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes))
+	if status := resp.StatusCode; status < 200 || status > 299 {
+		return 0, notTaken(resp)
+	}
+	return min(rejectedSpans(answer), spans), nil
+}
+
+// notTaken is the error of an answer that is no success. OpenTelemetry says which of
+// them are worth another try.
+func notTaken(resp *http.Response) error {
+	said := fmt.Errorf("the address answered %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		if after := retryAfter(resp.Header.Get("Retry-After")); after > 0 {
+			return &ports.SendLaterError{After: after, Err: said}
+		}
+		return said
+	default:
+		return fmt.Errorf("%w: %w", ports.ErrSpansRefused, said)
+	}
+}
+
+// retryAfter reads the header Retry-After, whole seconds or a time; 0 when it says
+// nothing of use.
+func retryAfter(header string) time.Duration {
+	if seconds, err := strconv.ParseInt(header, 10, 32); err == nil {
+		return max(0, time.Duration(seconds)*time.Second)
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		return max(0, time.Until(at))
+	}
+	return 0
+}
+
+// rejectedSpans reads how many spans the answer says the receiver refused, 0 when it
+// says nothing of it. The answer is OpenTelemetry's ExportTraceServiceResponse: its
+// field 1 is the partial success, whose field 1 is that number.
+func rejectedSpans(answer []byte) int {
+	rejected, _ := protowire.ConsumeVarint(field(field(answer, protowire.BytesType), protowire.VarintType))
+	return int(max(0, min(int64(rejected), 1<<30))) //nolint:gosec // G115: a negative number stays one, and counts as 0
+}
+
+// field is the value of field 1 of the protobuf message msg, when it has that type:
+// the bytes of a message, or the varint as it is written. It is empty when msg has no
+// such field or is no protobuf.
+func field(msg []byte, typ protowire.Type) (value []byte) {
+	for len(msg) > 0 {
+		number, is, n := protowire.ConsumeTag(msg)
+		if n < 0 {
+			return nil
+		}
+		size := protowire.ConsumeFieldValue(number, is, msg[n:])
+		if size < 0 {
+			return nil
+		}
+		if number == 1 && is == typ {
+			value = msg[n : n+size]
+			if typ == protowire.BytesType {
+				value, _ = protowire.ConsumeBytes(value)
+			}
+		}
+		msg = msg[n+size:]
+	}
+	return value
+}
+
+// ownHeaders are the headers a request sets itself, or that belong to its connection,
+// which the Secret cannot hold.
+var ownHeaders = []string{"Connection", "Content-Encoding", "Content-Length", "Content-Type", "Host", "Trailer", "Transfer-Encoding", "Upgrade"}
+
+// headers reads the headers of the tenant's Secret from its folder, nil when there is
+// no Secret. Its errors name the key, never the value.
+func (s *Sender) headers() (map[string]string, error) {
+	if s.headersDir == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(s.headersDir)
+	if err != nil {
+		return nil, fmt.Errorf("read the headers of node telemetry export: %w", err)
+	}
+	out := map[string]string{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, "..") {
+			continue // what Kubernetes itself keeps in the folder of a Secret
+		}
+		raw, err := os.ReadFile(filepath.Join(s.headersDir, name)) //nolint:gosec // G304: a file of the folder the install names
+		if err != nil {
+			return nil, fmt.Errorf("read the headers of node telemetry export: %w", err)
+		}
+		value := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+		switch {
+		case !httpguts.ValidHeaderFieldName(name):
+			return nil, fmt.Errorf("the headers of node telemetry export: the key %q of the Secret is no name of an HTTP header", name)
+		case slices.Contains(ownHeaders, http.CanonicalHeaderKey(name)):
+			return nil, fmt.Errorf("the headers of node telemetry export: the worker sets the header %s itself, so the Secret cannot hold it", name)
+		case value == "" || !httpguts.ValidHeaderFieldValue(value):
+			return nil, fmt.Errorf("the headers of node telemetry export: the value of the key %s of the Secret is empty or has a character that an HTTP header cannot have, such as a line break", name)
+		}
+		out[name] = value
+	}
+	if len(out) == 0 {
+		return nil, errors.New("the headers of node telemetry export: the Secret holds no key")
+	}
+	return out, nil
+}
+
+// encode writes traces as OpenTelemetry's message, and says how many spans it has.
+func encode(traces []telemetryexport.Trace) (*tracepb.TracesData, int) {
+	var spans []*tracepb.Span
+	for _, trace := range traces {
+		for _, s := range trace.Spans {
+			spans = append(spans, spanOf(trace, s))
+		}
+	}
+	from := attributesOf([]telemetryexport.Attribute{{Name: nodetelemetry.AttrServiceName, Value: nodetelemetry.ServiceNameContinuo}})
+	return &tracepb.TracesData{ResourceSpans: []*tracepb.ResourceSpans{{Resource: &resourcepb.Resource{Attributes: from},
+		ScopeSpans: []*tracepb.ScopeSpans{{Spans: spans}}}}}, len(spans)
+}
+
+func spanOf(trace telemetryexport.Trace, s telemetryexport.Span) *tracepb.Span {
+	out := &tracepb.Span{TraceId: trace.ID[:], SpanId: s.ID[:], Name: s.Name, Kind: tracepb.Span_SPAN_KIND_INTERNAL,
+		StartTimeUnixNano: nanos(s.Start), EndTimeUnixNano: nanos(s.End), Attributes: attributesOf(trace.Attributes, s.Attributes)}
+	if s.Parent != (telemetryexport.SpanID{}) {
+		out.ParentSpanId = s.Parent[:]
+	}
+	if s.Client {
+		out.Kind = tracepb.Span_SPAN_KIND_CLIENT
+	}
+	if s.Failed {
+		out.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR}
+	}
+	return out
+}
+
+func nanos(at time.Time) uint64 { return uint64(max(0, at.UnixNano())) } //nolint:gosec // G115: never below zero
+
+func attributesOf(lists ...[]telemetryexport.Attribute) []*commonpb.KeyValue {
+	var out []*commonpb.KeyValue
+	for _, a := range slices.Concat(lists...) {
+		kv := &commonpb.KeyValue{Key: a.Name, Value: &commonpb.AnyValue{}}
+		switch v := a.Value.(type) {
+		case string:
+			kv.Value.Value = &commonpb.AnyValue_StringValue{StringValue: v}
+		case int64:
+			kv.Value.Value = &commonpb.AnyValue_IntValue{IntValue: v}
+		case float64:
+			kv.Value.Value = &commonpb.AnyValue_DoubleValue{DoubleValue: v}
+		case bool:
+			kv.Value.Value = &commonpb.AnyValue_BoolValue{BoolValue: v}
+		}
+		out = append(out, kv)
+	}
+	return out
+}

@@ -1900,7 +1900,8 @@ Step by step:
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
    A late-binding seed load the record shows succeeded, whose dependents check names objects an operator acknowledged, has those objects dropped by a dependents drop the same worker runs: the record's transaction stores the record, writes the drop's try and its Run intent, and holds the load's report back until the drop's exit record arrives or 55 seconds pass (`model.Deployment.DependentsDropDue`, `workerreports.Service.SettleOverdueDrops`).
 7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings, its node telemetry and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
-   The worker deletes the Job once `JOB_TTL_SECONDS` passed.
+   The worker then hands the attempt to node telemetry export, which sends its spans to the tenant's address when one is set and holds nothing up ("Node telemetry export" in `components/worker.md`).
+   It deletes the Job once `JOB_TTL_SECONDS` passed.
 
 - A Run the worker refuses, or whose Job it cannot create (a refused recipe, a Job name that is another task's or attempt's, a Job Kubernetes refused three times), is answered by an exit record that carries the worker's "done up to".
   execution-controller saves the number with the record, in the same transaction; until then the worker's "done up to" stays below that Run, so a record never stored makes execution-controller send the Run again after a reconnect, and the worker answers it again.

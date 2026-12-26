@@ -163,7 +163,7 @@ func RunAdoptContract(t *testing.T, newCluster func(t *testing.T) AdoptCluster) 
 
 	t.Run("a Job the worker created is never adopted for another attempt", func(t *testing.T) {
 		c := newCluster(t)
-		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"))
+		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"), nil)
 		require.NoError(t, err)
 
 		_, adopted, err := c.Adopt(ctx, "a-2", 9, protocol.AdoptableJob{Name: "job-1", Labels: map[string]string{"app": "dbt-job"}})

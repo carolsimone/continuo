@@ -249,8 +249,11 @@ func (j *Jobs) Changes() <-chan string { return j.changes }
 // Job carries the worker's label and every label of the recipe and was made
 // for the same attempt; one that does not is ports.ErrNameTaken. It returns
 // the Job's creation time, the local time when the API answers none.
-func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe) (time.Time, bool, error) {
+func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (time.Time, bool, error) {
 	job := JobOf(j.settings, r, att, intent, time.Now())
+	if task != nil {
+		job.Annotations[annotationTaskAttempt] = encodeTaskAttempt(*task)
+	}
 	created, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Create(ctx, job, metav1.CreateOptions{})
 	if err == nil {
 		return creationOf(created), false, nil
@@ -526,6 +529,7 @@ func heldJobOf(job *batchv1.Job) ports.HeldJob {
 	h.Outputs = decodeFiles(a[annotationOutputs])
 	h.StartTimeout = seconds(a[annotationStartTimeout])
 	h.Deadline = seconds(a[annotationDeadline])
+	h.Task = decodeTaskAttempt(a[annotationTaskAttempt])
 	if raw := a[annotationJudged]; raw != "" {
 		var jj judgedJSON
 		if err := json.Unmarshal([]byte(raw), &jj); err == nil && jj.Ending != "" {

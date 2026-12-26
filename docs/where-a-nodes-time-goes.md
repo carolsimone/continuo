@@ -25,6 +25,9 @@ This page says:
 - [how a retried task looks](#a-task-with-more-than-one-attempt)
 - [how exact the times are](#how-exact-the-times-are)
 
+The same numbers can go to your own monitoring tool too:
+see [node-telemetry-export.md](node-telemetry-export.md).
+
 ## Where you see it
 
 **The run page.** Open a schedule: the **Run** tab shows its latest run. The

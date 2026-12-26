@@ -24,7 +24,7 @@ func measured() attempt.Record {
 			QueryTotals: []pkgmodel.QueryTotals{{Kind: "INSERT", Count: 1, Time: 2 * time.Second, Rows: new(int64(1200))}},
 			Queries: []pkgmodel.ListedQuery{{Position: 1, Kind: "INSERT", Table: "analytics.orders", SentAfter: 4 * time.Second, Time: 2 * time.Second,
 				Rows: new(int64(1200))}}},
-		ClockOffset: clock.Reading{Offset: 3 * time.Second, Known: true}}
+		ClockOffset: clock.Reading{Offset: 3 * time.Second, Known: true}, Runtime: pkgmodel.NodeRuntimeDbt}
 }
 
 // A restarted worker tells of a record what the one that sealed it told. So the
@@ -66,6 +66,7 @@ func TestTheDigestCoversTheNodeTelemetry(t *testing.T) {
 		"that a query failed":             func(r *attempt.Record) { r.NodeTelemetry.Queries[0].Failed = true },
 		"how far the clock was off":       func(r *attempt.Record) { r.ClockOffset.Offset = -1 },
 		"that the clock was measured":     func(r *attempt.Record) { r.ClockOffset.Known = false },
+		"the runtime of the node":         func(r *attempt.Record) { r.Runtime = "" },
 	} {
 		other := measured()
 		change(&other)
@@ -155,4 +156,14 @@ func TestAQueryCostsWhatItsTextTakes(t *testing.T) {
 	odd.Table = "\"\x01"
 
 	assert.Equal(t, 8, attempt.QueryCost(odd)-attempt.QueryCost(plain), fmt.Sprintf("%q", odd.Table))
+}
+
+// Node telemetry export names the spans of the runtime after the program that ran
+// the node.
+func TestARecordNamesTheRuntimeItsPodTold(t *testing.T) {
+	var taken telemetry.Taken
+	require.True(t, taken.Take("job-1-x", telemetry.Request{Kind: telemetry.KindTraces, Runtime: &telemetry.Runtime{Program: pkgmodel.NodeRuntimePython, LastSend: true}}))
+
+	assert.Equal(t, pkgmodel.NodeRuntimePython, attempt.Record{}.Measured(attempt.Telemetry{}, &taken, clock.Reading{}).Runtime)
+	assert.Empty(t, attempt.Record{}.Measured(attempt.Telemetry{}, &telemetry.Taken{}, clock.Reading{}).Runtime, "a pod that told nothing")
 }

@@ -192,5 +192,57 @@ class JobPortsTest(unittest.TestCase):
         self.assertEqual(checker.job_port_problems([obj("Deployment", "run-controller")]), ["the render has no Deployment worker or no Service worker"])
 
 
+def worker_with_export(endpoint="http://collector:4318", secret="otel-headers", **changes):
+    """A render whose worker exports node telemetry to endpoint with the headers of
+    secret, other than changes says: env, mount and volume each map a key to
+    another value, None leaving it out; may_read lists the Secrets its Role names."""
+    def changed(what, values):
+        return {k: v for k, v in {**values, **changes.get(what, {})}.items() if v is not None}
+    env = changed("env", {"WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT": endpoint, "WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR": "/headers"})
+    mount = changed("mount", {"name": "h", "mountPath": "/headers", "readOnly": True})
+    return [obj("Role", "worker", rules=[{"apiGroups": [""], "resources": ["secrets"], "resourceNames": changes.get("may_read", ["identity"]), "verbs": ["get"]}]),
+            obj("Deployment", "worker", spec={"template": {"spec": {
+                "containers": [{"name": "worker", "env": [{"name": k, "value": v} for k, v in env.items()], "volumeMounts": [mount]}],
+                "volumes": [{"name": "h", "secret": changed("volume", {"secretName": secret})}]}}})]
+
+
+class ExportTest(unittest.TestCase):
+    def problems(self, docs, endpoint="http://collector:4318", secret="otel-headers"):
+        return checker.export_problems(docs, endpoint, secret)
+
+    def test_an_address_and_the_mounted_secret_hold(self):
+        self.assertEqual(self.problems(worker_with_export()), [])
+
+    def test_another_address_fails(self):
+        self.assertEqual(self.problems(worker_with_export(endpoint="http://other:4318")),
+                         ["the worker gets WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT http://other:4318, not http://collector:4318"])
+
+    def test_a_folder_nothing_is_mounted_at_fails(self):
+        self.assertEqual(self.problems(worker_with_export(mount={"mountPath": "/elsewhere"})),
+                         ["the worker reads the headers in /headers, where no volume is mounted"])
+
+    def test_a_folder_the_worker_can_write_fails(self):
+        self.assertEqual(self.problems(worker_with_export(mount={"readOnly": None})), ["the folder of the headers is not mounted read-only"])
+
+    def test_another_secret_or_one_that_may_be_missing_fails(self):
+        want = "the folder of the headers holds the Secret {}, not otel-headers, which the pod needs to start"
+        self.assertEqual(self.problems(worker_with_export(secret="mine")), [want.format("{'secretName': 'mine'}")])
+        self.assertEqual(self.problems(worker_with_export(volume={"optional": True})), [want.format("{'secretName': 'otel-headers', 'optional': True}")])
+
+    def test_a_role_that_names_the_secret_fails(self):
+        self.assertEqual(self.problems(worker_with_export(may_read=["identity", "otel-headers"])),
+                         ["the Role worker names the Secret otel-headers, which the kubelet mounts: the worker needs no permission to read it"])
+
+    def test_an_export_that_is_off_has_neither_setting(self):
+        off = worker_with_export(env={"WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT": None, "WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR": None})
+        self.assertEqual(self.problems(off, "", ""), [])
+        self.assertEqual(self.problems(worker_with_export(), "", ""),
+                         ["the worker gets WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT http://collector:4318, not None",
+                          "the worker gets WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR /headers, and there is no Secret with headers"])
+
+    def test_a_render_without_the_worker_fails(self):
+        self.assertEqual(self.problems([obj("Deployment", "run-controller")]), ["the render has no Deployment worker or no Role worker"])
+
+
 if __name__ == "__main__":
     unittest.main()
