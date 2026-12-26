@@ -743,8 +743,10 @@ message ContainerEnd {
   int32 exit_code = 4;
   string reason = 5;
   string message = 6;
-  // When the container started running, unset when it never did.
+  // When the container started running, unset when it never did or Kubernetes
+  // gives no start time.
   google.protobuf.Timestamp started_at = 7;
+  // When the container ended, unset when Kubernetes gives no end time.
   google.protobuf.Timestamp finished_at = 8;
   // The text an init container printed between the result block markers
   // (pkg/validationresult), empty when it printed none; a main container's
@@ -876,6 +878,8 @@ message OutputEnd {
   int32 exit_code = 1;
   // Kubernetes's reason for the end, such as Completed, Error or OOMKilled.
   string reason = 2;
+  // When the container ended, the first instant of the year 1 (Go's zero time)
+  // when Kubernetes gives no end time.
   google.protobuf.Timestamp finished_at = 3;
 }
 

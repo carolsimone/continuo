@@ -23,6 +23,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ### Fixed
 
+- A task whose container Kubernetes lost while it ran now ends. Kubernetes gives no end time for such a container (`ContainerStatusUnknown`), and the worker reported that it ended in the year 1, so the attempt had a duration of minus billions of seconds, which run-controller could not store: the task stayed `running` for ever. A container that could not start (`StartError`) had the same problem: its start time was 1970, and the duration was more than a billion seconds. The attempt now ends with its exit code and its reason, and a time that Kubernetes does not give stays empty. Same as the chart `continuo`. PATCH.
 - A task stopped at its deadline (`timeout_minutes`) now tells when its main container ended, how long it ran and its exit code. Kubernetes deletes the pod before it marks the Job failed, so these were usually missing, and most of the attempt's time showed as `unknown`. The same holds for a task whose Job someone deleted. They are still missing when the worker restarts at that moment. Same as the chart `continuo`. PATCH.
 
 ## [0.27.0] - 2026-12-23

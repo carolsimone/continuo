@@ -17,8 +17,8 @@ const (
 	// OutputPrinted is bytes the container printed: Data, whose first byte
 	// is at position Offset of the container's output.
 	OutputPrinted OutputKind = "printed"
-	// OutputEnded says the container ended, at At, with ExitCode and
-	// Kubernetes's Reason.
+	// OutputEnded says the container ended, at At (zero when Kubernetes gives
+	// no end time), with ExitCode and Kubernetes's Reason.
 	OutputEnded OutputKind = "ended"
 )
 

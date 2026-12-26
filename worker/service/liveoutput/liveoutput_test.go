@@ -189,6 +189,22 @@ func TestAStartedContainerIsFollowedOnceUntilItsEnd(t *testing.T) {
 	}
 }
 
+// The end of a container Kubernetes gives no end time of is sent with no time.
+func TestAnEndWithNoTimeIsSentWithNoTime(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := newService(logs, sender)
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	lost := started("dbt-job")
+	lost.Terminated, lost.ExitCode, lost.Reason = true, 137, "ContainerStatusUnknown"
+
+	s.Seen(t.Context(), "a-1", podWith(nil, lost))
+
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	end, _ := sender.end("a-1", "dbt-job")
+	assert.Equal(t, protocol.OutputEnd{ExitCode: 137, Reason: "ContainerStatusUnknown"}, end)
+}
+
 // Each init container of the recipe is followed as it starts, beside the
 // main container.
 func TestEveryContainerOfTheRecipeIsFollowed(t *testing.T) {

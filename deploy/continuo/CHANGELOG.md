@@ -34,6 +34,7 @@ shipped in those.
 
 - A node that printed a zero byte near the end of its log, or whose result told of one in its message, left its attempt running for ever: the task never ended, and it kept its place in the Job capacity. The attempt now ends, and its message shows `�` in place of the zero byte. PATCH.
 - The clock offset of a worker no longer counts the time the database takes to commit. It showed a few milliseconds where the clocks were equal, more on a slow disk, and the moments of an attempt were told that much too early. PATCH.
+- A task whose container Kubernetes lost while it ran now ends. Kubernetes gives no end time for such a container (`ContainerStatusUnknown`), and the worker reported that it ended in the year 1, so the attempt had a duration of minus billions of seconds, which run-controller could not store: the task stayed `running` for ever. A container that could not start (`StartError`) had the same problem: its start time was 1970, and the duration was more than a billion seconds. The attempt now ends with its exit code and its reason, and a time that Kubernetes does not give stays empty. PATCH.
 - A task stopped at its deadline (`timeout_minutes`) now tells when its main container ended, how long it ran and its exit code. Kubernetes deletes the pod before it marks the Job failed, so these were usually missing, and most of the attempt's time showed as `unknown`. The same holds for a task whose Job someone deleted. They are still missing when the worker restarts at that moment. PATCH.
 
 ### Breaking
