@@ -15,7 +15,7 @@ describe('NodeTimesTable', () => {
   it('lists the median time of each node per system, in the order it is given', () => {
     table(NODES);
     expect(screen.getAllByRole('columnheader').map(head => head.textContent)).toEqual([
-      'Node', 'Type', 'Succeeded in', 'Median total', 'continuo', 'Kubernetes', 'runtime', 'warehouse',
+      'Node', 'Type', 'Medians of', 'Median total', 'continuo', 'Kubernetes', 'runtime', 'warehouse',
     ]);
     expect(rows().map(cellsOf)).toEqual([
       // Three of the five runs tell how the runtime splits up, and two do not.

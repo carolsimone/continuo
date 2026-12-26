@@ -1612,6 +1612,7 @@ a.release-author:hover { text-decoration: underline; }
    a laptop: a time breaks between its parts, and the cells have less space at their sides. */
 .times-table > tbody > tr > td > .nodes-ts { white-space: normal; }
 .times-table > thead > tr > th, .times-table > tbody > tr > td { padding-left: 8px; padding-right: 8px; }
+.times-table .nodes-ts { font-variant-numeric: tabular-nums; }
 .contract-table-wrap .pill-sm + .pill-sm { margin-left: 6px; }
 
 /* A release link reads like the links of the provenance line. */
@@ -2223,8 +2224,10 @@ a.release-author:hover { text-decoration: underline; }
 .performance-view { display: flex; flex-direction: column; gap: 16px; }
 .performance-view > .form-field { margin: 0; }
 .performance-view .run-chart { border-bottom: 0; }
+/* Only a read that takes a while shows it, so a quick one does not make it flash. */
+.performance-view__behind { font-size: 12px; color: #64748b; animation: performance-behind 0s 0.3s backwards; }
+@keyframes performance-behind { from { visibility: hidden; } }
 .performance-view__note { margin: 0; padding: 0 16px 14px; font-size: 12px; color: #64748b; }
-.times-table .nodes-ts { font-variant-numeric: tabular-nums; }
 .node-times__total { font-weight: 600; color: #334155; }
 
 /* An attempt's row, tinted while its Stages card beneath it is open. */

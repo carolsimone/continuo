@@ -6032,7 +6032,7 @@ type NodeSystemMedians struct {
 	ProjectName             string                 `protobuf:"bytes,1,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
 	SchemaName              string                 `protobuf:"bytes,2,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"`
 	TableName               string                 `protobuf:"bytes,3,opt,name=table_name,json=tableName,proto3" json:"table_name,omitempty"`
-	NodeType                string                 `protobuf:"bytes,4,opt,name=node_type,json=nodeType,proto3" json:"node_type,omitempty"`                            // the type of the node in the newest of the runs, such as dbt-model; empty when its release is not stored
+	NodeType                string                 `protobuf:"bytes,4,opt,name=node_type,json=nodeType,proto3" json:"node_type,omitempty"`                            // the type of the node in the newest of the runs that has a task of it, such as dbt-model; empty when that run's release is not stored
 	Runs                    int32                  `protobuf:"varint,5,opt,name=runs,proto3" json:"runs,omitempty"`                                                   // in how many of the runs the latest attempt of the node's task succeeded; 0 when in none, and then no median is set
 	WholeMilliseconds       *Median                `protobuf:"bytes,6,opt,name=whole_milliseconds,json=wholeMilliseconds,proto3" json:"whole_milliseconds,omitempty"` // of the whole times; the whole time of an attempt whose continuo lease wait or end is unknown takes no place
 	ContinuoMilliseconds    *Median                `protobuf:"bytes,7,opt,name=continuo_milliseconds,json=continuoMilliseconds,proto3" json:"continuo_milliseconds,omitempty"`

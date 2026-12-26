@@ -353,8 +353,8 @@ export interface TimedRun extends RunSummary {
   node_time: RunNodeTime | null;
 }
 
-// The medians of a node's times over the runs of a SchedulePerformance in which it succeeded:
-// runs says in how many. A median is null when none of them has the number.
+// The medians of a node's times over the runs of a SchedulePerformance in which its latest
+// attempt succeeded: runs says in how many. A median is null when none of them has the number.
 export interface NodeSystemMedians {
   project_name: string;
   schema_name: string;

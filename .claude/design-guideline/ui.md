@@ -1946,7 +1946,9 @@ Rules:
   number right of it, or on the line where the chart has 560px or less. A bar above
   the line looks like any other.
 - **Few words**: at most six round times on the scale, 0 included, and at most six dates under
-  the bars. A run on the same day as the one before it shows its time.
+  the bars. A run on a day that already stands before it shows its time. A chart of
+  300px or less leaves out every second date, and a time never follows a day that such
+  a chart leaves out.
 - **The bars take no focus.** The table beneath holds every number of theirs, and a
   screen reader gets each bar as an item of a list, with its time and its parts.
 
@@ -1955,7 +1957,9 @@ Rules:
 `PerformanceView` (`.performance-view`) stands under the third tab of the schedule
 page. It answers two questions, one card each, 16px apart: where did the time of the
 last runs go, and which nodes took it. A `Show` select above both cards (`last 7
-runs`, `last 14 runs`, `last 30 runs`) sets the runs of both.
+runs`, `last 14 runs`, `last 30 runs`) sets the runs of both. The numbers on screen
+stay until those of a new choice are read, and a muted line beside the select says so
+(`Below are still the last 14 runs.`), after 0.3s, so that a quick read shows none.
 
 - **The chart** (`ScheduleRunChart`) is `RunBars`, with four differences from the
   chart of a node:
@@ -1969,12 +1973,12 @@ runs`, `last 14 runs`, `last 30 runs`) sets the runs of both.
     80px for the place of a run.
   - **Each run takes the focus**, since its numbers stand nowhere else on the tab.
 - **The numbers of one run have room for those of any run**, at each width of the
-  chart, so the bars never move with the pointer. A chart of 300px or less leaves out
-  every second date.
+  chart, so the bars never move with the pointer.
 - **The table** (`NodeTimesTable`) has a row per node, the slowest first. The median of
   the whole time is bold and the time of each system stands under the name of the
-  system. A median that only some of the runs have a number for says how many, `6.400s
-  (3 runs)`. A row opens nothing (`.nodes-row--static`): the name of the node is the link.
+  system. `Medians of` says how many of the runs count for the node, `5 of 14 runs`,
+  and a median that only some of those have a number for says how many, `6.400s (3
+  runs)`. A row opens nothing (`.nodes-row--static`): the name of the node is the link.
 - **No run and no node is marked as slower than usual**: no arrow, no percentage, no
   colour. The numbers stand below each other and the reader judges.
 

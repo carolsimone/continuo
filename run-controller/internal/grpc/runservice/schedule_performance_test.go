@@ -191,7 +191,8 @@ func TestGetSchedulePerformance_ListsEachNodeOnce(t *testing.T) {
 }
 
 // A request asks for the newest runs up to 30, and for 14 when it names no count. The
-// medians are of these runs alone.
+// medians are of these runs alone: the newest run took 1 s, the one before it 2 s, and
+// so on.
 func TestGetSchedulePerformance_ReadsAsManyRunsAsAskedFor(t *testing.T) {
 	store := newStore()
 	var ids []string
@@ -199,16 +200,19 @@ func TestGetSchedulePerformance_ReadsAsManyRunsAsAskedFor(t *testing.T) {
 		ids = append(ids, store.putTimedRun(t, i, timed("orders", took{warehouse: 1000 * (i + 1)}.attempt("succeeded"))).RunID.String())
 	}
 
-	for asked, want := range map[int32]int32{-1: 14, 0: 14, 1: 1, 7: 7, 14: 14, 30: 30, 31: 30} {
-		got := performanceOf(t, store, asked)
+	for _, tc := range []struct {
+		asked, want int32
+		median      int64
+	}{{-1, 14, 7500}, {0, 14, 7500}, {1, 1, 1000}, {7, 7, 4000}, {14, 14, 7500}, {30, 30, 15500}, {31, 30, 15500}} {
+		got := performanceOf(t, store, tc.asked)
 
 		var read []string
 		for _, r := range got.GetRuns() {
 			read = append(read, r.GetRun().GetRunId())
 		}
-		assert.Equal(t, ids[:want], read, "runs %d", asked)
+		assert.Equal(t, ids[:tc.want], read, "runs %d", tc.asked)
 		require.Len(t, got.GetNodes(), 1)
-		assert.Equal(t, want, got.GetNodes()[0].GetWholeMilliseconds().GetRuns(), "runs %d", asked)
+		assertProto(t, median(tc.median, tc.want), got.GetNodes()[0].GetWholeMilliseconds())
 	}
 }
 

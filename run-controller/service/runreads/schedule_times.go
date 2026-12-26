@@ -35,21 +35,21 @@ func NewScheduleTimes(runs repository.TimedRunReader, clock ports.Clock) *Schedu
 // SchedulePerformance is where the time of a schedule's last runs went: of each run,
 // newest first, and of each node over them.
 type SchedulePerformance struct {
-	Runs  []RunTime
-	Nodes []NodeTimes
+	Runs  []RunNodeTime
+	Nodes []NodeSystemMedians
 }
 
-// RunTime is a run and its node time: the time of every attempt of every node of it,
-// added up. NodeTime is nil when no attempt of the run was dispatched.
-type RunTime struct {
+// RunNodeTime is a run and its node time: the time of every attempt of every node of
+// it, added up. NodeTime is nil when no attempt of the run was dispatched.
+type RunNodeTime struct {
 	projection.RunSummary
 	NodeTime *stages.Split
 }
 
-// NodeTimes are the medians of a node's times, in milliseconds, over the Runs of the
-// schedule in which the latest attempt of its task succeeded, each with the times of
+// NodeSystemMedians are the medians of a node's times, in milliseconds, over the Runs of
+// the schedule in which the latest attempt of its task succeeded, each with the times of
 // that attempt. A median is nil when none of these runs has its time.
-type NodeTimes struct {
+type NodeSystemMedians struct {
 	ProjectName string
 	SchemaName  string
 	TableName   string
@@ -79,7 +79,7 @@ func (s *ScheduleTimes) Performance(ctx context.Context, tenantID, scheduleName 
 	var p SchedulePerformance
 	nodes := map[run.NodeID]*nodeSamples{}
 	for _, r := range stored {
-		total := RunTime{RunSummary: r.RunSummary}
+		total := RunNodeTime{RunSummary: r.RunSummary}
 		for _, task := range r.Tasks {
 			total.NodeTime = addTask(total.NodeTime, samplesOf(nodes, task), task.Attempts, now)
 		}
@@ -115,8 +115,8 @@ func addTask(total *stages.Split, node *nodeSamples, attempts []stages.Moments, 
 
 // slowestFirst orders nodes by their median whole time, the longest first, and the
 // ones that have none last; nodes of the same time by project, schema and table.
-func slowestFirst(a, b NodeTimes) int {
-	whole := func(n NodeTimes) int64 {
+func slowestFirst(a, b NodeSystemMedians) int {
+	whole := func(n NodeSystemMedians) int64 {
 		if n.Whole == nil {
 			return -1
 		}
@@ -130,10 +130,10 @@ func slowestFirst(a, b NodeTimes) int {
 
 // nodeSamples are the times that the medians of a node are taken of.
 type nodeSamples struct {
-	node                                            projection.TimedTask
-	runs                                            int
-	whole                                           []int64
-	continuo, kubernetes, runtime, warehouse, joint []int64
+	node                                                  projection.TimedTask
+	runs                                                  int
+	whole                                                 []int64
+	continuo, kubernetes, runtime, warehouse, noBreakdown []int64
 }
 
 // samplesOf is the samples of the node of task in nodes, which gets one when task is
@@ -159,7 +159,7 @@ func (s *nodeSamples) add(list []stages.Stage, whole time.Duration, endRecorded 
 		took *time.Duration
 	}{
 		{&s.continuo, split.Continuo.Known()}, {&s.kubernetes, split.Kubernetes.Known()},
-		{&s.runtime, split.Runtime.Known()}, {&s.warehouse, split.Warehouse.Known()}, {&s.joint, split.NoBreakdown},
+		{&s.runtime, split.Runtime.Known()}, {&s.warehouse, split.Warehouse.Known()}, {&s.noBreakdown, split.NoBreakdown},
 	} {
 		if part.took != nil {
 			*part.of = append(*part.of, part.took.Milliseconds())
@@ -167,11 +167,11 @@ func (s *nodeSamples) add(list []stages.Stage, whole time.Duration, endRecorded 
 	}
 }
 
-func (s *nodeSamples) medians() NodeTimes {
-	return NodeTimes{
+func (s *nodeSamples) medians() NodeSystemMedians {
+	return NodeSystemMedians{
 		ProjectName: s.node.ProjectName, SchemaName: s.node.SchemaName, TableName: s.node.TableName, NodeType: s.node.NodeType,
 		Runs: s.runs, Whole: medianOf(s.whole),
 		Continuo: medianOf(s.continuo), Kubernetes: medianOf(s.kubernetes), Runtime: medianOf(s.runtime), Warehouse: medianOf(s.warehouse),
-		NoBreakdown: medianOf(s.joint),
+		NoBreakdown: medianOf(s.noBreakdown),
 	}
 }

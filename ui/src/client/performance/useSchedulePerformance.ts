@@ -12,9 +12,11 @@ const DEFAULT_RUNS = 14;
 // the page's address to say (?runs=30), and setRuns changes it in place. The times are read
 // while the tab is open, again with a new refreshKey, and kept while another tab is. A read
 // that fails keeps the times already shown and is made again until it lands. performance is
-// null until one has. An undefined name reads nothing.
+// null until one has, and performanceOf is the number of runs it was asked for, which is not
+// runs until the read of a new choice lands. An undefined name reads nothing.
 export function useSchedulePerformance(name: string | undefined, refreshKey: number): {
   performance: SchedulePerformance | null;
+  performanceOf: number | null;
   runs: number;
   setRuns: (runs: number) => void;
   readFailed: boolean;
@@ -22,7 +24,7 @@ export function useSchedulePerformance(name: string | undefined, refreshKey: num
   const [searchParams, setSearchParams] = useSearchParams();
   const { state } = useLocation();
   const isOpen = useActiveTab('panel', 'run', ['performance']) === 'performance';
-  const [performance, setPerformance] = useState<SchedulePerformance | null>(null);
+  const [read, setRead] = useState<{ performance: SchedulePerformance; runs: number } | null>(null);
 
   const named = Number(searchParams.get('runs'));
   const runs = RUN_CHOICES.includes(named) ? named : DEFAULT_RUNS;
@@ -35,9 +37,9 @@ export function useSchedulePerformance(name: string | undefined, refreshKey: num
 
   const readFailed = useRetriedRead<SchedulePerformance>(
     name && isOpen ? `/api/schedules/${encodeURIComponent(name)}/performance?runs=${runs}` : null,
-    setPerformance,
+    performance => setRead({ performance, runs }),
     refreshKey,
   );
 
-  return { performance, runs, setRuns, readFailed };
+  return { performance: read?.performance ?? null, performanceOf: read?.runs ?? null, runs, setRuns, readFailed };
 }

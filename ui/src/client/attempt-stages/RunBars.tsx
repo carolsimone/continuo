@@ -119,19 +119,19 @@ function lengthText(milliseconds: number): string {
 }
 
 // datesUnder gives the words under the bars, given when their runs were created, the oldest
-// first: at most six, each with the day of its run or, when the one before it has the same
-// day, the time. The other bars have none. Every second one is spare: a chart too narrow for
-// six does without it.
+// first: at most six, each with the day of its run or, when that day already stands before it,
+// the time. The other bars have none. Every second one is spare: a chart too narrow for six
+// does without it, so a time follows only a day that such a chart shows too.
 function datesUnder(created: (string | null)[]): ({ text: string; spare: boolean } | null)[] {
   const step = Math.ceil(created.length / 6);
-  let before: string | null = null;
+  let dayBefore: string | null = null;
   return created.map((iso, i) => {
     const at = new Date(iso ?? NaN);
     if (i % step !== 0 || Number.isNaN(at.getTime())) return null;
     const spare = (i / step) % 2 === 1;
     const day = at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    if (day === before) return { text: at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }), spare };
-    before = day;
+    if (day === dayBefore) return { text: at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }), spare };
+    if (!spare) dayBefore = day;
     return { text: day, spare };
   });
 }

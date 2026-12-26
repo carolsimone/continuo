@@ -1221,7 +1221,7 @@ message NodeSystemMedians {
   string project_name = 1;
   string schema_name = 2;
   string table_name = 3;
-  string node_type = 4;                // the type of the node in the newest of the runs, such as dbt-model; empty when its release is not stored
+  string node_type = 4;                // the type of the node in the newest of the runs that has a task of it, such as dbt-model; empty when that run's release is not stored
   int32 runs = 5;                      // in how many of the runs the latest attempt of the node's task succeeded; 0 when in none, and then no median is set
   Median whole_milliseconds = 6;       // of the whole times; the whole time of an attempt whose continuo lease wait or end is unknown takes no place
   Median continuo_milliseconds = 7;

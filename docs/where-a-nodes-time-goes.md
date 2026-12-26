@@ -181,15 +181,16 @@ no bar.
 **Nodes by median time** lists every node of these runs, the one with the longest
 median first. For each node you see:
 
-- in how many of these runs it succeeded. Its medians are of those runs, and in each
-  one only the attempt that succeeded counts.
+- how many of these runs its medians are of: the ones in which an attempt of the node
+  succeeded. Only that attempt counts. A rerun that took over the node's success from
+  an earlier run has no attempt of it, so it does not count.
 - the median of its whole time
 - the median time of each system. They do not add up to the median of the whole time,
   because each one is the middle of its own numbers.
 
 For example, over the last 14 runs:
 
-| Node | Succeeded in | Median total | continuo | Kubernetes | runtime | warehouse |
+| Node | Medians of | Median total | continuo | Kubernetes | runtime | warehouse |
 |---|---|---|---|---|---|---|
 | `orders` | 14 of 14 runs | 48.300s | 2.920s | 3.380s | 6.400s | 35.600s |
 | `load_rates` | 13 of 14 runs | 31.000s | 1.100s | 22.400s | 7.200s | 300ms |

@@ -21,7 +21,7 @@ export default function NodeTimesTable({ schedule, nodes, runs }: {
           <tr>
             <th>Node</th>
             <th>Type</th>
-            <th>Succeeded in</th>
+            <th>Medians of</th>
             <th>Median total</th>
             <SystemHeads runtime="runtime" />
           </tr>

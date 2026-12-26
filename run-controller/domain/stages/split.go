@@ -24,8 +24,8 @@ func (t SystemTime) Known() *time.Duration {
 }
 
 // Split is the time of attempts added up, split by the system that spent it: each
-// stage counts for the system it is named after. The ui splits the attempts of a task
-// the same way (splitTime in ui/src/client/attempt-stages/stages.ts), and both are
+// stage counts for the system it is named after. The ui splits the attempts of a
+// completed task the same way (splitTime in ui/src/client/attempt-stages/stages.ts), and both are
 // held to testdata/time_split.json. Its zero value holds no attempt.
 type Split struct {
 	// Whole is the whole time of the attempts.

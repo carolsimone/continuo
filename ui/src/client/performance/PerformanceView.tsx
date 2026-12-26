@@ -6,9 +6,11 @@ import { RUN_CHOICES } from './useSchedulePerformance';
 // PerformanceView is the Performance tab of a schedule's page: where the time of its last runs
 // went, one bar per run, and the median time of each node over the same runs. performance is
 // null until it is read.
-export default function PerformanceView({ schedule, performance, runs, setRuns, readFailed }: {
+export default function PerformanceView({ schedule, performance, performanceOf, runs, setRuns, readFailed }: {
   schedule: string;
   performance: SchedulePerformance | null;
+  // How many of the last runs performance was asked for.
+  performanceOf: number | null;
   // How many of the last runs are asked for. The schedule can have fewer.
   runs: number;
   setRuns: (runs: number) => void;
@@ -21,6 +23,9 @@ export default function PerformanceView({ schedule, performance, runs, setRuns, 
         <select id="performance-runs" value={runs} onChange={e => setRuns(Number(e.target.value))}>
           {RUN_CHOICES.map(choice => <option key={choice} value={choice}>last {choice} runs</option>)}
         </select>
+        {performance !== null && performance.runs.length > 0 && performanceOf !== runs && (
+          <span className="performance-view__behind" role="status">Below are still the last {performanceOf} runs.</span>
+        )}
       </div>
       {performance === null ? (
         <EmptyState
@@ -63,7 +68,8 @@ function Times({ schedule, performance: { runs, nodes } }: { schedule: string; p
               <span className="section-header__count">{nodes.length}</span>
             </div>
             <div className="section-header__sub">
-              The medians of a node are of the runs above in which it succeeded, each with the attempt that succeeded.
+              The medians of a node are of the runs above in which an attempt of it succeeded, each with that attempt. A rerun
+              that took over a node's success has no attempt of it.
             </div>
           </div>
           <NodeTimesTable schedule={schedule} nodes={nodes} runs={runs.length} />
