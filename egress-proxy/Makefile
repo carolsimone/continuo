@@ -8,7 +8,8 @@ test:
 test-unit:
 	go test -v -short ./...
 
-# Run integration tests with testcontainers
+# Run all tests, with the integration build tag set. They need no database and no
+# container: each test starts the servers it talks to in its own process.
 test-integration:
 	go test -v -tags integration ./... -timeout 5m
 
