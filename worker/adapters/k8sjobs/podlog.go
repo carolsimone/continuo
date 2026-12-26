@@ -114,7 +114,9 @@ func (f *heldBackLog) end(err error) {
 	case same:
 		f.sure = f.read
 	case err != nil:
-		f.err = fmt.Errorf("%w: read the log's end: %w", ports.ErrFollowCut, err)
+		// %v keeps err out of the chain: a connection that broke is io.EOF,
+		// which would read as the end of a whole log.
+		f.err = fmt.Errorf("%w: read the log's end: %v", ports.ErrFollowCut, err)
 	default:
 		f.err = ports.ErrFollowCut
 	}

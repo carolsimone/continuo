@@ -220,6 +220,34 @@ func TestAFollowOfAnEmptyLogNeverHandsOverTheKubeletsErrorText(t *testing.T) {
 	assert.Empty(t, got)
 }
 
+// A read of the log's end that breaks says nothing about the log: the follow
+// ends cut, never as a whole one, though the break itself reads as io.EOF.
+func TestAFollowWhoseEndCannotBeCheckedIsCut(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("follow") == "true" {
+			_, _ = io.WriteString(w, "one\ntwo")
+			return
+		}
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if assert.NoError(t, err) {
+			_ = conn.Close()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
+	require.NoError(t, err)
+	stream, err := k8sjobs.New(cs, goldenSettings(t)).FollowLog(shortly(t), "job-1-a", "dbt-job")
+	require.NoError(t, err)
+	defer func() { _ = stream.Close() }()
+	buf := make([]byte, 100)
+	n, err := stream.Read(buf)
+	require.NoError(t, err)
+	assert.Equal(t, "one\n", string(buf[:n]))
+	_, err = stream.Read(buf)
+	require.ErrorIs(t, err, ports.ErrFollowCut)
+	require.NotErrorIs(t, err, io.EOF)
+}
+
 // shortly is a context that ends after 10 seconds, so a read that waits for
 // bytes that never come fails the test instead of hanging it.
 func shortly(t *testing.T) context.Context {

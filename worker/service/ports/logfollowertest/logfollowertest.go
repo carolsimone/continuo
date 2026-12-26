@@ -97,6 +97,13 @@ func (l *Fake) CutFollows(pod, container string, n int) {
 	l.log(pod, container).cuts = n
 }
 
+// CutsLeft is how many of the log's next follows are still to be cut.
+func (l *Fake) CutsLeft(pod, container string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.log(pod, container).cuts
+}
+
 // Opens counts the FollowLog and ReadPodLog calls of the pod's container.
 func (l *Fake) Opens(pod, container string) int {
 	l.mu.Lock()

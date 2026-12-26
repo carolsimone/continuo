@@ -426,15 +426,17 @@ func TestALogEveryFollowOfWhichIsCutIsSentWhole(t *testing.T) {
 		sender.chunks("a-1", "dbt-job"))
 }
 
-// A cut follow of a container a read showed ended is read again at once,
-// without a follow, so the end does not wait EndWait.
-func TestACutFollowOfAnEndedContainerIsReadAgainAtOnce(t *testing.T) {
+// A follower whose follow was cut waits no longer than for the read that
+// shows its container ended, then sends the rest and the end.
+func TestACutFollowIsReadAgainAtOnceWhenItsContainerEnds(t *testing.T) {
 	logs, sender := logfollowertest.New(), newFakeSender()
 	s := liveoutput.New(liveoutput.Config{RetryWait: time.Hour, RetryMaxWait: time.Hour, EndWait: time.Hour}, logs, sender,
 		slog.New(slog.DiscardHandler))
 	logs.CutFollows("job-1-a", "dbt-job", math.MaxInt)
 	logs.Write("job-1-a", "dbt-job", "one\ntwo")
 	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
 	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
 	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
 	assert.Equal(t, "one\ntwo", sender.output("a-1", "dbt-job"))

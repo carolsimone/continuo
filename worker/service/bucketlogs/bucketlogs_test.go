@@ -613,7 +613,7 @@ func TestAFollowCutWhileTheContainerRunsLeavesTheLogWhole(t *testing.T) {
 			r.logs.Write(pod, "dbt-job", printed[:before])
 			r.logs.CutFollows(pod, "dbt-job", 1)
 			r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
-			require.Eventually(t, func() bool { return r.logs.Opens(pod, "dbt-job") == 2 }, wait, time.Millisecond, "the log is opened again")
+			require.Eventually(t, func() bool { return r.logs.CutsLeft(pod, "dbt-job") == 0 }, wait, time.Millisecond, "the follow is cut")
 			r.logs.Write(pod, "dbt-job", printed[before:])
 			r.logs.Close(pod, "dbt-job")
 			r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
@@ -622,29 +622,35 @@ func TestAFollowCutWhileTheContainerRunsLeavesTheLogWhole(t *testing.T) {
 	}
 }
 
-// While Kubernetes cuts every follow of a container that runs, its log is
-// read without a follow once a read shows it ended: the bucket holds the
-// whole log, complete.
+// While Kubernetes cuts every follow of a container that runs, each follow
+// brings what was printed since, and the rest is read without a follow once a
+// read shows the container ended: the bucket holds the whole log, complete.
 func TestALogEveryFollowOfWhichIsCutLandsWholeOnceItsContainerEnded(t *testing.T) {
 	r := newRig(t)
 	r.logs.CutFollows(pod, "dbt-job", math.MaxInt)
 	r.logs.Write(pod, "dbt-job", printed[:len("one\ntw")])
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
-	require.Eventually(t, func() bool { return r.logs.Opens(pod, "dbt-job") >= 3 }, wait, time.Millisecond)
-	r.logs.Write(pod, "dbt-job", printed[len("one\ntw"):])
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("one\n") }, wait, time.Millisecond)
+	r.logs.Write(pod, "dbt-job", printed[len("one\ntw"):len("one\ntwo\n")])
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("one\ntwo\n") }, wait, time.Millisecond,
+		"a later follow brings the next line")
+	r.logs.Write(pod, "dbt-job", printed[len("one\ntwo\n"):])
 	r.logs.Close(pod, "dbt-job")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
 	r.landsPrintedWhole(t)
 }
 
-// A follow that is cut waits for no more than the read that shows its
-// container ended: an attempt's end does not wait EndWait for the log.
-func TestACutFollowOfAnEndedContainerIsReadAgainAtOnce(t *testing.T) {
+// A copy whose follow was cut waits no longer than for the read that shows
+// its container ended: an attempt's end does not wait EndWait for the log.
+func TestACutFollowIsReadAgainAtOnceWhenItsContainerEnds(t *testing.T) {
 	r := newRig(t)
 	r.s = bucketlogs.New(bucketlogs.Config{EndWait: time.Hour}, r.logs, r.bucket, r.spool, r.failed, slog.New(slog.DiscardHandler))
 	r.logs.CutFollows(pod, "dbt-job", math.MaxInt)
 	r.logs.Write(pod, "dbt-job", printed)
 	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len(printed)-len("three") }, wait, time.Millisecond,
+		"the cut follow brings every whole line")
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
 	r.landsPrintedWhole(t)
 }
