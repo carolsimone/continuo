@@ -110,7 +110,7 @@ func newFixture(t testing.TB) *fixture {
 		Logger:    slog.New(slog.NewTextHandler(io.MultiWriter(f.warnings, os.Stderr), &slog.HandlerOptions{Level: slog.LevelWarn})),
 		Deadlines: recipes.New(commandcfg.Defaults(), 2*time.Minute, time.Minute, "postgres"), ErrorMessageMaxLen: 2000,
 	})
-	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
+	lease, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
 		workerconn.Taking{Identity: acme, Instance: "ec-1"}, 45*time.Second)
 	require.NoError(t, err)
 	f.lease = lease

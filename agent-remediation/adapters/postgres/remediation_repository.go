@@ -16,6 +16,7 @@ import (
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
 	"github.com/carolsimone/continuo/agent-remediation/domain/repository"
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/pgtext"
 )
 
 // RemediationRepository is the Postgres-backed RemediationRepository port. Bound
@@ -816,10 +817,10 @@ func (r *RemediationRepository) SaveStep(ctx context.Context, s remediation.Step
 	if err != nil {
 		return fmt.Errorf("encode findings: %w", err)
 	}
-	findings = replaceNULEscapes(findings)
+	findings = pgtext.JSON(findings)
 	var output any
 	if len(s.Output) > 0 {
-		output = replaceNULEscapes(s.Output)
+		output = pgtext.JSON(s.Output)
 	}
 	var waitingOn any
 	if len(s.WaitingOn) > 0 {
@@ -827,7 +828,7 @@ func (r *RemediationRepository) SaveStep(ctx context.Context, s remediation.Step
 		if err != nil {
 			return fmt.Errorf("encode waiting_on: %w", err)
 		}
-		waitingOn = replaceNULEscapes(raw)
+		waitingOn = pgtext.JSON(raw)
 	}
 	var finishedAt any
 	if s.FinishedAt != nil {

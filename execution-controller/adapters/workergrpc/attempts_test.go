@@ -473,6 +473,67 @@ func TestTheExitRecordTellsWhatALostProgressTold(t *testing.T) {
 	assert.Equal(t, "machine-1", reports[0].MachineName)
 }
 
+// Postgres stores no zero byte in a text, and a node may print one. The exit
+// record is stored with � in its place, so the attempt ends: one that failed
+// and tells of the zero byte, and one that succeeded.
+func TestAnExitRecordWithAZeroByteInItsTextsIsStored(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	failed, succeeded := assignToWorker(t, h.db), assignToWorker(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	defer time.AfterFunc(10*time.Second, cancel).Stop()
+	defer cancel()
+	withZeroBytes := func(d *model.Deployment, digest string, exitCode int32) *workerv1.FromWorker {
+		m := exit(d.ID().String(), digest, exitCode)
+		e := m.GetExit()
+		e.LastLines, e.ResultBlock, e.PlatformText = "reading page 1\x00\nlast line", "result\x00block", "platform\x00text"
+		e.Containers[0].Reason, e.Containers[0].Message, e.Containers[0].ResultBlock = "Err\x00or", "container\x00message", "container\x00block"
+		e.Files = []*workerv1.FileEnd{{File: "parse-cache", State: "failed", Detail: "file\x00detail"}}
+		return m
+	}
+
+	require.NoError(t, stream.Send(withZeroBytes(failed, "sha256:failed", 1)))
+	assert.Equal(t, "sha256:failed", recvExitStored(t, stream).GetDigest())
+	require.NoError(t, stream.Send(withZeroBytes(succeeded, "sha256:succeeded", 0)))
+	assert.Equal(t, "sha256:succeeded", recvExitStored(t, stream).GetDigest())
+
+	reports := publishedReports(t, h.db, failed.Command().TaskID)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+	assert.Equal(t, "reading page 1�\nlast line", reports[0].ErrorMessage)
+	reports = publishedReports(t, h.db, succeeded.Command().TaskID)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
+	for _, d := range []*model.Deployment{failed, succeeded} {
+		var facts string
+		require.NoError(t, h.db.Get(&facts, `SELECT facts::text FROM deployments WHERE id = $1`, d.ID()))
+		assert.Contains(t, facts, "reading page 1�")
+		assert.Contains(t, facts, "file�detail")
+	}
+}
+
+// A result block is JSON, which writes a zero byte of its message as \u0000. The
+// attempt's message, taken from the block, has U+FFFD there, and keeps a
+// backslash before "u0000", which is no zero byte.
+func TestAnExitRecordWhoseResultBlockTellsOfAZeroByteIsStored(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	d := assignToWorker(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	defer time.AfterFunc(10*time.Second, cancel).Stop()
+	defer cancel()
+	m := exit(d.ID().String(), "sha256:one", 1)
+	m.GetExit().ResultBlock = `{"schema_version":1,"status":"error","message":"bad value a\u0000b in C:\\u0000"}`
+
+	require.NoError(t, stream.Send(m))
+	recvExitStored(t, stream)
+
+	reports := publishedReports(t, h.db, d.Command().TaskID)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+	assert.Equal(t, "bad value a�b in C:\\u0000", reports[0].ErrorMessage)
+}
+
 // publishedReports sends the outbox's rows to the Redis of make test-go, as
 // execution-controller does, and returns the reports of task it finds on
 // task.status.updated:v1, which it deletes when the test ends.

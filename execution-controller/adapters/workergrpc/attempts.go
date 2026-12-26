@@ -19,6 +19,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/pgtext"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe/recipepb"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
@@ -629,6 +630,14 @@ func timeFromProto(ts *timestamppb.Timestamp) *time.Time {
 	return &t
 }
 
+// storableBlock is a result block with no zero byte. A block is JSON, which
+// writes one of its message as an escape that becomes a zero byte again once the
+// block is read, so both forms are replaced.
+func storableBlock(block string) string { return string(pgtext.JSON([]byte(pgtext.Text(block)))) }
+
+// exitFromProto reads an exit record. A container may print a zero byte, which
+// Postgres cannot store, so each text that comes from a container or from
+// Kubernetes has U+FFFD in place of it (pgtext).
 func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 	attempt, err := uuid.Parse(e.GetAttempt())
 	if err != nil {
@@ -636,7 +645,7 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 	}
 	rec := model.ExitRecord{
 		Ending: pkgmodel.WorkerEnding(e.GetEnding()), Refusal: pkgmodel.WorkerRefusal(e.GetRefusal()),
-		PlatformText: e.GetPlatformText(), ResultBlock: e.GetResultBlock(), LastLines: e.GetLastLines(),
+		PlatformText: pgtext.Text(e.GetPlatformText()), ResultBlock: storableBlock(e.GetResultBlock()), LastLines: pgtext.Text(e.GetLastLines()),
 		JobSucceeded: e.GetJobSucceeded(), LogLocation: e.GetLogLocation(), Digest: e.GetDigest(),
 		CustomerLog: e.GetCustomerLog(), CustomerLogComplete: e.GetCustomerLogComplete(),
 		Intent: e.GetIntent(), DoneUpTo: e.GetDoneUpTo(), Telemetry: telemetryFromProto(e.GetTelemetry()),
@@ -644,13 +653,13 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 	}
 	for _, c := range e.GetContainers() {
 		end := model.ContainerEnd{Name: c.GetName(), Init: c.GetInit(), Terminated: c.GetTerminated(),
-			ExitCode: c.GetExitCode(), Reason: c.GetReason(), Message: c.GetMessage(), ResultBlock: c.GetResultBlock(),
+			ExitCode: c.GetExitCode(), Reason: pgtext.Text(c.GetReason()), Message: pgtext.Text(c.GetMessage()), ResultBlock: storableBlock(c.GetResultBlock()),
 			StartedAt: timeFromProto(c.GetStartedAt()), FinishedAt: timeFromProto(c.GetFinishedAt())}
 		rec.Containers = append(rec.Containers, end)
 	}
 	for _, f := range e.GetFiles() {
 		rec.Files = append(rec.Files, model.FileEnd{File: f.GetFile(), Output: f.GetOutput(),
-			State: pkgmodel.WorkerFileState(f.GetState()), Detail: f.GetDetail(), Location: f.GetLocation()})
+			State: pkgmodel.WorkerFileState(f.GetState()), Detail: pgtext.Text(f.GetDetail()), Location: f.GetLocation()})
 	}
 	return attempt, rec, nil
 }

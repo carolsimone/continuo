@@ -326,7 +326,7 @@ func TestAdmission_HeldByTenant(t *testing.T) {
 func takeOffering(t *testing.T, db *sqlx.DB, id workerconn.Identity, capacity uint32, closed bool) {
 	t.Helper()
 	repo := postgres.NewWorkerConnectionRepository(db)
-	lease, _, err := repo.Take(context.Background(), workerconn.Taking{Identity: id, Instance: "ec-1", JobCapacity: capacity}, 45*time.Second)
+	lease, err := repo.Take(context.Background(), workerconn.Taking{Identity: id, Instance: "ec-1", JobCapacity: capacity}, 45*time.Second)
 	require.NoError(t, err)
 	if closed {
 		require.NoError(t, repo.Release(context.Background(), "ec-1", lease, workerconn.DisconnectWorkerClosed))

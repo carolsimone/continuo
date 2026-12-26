@@ -34,9 +34,8 @@ func NewWorkerConnectionRepository(exec workerConnectionsExecutor) repository.Wo
 
 var _ repository.WorkerConnectionRepository = (*workerConnectionRepository)(nil)
 
-func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taking, validFor time.Duration) (workerconn.Lease, time.Time, error) {
+func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taking, validFor time.Duration) (workerconn.Lease, error) {
 	var epoch, doneUpTo int64
-	var dbNow time.Time
 	// offline locks the worker's row, whatever its state, and only then reads
 	// whether it has no working connection and since when: its last
 	// connection closed, or its lease ran out. A take that waits for another
@@ -47,9 +46,7 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 	// bucket only when the lease is taken. A removed worker's row yields
 	// nothing to insert, so the statement neither inserts nor updates, and
 	// returns no row. A Hello that named no Job capacity stores none, and
-	// one beyond the column's integer is stored as its largest value. The time
-	// returned is clock_timestamp(), read once the row was free and written:
-	// now() is when the statement started to wait for it.
+	// one beyond the column's integer is stored as its largest value.
 	err := r.exec.QueryRowContext(ctx, `
 		WITH locked AS (
 		    SELECT disconnected_since, valid_until
@@ -98,21 +95,21 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		        spells  = o.spells + 1,
 		        seconds = o.seconds + EXCLUDED.seconds
 		)
-		SELECT epoch, done_up_to, clock_timestamp() FROM taken`,
+		SELECT epoch, done_up_to FROM taken`,
 		t.TenantID, t.WorkerID, t.Instance, t.FromAddress, validFor.Seconds(), t.Ready, t.FailedCheck,
 		t.Version, clockOffsetParam(t.ClockOffset), pq.Array(workerconn.OfflineSpellBounds), int64(t.JobCapacity),
 		checksParam(t.Checks),
-	).Scan(&epoch, &doneUpTo, &dbNow)
+	).Scan(&epoch, &doneUpTo)
 	if errors.Is(err, sql.ErrNoRows) {
-		return workerconn.Lease{}, time.Time{}, fmt.Errorf("take the lease of worker %s/%s: %w", t.TenantID, t.WorkerID, workerconn.ErrWorkerRemoved)
+		return workerconn.Lease{}, fmt.Errorf("take the lease of worker %s/%s: %w", t.TenantID, t.WorkerID, workerconn.ErrWorkerRemoved)
 	}
 	if err != nil {
-		return workerconn.Lease{}, time.Time{}, fmt.Errorf("take the lease of worker %s/%s: %w", t.TenantID, t.WorkerID, err)
+		return workerconn.Lease{}, fmt.Errorf("take the lease of worker %s/%s: %w", t.TenantID, t.WorkerID, err)
 	}
 	if epoch < 0 || doneUpTo < 0 {
-		return workerconn.Lease{}, time.Time{}, fmt.Errorf("the lease of worker %s/%s holds a negative epoch or done_up_to", t.TenantID, t.WorkerID)
+		return workerconn.Lease{}, fmt.Errorf("the lease of worker %s/%s holds a negative epoch or done_up_to", t.TenantID, t.WorkerID)
 	}
-	return workerconn.Lease{Identity: t.Identity, Epoch: uint64(epoch), DoneUpTo: uint64(doneUpTo)}, dbNow, nil //nolint:gosec // G115: both checked non-negative above
+	return workerconn.Lease{Identity: t.Identity, Epoch: uint64(epoch), DoneUpTo: uint64(doneUpTo)}, nil //nolint:gosec // G115: both checked non-negative above
 }
 
 // checkRow is one check result as worker_connections.checks stores it; off
@@ -183,17 +180,15 @@ func epochParam(epoch uint64) int64 {
 	return int64(epoch) //nolint:gosec // G115: bounds-checked above
 }
 
-func (r *workerConnectionRepository) Renew(ctx context.Context, instance string, held []workerconn.Lease, validFor time.Duration) (time.Time, []workerconn.LostLease, error) {
+func (r *workerConnectionRepository) Renew(ctx context.Context, instance string, held []workerconn.Lease, validFor time.Duration) ([]workerconn.LostLease, error) {
 	tenants := make([]string, len(held))
 	workers := make([]string, len(held))
 	epochs := make([]int64, len(held))
 	for i, l := range held {
 		tenants[i], workers[i], epochs[i] = l.TenantID, l.WorkerID, epochParam(l.Epoch)
 	}
-	// One row always comes back: the database's time once every row was free
-	// and written (clock_timestamp(), as in Take), and the position in held of
-	// each lease the update did not renew, with whether its worker was removed.
-	var dbNow time.Time
+	// One row always comes back: the position in held of each lease the update
+	// did not renew, with whether its worker was removed.
 	var lostAt []int64
 	var lostRemoved []bool
 	err := r.exec.QueryRowContext(ctx, `
@@ -213,16 +208,16 @@ func (r *workerConnectionRepository) Renew(ctx context.Context, instance string,
 		      FROM h
 		     WHERE h.at NOT IN (SELECT at FROM renewed)
 		)
-		SELECT clock_timestamp(), coalesce(array_agg(at), '{}'), coalesce(array_agg(removed), '{}') FROM lost`,
+		SELECT coalesce(array_agg(at), '{}'), coalesce(array_agg(removed), '{}') FROM lost`,
 		instance, pq.Array(tenants), pq.Array(workers), pq.Array(epochs), validFor.Seconds(),
-	).Scan(&dbNow, pq.Array(&lostAt), pq.Array(&lostRemoved))
+	).Scan(pq.Array(&lostAt), pq.Array(&lostRemoved))
 	if err != nil {
-		return time.Time{}, nil, fmt.Errorf("renew the %d worker leases of instance %s: %w", len(held), instance, err)
+		return nil, fmt.Errorf("renew the %d worker leases of instance %s: %w", len(held), instance, err)
 	}
 	lost := make([]workerconn.LostLease, 0, len(lostAt))
 	for i, at := range lostAt {
 		if at < 1 || at > int64(len(held)) || i >= len(lostRemoved) {
-			return time.Time{}, nil, fmt.Errorf("renew the worker leases of instance %s: the statement named lease %d of %d", instance, at, len(held))
+			return nil, fmt.Errorf("renew the worker leases of instance %s: the statement named lease %d of %d", instance, at, len(held))
 		}
 		loss := workerconn.LossTaken
 		if lostRemoved[i] {
@@ -230,7 +225,7 @@ func (r *workerConnectionRepository) Renew(ctx context.Context, instance string,
 		}
 		lost = append(lost, workerconn.LostLease{Lease: held[at-1], Loss: loss})
 	}
-	return dbNow, lost, nil
+	return lost, nil
 }
 
 func (r *workerConnectionRepository) Release(ctx context.Context, instance string, l workerconn.Lease, reason workerconn.DisconnectReason) error {

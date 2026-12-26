@@ -181,7 +181,7 @@ func serveJudging(t testing.TB, db *sqlx.DB, p workerPKI, instance string, judge
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := postgres.NewWorkerConnectionRepository(db)
-	sessions := workerconn.NewSessions(repo, judge, instance, logger, sessionOpts...)
+	sessions := workerconn.NewSessions(repo, postgres.NewDatabaseClock(db), judge, instance, logger, sessionOpts...)
 	tokens, err := pki.NewStandingTokens(tokenOf)
 	require.NoError(t, err)
 	registrar := workerconn.NewRegistrar(tokens, p.authority, repo, time.Hour)

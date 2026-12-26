@@ -34,7 +34,7 @@ func seedAttemptsOf(t *testing.T, db *sqlx.DB, tenant string, count int, status 
 // offering capacity Jobs.
 func registerWorkerOffering(t *testing.T, db *sqlx.DB, tenant string, capacity uint32) {
 	t.Helper()
-	_, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(), workerconn.Taking{
+	_, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(), workerconn.Taking{
 		Identity: workerconn.Identity{TenantID: tenant, WorkerID: "worker"}, Instance: "ec-1", JobCapacity: capacity}, time.Minute)
 	require.NoError(t, err)
 }

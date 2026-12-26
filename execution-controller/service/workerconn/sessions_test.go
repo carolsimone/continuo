@@ -8,12 +8,16 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/carolsimone/continuo/execution-controller/service/ports/portstest"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,14 +51,14 @@ func newLeases() *leases {
 	return &leases{dbNow: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC), rows: map[domain.Identity]*leaseRow{}}
 }
 
-func (l *leases) Take(_ context.Context, t domain.Taking, validFor time.Duration) (domain.Lease, time.Time, error) {
+func (l *leases) Take(_ context.Context, t domain.Taking, validFor time.Duration) (domain.Lease, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.failTake != nil {
-		return domain.Lease{}, time.Time{}, l.failTake
+		return domain.Lease{}, l.failTake
 	}
 	if l.removed[t.Identity] {
-		return domain.Lease{}, time.Time{}, fmt.Errorf("take: %w", domain.ErrWorkerRemoved)
+		return domain.Lease{}, fmt.Errorf("take: %w", domain.ErrWorkerRemoved)
 	}
 	l.takings = append(l.takings, t)
 	r := l.rows[t.Identity]
@@ -63,10 +67,10 @@ func (l *leases) Take(_ context.Context, t domain.Taking, validFor time.Duration
 		l.rows[t.Identity] = r
 	}
 	r.heldBy, r.epoch, r.validUntil, r.from, r.ready = t.Instance, r.epoch+1, l.dbNow.Add(validFor), t.FromAddress, t.Ready
-	return domain.Lease{Identity: t.Identity, Epoch: r.epoch, DoneUpTo: r.doneUpTo}, l.dbNow, nil
+	return domain.Lease{Identity: t.Identity, Epoch: r.epoch, DoneUpTo: r.doneUpTo}, nil
 }
 
-func (l *leases) Renew(_ context.Context, instance string, held []domain.Lease, validFor time.Duration) (time.Time, []domain.LostLease, error) {
+func (l *leases) Renew(_ context.Context, instance string, held []domain.Lease, validFor time.Duration) ([]domain.LostLease, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.renewals = append(l.renewals, append([]domain.Lease(nil), held...))
@@ -82,7 +86,7 @@ func (l *leases) Renew(_ context.Context, instance string, held []domain.Lease, 
 			lost = append(lost, domain.LostLease{Lease: h, Loss: domain.LossTaken})
 		}
 	}
-	return l.dbNow, lost, nil
+	return lost, nil
 }
 
 func (l *leases) CountTakeover(context.Context, domain.Identity) (domain.Holder, error) {
@@ -150,7 +154,7 @@ func helloOf(id domain.Identity) domain.Hello {
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func newSessions(repo *leases) *workerconn.Sessions {
-	return workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet())
+	return workerconn.NewSessions(repo, databaseClock(), domain.NewJudge("0.27.0", 1), "ec-1", quiet())
 }
 
 func TestOpen_TakesTheLeaseAndReturnsItsEpochAndSavedDoneUpTo(t *testing.T) {
@@ -236,17 +240,148 @@ func TestClose_OfAnOlderConnectionLeavesTheNewerLeaseHeld(t *testing.T) {
 	assert.Equal(t, []domain.Lease{newer.Lease}, repo.renewals[0])
 }
 
+// theDatabasesTime is what databaseClock reads.
+var theDatabasesTime = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+func databaseClock() *fakes.FakeDatabaseClock { return fakes.NewFakeDatabaseClock(theDatabasesTime) }
+
+// readTrip is a DatabaseClock whose reads take time: out passes before the
+// database tells its time and back after it, on the local clock and on the
+// database's. A read fails with failure when it is set.
+type readTrip struct {
+	*fakes.FakeDatabaseClock
+	local     time.Time
+	out, back time.Duration
+	failure   error
+}
+
+func (r *readTrip) pass(d time.Duration) {
+	r.local = r.local.Add(d)
+	r.Advance(d)
+}
+
+func (r *readTrip) Read(ctx context.Context) (time.Time, error) {
+	if r.failure != nil {
+		return time.Time{}, r.failure
+	}
+	r.pass(r.out)
+	defer r.pass(r.back)
+	return r.FakeDatabaseClock.Read(ctx)
+}
+
+// newReadTrip is a database an hour ahead of the local clock.
+func newReadTrip() *readTrip {
+	return &readTrip{FakeDatabaseClock: databaseClock(), local: theDatabasesTime.Add(-time.Hour)}
+}
+
+func (r *readTrip) sessions(repo *leases) *workerconn.Sessions {
+	return workerconn.NewSessions(repo, r, domain.NewJudge("", 1), "ec-1", quiet(), workerconn.WithLocalClock(func() time.Time { return r.local }))
+}
+
+// A clock whose reads take time keeps the contract the database's clock keeps.
+func TestReadTrip_KeepsTheDatabaseClocksContract(t *testing.T) {
+	portstest.RunDatabaseClockContract(t, func(*testing.T) (ports.DatabaseClock, func(time.Duration)) {
+		db := newReadTrip()
+		db.out, db.back = time.Millisecond, time.Millisecond
+		return db, db.pass
+	})
+}
+
 // The time execution-controller sends in its heartbeat is the database's
-// clock, as last read, moved on by the time passed since.
-func TestNow_IsTheDatabaseClockMovedOnByLocalTime(t *testing.T) {
-	repo := newLeases()
-	local := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC) // an hour behind the database
-	s := workerconn.NewSessions(repo, domain.NewJudge("", 1), "ec-1", quiet(), workerconn.WithLocalClock(func() time.Time { return local }))
+// clock, moved on by the time passed since it was read. The time read is taken
+// for the middle of the read, after a renewal and after a lease was taken.
+func TestNow_PairsTheDatabasesTimeWithTheMiddleOfItsRead(t *testing.T) {
+	ctx := context.Background()
+	for name, write := range map[string]func(s *workerconn.Sessions) error{
+		"a lease taken":   func(s *workerconn.Sessions) error { _, _, err := s.Open(ctx, acme, helloOf(acme), ""); return err },
+		"a lease renewed": func(s *workerconn.Sessions) error { return s.Renew(ctx) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newReadTrip()
+			db.out, db.back = 30*time.Millisecond, 10*time.Millisecond
+			s := db.sessions(newLeases())
+			require.NoError(t, write(s))
+
+			db.pass(7 * time.Second)
+
+			// The read lasted 40 ms and the database told its time after 30.
+			assert.Equal(t, theDatabasesTime.Add(30*time.Millisecond).Add(20*time.Millisecond).Add(7*time.Second), s.Now())
+		})
+	}
+}
+
+// A read that had to wait, as for a free connection to the database, tells
+// less of the database's clock than the quick one before it, which holds.
+func TestNow_AReadThatWaitedDoesNotMoveTheClock(t *testing.T) {
+	db := newReadTrip()
+	s := db.sessions(newLeases())
+	require.NoError(t, s.Renew(context.Background()))
+	db.pass(15 * time.Second)
+	db.out = 500 * time.Millisecond
+
 	require.NoError(t, s.Renew(context.Background()))
 
-	local = local.Add(7 * time.Second)
+	assert.Equal(t, theDatabasesTime.Add(15500*time.Millisecond), s.Now())
+}
 
-	assert.Equal(t, repo.dbNow.Add(7*time.Second), s.Now())
+// A failed read of the database's clock takes nothing from a lease that was
+// written: the connection is held and renewed, and the clock last read moves on.
+func TestNow_AFailedReadKeepsTheLeaseAndTheLastReading(t *testing.T) {
+	ctx := context.Background()
+	repo, db := newLeases(), newReadTrip()
+	s := db.sessions(repo)
+	require.NoError(t, s.Renew(ctx))
+	db.failure = errors.New("postgres down")
+	db.pass(7 * time.Second)
+
+	_, refusal, err := s.Open(ctx, acme, helloOf(acme), "")
+	require.NoError(t, err)
+	require.Nil(t, refusal)
+	repo.dbNow = repo.dbNow.Add(15 * time.Second)
+	require.NoError(t, s.Renew(ctx))
+
+	assert.Equal(t, repo.dbNow.Add(domain.LeaseDuration), repo.row(acme).validUntil, "the lease is renewed")
+	assert.Equal(t, theDatabasesTime.Add(7*time.Second), s.Now())
+}
+
+// stalledClock is a DatabaseClock whose reads last until their context ends, as
+// when no connection to the database is free. It never tells a time, so the
+// contract of DatabaseClock, which reads two, cannot run on it.
+type stalledClock struct{}
+
+func (stalledClock) Read(ctx context.Context) (time.Time, error) {
+	<-ctx.Done()
+	return time.Time{}, ctx.Err()
+}
+
+// A read of the database's clock that never gets a connection holds up neither the renewals,
+// which keep every lease this instance holds, nor a worker's Welcome.
+func TestRun_AStalledClockReadHoldsUpNoRenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo := newLeases()
+		s := workerconn.NewSessions(repo, stalledClock{}, domain.NewJudge("", 1), "ec-1", quiet())
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { _ = s.Run(ctx); close(done) }()
+		defer func() { cancel(); <-done }()
+
+		opening := time.Now()
+		_, _, err := s.Open(ctx, acme, helloOf(acme), "")
+		require.NoError(t, err)
+		assert.Less(t, time.Since(opening), 5*time.Second, "the worker waits for its Welcome")
+		time.Sleep(3*workerprotocol.HeartbeatInterval + time.Second)
+		synctest.Wait()
+
+		assert.GreaterOrEqual(t, repo.renewalCount(), 4, "one at the start and one each heartbeat interval")
+	})
+}
+
+// Before the first read, the clock is the local one.
+func TestNow_IsTheLocalClockBeforeTheFirstRead(t *testing.T) {
+	db := newReadTrip()
+	s := db.sessions(newLeases())
+	db.pass(time.Second)
+	assert.Equal(t, db.local, s.Now())
 }
 
 // scriptedTakes is a WorkerConnectionRepository whose Take returns the epochs
@@ -256,15 +391,15 @@ type scriptedTakes struct {
 	renewals [][]domain.Lease
 }
 
-func (s *scriptedTakes) Take(_ context.Context, t domain.Taking, _ time.Duration) (domain.Lease, time.Time, error) {
+func (s *scriptedTakes) Take(_ context.Context, t domain.Taking, _ time.Duration) (domain.Lease, error) {
 	e := s.epochs[0]
 	s.epochs = s.epochs[1:]
-	return domain.Lease{Identity: t.Identity, Epoch: e}, time.Time{}, nil
+	return domain.Lease{Identity: t.Identity, Epoch: e}, nil
 }
 
-func (s *scriptedTakes) Renew(_ context.Context, _ string, held []domain.Lease, _ time.Duration) (time.Time, []domain.LostLease, error) {
+func (s *scriptedTakes) Renew(_ context.Context, _ string, held []domain.Lease, _ time.Duration) ([]domain.LostLease, error) {
 	s.renewals = append(s.renewals, append([]domain.Lease(nil), held...))
-	return time.Time{}, nil, nil
+	return nil, nil
 }
 
 func (s *scriptedTakes) Release(context.Context, string, domain.Lease, domain.DisconnectReason) error {
@@ -289,7 +424,7 @@ func (s *scriptedTakes) Removed(context.Context, domain.Identity) (bool, error) 
 // lower one learns at once that it lost the lease.
 func TestOpen_KeepsTheHigherEpochWhenTakesReturnOutOfOrder(t *testing.T) {
 	repo := &scriptedTakes{epochs: []uint64{6, 5}}
-	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet())
+	s := workerconn.NewSessions(repo, databaseClock(), domain.NewJudge("0.27.0", 1), "ec-1", quiet())
 	ctx := context.Background()
 	newer, _, err := s.Open(ctx, acme, helloOf(acme), "")
 	require.NoError(t, err)
@@ -377,7 +512,7 @@ func (s signal) Wake() <-chan struct{} { return s }
 func TestRun_ARemovalSignalRenewsAtOnce(t *testing.T) {
 	repo := newLeases()
 	removals := make(signal, 1)
-	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet(), workerconn.WithRemovalSignal(removals))
+	s := workerconn.NewSessions(repo, databaseClock(), domain.NewJudge("0.27.0", 1), "ec-1", quiet(), workerconn.WithRemovalSignal(removals))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = s.Run(ctx); close(done) }()
@@ -399,14 +534,14 @@ type blockingTake struct {
 	afterTake func()
 }
 
-func (b *blockingTake) Take(ctx context.Context, t domain.Taking, validFor time.Duration) (domain.Lease, time.Time, error) {
+func (b *blockingTake) Take(ctx context.Context, t domain.Taking, validFor time.Duration) (domain.Lease, error) {
 	close(b.taking)
 	<-b.release
-	lease, now, err := b.leases.Take(ctx, t, validFor)
+	lease, err := b.leases.Take(ctx, t, validFor)
 	if b.afterTake != nil {
 		b.afterTake()
 	}
-	return lease, now, err
+	return lease, err
 }
 
 // A worker removed while its connection takes the lease: the renewal that
@@ -417,7 +552,7 @@ func (b *blockingTake) Take(ctx context.Context, t domain.Taking, validFor time.
 func TestOpen_AConnectionTakenWhileARenewalRanIsRenewedAgainAtOnce(t *testing.T) {
 	repo := &blockingTake{leases: newLeases(), taking: make(chan struct{}), release: make(chan struct{})}
 	removals := make(signal, 1)
-	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet(), workerconn.WithRemovalSignal(removals))
+	s := workerconn.NewSessions(repo, databaseClock(), domain.NewJudge("0.27.0", 1), "ec-1", quiet(), workerconn.WithRemovalSignal(removals))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = s.Run(ctx); close(done) }()
@@ -459,7 +594,7 @@ func TestOpen_AConnectionTakenWhileARenewalRanIsRenewedAgainAtOnce(t *testing.T)
 // connection a newer one replaced records none.
 func TestSessions_RecordTheHelloTheReasonAndTheReports(t *testing.T) {
 	repo := newLeases()
-	s := workerconn.NewSessions(repo, domain.NewJudge("", 1), "ec-1", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := workerconn.NewSessions(repo, databaseClock(), domain.NewJudge("", 1), "ec-1", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx := context.Background()
 	h := helloOf(acme)
 	h.ClockOffset = domain.ClockOffset{Seconds: 3, Known: true}
@@ -517,7 +652,7 @@ func TestRun_ACheckRequestReachesTheConnectionOfItsWorkerOnce(t *testing.T) {
 	repo := newLeases()
 	requests := fakes.NewFakeWorkerCheckRequests()
 	signal := make(signal, 1)
-	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet(), workerconn.WithCheckRequests(requests, signal))
+	s := workerconn.NewSessions(repo, databaseClock(), domain.NewJudge("0.27.0", 1), "ec-1", quiet(), workerconn.WithCheckRequests(requests, signal))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = s.Run(ctx); close(done) }()

@@ -21,7 +21,7 @@ import (
 func (f *fenceFlow) sendIntents() {
 	f.t.Helper()
 	ctx := context.Background()
-	lease, _, err := postgres.NewWorkerConnectionRepository(f.db).Take(ctx,
+	lease, err := postgres.NewWorkerConnectionRepository(f.db).Take(ctx,
 		workerconn.Taking{Identity: workerconn.Identity{TenantID: "default", WorkerID: "worker"}, Instance: "ec-1"}, time.Minute)
 	require.NoError(f.t, err)
 	_, err = postgres.NewWorkerIntentSender(f.db).NumberAndList(ctx, "ec-1", lease, 0)
