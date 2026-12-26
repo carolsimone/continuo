@@ -655,6 +655,25 @@ func TestACutFollowIsReadAgainAtOnceWhenItsContainerEnds(t *testing.T) {
 	r.landsPrintedWhole(t)
 }
 
+// A log opened again whose connection drops inside the bytes compared with the
+// copy is opened once more: only a log that ends there was rotated.
+func TestAReopenedLogThatBreaksIsNoRotatedLog(t *testing.T) {
+	r := newRig(t)
+	r.logs.Write(pod, "dbt-job", "one\ntwo\n")
+	r.logs.CutFollows(pod, "dbt-job", 1)
+	r.logs.BreakFollow(pod, "dbt-job", len("one\n"))
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return !r.logs.BreakLeft(pod, "dbt-job") }, wait, time.Millisecond, "the log opened again breaks")
+	r.logs.Write(pod, "dbt-job", "three\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+	full := r.copied(t, "dbt-job")
+	assert.True(t, full.Complete)
+	obj, ok := r.bucket.Object(key)
+	require.True(t, ok)
+	assert.Equal(t, "one\ntwo\nthree\n", obj)
+}
+
 // A log Kubernetes rotated after it cut the follow no longer starts as the
 // copy does: the copy ends with what it holds, not complete.
 func TestALogRotatedAfterItsFollowWasCutEndsTheCopyIncomplete(t *testing.T) {

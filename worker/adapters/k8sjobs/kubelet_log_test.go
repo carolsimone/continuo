@@ -1,7 +1,6 @@
 package k8sjobs_test
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -44,6 +42,9 @@ type kubeletLog struct {
 	data   string
 	closed bool
 	cuts   int
+	// breakAt, when set, drops the connection of the next follow once it
+	// served that many bytes.
+	breakAt int
 }
 
 func newKubeletLogs(t *testing.T) *kubeletLogs {
@@ -52,12 +53,19 @@ func newKubeletLogs(t *testing.T) *kubeletLogs {
 	k.changed = sync.NewCond(&k.mu)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/namespaces/continuo-jobs/pods/{pod}/log", k.serve)
-	srv := httptest.NewServer(mux)
+	k.Jobs = jobsOver(t, mux)
+	return k
+}
+
+// jobsOver is the adapter over a real client of an API server that answers
+// with h.
+func jobsOver(t *testing.T, h http.Handler) *k8sjobs.Jobs {
+	t.Helper()
+	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
 	require.NoError(t, err)
-	k.Jobs = k8sjobs.New(cs, goldenSettings(t))
-	return k
+	return k8sjobs.New(cs, goldenSettings(t))
 }
 
 // change runs f on the container's log and wakes the reads that wait for it.
@@ -88,6 +96,10 @@ func (k *kubeletLogs) CutFollows(pod, container string, n int) {
 	k.change(pod, container, func(l *kubeletLog) { l.cuts = n })
 }
 
+func (k *kubeletLogs) BreakFollow(pod, container string, at int) {
+	k.change(pod, container, func(l *kubeletLog) { l.breakAt = at })
+}
+
 func (k *kubeletLogs) serve(w http.ResponseWriter, r *http.Request) {
 	stop := func() bool { return r.Context().Err() != nil }
 	defer r.Body.Close() //nolint:errcheck // a GET has no body
@@ -101,6 +113,12 @@ func (k *kubeletLogs) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.WriteString(w, data)
 		return
+	}
+	if at := l.breakAt; at > 0 && l.cuts == 0 {
+		l.breakAt = 0
+		_, _ = io.WriteString(w, l.data[:at])
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
 	}
 	cut := l.cuts > 0
 	if cut {
@@ -175,7 +193,7 @@ func TestAFollowOfAnEndedContainerNeverHandsOverTheKubeletsErrorText(t *testing.
 			k.Write("job-1-a", "dbt-job", log)
 			k.Close("job-1-a", "dbt-job")
 			k.CutFollows("job-1-a", "dbt-job", 1)
-			stream, err := k.FollowLog(shortly(t), "job-1-a", "dbt-job")
+			stream, err := k.FollowLog(logfollowertest.Within(t), "job-1-a", "dbt-job")
 			require.NoError(t, err)
 			defer func() { _ = stream.Close() }()
 			got, err := io.ReadAll(stream)
@@ -193,7 +211,7 @@ func TestAFollowHandsOverALongLineWithNoLineBreak(t *testing.T) {
 	k := newKubeletLogs(t)
 	k.Write("job-1-a", "dbt-job", log)
 	k.Close("job-1-a", "dbt-job")
-	stream, err := k.FollowLog(shortly(t), "job-1-a", "dbt-job")
+	stream, err := k.FollowLog(logfollowertest.Within(t), "job-1-a", "dbt-job")
 	require.NoError(t, err)
 	defer func() { _ = stream.Close() }()
 	got, err := io.ReadAll(stream)
@@ -204,15 +222,12 @@ func TestAFollowHandsOverALongLineWithNoLineBreak(t *testing.T) {
 // An answer that holds the kubelet's error text alone, with no byte of a log
 // before it, hands over nothing.
 func TestAFollowOfAnEmptyLogNeverHandsOverTheKubeletsErrorText(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	jobs := jobsOver(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("follow") == "true" {
 			_, _ = io.WriteString(w, errorText)
 		}
 	}))
-	t.Cleanup(srv.Close)
-	cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
-	require.NoError(t, err)
-	stream, err := k8sjobs.New(cs, goldenSettings(t)).FollowLog(shortly(t), "job-1-a", "dbt-job")
+	stream, err := jobs.FollowLog(logfollowertest.Within(t), "job-1-a", "dbt-job")
 	require.NoError(t, err)
 	defer func() { _ = stream.Close() }()
 	got, err := io.ReadAll(stream)
@@ -223,7 +238,7 @@ func TestAFollowOfAnEmptyLogNeverHandsOverTheKubeletsErrorText(t *testing.T) {
 // A read of the log's end that breaks says nothing about the log: the follow
 // ends cut, never as a whole one, though the break itself reads as io.EOF.
 func TestAFollowWhoseEndCannotBeCheckedIsCut(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	jobs := jobsOver(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("follow") == "true" {
 			_, _ = io.WriteString(w, "one\ntwo")
 			return
@@ -233,10 +248,7 @@ func TestAFollowWhoseEndCannotBeCheckedIsCut(t *testing.T) {
 			_ = conn.Close()
 		}
 	}))
-	t.Cleanup(srv.Close)
-	cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
-	require.NoError(t, err)
-	stream, err := k8sjobs.New(cs, goldenSettings(t)).FollowLog(shortly(t), "job-1-a", "dbt-job")
+	stream, err := jobs.FollowLog(logfollowertest.Within(t), "job-1-a", "dbt-job")
 	require.NoError(t, err)
 	defer func() { _ = stream.Close() }()
 	buf := make([]byte, 100)
@@ -246,13 +258,4 @@ func TestAFollowWhoseEndCannotBeCheckedIsCut(t *testing.T) {
 	_, err = stream.Read(buf)
 	require.ErrorIs(t, err, ports.ErrFollowCut)
 	require.NotErrorIs(t, err, io.EOF)
-}
-
-// shortly is a context that ends after 10 seconds, so a read that waits for
-// bytes that never come fails the test instead of hanging it.
-func shortly(t *testing.T) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	t.Cleanup(cancel)
-	return ctx
 }

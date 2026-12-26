@@ -39,6 +39,9 @@ type followedLog struct {
 	// that many bytes from where it started, while the container still runs.
 	cutAt int
 	gone  bool
+	// breakAt, when set, breaks the next follow that is not cut once it has
+	// read that many bytes from where it started.
+	breakAt int
 	// cuts is how many of the next follows Kubernetes cuts.
 	cuts int
 	// eofWithData makes a reader of the closed log return its last bytes
@@ -87,6 +90,14 @@ func (l *Fake) Cut(pod, container string, at int) {
 	l.log(pod, container).cutAt = at
 }
 
+// BreakFollow breaks the next follow of the log that is not cut once it has
+// read at bytes, as a connection that drops does.
+func (l *Fake) BreakFollow(pod, container string, at int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.log(pod, container).breakAt = at
+}
+
 // CutFollows makes the next n follows of the log end where its last whole
 // line ends at that moment, with ports.ErrFollowCut, as when the kubelet
 // cannot follow the log (its machine has no inotify instance left). A follow
@@ -102,6 +113,13 @@ func (l *Fake) CutsLeft(pod, container string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.log(pod, container).cuts
+}
+
+// BreakLeft reports whether a follow is still to be broken (BreakFollow).
+func (l *Fake) BreakLeft(pod, container string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.log(pod, container).breakAt > 0
 }
 
 // Opens counts the FollowLog and ReadPodLog calls of the pod's container.
@@ -132,7 +150,11 @@ func (l *Fake) FollowLog(ctx context.Context, pod, container string) (io.ReadClo
 		r.end(lg.start+lg.cutAt, io.EOF)
 	}
 	lg.cutAt = 0
-	if cut {
+	switch {
+	case lg.breakAt > 0 && !cut:
+		r.end(lg.start+lg.breakAt, io.ErrUnexpectedEOF)
+		lg.breakAt = 0
+	case cut:
 		r.end(lg.start+bytes.LastIndexByte(lg.data[lg.start:], '\n')+1, ports.ErrFollowCut)
 	}
 	return r, nil

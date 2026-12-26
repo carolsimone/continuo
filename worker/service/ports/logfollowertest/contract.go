@@ -22,8 +22,12 @@ type Logs interface {
 	Close(pod, container string)
 	// CutFollows makes the next n follows of the pod's container end where
 	// the log ends at that moment, as the kubelet ends one when its machine
-	// has no inotify instance left.
+	// has no inotify instance left. One of a log that holds nothing does not
+	// open.
 	CutFollows(pod, container string, n int)
+	// BreakFollow makes the next follow of the pod's container that is not cut
+	// break once it has read at bytes, as a connection that drops does.
+	BreakFollow(pod, container string, at int)
 }
 
 // RunContract runs what the worker's services rely on in a ports.LogFollower
@@ -52,9 +56,19 @@ func RunContract(t *testing.T, open func(t *testing.T) Logs) {
 	t.Run("a follow cut before the container printed does not open", func(t *testing.T) {
 		logs := open(t)
 		logs.CutFollows(pod, container, 1)
-		_, err := logs.FollowLog(within(t), pod, container)
+		_, err := logs.FollowLog(Within(t), pod, container)
 		require.Error(t, err)
 		require.NotErrorIs(t, err, ports.ErrLogGone)
+	})
+
+	t.Run("a follow that breaks ends as neither a whole log nor a cut one", func(t *testing.T) {
+		logs := open(t)
+		logs.Write(pod, container, "one\ntwo\n")
+		logs.BreakFollow(pod, container, len("one\n"))
+		got, err := follow(t, logs, pod, container)
+		assert.Equal(t, "one\n", got)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, ports.ErrFollowCut)
 	})
 
 	t.Run("the follow after a cut one reads the whole log to its end", func(t *testing.T) {
@@ -100,13 +114,13 @@ func RunContract(t *testing.T, open func(t *testing.T) Logs) {
 // it ended, nil for io.EOF.
 func follow(t *testing.T, logs ports.LogFollower, pod, container string) (string, error) {
 	t.Helper()
-	return readTo(logs.FollowLog(within(t), pod, container))
+	return readTo(logs.FollowLog(Within(t), pod, container))
 }
 
 // read is follow for a read without following.
 func read(t *testing.T, logs ports.LogFollower, pod, container string) (string, error) {
 	t.Helper()
-	return readTo(logs.ReadPodLog(within(t), pod, container))
+	return readTo(logs.ReadPodLog(Within(t), pod, container))
 }
 
 func readTo(log io.ReadCloser, err error) (string, error) {
@@ -118,9 +132,9 @@ func readTo(log io.ReadCloser, err error) (string, error) {
 	return string(data), err
 }
 
-// within is a context that ends after 10 seconds, so a read that waits for
+// Within is a context that ends after 10 seconds, so a read that waits for
 // bytes that never come fails the test instead of hanging it.
-func within(t *testing.T) context.Context {
+func Within(t *testing.T) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)

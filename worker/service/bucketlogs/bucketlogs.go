@@ -873,24 +873,18 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 
 // resumes reads log, opened again, up to written bytes and reports whether
 // its last len(tail) bytes are tail: the log still starts as the copy does.
-// A log that ends before written bytes does not; an error is a read that
-// failed, to try again.
+// A log that ends (io.EOF) before written bytes does not; an error is a read
+// that failed, to try again.
 func resumes(log io.Reader, written int64, tail []byte) (bool, error) {
-	skip := written - int64(len(tail))
-	if _, err := io.CopyN(io.Discard, log, skip); err != nil {
-		if errors.Is(err, io.EOF) {
-			return false, nil
-		}
-		return false, err
+	var got bytes.Buffer
+	_, err := io.CopyN(io.Discard, log, written-int64(len(tail)))
+	if err == nil {
+		_, err = io.CopyN(&got, log, int64(len(tail)))
 	}
-	got := make([]byte, len(tail))
-	if _, err := io.ReadFull(log, got); err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return false, nil
-		}
-		return false, err
+	if errors.Is(err, io.EOF) {
+		return false, nil
 	}
-	return bytes.Equal(got, tail), nil
+	return err == nil && bytes.Equal(got.Bytes(), tail), err
 }
 
 // pause waits EndWait before a log is opened again, or, after a follow
