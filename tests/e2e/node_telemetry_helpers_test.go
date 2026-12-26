@@ -27,7 +27,8 @@ import (
 // loaded rows rows into the node's table. The list names that table as table,
 // which is empty for a dbt node, because dbt's log names no table. run-controller
 // returns the same list for the attempt, and the ui's HTTP API the same numbers and
-// the same list.
+// the same list. The worker sent the attempt's spans to the address of node telemetry
+// export (verifySpanExport).
 func verifyNodeTelemetry(t *testing.T, ctx context.Context, clients *testClients, reports *streamTap, runID uuid.UUID, table string, rows int64) {
 	t.Helper()
 
@@ -105,6 +106,12 @@ func verifyNodeTelemetry(t *testing.T, ctx context.Context, clients *testClients
 	assert.Equal(t, measured.MemoryPeakBytes, used.MemoryPeakBytes, "the memory peak the ui tells")
 	assert.Equal(t, &sent, used.QueryCount, "how many queries the ui counts")
 	verifyUIQueries(t, clients, stored, final.TaskID, final.Attempt)
+
+	runtime := model.NodeRuntimeDbt
+	if table != "" {
+		runtime = model.NodeRuntimePython
+	}
+	verifySpanExport(t, ctx, clients, final, runtime)
 
 	t.Logf("✅ run %s's final report carries its pod's moments, its split of %.3f s and its %d queries", runID, split, sent)
 }

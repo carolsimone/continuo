@@ -172,6 +172,9 @@ type Owner struct {
 	// while one keeps the worker from taking work, and the intents wait for
 	// the end of their first run.
 	startUp ports.StartUpChecks
+	// export sends the spans of every attempt of a task whose exit record is stored
+	// to the address the tenant set.
+	export ports.SpanExport
 
 	intents chan protocol.Intent
 	out     chan protocol.Outgoing
@@ -200,8 +203,10 @@ type Owner struct {
 // fields that change while the worker follows it: judged, deleted, deleting,
 // facts, told, taken, seenStarted, finishing and sealing.
 type held struct {
-	name, attempt    string
-	run              string
+	name, attempt string
+	run           string
+	// task names the attempt of a task the Job runs, nil when it runs none.
+	task             *protocol.TaskAttempt
 	intent           uint64
 	createdAt        time.Time
 	startTimeout     time.Duration
@@ -249,17 +254,19 @@ type held struct {
 // heldOf returns the attempt the worker follows for the Job j describes, which it
 // found.
 func heldOf(j ports.HeldJob) *held {
-	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, intent: j.Intent, createdAt: j.CreatedAt,
+	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, task: j.Task, intent: j.Intent, createdAt: j.CreatedAt,
 		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, inputs: j.Inputs, outputs: j.Outputs,
 		judged: j.Judged, facts: facts{telemetry: telemetryOf(j)}, taken: telemetry.Resumed()}
 }
 
 // unstored is an exit record waiting to be stored; job is the Job it is
 // sealed on, empty for a record with no Job (a Run that got none, or a Claim or
-// a StopRun of an attempt the worker holds nothing of).
+// a StopRun of an attempt the worker holds nothing of). task names the attempt of a
+// task the record is of, nil when it is of none or its spans were exported already.
 type unstored struct {
 	record attempt.Record
 	job    string
+	task   *protocol.TaskAttempt
 }
 
 // Option changes how New builds an Owner.
@@ -321,13 +328,18 @@ func WithFileFolderCheck(check ports.Check) Option { return func(o *Owner) { o.f
 // the owner has no start-up check.
 func WithStartUpChecks(c ports.StartUpChecks) Option { return func(o *Owner) { o.startUp = c } }
 
+// WithSpanExport hands e every attempt of a task whose exit record
+// execution-controller stored (node telemetry export). Without it no attempt is
+// exported.
+func WithSpanExport(e ports.SpanExport) Option { return func(o *Owner) { o.export = e } }
+
 // WithRefusals counts on r every Run the owner refuses, by its rule.
 func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals = r } }
 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
 	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, pause: notPaused{}, live: noLiveOutput{}, numbers: noLiveNumbers{},
-		copies: noLogCopies{}, bucket: noCheck{pkgmodel.WorkerCheckLogBucket}, folder: noCheck{pkgmodel.WorkerCheckFileFolder}, startUp: noStartUpChecks{},
+		copies: noLogCopies{}, bucket: noCheck{pkgmodel.WorkerCheckLogBucket}, folder: noCheck{pkgmodel.WorkerCheckFileFolder}, startUp: noStartUpChecks{}, export: noSpanExport{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
 	for _, opt := range opts {
@@ -404,6 +416,11 @@ func (noStartUpChecks) Board() checks.Board       { return checks.ProvenBoard() 
 func (noStartUpChecks) Changed() <-chan struct{}  { return nil }
 func (noStartUpChecks) FirstRun() <-chan struct{} { return ranAlready }
 func (noStartUpChecks) RunAgain()                 {}
+
+// noSpanExport is the span export of an owner given none: it sends nothing.
+type noSpanExport struct{}
+
+func (noSpanExport) Stored(protocol.TaskAttempt, attempt.Record, time.Time) {}
 
 // noRefusals counts nothing.
 type noRefusals struct{}
@@ -538,9 +555,10 @@ func (o *Owner) Out() <-chan protocol.Outgoing { return o.out }
 // record: the record is no longer sent, an intent answered with records that
 // have no Job no longer holds "done up to" back once every one of them is
 // stored (a StopRun answers each attempt it names that the worker holds
-// nothing of), and a Job is noted stored, to be deleted once the debugging
-// window passed.
+// nothing of), the attempt of a task goes to node telemetry export, and a Job is
+// noted stored, to be deleted once the debugging window passed.
 func (o *Owner) Stored(es protocol.ExitStored) {
+	now := o.now()
 	o.mu.Lock()
 	u, ok := o.unstored[es.Attempt]
 	if ok {
@@ -550,12 +568,20 @@ func (o *Owner) Stored(es protocol.ExitStored) {
 		}
 	}
 	o.mu.Unlock()
-	if !ok || u.job == "" {
+	if !ok {
+		return
+	}
+	if u.task != nil {
+		rec := u.record
+		rec.ClockOffset = cmp.Or(rec.ClockOffset, o.clock.Read())
+		o.export.Stored(*u.task, rec, now)
+	}
+	if u.job == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := o.jobs.MarkStored(ctx, u.job, o.now()); err != nil {
+	if err := o.jobs.MarkStored(ctx, u.job, now); err != nil {
 		o.logger.Warn("Noting the stored exit record on its Job failed; the Job is kept until Kubernetes' own time-to-live",
 			"job_name", u.job, "error", err)
 	}
@@ -736,7 +762,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	}
 	if fenced && runID != "" {
 		recordLog.Warn("Refusing a Run of a run that was stopped", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRunFenced, "run", runID)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalRunFenced, PlatformText: "run " + runID + " was stopped before this Run reached the worker"})
 		return
 	}
@@ -745,12 +771,12 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// that the worker takes no new Run.
 	pause := checks.Pause(o.pause.Paused())
 	if !pause.Passed {
-		o.refuseNotReady(recordLog, number, run.Attempt, pause)
+		o.refuseNotReady(recordLog, number, run, pause)
 		return
 	}
 	if reading := o.clock.Read(); reading.Off() {
 		recordLog.Warn("Refusing a Run while the worker's clock is off", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalClockOff, "clock", reading.String())
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalClockOff, PlatformText: clock.Refusal(reading)})
 		return
 	}
@@ -760,20 +786,20 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// refused above: while the worker is not paused and its clock is within its
 	// limit, a not_ready refusal names the check the worker reports failed.
 	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), o.folder.Result(), checks.PolicyFile(missing)); blocked {
-		o.refuseNotReady(recordLog, number, run.Attempt, blocker)
+		o.refuseNotReady(recordLog, number, run, blocker)
 		return
 	}
 	if now := o.now(); !run.StartBy.IsZero() && now.After(run.StartBy) {
 		recordLog.Warn("Refusing a Run that arrived after its start-by time", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalStartByPassed,
 			"start_by", run.StartBy, "late_by", now.Sub(run.StartBy))
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalStartByPassed, PlatformText: fmt.Sprintf(
 				"the Run reached the worker %s after its start-by time %s", now.Sub(run.StartBy).Round(time.Second), run.StartBy.UTC().Format(time.RFC3339))})
 		return
 	}
 	if err := run.Recipe.Check(); err != nil {
 		recordLog.Warn("Refusing a recipe the worker cannot follow", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRecipeUnsupported, "error", err)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: err.Error()})
 		return
 	}
@@ -782,13 +808,13 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// other.
 	if refusal, refused := o.rules.Check(run.Recipe); refused {
 		recordLog.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
 		return
 	}
 	if refusal, refused := o.rules.Policy(run.Recipe, file); refused {
 		recordLog.Warn("Refusing a recipe that breaks the customer's policy file", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
 		return
 	}
@@ -821,19 +847,19 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	case errors.Is(err, ports.ErrNameTaken):
 		recordLog.Warn("The Job name is another task's or attempt's; no Job is created", "event", eventJobNotCreated,
 			"why", pkgmodel.WorkerEndingNameTaken, "error", err)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingNameTaken, PlatformText: err.Error()})
+		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingNameTaken, PlatformText: err.Error()})
 		return
 	case errors.Is(err, errStartByPassed):
 		recordLog.Warn("The Run's start-by time passed before a creation try; no Job is created", "event", eventRecipeRefused,
 			"rule", pkgmodel.WorkerRefusalStartByPassed, "start_by", run.StartBy)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalStartByPassed, PlatformText: fmt.Sprintf(
 				"the Run's start-by time %s passed before its Job could be created", run.StartBy.UTC().Format(time.RFC3339))})
 		return
 	case err != nil:
 		recordLog.Error("Kubernetes refused the Job on every try", "event", eventJobNotCreated, "why", pkgmodel.WorkerEndingLaunchFailed,
 			"tries", o.cfg.CreateTries, "error", err)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingLaunchFailed, PlatformText: err.Error()})
+		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingLaunchFailed, PlatformText: err.Error()})
 		return
 	}
 	recordLog.Info("Job created", "event", eventJobCreated, "adopted", adopted)
@@ -843,7 +869,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	o.ledger.Acted(number)
 	h, ok := o.held[j.Name]
 	if !ok {
-		h = &held{name: j.Name, attempt: run.Attempt, run: runID, intent: number, createdAt: createdAt,
+		h = &held{name: j.Name, attempt: run.Attempt, run: runID, task: run.TaskAttempt, intent: number, createdAt: createdAt,
 			startTimeout: time.Duration(j.StartTimeoutSeconds) * time.Second, deadline: time.Duration(j.DeadlineSeconds) * time.Second,
 			stopOnStartError: j.StopOnStartError, inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
 			facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt}}}
@@ -889,7 +915,7 @@ func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (t
 			}
 			return time.Time{}, false, errStartByPassed
 		}
-		createdAt, adopted, createErr := o.jobs.Create(ctx, run.Attempt, number, run.Recipe)
+		createdAt, adopted, createErr := o.jobs.Create(ctx, run.Attempt, number, run.Recipe, run.TaskAttempt)
 		err = createErr
 		if err == nil || errors.Is(err, ports.ErrNameTaken) {
 			return createdAt, adopted, err
@@ -926,16 +952,19 @@ func (o *Owner) savedByAFailedTry(ctx context.Context, run *protocol.Run) (time.
 }
 
 // noJob answers, with rec, a Run the worker acted on without creating a
-// Job, or a Claim of an attempt it knows nothing of (noJobs).
-func (o *Owner) noJob(rec attempt.Record) { o.noJobs([]attempt.Record{rec}) }
+// Job, or a Claim of an attempt it knows nothing of (noJobs). task names the
+// attempt of a task the Run is of, nil when it is of none and for a Claim.
+func (o *Owner) noJob(task *protocol.TaskAttempt, rec attempt.Record) {
+	o.noJobs(task, []attempt.Record{rec})
+}
 
-// refuseNotReady answers the Run of intent number, of the attempt att, with a
-// record refused not_ready, naming the check r that keeps the worker from
-// work, and writes the refusal in the local record through recordLog.
-func (o *Owner) refuseNotReady(recordLog *slog.Logger, number uint64, att string, r checks.Result) {
+// refuseNotReady answers run, the Run of intent number, with a record refused
+// not_ready, naming the check r that keeps the worker from work, and writes the
+// refusal in the local record through recordLog.
+func (o *Owner) refuseNotReady(recordLog *slog.Logger, number uint64, run *protocol.Run, r checks.Result) {
 	recordLog.Warn("Refusing a Run while one of the worker's checks keeps it from taking work", "event", eventRecipeRefused,
 		"rule", pkgmodel.WorkerRefusalNotReady, "check", string(r.Check), "problem", r.Problem)
-	o.noJob(attempt.Record{Attempt: att, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+	o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 		Refusal: pkgmodel.WorkerRefusalNotReady, PlatformText: checks.RefusalText(r)})
 }
 
@@ -945,7 +974,8 @@ func (o *Owner) refuseNotReady(recordLog *slog.Logger, number uint64, att string
 // "done up to", waits to be stored and is sent until it is. Every record is
 // registered before any is sent, so a record does not carry its intent's
 // number as its "done up to" while another record of the same intent waits.
-func (o *Owner) noJobs(recs []attempt.Record) {
+// task names the attempt of a task the only record is of, if it is of one.
+func (o *Owner) noJobs(task *protocol.TaskAttempt, recs []attempt.Record) {
 	for _, rec := range recs {
 		if rec.Ending == pkgmodel.WorkerEndingRefused {
 			o.refusals.Refused(rec.Refusal)
@@ -954,7 +984,7 @@ func (o *Owner) noJobs(recs []attempt.Record) {
 	o.mu.Lock()
 	for _, rec := range recs {
 		o.ledger.Pending(rec.Intent)
-		o.unstored[rec.Attempt] = &unstored{record: rec.Bounded()}
+		o.unstored[rec.Attempt] = &unstored{record: rec.Bounded(), task: task}
 	}
 	out := make([]protocol.Exit, 0, len(recs))
 	for _, rec := range recs {
@@ -1354,7 +1384,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	}
 	o.mu.Lock()
 	delete(o.held, h.name)
-	o.unstored[h.attempt] = &unstored{record: rec, job: job}
+	o.unstored[h.attempt] = &unstored{record: rec, job: job, task: h.task}
 	o.numbers.Release(h.attempt)
 	o.mu.Unlock()
 	o.live.Release(h.attempt)

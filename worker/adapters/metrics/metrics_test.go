@@ -12,6 +12,7 @@ import (
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/worker/domain/filefolder"
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
+	"github.com/carolsimone/continuo/worker/domain/telemetryexport"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
@@ -195,4 +196,37 @@ func TestMetrics_ShowEachMeasureOfTheFileFolder(t *testing.T) {
 	if !strings.Contains(scrape(reg), `continuo_worker_file_folder_bytes{component="worker",part="logs"} 0`+"\n") {
 		t.Error("a part that emptied still shows its bytes")
 	}
+}
+
+// What became of the spans of node telemetry export: the ones the tenant's address
+// took, and the ones that never got there, by reason. Every reason shows from the
+// start, so an alert on one works before the first drop.
+func TestMetrics_CountTheSpansOfTheExport(t *testing.T) {
+	reg := pkgmetrics.New("worker")
+	m := New(reg)
+
+	shows := func(when string, wants ...string) {
+		t.Helper()
+		body := scrape(reg)
+		for _, want := range wants {
+			if !strings.Contains(body, want+"\n") {
+				t.Errorf("%s: missing %q", when, want)
+			}
+		}
+	}
+	shows("before any span",
+		`continuo_worker_node_telemetry_export_spans_sent_total{component="worker"} 0`,
+		`continuo_worker_node_telemetry_export_spans_dropped_total{component="worker",reason="queue_full"} 0`,
+		`continuo_worker_node_telemetry_export_spans_dropped_total{component="worker",reason="refused"} 0`,
+		`continuo_worker_node_telemetry_export_spans_dropped_total{component="worker",reason="gave_up"} 0`,
+		`continuo_worker_node_telemetry_export_spans_dropped_total{component="worker",reason="stopping"} 0`)
+
+	m.SpansSent(9)
+	m.SpansSent(3)
+	m.SpansDropped(telemetryexport.DropQueueFull, 8)
+
+	shows("after some spans",
+		`continuo_worker_node_telemetry_export_spans_sent_total{component="worker"} 12`,
+		`continuo_worker_node_telemetry_export_spans_dropped_total{component="worker",reason="queue_full"} 8`,
+		`continuo_worker_node_telemetry_export_spans_dropped_total{component="worker",reason="refused"} 0`)
 }

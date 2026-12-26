@@ -247,6 +247,14 @@ spec:
                 secretKeyRef:
                   name: continuo-job-s3
                   key: AWS_SECRET_ACCESS_KEY
+            # Node telemetry export: the worker sends each attempt's spans to
+            # the compose receiver stub-otlp, reached at its port published on
+            # the docker bridge's gateway, with the header the Secret
+            # worker-telemetry-headers holds.
+            - name: WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT
+              value: "http://${DOCKER_BRIDGE_IP}:9300"
+            - name: WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR
+              value: "/etc/continuo/node-telemetry-headers"
           readinessProbe:
             httpGet:
               path: /ready
@@ -264,10 +272,16 @@ spec:
           volumeMounts:
             - name: worker-files
               mountPath: /worker-files
+            - name: node-telemetry-headers
+              mountPath: /etc/continuo/node-telemetry-headers
+              readOnly: true
       volumes:
         - name: worker-files
           emptyDir:
             sizeLimit: 6Gi
+        - name: node-telemetry-headers
+          secret:
+            secretName: worker-telemetry-headers
 ---
 apiVersion: v1
 kind: Service

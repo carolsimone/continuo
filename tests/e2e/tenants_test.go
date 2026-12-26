@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	"github.com/carolsimone/continuo/pkg/streams"
@@ -48,6 +49,8 @@ const (
 //	→ each run succeeds, and each attempt's row, every intent written for it
 //	  and its Job are its own tenant's: the Job lies in its tenant's
 //	  namespace and none in the other's.
+//	→ globex's worker, which the chart continuo-worker installed, sent the
+//	  spans of its attempt to the address of node telemetry export.
 //
 // That a worker cannot report, stop or claim another tenant's attempt is
 // proven at execution-controller's worker port (adapters/workergrpc
@@ -68,6 +71,7 @@ func TestE2E_Tenants_EachTenantsWorkRunsOnItsOwnWorker(t *testing.T) {
 	waitForTenantWorkerConnected(t, ctx, clients, secondTenant)
 
 	releaseID := publishSecondTenantRelease(t, ctx, clients)
+	reports := startStreamTap(t, ctx, clients.redisClient, streams.TaskStatusUpdatedV1)
 	started := time.Now()
 	fireSecondTenantSchedule(t, ctx, clients)
 	resp, err := clients.runClient.StartSingleNodeRun(ctx, &runv1.StartSingleNodeRunRequest{RequestId: uuid.NewString(),
@@ -107,6 +111,7 @@ func TestE2E_Tenants_EachTenantsWorkRunsOnItsOwnWorker(t *testing.T) {
 		assert.NotEmpty(t, jobsIn(t, ctx, namespaceOf(c.tenant), label), "%s's Job ran in %s's namespace", c.tenant, c.tenant)
 		assert.Empty(t, jobsIn(t, ctx, namespaceOf(c.other), label), "no Job of %s's attempt lies in %s's namespace", c.tenant, c.other)
 	}
+	verifySpanExport(t, ctx, clients, waitForReport(t, ctx, reports, globexRun, model.AttemptStatusSucceeded), model.NodeRuntimeDbt)
 }
 
 // namespaceOf is the namespace the e2e worker of tenant runs in: default for

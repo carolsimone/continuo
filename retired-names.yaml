@@ -194,7 +194,6 @@ names:
       - "pkg/seedreload"
       - "pkg/startupwait"
       - "pkg/testdeps"
-      - "pkg/testmigrations"
       - "pkg/topologyartifact"
       - "pkg/validationresult"
       - "pkg/warehouse"

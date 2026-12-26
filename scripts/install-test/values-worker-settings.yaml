@@ -36,6 +36,9 @@ worker:
   proxy:
     httpsProxy: http://proxy.acme.internal:3128
     noProxy: .acme.internal
+  nodeTelemetryExport:
+    endpoint: https://otlp.acme.example/otlp
+    headersSecret: otel-headers
   logBucket:
     bucket: acme-continuo-logs
     prefix: logs

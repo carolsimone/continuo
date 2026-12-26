@@ -281,7 +281,7 @@ Node telemetry is what continuo learns about a node's attempt while it runs: the
 It is the tenant's data, and it is no part of the Prometheus metrics above, which are continuo's own.
 `pkg/nodetelemetry/spans.yaml` is the span list: every span, event, attribute and metric node telemetry can carry, each with its meaning, its receivers and when it is missing.
 It also states the contract of the worker's telemetry port: its encoding and paths, how a send carries the pod token, the worker's time in every answer, what each send carries and how the last one says so.
-The same file is the page a tenant reads to use node telemetry export.
+The same file tells a tenant what each span and attribute of node telemetry export means; `docs/node-telemetry-export.md` is the tenant's page on how to use the export.
 The worker tells five moments of an attempt in its Progress messages, as they happen, and once more with its exit record ("Attempts" in `components/worker.md`, steps 4 and 9).
 Two of them, "Job created" and "pod has a machine", it sees in Kubernetes, with the names of the pod and the machine.
 The other three, "main container starts", "the node's code starts" and "the node's runtime exits", come from the telemetry process.
@@ -294,6 +294,9 @@ execution-controller's row of the attempt keeps no query list a report told: the
 run-controller stores the moments, the CPU time, the memory peak, the split and the totals with the attempt (`attempt_telemetry`), beside the moment the attempt's task was ready, for as long as the attempt.
 It stores the query list in rows of its own (`attempt_queries`) and deletes them `NODE_TELEMETRY_QUERY_LIST_DAYS` after the attempt's end.
 run-controller works out an attempt's stages from its moments and the split, each time it is read, so every reader of `run.v1.RunService` gets the same numbers ("The stages of an attempt" in `components/run-controller.md`).
+With an address of the tenant set, the worker sends each attempt of a task there too, as OpenTelemetry spans, once execution-controller stored its exit record ("Node telemetry export" in `components/worker.md`).
+It works out the stages of those spans itself.
+While every moment is known the two tell the same times, which the attempts of `pkg/nodetelemetry/testdata/attempt_stages.json` hold them to: a test of each side reads them.
 The `continuo` CLI prints them with the attempt's CPU time, memory peak and queries, the chat reads them through the CLI, and the ui shows the same on the run page and the node page ("Where an attempt's time went" in `components/ui.md`).
 While an attempt runs, run-controller knows no split, and the node page takes it from the live numbers.
 In the main container of every task's Job, and in no other container or Job, `mask`, the program the node's command runs under, starts a telemetry process, which sends the moments the node's runtime starts and exits and the main container's CPU time and memory to the telemetry port ("The telemetry process" in `components/execution-controller.md`).
@@ -803,6 +806,7 @@ The full dossier is `docs/arch/components/dead-letter-controller.md`.
 |---|---|
 | Durable state | none of its own: the Jobs of the attempts it runs, in its namespace, carry its notes and each sealed exit record as annotations; its key, certificate, stamp key and file link key live in its identity Secret. Its file folder (`WORKER_FILE_DIR`, an emptyDir emptied when it starts) holds the inputs it buffers to check their stamps, within `WORKER_FILE_BUFFER_BYTES` together, one copy of each input that never changes, by its cache key, within `WORKER_FILE_CACHE_BYTES` (the one used longest ago dropped first, and a copy execution-controller answers absent dropped at once), each output a Job's stage-out step handed it, until the attempt's exit record is built, and each log the customer's bucket has not taken yet (`<WORKER_FILE_DIR>/logs`), until it does |
 | gRPC | client of `worker.v1.WorkerConnection` on execution-controller's worker port (`Register`, `Attempts`, `Deliver`: continuo's copy of a failed attempt's log, an output, or a log a `ReadLog` asked for, `Fetch`: an input, `Output`: what a running container prints, `Numbers`: the live numbers of a running attempt) |
+| HTTP client | the tenant's OpenTelemetry receiver, when `WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT` names one: `POST <address>/v1/traces`, the spans of each attempt of a task whose exit record is stored |
 | HTTP server | `/health`, `/ready`, `/livez`, `/status` on port 8097; the file port on `WORKER_FILE_PORT` (default 8099: `GET` and `PUT /files/<token>`, for the stage steps of its Jobs' pods); the telemetry port on `WORKER_TELEMETRY_PORT` (default 8101: `POST /v1/metrics` and `POST /v1/traces`, for the telemetry process of its Jobs' pods); metrics on `METRICS_PORT` |
 | Redis | none |
 | Kubernetes API | create, get, list, watch, patch and delete — the Jobs labelled `continuo.dev/worker=<WORKER_ID>`; get and patch — the Job an execution-controller of an earlier version created for an attempt it claims, which a merge patch adopts by adding that label and its notes and the time-to-live of the worker's own Jobs; get, list and watch — their pods; get — the pods' logs; get and update — its identity Secret; get — its registration Secret |
@@ -845,6 +849,7 @@ The helper covers the Redis bindings, Postgres adapters, deployer integration su
 agent-remediation's Postgres tests likewise require a dedicated, externally migrated database with empty application tables and no other writers; that package runs serially.
 run-controller's Postgres tests open the database with `run-controller/test.OpenPostgres`, which reads the same settings, requires the production Flyway schema and keeps the database for one test binary at a time with a session advisory lock.
 The tests of the package `run-controller/test` also require empty application tables and no session of another login; those of its other packages check neither.
+remediation's Postgres tests (`remediation/adapters/postgres`) read `POSTGRES_*` and `DB_SSLMODE` and require the production Flyway schema; each test records its decisions under a release of its own, so they need neither empty tables nor a lock.
 Each of these helpers fails with a run-migrations instruction when the schema is missing and executes no DDL or migration replay, and the tests clean up only the rows they wrote.
 
 The empty and shared single-node-run e2e cleanups delete run-owned rows from `run_controller_outbox` by `aggregate_id`.

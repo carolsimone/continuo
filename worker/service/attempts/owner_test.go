@@ -212,7 +212,7 @@ func (f *fakeJobs) print(pod string, c attempt.Container, log string) {
 	}
 }
 
-func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe) (createdAt time.Time, adopted bool, err error) {
+func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (createdAt time.Time, adopted bool, err error) {
 	f.mu.Lock()
 	delay := f.createDelay
 	f.mu.Unlock()
@@ -255,7 +255,7 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 	for _, out := range r.Outputs {
 		outputs = append(outputs, recipe.File{ID: out.ID, Optional: out.Optional, StampName: out.StampName, Archive: out.Archive})
 	}
-	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Intent: intent, CreatedAt: time.Now(),
+	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Task: task, Intent: intent, CreatedAt: time.Now(),
 		StartTimeout: time.Duration(r.Job.StartTimeoutSeconds) * time.Second, Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second,
 		StopOnStartError: r.Job.StopOnStartError, Inputs: inputs, Outputs: outputs}, live: attempt.Observation{JobPresent: true}, copied: attempt.Observation{JobPresent: true}}
 	return f.jobs[name].held.CreatedAt, false, nil

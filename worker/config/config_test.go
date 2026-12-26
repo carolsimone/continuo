@@ -53,7 +53,8 @@ func setRequired(t *testing.T) {
 	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_TELEMETRY_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS", "WORKER_MASK_PATTERNS"} {
 		t.Setenv(key, "")
 	}
-	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "WORKER_KUBE_CLIENT_QPS", "WORKER_KUBE_CLIENT_BURST"} {
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "WORKER_KUBE_CLIENT_QPS", "WORKER_KUBE_CLIENT_BURST",
+		"WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT", "WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR"} {
 		t.Setenv(key, "")
 	}
 }

@@ -8,7 +8,9 @@
 // /status. Its own metrics are served on METRICS_PORT, and the files its Jobs
 // read and write on WORKER_FILE_PORT. On WORKER_TELEMETRY_PORT it takes the
 // node telemetry of its Jobs' pods, which it tells execution-controller while an
-// attempt runs and in its exit record. It writes the full log of every
+// attempt runs and in its exit record. Once the record is stored it sends
+// the attempt's spans to the tenant's own OpenTelemetry receiver, when the tenant
+// set one (WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT). It writes the full log of every
 // container its Jobs run into the customer's bucket (WORKER_LOG_BUCKET) as
 // the container prints it, and reads it from there when execution-controller
 // asks (ReadLog).
@@ -60,6 +62,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/memlimit"
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/adapters/netcheck"
+	"github.com/carolsimone/continuo/worker/adapters/otlpexport"
 	"github.com/carolsimone/continuo/worker/adapters/stage"
 	"github.com/carolsimone/continuo/worker/adapters/telemetryport"
 	"github.com/carolsimone/continuo/worker/config"
@@ -76,6 +79,7 @@ import (
 	"github.com/carolsimone/continuo/worker/service/livenumbers"
 	"github.com/carolsimone/continuo/worker/service/liveoutput"
 	"github.com/carolsimone/continuo/worker/service/logreads"
+	"github.com/carolsimone/continuo/worker/service/spanexport"
 	"github.com/carolsimone/continuo/worker/service/startupchecks"
 	"github.com/carolsimone/continuo/worker/service/telemetrysends"
 	"k8s.io/client-go/kubernetes"
@@ -316,12 +320,26 @@ func main() {
 	// The sweep that deletes the Jobs whose debugging window passed takes at
 	// most a tenth of the client's rate limit, so the requests that start and
 	// end attempts keep the rest.
-	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL, CleanupRate: cfg.CleanupRate()}, jobs, logger, attempts.WithClock(gauge),
+	options := []attempts.Option{attempts.WithClock(gauge),
 		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithPause(pause), attempts.WithRefusals(observed),
 		attempts.WithLogCopies(copies), attempts.WithBucketCheck(copies), attempts.WithFileFolderCheck(folder), attempts.WithStartUpChecks(startUp),
 		// The local record is written whatever LOG_LEVEL says: a company's
 		// security tools read every line of it.
-		attempts.WithRecord(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))))
+		attempts.WithRecord(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))}
+	// Node telemetry export, off until the tenant sets an address: a queue in memory
+	// between the owner and the address, so the export holds no attempt up.
+	if to := cfg.NodeTelemetryExport; to.Endpoint != "" {
+		receiver, err := otlpexport.New(to.Endpoint, to.HeadersDir)
+		if err != nil {
+			logger.Error("Failed to set up node telemetry export", "error", err)
+			os.Exit(1)
+		}
+		export := spanexport.New(spanexport.Config{}, cfg.WarehouseEngine, receiver, observed, logger)
+		lifecycleManager.Go(func() { export.Run(ctx) })
+		options = append(options, attempts.WithSpanExport(export))
+		logger.Info("Node telemetry export is on", "address", to.Endpoint)
+	}
+	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL, CleanupRate: cfg.CleanupRate()}, jobs, logger, options...)
 	if err := owner.Restore(ctx); err != nil {
 		logger.Error("Failed to read the worker's Jobs", "error", err)
 		os.Exit(1)
