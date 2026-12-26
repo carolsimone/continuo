@@ -240,7 +240,9 @@ func waitValidationRowsDue(t *testing.T, db *sqlx.DB, releaseID string) {
 }
 
 // TestValidationLeg_EndToEnd drives the whole dispatch side of the
-// validation leg of a release check against testcontainer Postgres with a fake recipe builder:
+// validation leg of a release check, with a fake recipe builder, against the
+// execution-controller test database the POSTGRES_* settings name, on the schema
+// Flyway built:
 // validation.requested:v1 → per-node deployments → dispatch (each node handed to the worker)
 // → simulated per-node terminal settles → aggregate gating → exactly-once
 // validation.result:v1 (kind=complete). The per-node terminal settle is

@@ -8,9 +8,14 @@ test:
 test-unit:
 	go test -v -short ./...
 
-# Run integration tests with testcontainers
+# Run integration tests against the externally migrated dead-letter-controller
+# database the POSTGRES_* settings name and the Redis that REDIS_ADDR and
+# REDIS_PASSWORD name (`make test-go COMPONENT=dead-letter-controller` at the
+# root starts both and sets them). -p 1 runs one package at a time, because the
+# packages share both. -count=1 runs them every time: go's test cache does not see
+# that a database changed.
 test-integration:
-	go test -v -tags integration ./... -timeout 5m
+	REQUIRE_TEST_DEPS=1 go test -v -tags integration -count=1 -p 1 ./... -timeout 5m
 
 # Run full test suite with coverage (used in CI)
 test-ci:

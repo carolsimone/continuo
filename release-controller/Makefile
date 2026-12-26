@@ -8,9 +8,13 @@ test:
 test-unit:
 	go test -v -short ./...
 
-# Run integration tests with testcontainers
+# Run integration tests against the externally migrated release-controller
+# database RELEASE_TEST_PG_DSN names (`make test-go COMPONENT=release-controller`
+# at the root starts it and sets the name). -p 1 runs one package at a time,
+# because two packages empty the same tables. -count=1 runs them every time: go's
+# test cache does not see that a database changed.
 test-integration:
-	go test -v -tags integration ./... -timeout 5m
+	REQUIRE_TEST_DEPS=1 go test -v -tags integration -count=1 -p 1 ./... -timeout 5m
 
 # Run full test suite with coverage (used in CI)
 test-ci:
