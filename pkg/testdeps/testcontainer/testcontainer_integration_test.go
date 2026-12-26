@@ -25,14 +25,14 @@ import (
 
 const image = "redis:7.2-alpine"
 
-// takenPort returns a port a program listens on in the network of the Docker
-// host, until the test ends.
+// takenPort returns a port a program listens on at 127.0.0.1 of the Docker host,
+// until the test ends.
 func takenPort(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
 	c, err := testcontainer.Start(ctx, testcontainers.ContainerRequest{
 		Image:      image,
-		Entrypoint: []string{"sh", "-c", "nc -lk -p 0 -e cat & until netstat -tlnp 2>/dev/null | grep /nc; do sleep 0.1; done; wait"},
+		Entrypoint: []string{"sh", "-c", "nc -lk -s 127.0.0.1 -p 0 -e cat & until netstat -tlnp 2>/dev/null | grep /nc; do sleep 0.1; done; wait"},
 		HostConfigModifier: func(hc *container.HostConfig) {
 			hc.NetworkMode = "host"
 		},
@@ -47,8 +47,8 @@ func takenPort(t *testing.T) string {
 	defer func() { _ = logs.Close() }()
 	printed, err := io.ReadAll(logs)
 	require.NoError(t, err)
-	port := regexp.MustCompile(`:([1-9]\d*)\s.*LISTEN`).FindSubmatch(printed)
-	require.NotNil(t, port, "netstat printed no port: %q", printed)
+	port := regexp.MustCompile(`127\.0\.0\.1:([1-9]\d*)\s.*LISTEN`).FindSubmatch(printed)
+	require.NotNil(t, port, "netstat printed no port of the loopback address: %q", printed)
 	return string(port[1])
 }
 
