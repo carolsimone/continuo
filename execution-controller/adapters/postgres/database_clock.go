@@ -2,26 +2,19 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/jmoiron/sqlx"
 )
 
-// rowQuerier is the subset of *sqlx.DB the database clock uses.
-type rowQuerier interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-type databaseClock struct{ db rowQuerier }
+type databaseClock struct{ db *sqlx.DB }
 
 var _ ports.DatabaseClock = databaseClock{}
 
 // NewDatabaseClock returns the ports.DatabaseClock of the Postgres db reaches.
-// Pass it the pool, never a transaction, whose locks and commit are no part of
-// a read.
-func NewDatabaseClock(db rowQuerier) ports.DatabaseClock { return databaseClock{db: db} }
+func NewDatabaseClock(db *sqlx.DB) ports.DatabaseClock { return databaseClock{db: db} }
 
 // Read implements ports.DatabaseClock, in a statement of its own.
 func (c databaseClock) Read(ctx context.Context) (time.Time, error) {

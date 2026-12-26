@@ -1,14 +1,20 @@
-package postgres
+package pgtext_test
 
 import (
 	"encoding/json"
 	"testing"
 
+	"github.com/carolsimone/continuo/pkg/pgtext"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestReplaceNULEscapes(t *testing.T) {
+func TestText_ReplacesEveryZeroByte(t *testing.T) {
+	assert.Equal(t, "a\uFFFDb\uFFFD", pgtext.Text("a\x00b\x00"))
+	assert.Equal(t, `a\u0000 é`, pgtext.Text(`a\u0000 é`), "a text holds no escapes")
+}
+
+func TestJSON_ReplacesEveryNULEscape(t *testing.T) {
 	cases := []struct {
 		name string
 		in   string
@@ -26,16 +32,16 @@ func TestReplaceNULEscapes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, string(replaceNULEscapes([]byte(tc.in))))
+			assert.Equal(t, tc.want, string(pgtext.JSON([]byte(tc.in))))
 		})
 	}
 }
 
-func TestReplaceNULEscapes_DecodesToTheReplacementCharacter(t *testing.T) {
+func TestJSON_DecodesToTheReplacementCharacter(t *testing.T) {
 	raw, err := json.Marshal(map[string]string{"source": "select 1\x00", "path": `C:\u0000`})
 	require.NoError(t, err)
 	var got map[string]string
-	require.NoError(t, json.Unmarshal(replaceNULEscapes(raw), &got))
+	require.NoError(t, json.Unmarshal(pgtext.JSON(raw), &got))
 	assert.Equal(t, "select 1\uFFFD", got["source"])
 	assert.Equal(t, `C:\u0000`, got["path"], "a backslash the text holds is not an escape")
 }

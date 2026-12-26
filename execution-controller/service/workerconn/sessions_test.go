@@ -11,6 +11,8 @@ import (
 	"time"
 
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/carolsimone/continuo/execution-controller/service/ports/portstest"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -274,6 +276,15 @@ func (r *readTrip) sessions(repo *leases) *workerconn.Sessions {
 	return workerconn.NewSessions(repo, r, domain.NewJudge("", 1), "ec-1", quiet(), workerconn.WithLocalClock(func() time.Time { return r.local }))
 }
 
+// A clock whose reads take time keeps the contract the database's clock keeps.
+func TestReadTrip_KeepsTheDatabaseClocksContract(t *testing.T) {
+	portstest.RunDatabaseClockContract(t, func(*testing.T) (ports.DatabaseClock, func(time.Duration)) {
+		db := newReadTrip()
+		db.out, db.back = time.Millisecond, time.Millisecond
+		return db, db.pass
+	})
+}
+
 // The time execution-controller sends in its heartbeat is the database's
 // clock, moved on by the time passed since it was read. The time read is taken
 // for the middle of the read, after a renewal and after a lease was taken.
@@ -321,12 +332,13 @@ func TestNow_AFailedReadKeepsTheLeaseAndTheLastReading(t *testing.T) {
 	db.failure = errors.New("postgres down")
 	db.pass(7 * time.Second)
 
-	conn, refusal, err := s.Open(ctx, acme, helloOf(acme), "")
+	_, refusal, err := s.Open(ctx, acme, helloOf(acme), "")
 	require.NoError(t, err)
 	require.Nil(t, refusal)
+	repo.dbNow = repo.dbNow.Add(15 * time.Second)
 	require.NoError(t, s.Renew(ctx))
 
-	assert.Equal(t, []domain.Lease{conn.Lease}, repo.renewals[1])
+	assert.Equal(t, repo.dbNow.Add(domain.LeaseDuration), repo.row(acme).validUntil, "the lease is renewed")
 	assert.Equal(t, theDatabasesTime.Add(7*time.Second), s.Now())
 }
 

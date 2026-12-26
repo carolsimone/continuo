@@ -51,9 +51,9 @@ type Sessions struct {
 	// renewals counts the renewals that have started.
 	renewals uint64
 	// started is the local clock when Sessions was built (steady), and
-	// database how far the database's clock is ahead of steady.
-	started  time.Time
-	database clockoffset.Estimate
+	// databaseAhead how far the database's clock is ahead of steady.
+	started       time.Time
+	databaseAhead clockoffset.Estimate
 }
 
 // Connection is one control stream's hold on a worker's lease. Lost
@@ -392,7 +392,7 @@ func (s *Sessions) Intents(ctx context.Context, conn *Connection, above uint64) 
 func (s *Sessions) Now() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ahead, _ := s.database.Offset()
+	ahead, _ := s.databaseAhead.Offset()
 	return s.steady().Add(ahead)
 }
 
@@ -416,7 +416,7 @@ func (s *Sessions) readClock(ctx context.Context) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.database.Note(clockoffset.Exchange{Sent: sent, Received: at, Answered: at, Got: got})
+	s.databaseAhead.Note(clockoffset.Exchange{Sent: sent, Received: at, Answered: at, Got: got})
 }
 
 // steady is the local clock as it was at started, moved on by the time passed
