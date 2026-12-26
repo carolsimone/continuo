@@ -8,7 +8,8 @@ test:
 test-unit:
 	go test -v -short ./...
 
-# Run integration tests with testcontainers
+# Run the integration tests too, on the Postgres the POSTGRES_* settings name
+# (`make test-go COMPONENT=remediation` at the root starts it and sets them)
 test-integration:
 	go test -v -tags integration ./... -timeout 5m
 

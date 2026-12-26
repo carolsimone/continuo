@@ -845,6 +845,7 @@ The helper covers the Redis bindings, Postgres adapters, deployer integration su
 agent-remediation's Postgres tests likewise require a dedicated, externally migrated database with empty application tables and no other writers; that package runs serially.
 run-controller's Postgres tests open the database with `run-controller/test.OpenPostgres`, which reads the same settings, requires the production Flyway schema and keeps the database for one test binary at a time with a session advisory lock.
 The tests of the package `run-controller/test` also require empty application tables and no session of another login; those of its other packages check neither.
+remediation's Postgres tests (`remediation/adapters/postgres`) read the same settings and require the production Flyway schema; each test records its decisions under a release of its own, so they need neither empty tables nor a lock.
 Each of these helpers fails with a run-migrations instruction when the schema is missing and executes no DDL or migration replay, and the tests clean up only the rows they wrote.
 
 The empty and shared single-node-run e2e cleanups delete run-owned rows from `run_controller_outbox` by `aggregate_id`.
