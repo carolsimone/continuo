@@ -7,8 +7,9 @@ import type { RuntimeName } from '../../../src/client/attempt-stages/stages';
 import type { OpenTask } from '../../../src/client/attempt-stages/useOpenAttempts';
 import type { LiveTelemetry, NodeMedians, TaskAttempt } from '../../../src/client/types';
 import {
-  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_UNSEEN, ended, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START,
-  IN_RUNTIME, LIVE_NO_BREAKDOWN, LIVE_NUMBERS, MEDIANS, NEVER_STARTED, NO_BREAKDOWN, NOTHING_KEPT, telemetryOf, unknown,
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_NOT_RECORDED, END_UNSEEN, ended, EVERY_STAGE_KNOWN, IN_CONTINUO_END,
+  IN_KUBERNETES_START, IN_RUNTIME, LIVE_NO_BREAKDOWN, LIVE_NUMBERS, MEDIANS, NEVER_STARTED, NO_BREAKDOWN, NOTHING_KEPT,
+  telemetryOf, unknown,
 } from '../fixtures/attempt-telemetry';
 import { aQuery, DBT_QUERIES, serveQueryLists } from '../fixtures/query-list';
 import { cellsOf } from '../fixtures/table';
@@ -349,6 +350,12 @@ describe('StagesCard', () => {
       .toBe('The other stages marked unknown took 5.000s together.');
     expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 1 · 48.300s + unknown');
     expect(container.querySelector('.stages-card__where')?.textContent).toMatch(/^pod — · machine — /);
+  });
+
+  it('says that a part is missing from the whole time when nobody recorded the end of the attempt', () => {
+    const { container } = render(card({ attempt: 1, telemetry: END_NOT_RECORDED }));
+    expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 2 · 45.500s + unknown');
+    expect(container.textContent).not.toContain('marked unknown');
   });
 
   it('says only what is missing, and nothing when no stage is unknown', () => {

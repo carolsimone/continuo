@@ -44,11 +44,10 @@ export function TaskTime({ attempts, longest, runtime }: {
 }
 
 // Time shows a bar and, beside it, the whole time in words: "so far" while the
-// newest attempt goes on, "+ unknown" when nobody recorded the continuo lease wait,
-// which the whole time then leaves out, how many attempts it adds up, and last the stage
-// the attempt is in, whose place is one width for all stages: it can change every second,
-// and the columns beside it stay where they are. It is a dash when no attempt was
-// dispatched.
+// newest attempt goes on, "+ unknown" when the whole time leaves a time out that nobody
+// recorded, how many attempts it adds up, and last the stage the attempt is in, whose
+// place is one width for all stages: it can change every second, and the columns beside
+// it stay where they are. It is a dash when no attempt was dispatched.
 function Time({ attempts, longest, runtime, partsOf }: {
   attempts: TaskAttempt[];
   longest: number;

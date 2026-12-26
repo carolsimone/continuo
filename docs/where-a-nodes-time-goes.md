@@ -349,8 +349,9 @@ The same holds for an attempt that ended and of which continuo has no record of
 when. Its whole time stops at the last moment continuo knows of, and reads
 `+ unknown` too.
 
-The median and the p95 on the page of a node are of the attempts that succeeded.
-They leave out an attempt whose whole time reads `+ unknown`.
+The median and the p95 of the whole time, on the page of a node, leave out an
+attempt whose whole time reads `+ unknown`. Its other numbers still count in their
+medians.
 
 ## A task with more than one attempt
 

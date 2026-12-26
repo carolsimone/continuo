@@ -4,8 +4,8 @@ import { formatMilliseconds, splitTime } from './stages';
 
 // p95WholeTime is the 95th percentile, in milliseconds, of how long the runs of a node took
 // that succeeded, each given by its attempts: the whole time of the attempt that succeeded.
-// A run whose whole time leaves a part out that nobody recorded does not count, as in
-// run-controller's median. null when no run is left.
+// An attempt whose whole time leaves a part out that nobody recorded does not count, as in
+// run-controller's median of the whole time. null when no attempt is left.
 export function p95WholeTime(runs: TaskAttempt[][]): number | null {
   const times: number[] = [];
   for (const attempts of runs) {

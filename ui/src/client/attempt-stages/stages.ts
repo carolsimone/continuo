@@ -383,7 +383,7 @@ export function percent(part: number, whole: number): string {
   return `${whole > 0 ? (100 * part) / whole : 0}%`;
 }
 
-// isUnknownInside tells a stage of unknown length that lies in the whole time:
+// isUnknownInside tells a stage of unknown length that gets a place in the whole time:
 // any but the continuo lease wait, which lies before it.
 function isUnknownInside({ stage, milliseconds }: StageTime): boolean {
   return milliseconds === null && stage !== 'continuo_lease_wait';
