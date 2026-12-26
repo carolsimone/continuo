@@ -16,14 +16,19 @@ interface Opened {
   queryLists: ReadonlyMap<number, OpenQueryList>;
 }
 
-// OpenTask is a task whose attempts are listed: what is open of it, and how to change that
-// for one attempt.
-export interface OpenTask extends Opened {
-  toggleCard: (attempt: number) => void;
-  // toggleQueryList closes the query list of an attempt, or opens it, the slowest first.
+// OpenQueryLists are the query lists that are open on Stages cards, by attempt, and how to
+// change them.
+export interface OpenQueryLists extends Pick<Opened, 'queryLists'> {
+  // toggleQueryList closes the query list of an attempt, or opens it.
   toggleQueryList: (attempt: number) => void;
   // updateQueryList changes the query list of an attempt while it is open.
   updateQueryList: (attempt: number, changed: Partial<OpenQueryList>) => void;
+}
+
+// OpenTask is a task whose attempts are listed: what is open of it, and how to change that
+// for one attempt.
+export interface OpenTask extends Opened, OpenQueryLists {
+  toggleCard: (attempt: number) => void;
 }
 
 // OpenAttempts is what a person opened in a table of tasks.
@@ -62,6 +67,33 @@ export function useOpenAttempts(): OpenAttempts {
     toggleTask: (taskId, newest) => setOpen(prev => (
       withOrWithout(prev, taskId, { cards: new Set([newest]), queryLists: new Map() })
     )),
+  };
+}
+
+// WatchedQueryList is how a person left the query list of an attempt a page watches. Its
+// queries are the ones the attempt's pod tells, so there is no answer to keep.
+interface WatchedQueryList extends Pick<OpenQueryList, 'order'> {
+  isOpen: boolean;
+}
+
+const UNTOUCHED: WatchedQueryList = { isOpen: true, order: 'slowest' };
+
+// useLiveQueryList keeps the query list on the card of the attempt a page watches: open, the
+// slowest first, until a person closes it or changes its order. What they did holds for that
+// attempt alone. Like useOpenAttempts it is called by the component that holds the page's tabs.
+export function useLiveQueryList(): (taskId: string, attempt: number) => OpenQueryLists {
+  const [touched, setTouched] = useState<ReadonlyMap<string, WatchedQueryList>>(new Map());
+  return (taskId, attempt) => {
+    const key = `${taskId}/${attempt}`;
+    const list = touched.get(key) ?? UNTOUCHED;
+    const change = (changed: Partial<WatchedQueryList>) => (
+      setTouched(prev => new Map(prev).set(key, { ...list, ...changed }))
+    );
+    return {
+      queryLists: new Map(list.isOpen ? [[attempt, list]] : []),
+      toggleQueryList: () => change({ isOpen: !list.isOpen }),
+      updateQueryList: (_, changed) => change(changed),
+    };
   };
 }
 

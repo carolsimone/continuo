@@ -440,7 +440,7 @@ func TestTheLocalRecordKeepsEveryLineWhenTheOwnersLogIsAtErrorLevel(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	require.NoError(t, o.Restore(ctx))
-	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil, nil)
+	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil, nil, nil)
 
 	require.NoError(t, o.Take(ctx, run(1, "a-1", "job-1")))
 	bad := run(2, "a-2", "job-2")

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { attemptPillClass, formatDate } from '../detail-page-helpers';
+import type { LiveTelemetry } from '../types';
 import { useAttemptOutput } from './useAttemptOutput';
 import type { ContainerOutput } from './live-output';
 
@@ -46,13 +47,29 @@ function ContainerBlock({ c, version }: { c: ContainerOutput; version: number })
   );
 }
 
+// AttemptNumbers is what the pod of an attempt told last, with the attempt it is of.
+export interface AttemptNumbers {
+  taskId: string;
+  attempt: number;
+  numbers: LiveTelemetry;
+}
+
 // LiveOutputPanel shows a running attempt's output as its containers print
 // it, with the attempt's progress: when the worker accepted it, each
 // container's start and end, whether the worker's connection is down, and
-// how the attempt ended.
-export default function LiveOutputPanel({ taskId, attempt }: { taskId: string; attempt: number }) {
+// how the attempt ended. It gives the attempt's live numbers, which come with
+// the output, to onNumbers.
+export default function LiveOutputPanel({ taskId, attempt, onNumbers }: {
+  taskId: string;
+  attempt: number;
+  onNumbers?: (numbers: AttemptNumbers) => void;
+}) {
   const { output, state, version } = useAttemptOutput(taskId, attempt);
   const conn = output.connection;
+  const { numbers } = output;
+  useEffect(() => {
+    if (numbers) onNumbers?.({ taskId, attempt, numbers });
+  }, [taskId, attempt, numbers, onNumbers]);
   return (
     <div className="live-output" aria-label="Live output">
       <div className="live-output__head">

@@ -1,8 +1,8 @@
-import type { AttemptTelemetry, StageTime, TaskAttempt } from '../../../src/client/types';
+import type { AttemptTelemetry, LiveTelemetry, StageTime, TaskAttempt } from '../../../src/client/types';
 
 export const ended = (stage: StageTime['stage'], milliseconds: number): StageTime => ({ stage, state: 'ended', milliseconds });
 export const unknown = (stage: StageTime['stage']): StageTime => ({ stage, state: 'unknown', milliseconds: null });
-const current = (stage: StageTime['stage'], milliseconds: number): StageTime => ({ stage, state: 'current', milliseconds });
+export const current = (stage: StageTime['stage'], milliseconds: number): StageTime => ({ stage, state: 'current', milliseconds });
 
 // anAttempt is one attempt of task t1, with nothing recorded but what a test gives.
 export function anAttempt(over: Partial<TaskAttempt> = {}): TaskAttempt {
@@ -97,3 +97,25 @@ export const UNKNOWN_TWICE = telemetryOf([
   unknown('continuo_wait'), unknown('kubernetes_wait'), ended('kubernetes_start', 3_000),
   unknown('runtime'), unknown('continuo_end'),
 ], 63_000, ON_MACHINE_2);
+
+// What the pod of an attempt of a dbt node tells while it runs, 14 seconds after its main
+// container started: the second of its queries has waited 9.8 seconds, and the first has
+// ended.
+export const LIVE_NUMBERS: LiveTelemetry = {
+  at: '2026-12-26T06:09:10.000Z', stage: 'warehouse_time',
+  memory_bytes: 671_088_640, memory_peak_bytes: 703_594_496, cpu_time_milliseconds: 2_310,
+  runtime_start_milliseconds: 3_100, warehouse_time_milliseconds: 10_051, runtime_work_milliseconds: 849,
+  waiting: { position: 2, kind: 'CREATE', milliseconds: 9_800 },
+  query_totals: [{ kind: 'SELECT', count: 1, milliseconds: 251, rows: 14 }],
+  queries: [{
+    position: 1, kind: 'SELECT', table: null, sent_after_milliseconds: 2_100, milliseconds: 251, rows: 14,
+    before_code_start: true, failed: false,
+  }],
+};
+
+// What a pod tells that does not say how the time of its runtime splits.
+export const LIVE_NO_BREAKDOWN: LiveTelemetry = {
+  ...LIVE_NUMBERS, stage: 'runtime',
+  runtime_start_milliseconds: null, warehouse_time_milliseconds: null, runtime_work_milliseconds: null,
+  waiting: null, query_totals: [], queries: [],
+};

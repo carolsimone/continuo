@@ -2,6 +2,7 @@ package telemetryport_test
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
+	"github.com/carolsimone/continuo/worker/service/livenumbers"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/carolsimone/continuo/worker/service/telemetrysends"
 )
 
@@ -83,12 +86,13 @@ func (r *rig) sends(t *testing.T, metrics *metricspb.MetricsData, traces *tracep
 	}
 }
 
-// runOwner lets the worker act on what it follows until the test ends.
-func (r *rig) runOwner(t *testing.T) {
+// runOwner lets the worker act on what it follows until the test ends, and hand each
+// attempt's live numbers to live, when it is not nil.
+func (r *rig) runOwner(t *testing.T, live ports.LiveNumbers) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan struct{})
-	go func() { defer close(ended); r.owner.Run(ctx, nil, nil, nil) }()
+	go func() { defer close(ended); r.owner.Run(ctx, nil, nil, nil, live) }()
 	t.Cleanup(func() { cancel(); within(t, ended, "the owner never ended") })
 }
 
@@ -129,7 +133,7 @@ func (r *rig) ends(t *testing.T) {
 // them on the attempt's Job with the moments, which are there by its own clock.
 func TestWhatAPodSendsReachesItsAttemptsProgressAndItsExitRecord(t *testing.T) {
 	r := newRig(t, telemetrysends.Config{})
-	r.runOwner(t)
+	r.runOwner(t, nil)
 
 	r.sends(t, spent(2*time.Second, 200), trace(ran(2*time.Second), inserted()))
 
@@ -163,6 +167,61 @@ func TestWhatAPodSendsReachesItsAttemptsProgressAndItsExitRecord(t *testing.T) {
 	want.Telemetry = sealed.Telemetry
 	assert.Equal(t, want, protocol.Exit{Record: *sealed})
 	assert.Equal(t, sealed.Sealed().Digest, sealed.Digest, "what a restarted worker reads is what was sealed")
+}
+
+// numbersCalls is an execution-controller that takes the live numbers of every
+// attempt. Its real counterpart, the connector's Numbers calls over grpccarrier, is
+// covered by grpccarrier's tests against a fake execution-controller and by
+// execution-controller's workergrpc tests; a worker test cannot run
+// execution-controller itself.
+type numbersCalls chan numbersOf
+
+type numbersOf struct {
+	attempt string
+	numbers model.LiveNumbers
+}
+
+func (c numbersCalls) OpenNumbers(_ context.Context, attempt string) (ports.NumbersCall, string, error) {
+	return numbersCall{c, attempt}, "", nil
+}
+
+type numbersCall struct {
+	calls   numbersCalls
+	attempt string
+}
+
+func (c numbersCall) Send(n model.LiveNumbers) error {
+	c.calls <- numbersOf{c.attempt, n}
+	return nil
+}
+
+func (numbersCall) Close() {}
+
+// While its pod runs, what the pod sends is what execution-controller gets as the
+// attempt's live numbers: the memory the container uses now, and the query that
+// waits, beside the numbers so far.
+func TestWhatAPodSendsReachesExecutionControllerAsLiveNumbers(t *testing.T) {
+	r := newRig(t, telemetrysends.Config{})
+	got := make(numbersCalls, 10)
+	r.runOwner(t, livenumbers.New(t.Context(), got, slog.New(slog.DiscardHandler)))
+
+	usage := spent(2*time.Second, 200)
+	usage.ResourceMetrics[0].ScopeMetrics[0].Metrics = append(usage.ResourceMetrics[0].ScopeMetrics[0].Metrics,
+		&metricspb.Metric{Name: nodetelemetry.MetricContainerMemoryWorkingSet, Data: &metricspb.Metric_Sum{Sum: &metricspb.Sum{DataPoints: []*metricspb.NumberDataPoint{
+			{TimeUnixNano: nanosOf(podStarted.Add(2 * time.Second)), Value: &metricspb.NumberDataPoint_AsInt{AsInt: 150}}}}}})
+	runs := ran(2 * time.Second)
+	runs.Events = append(runs.Events, &tracepb.Span_Event{Name: nodetelemetry.EventQueryWaiting, TimeUnixNano: nanosOf(podStarted.Add(1900 * time.Millisecond)),
+		Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "SELECT"), whole(nodetelemetry.AttrQueryPosition, 2)}})
+	r.sends(t, usage, trace(runs, inserted()))
+
+	sent := within(t, got, "execution-controller got no live numbers")
+	assert.Equal(t, numbersOf{"a-1", model.LiveNumbers{Stage: model.AttemptStageWarehouseTime, MemoryBytes: new(int64(150)),
+		Waiting: &model.WaitingQuery{Position: 2, Kind: "SELECT", Time: 100 * time.Millisecond},
+		SoFar: model.NodeTelemetry{CPUTime: new(time.Second), MemoryPeakBytes: new(int64(200)),
+			RuntimeStart: new(1250 * time.Millisecond), WarehouseTime: new(500 * time.Millisecond), RuntimeWork: new(250 * time.Millisecond),
+			QueryTotals: []model.QueryTotals{{Kind: "INSERT", Count: 1, Time: 500 * time.Millisecond, Rows: new(int64(7))}},
+			Queries: []model.ListedQuery{{Position: 1, Kind: "INSERT", Table: "analytics.orders", SentAfter: 1500 * time.Millisecond, Time: 500 * time.Millisecond,
+				Rows: new(int64(7))}}}}}, sent)
 }
 
 // A send has at most as many queries as the list the worker keeps, so the last

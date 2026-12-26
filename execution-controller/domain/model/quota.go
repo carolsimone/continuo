@@ -2,11 +2,12 @@ package model
 
 import "maps"
 
-// TenantQuota is how much of one execution-controller instance's file and
-// live output path a tenant may use at once: how many file streams (a
-// worker's Fetch and Deliver calls) it may hold open, and how many bytes a
-// second its files and its containers' live output may move. A tenant over
-// its quota waits, so only its own worker's streams slow down.
+// TenantQuota is how much a tenant's worker may move through the worker port of
+// one execution-controller instance at once: how many file streams (a worker's
+// Fetch and Deliver calls) it may hold open, how many bytes a second its files may
+// move, and how many its containers' live output and its attempts' live numbers may
+// move together. A tenant over its quota waits, so only its own worker's streams
+// slow down.
 type TenantQuota struct {
 	FileStreams          int
 	FileBytesPerSecond   int

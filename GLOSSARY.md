@@ -223,7 +223,7 @@ _Avoid_: escalation, give-up
 ### Running attempts on a worker
 
 **Worker connection**:
-The one long-lived, encrypted connection a worker opens to execution-controller. Intents travel down it, and progress, live output, files and exit records travel up.
+The one long-lived, encrypted connection a worker opens to execution-controller. Intents travel down it, and progress, live output, live numbers, files and exit records travel up.
 _Avoid_: line, tunnel, channel, session
 
 **Offline worker**:
@@ -301,6 +301,10 @@ _Avoid_: stamp (the code itself), file id (the recipe's own name for a file), st
 **Live output**:
 The lines a running attempt's containers print, shown to users as they are printed.
 _Avoid_: live log, log stream, tail
+
+**Live numbers**:
+What a running attempt does now, shown to users about every second: the stage it is in and how long each took so far, its memory, its CPU time and its queries. continuo keeps only the newest ones. The final numbers come with the exit record.
+_Avoid_: fast numbers, live metrics, live stats
 
 **Masking**:
 Replacing each secret value in the lines a Job prints, inside the Job's own pod, before a line leaves it. continuo's `mask` program does it: every container that receives a secret runs its command under `mask`, which reads the values of that container's secrets, its pod token and the extra patterns the tenant's worker settings give, and writes each match as `[MASKED]`. continuo-dbt masks its termination message the same way, since that message leaves the pod without passing through `mask`. The worker refuses a recipe that runs a container with a secret role outside `mask`.

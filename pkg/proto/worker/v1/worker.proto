@@ -72,6 +72,15 @@ service WorkerConnection {
   // and HTTP/2 gives each call its own flow control, so a flood of output
   // never holds back an intent.
   rpc Output(stream OutputChunk) returns (stream OutputAnswer);
+
+  // Numbers carries the live numbers of one attempt whose pod runs, for the
+  // people who watch the attempt live: what it does now, the memory and the
+  // CPU time it uses, and its queries so far. The worker's first message names
+  // the attempt, and execution-controller answers it once, with why it refuses
+  // the call or with nothing. Every later message carries the newest numbers,
+  // which take the place of the ones before; the worker sends at most one a
+  // second. It shares the connection of the control stream, as Output does.
+  rpc Numbers(stream LiveNumbers) returns (stream NumbersAnswer);
 }
 
 message RegisterRequest {
@@ -539,11 +548,11 @@ message AttemptTelemetry {
   google.protobuf.Timestamp runtime_exited_at = 7;
 }
 
-// NodeTelemetry is what the node telemetry of an attempt that ended adds up to.
-// A number is unset when the worker does not have it. With no runtime_start,
-// warehouse_time and runtime_work there is no breakdown of the attempt, and then
-// there are no query_totals and no queries either. The times are whole
-// microseconds.
+// NodeTelemetry is what the node telemetry of an attempt adds up to: so far while
+// its pod runs (LiveNumbers), and as a whole once it ended (Exit). A number is
+// unset when the worker does not have it. With no runtime_start, warehouse_time
+// and runtime_work there is no breakdown of the attempt, and then there are no
+// query_totals and no queries either. The times are whole microseconds.
 message NodeTelemetry {
   // The CPU time and the most memory the main container used, mask's own
   // processes included.
@@ -849,6 +858,46 @@ message OutputAnswer {
   // Why execution-controller refuses the call, for a person (the attempt is
   // not the worker's); empty when it takes it.
   string refused = 3;
+}
+
+// LiveNumbers is one message of a Numbers call: what an attempt's pod told last.
+message LiveNumbers {
+  // The attempt whose numbers the call carries. The first message holds it and
+  // nothing else, and no later message holds it.
+  string attempt = 1;
+  // The stage the attempt is in, a word of the attempt_stage vocabulary
+  // (pkg/streams/contract.yaml): runtime_start, warehouse_time or runtime_work
+  // while the node's runtime runs, runtime while the pod does not tell which of
+  // the three, and continuo_end once the runtime exited.
+  string stage = 2;
+  // The memory the main container uses now, unset when it was not measured.
+  optional int64 memory_bytes = 3;
+  // The query that has waited longest for its answer, unset when none waits or
+  // the runtime does not tell.
+  WaitingQuery waiting = 4;
+  // What the attempt's node telemetry adds up to so far.
+  NodeTelemetry so_far = 5;
+  // True when the query list is the one of the message before, which so_far then
+  // leaves out. The first numbers of a call always carry the list.
+  bool same_queries = 6;
+}
+
+// WaitingQuery is a query whose answer has not come yet. It never holds the
+// query's text.
+message WaitingQuery {
+  // As in ListedQuery.
+  int64 position = 1;
+  string kind = 2;
+  // How long the query has waited.
+  google.protobuf.Duration time = 3;
+}
+
+// NumbersAnswer is execution-controller's one answer to the first message of a
+// Numbers call.
+message NumbersAnswer {
+  // Why execution-controller refuses the call, for a person (the attempt is not
+  // the worker's); empty when it takes it.
+  string refused = 1;
 }
 
 // Leave tells the worker to close the control stream and connect again after

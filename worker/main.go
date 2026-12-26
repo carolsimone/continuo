@@ -73,6 +73,7 @@ import (
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/files"
 	"github.com/carolsimone/continuo/worker/service/foldercheck"
+	"github.com/carolsimone/continuo/worker/service/livenumbers"
 	"github.com/carolsimone/continuo/worker/service/liveoutput"
 	"github.com/carolsimone/continuo/worker/service/logreads"
 	"github.com/carolsimone/continuo/worker/service/startupchecks"
@@ -369,7 +370,8 @@ func main() {
 	}()
 	lifecycleManager.RegisterShutdownHandler(fileServer.Shutdown)
 	live := liveoutput.New(liveoutput.Config{}, jobs, conn, logger)
-	lifecycleManager.Go(func() { owner.Run(ctx, fileService, fileService, live) })
+	numbers := livenumbers.New(ctx, conn, logger)
+	lifecycleManager.Go(func() { owner.Run(ctx, fileService, fileService, live, numbers) })
 
 	liveReg.RegisterWorker("connector")
 	lifecycleManager.Go(func() {

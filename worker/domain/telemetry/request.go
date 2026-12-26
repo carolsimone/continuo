@@ -64,9 +64,12 @@ type Runtime struct {
 	WarehouseTime, StartTime, WorkTime *time.Duration
 	// Totals count the queries that ended so far, one entry for each kind.
 	Totals []model.QueryTotals
+	// Waiting is the query that has waited longest for its answer: its kind, its
+	// position and when it was sent.
+	Waiting *Query
 }
 
-// Query is one query that ended.
+// Query is one query the node's runtime sent to the warehouse.
 type Query struct {
 	// ID is the same in every send that has the query.
 	ID          string

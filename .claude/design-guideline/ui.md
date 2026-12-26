@@ -1029,6 +1029,8 @@ Rules:
 - The worker's connection down is an `.info-strip--warning`
   (`Connection to worker <id> down since <time>`); waiting for the attempt
   to start, or an attempt that printed nothing, is an `.info-strip--neutral`.
+- On the node page, the attempt's Stages card stands above it with its live numbers
+  (see "Stage bars"), `.live-attempt` holding the two together.
 
 ## Project accents and grouped rows
 
@@ -1755,7 +1757,8 @@ Rules:
 
 Where the time of an attempt, a task or a run went, on the run page and the node
 page (`ui/src/client/attempt-stages/`). run-controller works the stages of an
-attempt out; the ui adds them up and draws them, and derives none.
+attempt out, and the ui adds them up and draws them. While an attempt runs, its pod
+tells how the time of its runtime splits up so far, and the node page draws that.
 
 ```jsx
 {/* A Time cell. The bar fills the row's share of the longest row beside it. */}
@@ -1810,10 +1813,11 @@ Rules:
   for several nodes (the run page's legend, the node time, a history that holds
   both) and for a node whose type is not known.
 - **Time with no breakdown looks like neither**: one part for the runtime and the
-  warehouse together, a pale green with the runtime's green as its outline. The
-  split comes with the attempt's end, so the part reads `dbt (no breakdown yet)`
-  while the attempt goes on, and `dbt (no breakdown)` when it has ended and nobody
-  told the split (`noBreakdownName`): in the legend, on its line of the Stages card
+  warehouse together, a pale green with the runtime's green as its outline. While
+  the attempt goes on, only its live numbers tell the split, which the node page
+  shows and the run page does not. Without them the part reads `dbt (no breakdown
+  yet)`, and `dbt (no breakdown)` when the attempt has ended and nobody told the
+  split (`noBreakdownName`): in the legend, on its line of the Stages card
   and in its hover text. In the columns, the runtime's cell reads
   `41.027s (no breakdown)` and the warehouse's `no breakdown`, or
   `35.600s + no breakdown` beside attempts that have a split. In a bar that adds up
@@ -1825,8 +1829,14 @@ Rules:
   reads `not measured`. `0ms` is a number like any other, and `—` (`.nodes-dash`)
   a system the attempt never got to.
 - **What goes on pulses**, and stops under `prefers-reduced-motion`. Its time reads
-  `so far`, followed by the stage the attempt is in: `9.000s so far · in Kubernetes
-  start`.
+  `so far`, and the words end with the stage the attempt is in: `57.300s so far ·
+  2 attempts · in Kubernetes start`.
+- **Numbers that change every second move nothing else.** What comes, goes or gets
+  bold has a place with room for its longest words from the start: the stage
+  at the end of a Time cell (`.time-cell__stage`), the whole time, the names and the
+  times of a live Stages card (`.stages-card--live`), and each number of the line under
+  its head (`.stages-card__live`), the query it waits for included
+  (`.stages-card__waiting`).
 - **Nothing says that a node got slower**: no chip, no alert, no colour and no
   percentage of change. The numbers stand below each other on one scale, and the
   reader judges.
@@ -1841,6 +1851,24 @@ Rules:
   attempt has a continuo lease wait, a later attempt keeps its line, which reads
   `—` and `first attempt only`. The hollow bar of an unknown stage covers the time
   it lies in, and a note says how long the unknown stages took together.
+- **The live Stages card** stands above the live output on the node page, for the
+  attempt that runs. Its runtime is split as the pod tells it, and one line under the
+  head (`.stages-card__live`) says what the main container uses: `memory now 151.0 MiB`,
+  `memory peak so far 210.0 MiB`, `CPU so far 12.605s`, `read at 12:06:54` and `query 15
+  (INSERT) running 610ms`. Where the card has no room for all five, the last ones go to
+  the next line, each as a whole. The history row of the attempt beneath shows the same
+  numbers. Its query list is open from the start, the slowest first. When the reader
+  closes it or chooses its order, that holds for this attempt alone, so the list of the
+  next attempt is open again. Under it stands that a query is listed once it has ended.
+  On a Python node a note says that Python tells of a query once it has ended, and that
+  its time counts as Python work until then.
+- **Where a running attempt has 640px or less** (`.live-attempt`), such as on a phone
+  or with the assistant beside the page, each bar of its card stands under the name and
+  the time of its stage, so that it keeps a length worth reading. A long name wraps
+  there. It is never bold, and the number of queries stands under it, so that a name
+  takes the same lines whether the attempt is in its stage or not. At 352px or less the
+  place of the query it waits for is two lines high, since its longest text needs 290px
+  and the card's sides take 62px.
 - **The query list** (`QueryList`, `.query-list`) opens beneath the card's line of
   the warehouse time, which says how many queries there are
   (`warehouse time · 312 queries`) and has the card's one chevron. The other lines
@@ -1854,7 +1882,7 @@ Rules:
     query fills, such as the table of a dbt query, is not there.
   - Both tables start with what took longest. An `Order` select beside the heading
     (`Slowest first`, `As sent`) orders the second, and keeps its choice while
-    another view hides the list.
+    another view hides the list, on the live Stages card also while the list is closed.
   - A mark is a `.pill-sm`: `failed`, and in grey `before the model started`. A
     query with neither has a `—`.
   - A list that is not whole says so beside the count, `300 of 312 queries shown:

@@ -271,7 +271,9 @@ redis_access:
     commands: [get, set]
   - component: execution-controller
     # The live buffer of running attempts' output: a stream and a hash per
-    # attempt (adapters/redis.LiveOutputBuffer), written by one Lua script.
+    # attempt (adapters/redis.LiveOutputBuffer), written by one Lua script. The
+    # attempt's live numbers lie beside them, in a hash of their own under the
+    # same prefix (adapters/redis.LiveNumbersStore).
     # The log read relay (adapters/redis.LogReadRelay): the stream of the
     # reads of attempts' full logs every instance reads, and a stream per
     # read that carries the log's pieces to the instance that asked.
@@ -981,7 +983,8 @@ vocabularies:
       that spent it. run-controller works them out from the attempt's moments and
       the split of its runtime, and RunService returns them in this order. The time
       of the node's runtime is either split into runtime_start, warehouse_time and
-      runtime_work, or one stage, runtime.
+      runtime_work, or one stage, runtime. The live numbers of an attempt that runs
+      name the one it is in.
     values:
       - value: continuo_lease_wait
         const: ContinuoLeaseWait
@@ -1006,7 +1009,7 @@ vocabularies:
         description: from the start of the node's code until the runtime exits, outside its queries. An attempt whose code never started has no such stage.
       - value: runtime
         const: Runtime
-        description: from the start of the main container until the runtime exits, as one part with no breakdown. It stands in place of the three stages before it while the attempt goes on, and when nobody told how the time splits up.
+        description: from the start of the main container until the runtime exits, as one part with no breakdown. It stands in place of the three stages before it in what RunService returns of an attempt that goes on, and wherever nobody told how the time splits up.
       - value: continuo_end
         const: ContinuoEnd
         description: from the moment the node's runtime exits until run-controller has recorded the attempt's end.

@@ -15,29 +15,35 @@ const NO_LIST: Record<Exclude<QueryListState, 'listed'>, string> = {
 };
 
 // QueryList shows the queries of one attempt: added up per kind and, when continuo has the
-// list, one by one. It gives the answer it read, and the order a person chooses, to onChange,
-// whose caller keeps both in list: a list that was hidden for a while comes back as it was,
-// without another read. A read that failed, or that hiding the list stopped, is made again.
-export default function QueryList({ taskId, attempt, list: { order, answer }, onChange }: {
+// list, one by one. soFar are the queries of an attempt that runs which ended so far, as its
+// pod tells them. Without soFar it reads them, and gives the answer to onChange, and the
+// order a person chooses too, whose caller keeps both in list: a list that was hidden for a
+// while comes back as it was, without another read. A read that failed, or that hiding the
+// list stopped, is made again.
+export default function QueryList({ taskId, attempt, list: { order, answer: read }, soFar, onChange }: {
   taskId: string;
   attempt: number;
   list: OpenQueryList;
+  soFar?: AttemptQueries;
   onChange: (changed: Partial<OpenQueryList>) => void;
 }) {
   const [failed, setFailed] = useState(false);
-  const wasRead = answer !== undefined;
+  const answer = soFar ?? read;
+  const isKnown = answer !== undefined;
   useEffect(() => {
-    if (wasRead) return undefined;
+    if (isKnown) return undefined;
     const request = new AbortController();
     const settle = (show: () => void) => { if (!request.signal.aborted) show(); };
     readJson<AttemptQueries>(`/api/attempts/${encodeURIComponent(taskId)}/${attempt}/queries`, request.signal)
-      .then(told => settle(() => onChange({ answer: told })), () => settle(() => setFailed(true)));
+      .then(got => settle(() => onChange({ answer: got })), () => settle(() => setFailed(true)));
     return () => request.abort();
-  }, [taskId, attempt, wasRead]);
+  }, [taskId, attempt, isKnown]);
 
   return (
     <div className="query-list">
-      {answer && <Queries answer={answer} order={order} onOrder={chosen => onChange({ order: chosen })} />}
+      {answer && (
+        <Queries answer={answer} goesOn={soFar !== undefined} order={order} onOrder={chosen => onChange({ order: chosen })} />
+      )}
       {!answer && !failed && <p className="query-list__note">Reading the queries…</p>}
       {!answer && failed && (
         <div className="info-strip info-strip--error">
@@ -48,8 +54,9 @@ export default function QueryList({ taskId, attempt, list: { order, answer }, on
   );
 }
 
-function Queries({ answer: { state, queries, total_count: total, totals }, order, onOrder }: {
+function Queries({ answer: { state, queries, total_count: total, totals }, goesOn, order, onOrder }: {
   answer: AttemptQueries;
+  goesOn: boolean;
   order: OpenQueryList['order'];
   onOrder: (order: OpenQueryList['order']) => void;
 }) {
@@ -82,6 +89,7 @@ function Queries({ answer: { state, queries, total_count: total, totals }, order
       </div>
       {state === 'listed' && (
         <p className="query-list__note">
+          {goesOn && 'A query is listed once it has ended. '}
           At counts from the start of the main container. continuo never keeps the SQL of a query.
         </p>
       )}
@@ -175,6 +183,6 @@ function bySlowest<T extends { milliseconds: number }>(timed: T[]): T[] {
 
 // formatQueryTime writes a time that can be a part of a millisecond: "<1ms", never "0ms",
 // for one that is.
-function formatQueryTime(ms: number): string {
+export function formatQueryTime(ms: number): string {
   return ms > 0 && ms < 1 ? '<1ms' : formatMilliseconds(Math.round(ms));
 }

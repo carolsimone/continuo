@@ -1,4 +1,5 @@
 import { type AttemptStage, type AttemptStageState } from '../generated/vocabulary.gen';
+import type { ListedQuery, QueryTotals } from '../shared/queries';
 import { toISO } from './timestamp';
 
 // toTaskAttempt maps a TaskAttempt onto the HTTP response, the same for a
@@ -51,14 +52,30 @@ function toTelemetry(t: any) {
   };
 }
 
-// toQueryTotals maps the queries of one kind, added up, onto the HTTP response;
+// toQueryTotals maps the queries of one kind, added up, onto what the browser gets;
 // rows the warehouse did not report cross as null.
-export function toQueryTotals(q: any) {
+export function toQueryTotals(q: any): QueryTotals {
   return {
     kind: q.kind,
     count: Number(q.count ?? 0),
     milliseconds: Number(q.milliseconds ?? 0),
     rows: numberOrNull(q.rows),
+  };
+}
+
+// toListedQuery maps one query of a query list onto what the browser gets. A table
+// the node's runtime did not name and rows the warehouse did not report cross as
+// null.
+export function toListedQuery(q: any): ListedQuery {
+  return {
+    position: Number(q.position),
+    kind: q.kind,
+    table: q.table || null,
+    sent_after_milliseconds: Number(q.sent_after_milliseconds ?? 0),
+    milliseconds: Number(q.milliseconds ?? 0),
+    rows: numberOrNull(q.rows),
+    before_code_start: Boolean(q.before_code_start),
+    failed: Boolean(q.failed),
   };
 }
 

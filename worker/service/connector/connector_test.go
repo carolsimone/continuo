@@ -54,7 +54,10 @@ func (staticRegistration) Load(context.Context) (ports.Registration, error) {
 }
 
 // fakeStream plays one control stream from execution-controller's side: it
-// answers Hello with welcome, then delivers what the test pushes.
+// answers Hello with welcome, then delivers what the test pushes. Its real
+// counterpart, grpccarrier's stream, is covered by grpccarrier's tests against a fake
+// execution-controller and by execution-controller's workergrpc tests; a worker test
+// cannot run execution-controller itself.
 type fakeStream struct {
 	// stuck makes every heartbeat's Send block until the stream closes, as
 	// when execution-controller stops reading.
@@ -153,6 +156,18 @@ func (c *fakeOutputCall) Send(_ uint64, data []byte) error {
 
 func (c *fakeOutputCall) End(protocol.OutputEnd) error { return nil }
 func (c *fakeOutputCall) Close()                       {}
+
+// Numbers opens a call that keeps the stages it is told as the numbers of the
+// attempt.
+func (s *fakeStream) Numbers(_ context.Context, attempt string) (ports.NumbersCall, string, error) {
+	return &fakeNumbersCall{fakeOutputCall{s: s, key: attempt + "/numbers"}}, "", nil
+}
+
+type fakeNumbersCall struct{ fakeOutputCall }
+
+func (c *fakeNumbersCall) Send(numbers pkgmodel.LiveNumbers) error {
+	return c.fakeOutputCall.Send(0, []byte(numbers.Stage))
+}
 
 func (s *fakeStream) delivered(attempt string) string {
 	s.filesMu.Lock()

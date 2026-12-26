@@ -1,4 +1,6 @@
 import type { WireOperation } from '../server/shared/operation';
+import type { ListedQuery, QueryTotals } from '../server/shared/queries';
+import type { LiveNumbers } from '../server/ws/output-frame';
 import type { ApproverSource, AttemptStage, AttemptStageState, AttemptStatus, DependentsDropOutcome, HandoverReason, QueryListState, RunStatus, TaskStatus, WorkerCheck } from '../server/generated/vocabulary.gen';
 
 // ScheduleSummary is one schedule name: its cron when it has one, how many
@@ -176,22 +178,32 @@ export interface TaskAttempt {
 }
 
 // Where an attempt's time went: its stages, in the order they happened, which add up to
-// whole_milliseconds when none is unknown. run-controller works them out, and the pages
-// only show them. whole_milliseconds runs from the first moment known of the attempt to
-// its end, or to now while it goes on.
+// whole_milliseconds when none is unknown. run-controller works them out.
+// whole_milliseconds runs from the first moment known of the attempt to its end, or to now
+// while it goes on. The page that watches an attempt while it runs puts what the attempt's
+// pod tells in the place of what run-controller does not know yet (withLiveNumbers).
 export interface AttemptTelemetry {
   stages: StageTime[];
   whole_milliseconds: number;
   pod_name: string | null;
   machine_name: string | null;
   // What the attempt's main container used: the CPU time of all its cores together, and
-  // the most memory at once. They come with the attempt's end; null when nobody measured
-  // them.
+  // the most memory at once. run-controller knows them once the attempt has ended; null when
+  // nobody measured them.
   cpu_time_milliseconds: number | null;
   memory_peak_bytes: number | null;
   // How many queries of the attempt ended, as its pod told; null when nothing is known of
   // its queries.
   query_count: number | null;
+  // What the attempt's pod tells while it runs, on the page that watches the attempt. The
+  // server's answer never has it.
+  live?: LiveTelemetry;
+}
+
+// What the pod of an attempt told last while it runs: its live numbers, and the queries
+// that ended so far, in the order they were sent (the slowest ones when there are many).
+export interface LiveTelemetry extends LiveNumbers {
+  queries: ListedQuery[];
 }
 
 // One stage of an attempt. milliseconds is the time spent in it so far while it is
@@ -213,23 +225,7 @@ export interface AttemptQueries {
   totals: QueryTotals[];
 }
 
-export interface ListedQuery {
-  position: number;                 // its place among all the queries of the attempt, from 1
-  kind: string;                     // its first SQL keyword, such as SELECT, or OTHER
-  table: string | null;             // null when the node's runtime names none
-  sent_after_milliseconds: number;  // from the start of the attempt's main container
-  milliseconds: number;             // how long the runtime waited for the answer
-  rows: number | null;              // null when the warehouse reported none
-  before_code_start: boolean;       // sent before the node's code started
-  failed: boolean;
-}
-
-export interface QueryTotals {
-  kind: string;
-  count: number;
-  milliseconds: number;
-  rows: number | null;
-}
+export type { ListedQuery, QueryTotals };
 
 // A dependents check's findings: the objects that depend on the seed (allowed
 // marks the ones the load may drop) and, on a late-binding warehouse, what the

@@ -105,6 +105,8 @@ func sent() (*tracepb.Span, *tracepb.Span) {
 			{Name: nodetelemetry.EventNodeCodeStart, TimeUnixNano: 4_000},
 			{Name: nodetelemetry.EventQueryTotals, TimeUnixNano: 9_000, Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "SELECT"),
 				whole(nodetelemetry.AttrQueryCount, 12), double(nodetelemetry.AttrQueryTime, 1.25), whole(nodetelemetry.AttrQueryRows, 340)}},
+			{Name: nodetelemetry.EventQueryWaiting, TimeUnixNano: 7_000, Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "MERGE"),
+				whole(nodetelemetry.AttrQueryPosition, 13)}},
 		}}
 	query := &tracepb.Span{Name: "INSERT analytics.orders", Kind: tracepb.Span_SPAN_KIND_CLIENT, SpanId: []byte("\x01\x02\x03\x04\x05\x06\x07\xff"),
 		ParentSpanId: []byte("runtime!"), StartTimeUnixNano: 5_000, EndTimeUnixNano: 6_000,
@@ -119,7 +121,8 @@ func tells() telemetry.Request {
 		Runtime: &telemetry.Runtime{Started: time.Unix(0, 1_000), Ended: time.Unix(0, 9_000), LastSend: true, ClockOffset: ptr(-500 * time.Millisecond),
 			Program: model.NodeRuntimeDbt, CodeStarted: ptr(time.Unix(0, 4_000)), WarehouseTime: ptr(1500 * time.Millisecond),
 			StartTime: ptr(250 * time.Millisecond), WorkTime: ptr(2 * time.Second),
-			Totals: []model.QueryTotals{{Kind: "SELECT", Count: 12, Time: 1250 * time.Millisecond, Rows: ptr(int64(340))}}},
+			Totals:  []model.QueryTotals{{Kind: "SELECT", Count: 12, Time: 1250 * time.Millisecond, Rows: ptr(int64(340))}},
+			Waiting: &telemetry.Query{Kind: "MERGE", Position: 13, Sent: time.Unix(0, 7_000)}},
 		Queries: []telemetry.Query{{ID: "01020304050607ff", Sent: time.Unix(0, 5_000), Ended: time.Unix(0, 6_000), Kind: "INSERT",
 			Table: "analytics.orders", Rows: ptr(int64(7)), Failed: true, Position: 3, BeforeCodeStart: true}}}
 }
@@ -329,5 +332,5 @@ func TestTheWorkerReadsEveryNameOfTheSpanListThatIsForIt(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{nodetelemetry.SpanRuntime, "query"}, spans)
-	assert.Equal(t, 21, checked, "the names of the list that go to the worker, counted once for each span or event they are on")
+	assert.Equal(t, 24, checked, "the names of the list that go to the worker, counted once for each span or event they are on")
 }

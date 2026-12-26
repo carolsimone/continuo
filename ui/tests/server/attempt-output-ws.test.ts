@@ -2,8 +2,10 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { createServer, Server } from 'http';
 import type { AddressInfo } from 'net';
 import { EventEmitter } from 'events';
+import path from 'path';
 import WebSocket from 'ws';
 import { status as grpcStatus } from '@grpc/grpc-js';
+import * as protoLoader from '@grpc/proto-loader';
 import { attemptOutputRoute } from '../../src/server/ws/attempt-output';
 import { chatRoute } from '../../src/server/ws/chat';
 import { attachWebSockets } from '../../src/server/ws/upgrade';
@@ -26,6 +28,15 @@ class FakeWatch extends EventEmitter {
     this.resumes += 1;
   }
 }
+
+// asRead is a WatchOutput event as the ui server's gRPC client reads it: written to the
+// wire and read back by the serializers of its proto, with the options the client loads it
+// with.
+const PROTO_DIR = path.join(process.cwd(), 'proto');
+const { WatchOutput } = protoLoader.loadSync(path.join(PROTO_DIR, 'execution/v1/execution.proto'), {
+  keepCase: true, longs: String, enums: String, defaults: true, oneofs: true, includeDirs: [PROTO_DIR],
+})['execution.v1.WorkerQuery'] as any;
+const asRead = (event: object) => WatchOutput.responseDeserialize(WatchOutput.responseSerialize(event));
 
 const viewer: AuthUser = { userId: 'i|v', email: 'v@c.com', name: 'V', role: 'viewer' };
 const operator: AuthUser = { userId: 'i|o', email: 'o@c.com', name: 'O', role: 'operator' };
@@ -105,6 +116,97 @@ describe('live output WebSocket', () => {
       { type: 'container_ended', cursor: '1-3', container: 'dbt-job', exit_code: 1, reason: 'Error', at: null },
       { type: 'ended', status: 'failed' },
     ]);
+    ws.close();
+  });
+
+  it('relays the queries that ended so far and the live numbers of an attempt that runs', async () => {
+    const watch = new FakeWatch();
+    const { port } = await serve(viewer, () => watch);
+    const ws = open(port, `task=${TASK}&attempt=0`);
+    const got = frames(ws);
+    await new Promise((r) => ws.on('open', r));
+
+    watch.emit('data', asRead({
+      queries: {
+        queries: [
+          { position: 1, kind: 'SELECT', sent_after_milliseconds: 3464.25, milliseconds: 0.4, rows: 46, before_code_start: true },
+          { position: 2, kind: 'INSERT', table: 'mart.orders', sent_after_milliseconds: 5000, milliseconds: 1200, failed: true },
+        ],
+      },
+    }));
+    watch.emit('data', asRead({
+      numbers: {
+        at: { seconds: '1765792860', nanos: 0 },
+        stage: 'warehouse_time',
+        memory_bytes: 671088640,
+        memory_peak_bytes: 703594496,
+        cpu_time_milliseconds: 70000,
+        runtime_start_milliseconds: 41000,
+        warehouse_time_milliseconds: 82000,
+        runtime_work_milliseconds: 0,
+        waiting: { position: 3, kind: 'CREATE', milliseconds: 10000.5 },
+        query_totals: [
+          { kind: 'INSERT', count: 1, milliseconds: 1200 },
+          { kind: 'SELECT', count: 1, milliseconds: 0.4, rows: 46 },
+        ],
+      },
+    }));
+    await until(() => got.length === 2);
+    expect(got).toEqual([
+      {
+        type: 'queries',
+        queries: [
+          {
+            position: 1, kind: 'SELECT', table: null, sent_after_milliseconds: 3464.25, milliseconds: 0.4, rows: 46,
+            before_code_start: true, failed: false,
+          },
+          {
+            position: 2, kind: 'INSERT', table: 'mart.orders', sent_after_milliseconds: 5000, milliseconds: 1200, rows: null,
+            before_code_start: false, failed: true,
+          },
+        ],
+      },
+      {
+        type: 'numbers',
+        at: '2025-12-15T10:01:00.000Z',
+        stage: 'warehouse_time',
+        memory_bytes: 671088640,
+        memory_peak_bytes: 703594496,
+        cpu_time_milliseconds: 70000,
+        runtime_start_milliseconds: 41000,
+        warehouse_time_milliseconds: 82000,
+        runtime_work_milliseconds: 0,
+        waiting: { position: 3, kind: 'CREATE', milliseconds: 10000.5 },
+        query_totals: [
+          { kind: 'INSERT', count: 1, milliseconds: 1200, rows: null },
+          { kind: 'SELECT', count: 1, milliseconds: 0.4, rows: 46 },
+        ],
+      },
+    ]);
+    ws.close();
+  });
+
+  it('relays a live number that nobody measured as null, never as 0', async () => {
+    const watch = new FakeWatch();
+    const { port } = await serve(viewer, () => watch);
+    const ws = open(port, `task=${TASK}&attempt=0`);
+    const got = frames(ws);
+    await new Promise((r) => ws.on('open', r));
+    watch.emit('data', asRead({ numbers: { at: { seconds: '1765792860', nanos: 0 }, stage: 'runtime' } }));
+    await until(() => got.length === 1);
+    expect(got).toEqual([{
+      type: 'numbers',
+      at: '2025-12-15T10:01:00.000Z',
+      stage: 'runtime',
+      memory_bytes: null,
+      memory_peak_bytes: null,
+      cpu_time_milliseconds: null,
+      runtime_start_milliseconds: null,
+      warehouse_time_milliseconds: null,
+      runtime_work_milliseconds: null,
+      waiting: null,
+      query_totals: [],
+    }]);
     ws.close();
   });
 

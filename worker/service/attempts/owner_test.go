@@ -26,6 +26,7 @@ import (
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/bucketlogs"
 	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/livenumberstest"
 	"github.com/carolsimone/continuo/worker/service/ports/logbuckettest"
 	"github.com/carolsimone/continuo/worker/service/ports/logfollowertest"
 	"github.com/carolsimone/continuo/worker/service/ports/policytest"
@@ -630,6 +631,8 @@ type rig struct {
 	policy *policytest.Fake
 	// live is what the owner hands the live output (owner_live_output_test.go).
 	live *fakeLiveOutput
+	// numbers are the live numbers the owner tells (owner_live_numbers_test.go).
+	numbers *livenumberstest.Fake
 	// stop stops the owner, as the worker's stop does.
 	stop context.CancelFunc
 }
@@ -759,9 +762,9 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 	t.Cleanup(cancel)
 	t.Cleanup(func() { assert.Empty(t, logs.events(), "every line with an event is the local record's") })
 	require.NoError(t, o.Restore(ctx))
-	live := newFakeLiveOutput()
-	go o.Run(ctx, files, outputs, live)
-	return rig{owner: o, jobs: jobs, files: files, record: record, policy: file, live: live, stop: cancel}
+	live, numbers := newFakeLiveOutput(), livenumberstest.NewFake()
+	go o.Run(ctx, files, outputs, live, numbers)
+	return rig{owner: o, jobs: jobs, files: files, record: record, policy: file, live: live, numbers: numbers, stop: cancel}
 }
 
 // newCopies returns the worker's bucket copy service over the container logs

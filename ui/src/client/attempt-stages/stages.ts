@@ -165,8 +165,8 @@ export function systemTimeText({ systems, noBreakdown }: TimeSplit, system: Syst
 }
 
 // noBreakdownMark is the mark of a runtime that is one part, as nobody told how long its
-// start, its queries and its work took. yet tells that the attempt goes on: its split
-// comes with its end.
+// start, its queries and its work took. yet tells that the attempt goes on: somebody can
+// still tell it.
 function noBreakdownMark(yet: boolean): string {
   return yet ? 'no breakdown yet' : 'no breakdown';
 }
@@ -293,6 +293,12 @@ export function currentStageOf(attempt: TaskAttempt | undefined): string | null 
   return attempt?.telemetry?.stages.find(s => s.state === 'current')?.stage ?? null;
 }
 
+// hasContinuoLeaseWait tells whether a task, given by its attempts, has a continuo lease wait.
+// Only its first attempt can have one, and a test's has none.
+export function hasContinuoLeaseWait(attempts: TaskAttempt[]): boolean {
+  return attempts.some(a => a.telemetry?.stages.some(s => s.stage === 'continuo_lease_wait'));
+}
+
 // stageName is a stage's name as it reads where its time stands, known or not. A runtime
 // that is one part gets its mark, which is another one while the attempt goes on (live).
 export function stageName({ stage }: StageTime, live: boolean, runtime: RuntimeName): string {
@@ -341,7 +347,7 @@ export function stagesOnAxis({ stages, whole_milliseconds }: AttemptTelemetry): 
 }
 
 // knownTime adds up the stages of known length.
-function knownTime(stages: StageTime[]): number {
+export function knownTime(stages: StageTime[]): number {
   return stages.reduce((sum, s) => sum + (s.milliseconds ?? 0), 0);
 }
 

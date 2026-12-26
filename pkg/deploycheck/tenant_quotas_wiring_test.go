@@ -8,8 +8,8 @@ import (
 
 // tenantQuotaKeys are the environment keys the chart's execution.tenantQuotas
 // reaches execution-controller through: each tenant's default file streams at
-// once, file bytes a second and live output bytes a second, and the tenants
-// with a quota of their own, as JSON.
+// once, file bytes a second, and bytes of live output and live numbers a second,
+// and the tenants with a quota of their own, as JSON.
 var tenantQuotaKeys = []string{
 	"TENANT_FILE_STREAMS",
 	"TENANT_FILE_BYTES_PER_SECOND",

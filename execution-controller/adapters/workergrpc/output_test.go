@@ -43,7 +43,7 @@ func startOutput(t testing.TB, extra ...workergrpc.Option) (*harness, *ecredis.L
 	t.Cleanup(cleanup)
 	buffer := ecredis.NewLiveOutputBuffer(client, 2<<20, time.Minute)
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	live := liveoutput.New(liveoutput.Config{}, buffer, postgres.NewAttemptWatchReader(db), quiet)
+	live := liveoutput.New(liveoutput.Config{}, buffer, ecredis.NewLiveNumbersStore(client, time.Minute), postgres.NewAttemptWatchReader(db), quiet)
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0", nil, append([]workergrpc.Option{workergrpc.WithLiveOutput(live)}, extra...))
 	return h, buffer
 }

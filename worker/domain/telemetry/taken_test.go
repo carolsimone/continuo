@@ -22,11 +22,13 @@ func length(seconds float64) time.Duration { return time.Duration(seconds * floa
 
 func ptr[T any](v T) *T { return &v }
 
-// metrics is a metrics request read at the time at.
+// metrics is a metrics request read at the time at. The memory at that time is
+// half of the peak so far.
 func metrics(at time.Time, cpu time.Duration, peak int64) telemetry.Request {
 	return telemetry.Request{Kind: telemetry.KindMetrics, Usage: telemetry.Usage{
 		CPUTime:    &telemetry.Reading[time.Duration]{Value: cpu, At: at},
 		MemoryPeak: &telemetry.Reading[int64]{Value: peak, At: at},
+		WorkingSet: &telemetry.Reading[int64]{Value: peak / 2, At: at},
 	}}
 }
 
@@ -346,4 +348,74 @@ func TestABudgetKeepsTheSlowestQueriesThatFitIt(t *testing.T) {
 		assert.Equal(t, want, positions(telemetry.SlowestWithin(all, budget, aByteForEachLetterOfItsKind)), "a budget of %d", budget)
 		assert.Equal(t, list(), all, "the list that was cut stays as it was")
 	}
+}
+
+// While the pod runs, its newest send tells what the attempt does now: the
+// memory it uses, and what the CPU time, the split and the queries add up to so
+// far.
+func TestTheLiveNumbersAreThoseOfTheNewestSend(t *testing.T) {
+	attempt := taken(t,
+		metrics(after(1), length(1), 100), traces(after(1), 0.5, query(1, 0.25, 0.75)),
+		metrics(after(2), length(2), 300), traces(after(2), 1.5, query(2, 1, 1.75)))
+
+	assert.Equal(t, model.LiveNumbers{
+		Stage: model.AttemptStageRuntimeStart, MemoryBytes: ptr(int64(150)),
+		SoFar: model.NodeTelemetry{
+			CPUTime: ptr(length(2)), MemoryPeakBytes: ptr(int64(300)),
+			RuntimeStart: ptr(length(3)), WarehouseTime: ptr(length(1.5)), RuntimeWork: ptr(length(1)),
+			QueryTotals: []model.QueryTotals{{Kind: "SELECT", Count: 2, Time: length(1.5)}},
+			Queries: []model.ListedQuery{
+				{Position: 1, Kind: "SELECT", SentAfter: length(0.25), Time: length(0.5)},
+				{Position: 2, Kind: "SELECT", SentAfter: length(1), Time: length(0.75)},
+			},
+		},
+	}, attempt.Live())
+}
+
+// The stage of a running attempt is what its runtime does now. A query that waits
+// for its answer makes it warehouse time, before the node's code started too.
+func TestTheLiveStageIsWhatTheRuntimeDoesNow(t *testing.T) {
+	waits := func(r *telemetry.Runtime) {
+		r.Waiting = &telemetry.Query{Kind: "CREATE", Position: 2, Sent: after(1.25)}
+	}
+	codeStarted := func(r *telemetry.Runtime) { r.CodeStarted = ptr(after(1)) }
+	for name, tc := range map[string]struct {
+		runtime []func(*telemetry.Runtime)
+		want    model.AttemptStage
+		waiting *model.WaitingQuery
+	}{
+		"before the node's code starts": {want: model.AttemptStageRuntimeStart},
+		"once the node's code started":  {runtime: []func(*telemetry.Runtime){codeStarted}, want: model.AttemptStageRuntimeWork},
+		"while a query of the start waits": {runtime: []func(*telemetry.Runtime){waits}, want: model.AttemptStageWarehouseTime,
+			waiting: &model.WaitingQuery{Position: 2, Kind: "CREATE", Time: length(0.75)}},
+		"while a query of the node waits": {runtime: []func(*telemetry.Runtime){codeStarted, waits}, want: model.AttemptStageWarehouseTime,
+			waiting: &model.WaitingQuery{Position: 2, Kind: "CREATE", Time: length(0.75)}},
+		"without the files of the runtime": {runtime: []func(*telemetry.Runtime){func(r *telemetry.Runtime) { r.Program = "" }}, want: model.AttemptStageRuntime},
+		"once the runtime exited":          {runtime: []func(*telemetry.Runtime){codeStarted, func(r *telemetry.Runtime) { r.LastSend = true }}, want: model.AttemptStageContinuoEnd},
+	} {
+		t.Run(name, func(t *testing.T) {
+			send := traces(after(2), 0.75, query(1, 0.25, 0.75))
+			for _, change := range tc.runtime {
+				change(send.Runtime)
+			}
+
+			got := taken(t, send).Live()
+
+			assert.Equal(t, tc.want, got.Stage)
+			assert.Equal(t, tc.waiting, got.Waiting)
+		})
+	}
+}
+
+// A worker that lost queries by a restart lists none of a running attempt: the ones it
+// took since would pass for the slowest. Everything else is there, as every send
+// tells it for the whole attempt so far.
+func TestTheLiveNumbersHaveNoListAfterARestartThatLostQueries(t *testing.T) {
+	attempt := telemetry.Resumed()
+	require.True(t, attempt.Take("job-1-x", traces(after(3), 2.5, query(3, 2, 2.5))))
+
+	got := attempt.Live().SoFar
+
+	assert.Empty(t, got.Queries)
+	assert.Equal(t, []model.QueryTotals{{Kind: "SELECT", Count: 3, Time: length(2.5)}}, got.QueryTotals)
 }

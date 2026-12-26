@@ -44,9 +44,11 @@ export function TaskTime({ attempts, longest, runtime }: {
 }
 
 // Time shows a bar and, beside it, the whole time in words: "so far" while the
-// newest attempt goes on, with the stage it is in, "+ unknown" when nobody recorded
-// the continuo lease wait, which the whole time then leaves out, and how many attempts
-// it adds up. It is a dash when no attempt was dispatched.
+// newest attempt goes on, "+ unknown" when nobody recorded the continuo lease wait,
+// which the whole time then leaves out, how many attempts it adds up, and last the stage
+// the attempt is in, whose place is one width for all stages: it can change every second,
+// and the columns beside it stay where they are. It is a dash when no attempt was
+// dispatched.
 function Time({ attempts, longest, runtime, partsOf }: {
   attempts: TaskAttempt[];
   longest: number;
@@ -57,12 +59,7 @@ function Time({ attempts, longest, runtime, partsOf }: {
   const newest = latestAttempt(attempts);
   if (!split || !newest) return <span className="nodes-dash">—</span>;
   const live = isLiveAttempt(newest);
-  const notes: string[] = [];
-  if (live) {
-    const stage = currentStageOf(newest);
-    notes.push(stage ? `in ${stageLabel(stage, runtime)}` : 'current stage unknown');
-  }
-  if (attempts.length > 1) notes.push(`${attempts.length} attempts`);
+  const stage = currentStageOf(newest);
   return (
     <div className="time-cell">
       <div className="time-cell__track">
@@ -70,7 +67,13 @@ function Time({ attempts, longest, runtime, partsOf }: {
       </div>
       <div className="time-cell__text">
         <b>{wholeTimeText(split, live)}</b>
-        {notes.map(note => ` · ${note}`)}
+        {attempts.length > 1 && ` · ${attempts.length} attempts`}
+        {live && (
+          <>
+            {' · '}
+            <span className="time-cell__stage">{stage ? `in ${stageLabel(stage, runtime)}` : 'current stage unknown'}</span>
+          </>
+        )}
       </div>
     </div>
   );

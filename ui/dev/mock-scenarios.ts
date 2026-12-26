@@ -8,6 +8,7 @@ import type {
 } from '../src/server/generated/vocabulary.gen';
 import { ATTEMPT_STAGES, NODE_TYPE_RUNTIME, WORKER_CHECKS } from '../src/server/generated/vocabulary.gen';
 import { isWatched } from '../src/client/worker-helpers';
+import type { LiveCase } from './mock-live-numbers';
 import { buildQueries, type MockQuery } from './mock-queries';
 import {
   DAILY_GRAPH,
@@ -52,6 +53,8 @@ export interface MockAttempt {
   // they were sent, whether or not the list still holds them.
   query_list: QueryListState;
   queries: MockQuery[];
+  // What the attempt does now, null when it does not run.
+  live: LiveCase | null;
 }
 
 export interface MockTask {
@@ -151,8 +154,9 @@ export interface MockState {
 // - cancelled: the first half of the order succeeded, the rest was cancelled.
 // - running: the first 40% of the order succeeded, the next three are in work
 //   and the rest wait. Of the three, the first runs on its second attempt after
-//   one that ran out of memory, the second after one whose machine was lost, and
-//   the third waits for a machine.
+//   one that ran out of memory and sends query after query, the second after one
+//   whose machine was lost and waits for one long query, and the third waits for a
+//   machine.
 // Of the oldest run of a schedule that has several, continuo kept no more of each
 // attempt than its start and its end. The query list of an attempt that ended more than
 // a week ago was deleted, and the one of the attempt that ran out of memory never came.
@@ -246,13 +250,14 @@ const ON_DBT_V2 = 'marketing.analytics.channel_spend_summary';
 const MEMORY_LIMIT_BYTES = 2048 * MIB;
 const QUERY_LISTS_KEPT_MS = 7 * DAY;
 
-// How one attempt goes: how it ended or, when it has not, the stage it is in now, and
-// the stages whose length nobody told, with the time those after the continuo lease
-// wait took together.
+// How one attempt goes: how it ended or, when it has not, the stage it is in now and what
+// it does there when it runs, and the stages whose length nobody told, with the time those
+// after the continuo lease wait took together.
 interface AttemptCase {
   status: AttemptStatus;
   failure?: { class: string; reason: string; message: string };
   current?: AttemptStage;
+  live?: LiveCase;
   unknown?: { stages: AttemptStage[]; milliseconds: number };
 }
 
@@ -337,6 +342,7 @@ function buildAttempt(
       lengths,
       how.failure?.reason === 'exit_code',
     ) : [],
+    live: how.live ?? null,
   };
 }
 
@@ -399,7 +405,7 @@ function buildRun(
       });
     } else if (status === 'running') {
       next(i === liveDone ? OUT_OF_MEMORY : LOST_MACHINE);
-      next({ status: 'running', current: 'runtime' });
+      next({ status: 'running', current: 'runtime', live: i === liveDone ? 'query after query' : 'one long query' });
     } else if (status === 'queued') {
       next({ status: 'queued', current: 'kubernetes_wait' });
     }

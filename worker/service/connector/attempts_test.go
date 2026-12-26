@@ -174,6 +174,28 @@ func TestTheConnectorOpensOutputCallsOnItsConnection(t *testing.T) {
 	assert.Equal(t, "Running with dbt", s.delivered("a-1/dbt-job"))
 }
 
+// The live numbers of an attempt go on a Numbers call of the open connection; with
+// none open, opening the call fails, to be tried again.
+func TestTheConnectorOpensNumbersCallsOnItsConnection(t *testing.T) {
+	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4)}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithAttempts(att))
+	_, _, err := h.conn.OpenNumbers(context.Background(), "a-1")
+	assert.Error(t, err, "no connection is open")
+
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+	var call ports.NumbersCall
+	require.Eventually(t, func() bool {
+		call, _, err = h.conn.OpenNumbers(context.Background(), "a-1")
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, call.Send(pkgmodel.LiveNumbers{Stage: pkgmodel.AttemptStageRuntimeWork}))
+	assert.Equal(t, "runtime_work", s.delivered("a-1/numbers"))
+}
+
 // The first messages the worker sends after Welcome are its snapshot, ending
 // in SnapshotDone, ahead of the heartbeat and of everything its attempts had
 // queued meanwhile.

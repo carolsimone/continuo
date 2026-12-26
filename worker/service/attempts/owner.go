@@ -157,6 +157,9 @@ type Owner struct {
 	// live follows what the containers of the held attempts print, for the
 	// people who watch an attempt live.
 	live ports.LiveOutput
+	// numbers sends the live numbers of the held attempts, for the same people.
+	// mu guards it: a pod can send before Run set it.
+	numbers ports.LiveNumbers
 	// copies writes the full log of every container of the held attempts
 	// into the customer's bucket, and bucket is the check of that bucket,
 	// whose failure makes the worker refuse every new Run not_ready.
@@ -323,7 +326,7 @@ func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals 
 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
-	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, pause: notPaused{}, live: noLiveOutput{},
+	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, pause: notPaused{}, live: noLiveOutput{}, numbers: noLiveNumbers{},
 		copies: noLogCopies{}, bucket: noCheck{pkgmodel.WorkerCheckLogBucket}, folder: noCheck{pkgmodel.WorkerCheckFileFolder}, startUp: noStartUpChecks{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
@@ -343,6 +346,12 @@ type noLiveOutput struct{}
 
 func (noLiveOutput) Seen(context.Context, string, attempt.Observation) {}
 func (noLiveOutput) Release(string)                                    {}
+
+// noLiveNumbers is the live numbers of an owner given none: it sends nothing.
+type noLiveNumbers struct{}
+
+func (noLiveNumbers) Told(string, pkgmodel.LiveNumbers) {}
+func (noLiveNumbers) Release(string)                    {}
 
 // noPolicy is the policy port of an owner given none: it holds no file.
 type noPolicy struct{}
@@ -427,15 +436,21 @@ func (o *Owner) Restore(ctx context.Context) error {
 
 // Run acts on intents, follows the held attempts, delivers their logs
 // through logs and hands their outputs over through outputs, hands live every
-// read of a held attempt's Job and releases the attempt in it once its exit
-// record is sealed, sends again the records that wait to be stored and,
-// beside them, deletes the Jobs whose window passed, until ctx ends. With nil
-// outputs an attempt's outputs are missing; with nil live no live output is
-// sent.
-func (o *Owner) Run(ctx context.Context, logs ports.Logs, outputs ports.Outputs, live ports.LiveOutput) {
+// read of a held attempt's Job and numbers what its pod sends (KeepTelemetry),
+// and releases the attempt in both once its exit record is sealed, sends again
+// the records that wait to be stored and, beside them, deletes the Jobs whose
+// window passed, until ctx ends. With nil outputs an attempt's outputs are
+// missing; with nil live no live output is sent, and with nil numbers no live
+// numbers.
+func (o *Owner) Run(ctx context.Context, logs ports.Logs, outputs ports.Outputs, live ports.LiveOutput, numbers ports.LiveNumbers) {
 	o.logs, o.outputs = logs, outputs
 	if live != nil {
 		o.live = live
+	}
+	if numbers != nil {
+		o.mu.Lock()
+		o.numbers = numbers
+		o.mu.Unlock()
 	}
 	go o.actOnIntents(ctx)
 	go o.sweep(ctx)
@@ -1340,6 +1355,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	o.mu.Lock()
 	delete(o.held, h.name)
 	o.unstored[h.attempt] = &unstored{record: rec, job: job}
+	o.numbers.Release(h.attempt)
 	o.mu.Unlock()
 	o.live.Release(h.attempt)
 	o.copies.Release(h.attempt)

@@ -65,8 +65,9 @@ type Server struct {
 // Option changes how NewServer builds a Server.
 type Option func(*Server)
 
-// WithLiveOutput makes the port serve watches of the attempts' live output
-// (WatchOutput) through live. Without it WatchOutput is UNIMPLEMENTED.
+// WithLiveOutput makes the port serve watches of the attempts' live output and
+// live numbers (WatchOutput) through live. Without it WatchOutput is
+// UNIMPLEMENTED.
 func WithLiveOutput(live *liveoutput.Service) Option {
 	return func(s *Server) { s.output = live }
 }

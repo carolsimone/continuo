@@ -2097,13 +2097,15 @@ Step by step:
 - execution-controller refuses a worker that speaks only an older protocol, whose Claim names no Job to adopt (`protocol_unsupported`, see "Worker port" in `components/execution-controller.md`), since such a worker would answer `unknown_attempt` while the Job's pod still runs.
 - A launch an earlier execution-controller had in progress when it stopped, whose Job it created and never recorded, left its row `reserved` with no worker: the upgrade's migration `V13` makes that row `starting`, or `terminating` with the stop recorded when its run was cancelled, so step 1 claims it, and the worker adopts the Job, or answers `unknown_attempt` when that launch created none.
 
-## 22. A Running Node's Output Reaches a Viewer
+## 22. A Running Node's Output and Numbers Reach a Viewer
 
 While a node runs, the worker sends what each of its containers prints, and a person on the node's page or in the run's view sees each line within a second.
-The output passes through a Redis buffer that only viewers read; neither the full log in the customer's bucket nor a failed attempt's failed-log copy depends on it.
+The worker also sends the attempt's live numbers, about once a second, and the node's page shows the stage the attempt is in, its memory, its CPU time and its queries so far.
+Both pass through Redis keys that only viewers read; neither the full log in the customer's bucket, nor a failed attempt's failed-log copy, nor the attempt's exit record depends on them.
 
 ```mermaid
 sequenceDiagram
+  participant P as the attempt's pod (telemetry process)
   participant K as Kubernetes (the worker's cluster)
   participant W as worker
   participant EC as execution-controller (any instance)
@@ -2123,11 +2125,21 @@ sequenceDiagram
     EC->>R: take the bytes past what the hash holds, keep the latest 2 MiB, expire in 1 h
   end
   W->>EC: OutputChunk(end: exit code, reason)
+  P->>W: node telemetry (telemetry port), once a second
+  W->>EC: Numbers(attempt)
+  EC->>PG: is the attempt the worker's? (deployments, no lock)
+  EC-->>W: NumbersAnswer
+  loop after each send of the pod, at most once a second
+    W->>EC: LiveNumbers(stage, memory now, waiting query, numbers so far, query list when it changed)
+    EC->>R: put them in the place of the ones before, expire in 1 h (Lua script)
+  end
   B->>UI: WebSocket /ws/attempt-output?task=…&attempt=…&after=<last cursor>
   UI->>EC: WatchOutput(task, attempt, after) on the internal port
   EC->>PG: the production attempt of (task, attempt), every 2 s with its worker's lease (no lock)
   EC->>R: XREAD after the cursor, waiting up to 1 s
   EC-->>UI: accepted, connection, container_started, printed, container_ended (each entry with its cursor)
+  EC->>R: HMGET the live numbers, every 1 s while the attempt runs
+  EC-->>UI: queries (when the list changed), then numbers (when there are newer ones)
   UI-->>B: JSON frames
   Note over EC: once the attempt's last report ended and its containers' ends are in (or 20 s passed), one more read
   EC-->>UI: ended(status), then the call ends
@@ -2142,9 +2154,14 @@ Step by step:
 4. A viewer's browser opens `/ws/attempt-output`, and the ui opens one `WatchOutput` call for it (`components/ui.md`, "WebSockets").
 5. The watch sends what the buffer holds after the viewer's cursor, then each new entry, with the worker's acceptance and its connection, and, once the attempt ended, its status.
 6. A viewer whose socket closes opens it again with the cursor of the last entry it took, so it neither misses nor repeats output.
+7. The telemetry process in the attempt's pod sends its node telemetry to the worker every second, and after each send the worker sends the attempt's live numbers on one `Numbers` call per attempt: at most one message a second, always the newest numbers, and the query list only when it changed (`components/worker.md`, "Live numbers").
+8. execution-controller keeps only the newest numbers of each attempt, for an hour after the last (`components/execution-controller.md`, "Live numbers").
+9. The watch reads them every second while the attempt runs and sends the ones that are newer than the last it sent, so a viewer that comes late has all the numbers at once, and its page shows them in the attempt's Stages card (`components/ui.md`, "Where an attempt's time went").
+10. Once the attempt ended, the page reads the numbers the exit record sealed from run-controller instead, with the attempt.
 
 - The worker reads a container's log only as fast as it sends it, and each `Output` call has its own flow control on the worker's connection, so a flood of output never holds back an intent.
-- Any execution-controller instance takes a worker's output and serves a watch, since every instance reads the same Postgres and Redis.
+- Any execution-controller instance takes a worker's output and live numbers and serves a watch, since every instance reads the same Postgres and Redis.
+- An attempt whose pod sends no node telemetry has no live numbers, and its page shows its live output and the moments its worker told alone.
 
 ## 23. Someone Opens a Succeeded Attempt's Log
 

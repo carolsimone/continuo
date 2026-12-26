@@ -6,9 +6,11 @@ import { MemoryRouter, Routes, Route, useNavigate } from 'react-router';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
 import type { NodeDetailFrom, TaskAttempt } from '../../src/client/types';
 import {
-  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, ended, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, NO_BREAKDOWN, telemetryOf,
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, ended, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, IN_RUNTIME, LIVE_NUMBERS,
+  NO_BREAKDOWN, telemetryOf,
 } from './fixtures/attempt-telemetry';
-import { DBT_QUERIES } from './fixtures/query-list';
+import { FakeSocket } from './fixtures/fake-socket';
+import { aQuery, DBT_QUERIES } from './fixtures/query-list';
 import { cellsOf, marksOf, openStateOf } from './fixtures/table';
 
 const mockFetch = vi.fn();
@@ -1606,7 +1608,7 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     const row = await rowOf('Cron run');
     // The task's own cells add up both attempts, and say the stage it is in now.
     expect(cellsOf(row).slice(3, 9))
-      .toEqual(['2', '57.300s so far · in Kubernetes start · 2 attempts', '3.010s', '12.290s', '6.400s', '35.600s']);
+      .toEqual(['2', '57.300s so far · 2 attempts · in Kubernetes start', '3.010s', '12.290s', '6.400s', '35.600s']);
     expect(openStateOf(row)).toBe('false');
     expect(container.querySelector('.run-attempts')).toBeNull();
 
@@ -1619,7 +1621,7 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
       .toEqual(['2', 'queued', '—', '9.000s so far · in Kubernetes start', '90ms', '8.910s', '—', '—', '—']);
 
     fireEvent.click(first);
-    expect(Array.from(container.querySelectorAll('.stages-card'), (card) => [
+    expect(Array.from(container.querySelectorAll('.run-attempts .stages-card'), (card) => [
       card.querySelector('.stages-card__what')!.textContent, card.querySelector('.stages-card__where')!.textContent,
     ])).toEqual([
       ['attempt 1 · 48.300s', 'pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s · memory peak 393.8 MiB'],
@@ -1728,7 +1730,7 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     fireEvent.click(await rowOf('Cron run'));
     fireEvent.click(container.querySelector('.attempt-row')!);
     fireEvent.click(screen.getByRole('button', { name: 'Queries of attempt 1' }));
-    const cards = () => Array.from(container.querySelectorAll('.stages-card__what'), (what) => what.textContent);
+    const cards = () => Array.from(container.querySelectorAll('.run-attempts .stages-card__what'), (what) => what.textContent);
     expect(cards()).toEqual(['attempt 1 · 48.300s', 'attempt 2 · 9.000s so far']);
     expect(await screen.findByRole('table', { name: 'Queries' })).toBeInTheDocument();
 
@@ -1749,6 +1751,195 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
 
     await waitFor(() => expect(container.querySelectorAll('.attempt-row')).toHaveLength(2));
+  });
+});
+
+describe('NodeDetailPage — live numbers of an attempt that runs', () => {
+  beforeEach(() => {
+    FakeSocket.opened = [];
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function serve(...tasks: ReturnType<typeof mkRun>[]) {
+    mockFetch.mockImplementation((input: RequestInfo | URL) => jsonResp(String(input).includes('/runs?') ? { tasks } : {}));
+  }
+  const nextPoll = () => act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  const failed = anAttempt({ status: 'failed', telemetry: EVERY_STAGE_KNOWN });
+  const running = anAttempt({ attempt: 1, status: 'running', telemetry: IN_RUNTIME });
+  const runningTask = mkRun({ task_status: 'running', attempt: 1, attempts: [failed, running] });
+
+  // What the pod tells: the queries that ended so far, and then its numbers.
+  const { queries, ...numbers } = LIVE_NUMBERS;
+  const told = (over: object = {}, list = queries) => [{ type: 'queries', queries: list }, { type: 'numbers', ...numbers, ...over }];
+
+  // The page, once it watches an attempt: the card above the attempt's live output.
+  async function watching(...tasks: ReturnType<typeof mkRun>[]) {
+    serve(...tasks);
+    const { container } = renderPage();
+    await screen.findByText('Live output');
+    const live = () => container.querySelector('.live-attempt')!;
+    return {
+      container,
+      stages: () => Array.from(live().querySelectorAll('.stage-row'), row => cellsOf(row).slice(0, 2)),
+      uses: () => Array.from(live().querySelectorAll('.stages-card__live > *'), place => place.textContent),
+      queries: () => Array.from(live().querySelectorAll('[aria-label="Queries"] tbody tr'), row => cellsOf(row).slice(0, 2)),
+      list: () => within(live() as HTMLElement).queryByRole('button', { name: /^Queries of attempt/ }),
+    };
+  }
+
+  it('shows beside the live output the stage it is in, what it uses, and its queries as they end', async () => {
+    const page = await watching(runningTask);
+    // Until the pod tells anything, the stages are the ones run-controller tells.
+    expect(page.stages().at(-1)).toEqual(['dbt (no breakdown yet)', '12.000s so far']);
+    expect(page.uses()).toEqual([]);
+
+    expect(FakeSocket.opened.map(s => s.url)).toEqual([expect.stringContaining('task=t1&attempt=1')]);
+    FakeSocket.opened[0].deliver(...told());
+    expect(page.stages().slice(-3))
+      .toEqual([['dbt start', '3.100s'], ['warehouse time · 1 query', '10.051s so far'], ['dbt work', '849ms']]);
+    expect(page.uses()).toEqual([
+      'memory now 640.0 MiB', 'memory peak so far 671.0 MiB', 'CPU so far 2.310s',
+      expect.stringMatching(/^read at .*\d:09:10/), 'query 2 (CREATE) running 9.800s',
+    ]);
+    expect(page.queries()).toEqual([['1', 'SELECT']]);
+
+    FakeSocket.opened[0].deliver(...told(
+      {
+        stage: 'runtime_work', memory_bytes: 83_886_080, runtime_work_milliseconds: 1_900, waiting: null,
+        query_totals: [...numbers.query_totals, { kind: 'CREATE', count: 1, milliseconds: 9_900, rows: 5 }],
+      },
+      [...queries, aQuery(2, 'CREATE', 9_900, { rows: 5 })],
+    ));
+    expect(page.stages().slice(-2)).toEqual([['warehouse time · 2 queries', '10.051s'], ['dbt work', '1.900s so far']]);
+    expect(page.uses()[0]).toBe('memory now 80.0 MiB');
+    expect(page.uses().at(-1)).toBe('');
+    expect(page.queries()).toEqual([['2', 'CREATE'], ['1', 'SELECT']]);
+  });
+
+  it('lists a query that took less than a millisecond', async () => {
+    const page = await watching(runningTask);
+    FakeSocket.opened[0].deliver(...told(
+      {
+        stage: 'runtime_work', warehouse_time_milliseconds: 0, runtime_work_milliseconds: 9_400, waiting: null,
+        query_totals: [{ kind: 'SELECT', count: 1, milliseconds: 0.6, rows: 14 }],
+      },
+      [aQuery(1, 'SELECT', 0.6, { rows: 14 })],
+    ));
+    expect(page.stages().slice(-2)).toEqual([['warehouse time · 1 query', '0ms'], ['dbt work', '9.400s so far']]);
+    expect(page.queries()).toEqual([['1', 'SELECT']]);
+  });
+
+  it('tells the same of the attempt in the history beneath', async () => {
+    const page = await watching(runningTask);
+    FakeSocket.opened[0].deliver(...told());
+    const row = screen.getByText('Cron run').closest('tr')!;
+    // Both attempts of the task together, of which the second runs.
+    expect(cellsOf(row).slice(4, 9))
+      .toEqual(['1m 11.300s so far · 2 attempts · in warehouse time', '3.010s', '12.290s', '10.349s', '45.651s']);
+    expect(Array.from(page.container.querySelectorAll('.section-header .system-name'), name => name.textContent))
+      .toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse']);
+    fireEvent.click(row);
+    expect(cellsOf(page.container.querySelectorAll('.attempt-row')[1]).slice(3, 8))
+      .toEqual(['23.000s so far · in warehouse time', '90ms', '8.910s', '3.949s', '10.051s']);
+  });
+
+  it('shows the stage of an attempt whose main container has not started', async () => {
+    const page = await watching(mkRun({
+      task_status: 'queued', attempt: 1, attempts: [failed, anAttempt({ attempt: 1, status: 'queued', telemetry: IN_KUBERNETES_START })],
+    }));
+    expect(page.stages().at(-1)).toEqual(['Kubernetes start', '7.000s so far']);
+  });
+
+  it('watches the task that runs while a newer one waits for its turn to write the node', async () => {
+    const waiting = mkRun({ run_id: 'r2', task_id: 't2', kind: 'manual', task_status: 'pending', attempts: [] });
+    const page = await watching(waiting, runningTask);
+    expect(FakeSocket.opened.map(s => s.url)).toEqual([expect.stringContaining('task=t1&attempt=1')]);
+    expect(page.stages().at(-1)).toEqual(['dbt (no breakdown yet)', '12.000s so far']);
+  });
+
+  it('forgets the numbers of an attempt once the next one runs', async () => {
+    const first = mkRun({ task_status: 'running', attempts: [anAttempt({ status: 'running', telemetry: IN_RUNTIME })] });
+    const page = await watching(first);
+    FakeSocket.opened[0].deliver(...told());
+    expect(page.uses()).toContain('memory now 640.0 MiB');
+
+    serve(runningTask);
+    await nextPoll();
+    await waitFor(() => expect(FakeSocket.opened).toHaveLength(2));
+    expect(FakeSocket.opened[1].url).toContain('task=t1&attempt=1');
+    expect(page.uses()).toEqual([]);
+    expect(page.stages().at(-1)).toEqual(['dbt (no breakdown yet)', '12.000s so far']);
+  });
+
+  it('shows what run-controller tells once the attempt has ended', async () => {
+    const page = await watching(runningTask);
+    FakeSocket.opened[0].deliver(...told(), { type: 'ended', status: 'succeeded' });
+    // The last numbers stay until the history tells of the end.
+    expect(page.uses()).toContain('memory now 640.0 MiB');
+
+    serve(mkRun({ attempt: 1, attempts: [failed, anAttempt({ attempt: 1, telemetry: EVERY_STAGE_KNOWN })] }));
+    await nextPoll();
+    await waitFor(() => expect(screen.queryByText('Live output')).toBeNull());
+    expect(page.container.querySelector('.stages-card')).toBeNull();
+    expect(cellsOf(screen.getByText('Cron run').closest('tr')!)[4]).toBe('1m 36.600s · 2 attempts');
+  });
+
+  it('keeps the queries closed, and their order, while a person looks at the data contract', async () => {
+    const page = await watching(runningTask);
+    const twoQueries = [...queries, aQuery(2, 'CREATE', 9_900)];
+    FakeSocket.opened[0].deliver(...told({}, twoQueries));
+    fireEvent.change(screen.getByLabelText('Order'), { target: { value: 'sent' } });
+    expect(page.queries()).toEqual([['1', 'SELECT'], ['2', 'CREATE']]);
+    const lookAway = () => {
+      fireEvent.click(screen.getByRole('tab', { name: 'Data contract' }));
+      expect(screen.queryByText('Live output')).toBeNull();
+      fireEvent.click(screen.getByRole('tab', { name: /^History/ }));
+    };
+    lookAway();
+    expect(page.queries()).toEqual([['1', 'SELECT'], ['2', 'CREATE']]);
+    fireEvent.click(page.list()!);
+    lookAway();
+    expect(page.list()).toHaveAttribute('aria-expanded', 'false');
+    expect(page.queries()).toEqual([]);
+  });
+
+  it('keeps what a person did to the queries of an attempt for that attempt alone', async () => {
+    const twoQueries = [...queries, aQuery(2, 'CREATE', 9_900)];
+    const slowestFirst = [['2', 'CREATE'], ['1', 'SELECT']];
+    const attempts = [anAttempt({ status: 'running', telemetry: IN_RUNTIME })];
+    const runTask = mkRun({ task_status: 'running', attempts });
+    const testTask = mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running', attempts });
+
+    const page = await watching(runTask);
+    FakeSocket.opened[0].deliver(...told({}, twoQueries));
+    const watch = async (next: ReturnType<typeof mkRun>, bring: () => unknown) => {
+      const opened = FakeSocket.opened.length;
+      serve(next);
+      await act(async () => { await bring(); });
+      expect(FakeSocket.opened).toHaveLength(opened + 1);
+      FakeSocket.opened[opened].deliver(...told({}, twoQueries));
+    };
+    const choose = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+    choose('Order', 'sent');
+    fireEvent.click(page.list()!);
+    expect(page.queries()).toEqual([]);
+
+    await watch(testTask, () => choose('Operation', 'test'));
+    expect(page.queries()).toEqual(slowestFirst);
+    fireEvent.click(page.list()!);
+
+    await watch(runTask, () => choose('Operation', 'run'));
+    expect(page.queries()).toEqual([]);
+    fireEvent.click(page.list()!);
+    expect(page.queries()).toEqual([['1', 'SELECT'], ['2', 'CREATE']]);
+    fireEvent.click(page.list()!);
+
+    // The next attempt of the same task.
+    await watch(runningTask, nextPoll);
+    expect(page.queries()).toEqual(slowestFirst);
   });
 });
 

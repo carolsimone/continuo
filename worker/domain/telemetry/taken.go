@@ -25,7 +25,7 @@ func SlowestWithin(queries []model.ListedQuery, budget int, cost func(model.List
 	if fit < 0 {
 		return queries
 	}
-	return inOrder(slowest[:fit])
+	return slices.SortedStableFunc(slices.Values(slowest[:fit]), byPosition)
 }
 
 // slowestFirst orders queries by their time, the slowest first. Of two that took
@@ -34,22 +34,21 @@ func slowestFirst(a, b model.ListedQuery) int {
 	return cmp.Or(cmp.Compare(b.Time, a.Time), cmp.Compare(a.Position, b.Position))
 }
 
-// inOrder sorts queries by their positions, and returns them.
-func inOrder(queries []model.ListedQuery) []model.ListedQuery {
-	slices.SortStableFunc(queries, func(a, b model.ListedQuery) int { return cmp.Compare(a.Position, b.Position) })
-	return queries
+// byPosition orders queries by their positions.
+func byPosition(a, b model.ListedQuery) int { return cmp.Compare(a.Position, b.Position) }
+
+// between is the time from from to to, in whole microseconds. It is 0 when one of
+// them is missing and when to is before from.
+func between(from, to time.Time) time.Duration {
+	if from.IsZero() || to.IsZero() {
+		return 0
+	}
+	return max(0, to.Sub(from)).Round(time.Microsecond)
 }
 
 // listed is q for the query list of an attempt whose main container started at
-// started. A time that is missing, or that is before the one it is counted from,
-// is 0.
+// started.
 func (q Query) listed(started time.Time) model.ListedQuery {
-	between := func(from, to time.Time) time.Duration {
-		if from.IsZero() || to.IsZero() {
-			return 0
-		}
-		return max(0, to.Sub(from)).Round(time.Microsecond)
-	}
 	return model.ListedQuery{Position: q.Position, Kind: q.Kind, Table: q.Table, Rows: q.Rows, Failed: q.Failed, BeforeCodeStart: q.BeforeCodeStart,
 		SentAfter: between(started, q.Sent), Time: between(q.Sent, q.Ended)}
 }
@@ -92,6 +91,7 @@ func (t *Taken) Take(pod string, r Request) bool {
 		}
 		t.takeRuntime(*r.Runtime, r.Queries)
 	}
+	t.usage.WorkingSet = later(t.usage.WorkingSet, r.Usage.WorkingSet)
 	t.usage.CPUTime = later(t.usage.CPUTime, r.Usage.CPUTime)
 	t.usage.MemoryPeak = later(t.usage.MemoryPeak, r.Usage.MemoryPeak)
 	t.pod = pod
@@ -119,16 +119,16 @@ func (t *Taken) takeRuntime(r Runtime, queries []Query) {
 		t.queries[q.ID] = q.listed(r.Started)
 	}
 	if len(t.queries) > MaxQueries {
-		for _, id := range t.slowest()[MaxQueries:] {
+		for _, id := range t.sorted(slowestFirst)[MaxQueries:] {
 			delete(t.queries, id)
 		}
 	}
 }
 
-// slowest are the IDs of the queries, the slowest query first.
-func (t *Taken) slowest() []string {
+// sorted are the IDs of the queries, in the order of the queries.
+func (t *Taken) sorted(order func(a, b model.ListedQuery) int) []string {
 	return slices.SortedFunc(maps.Keys(t.queries), func(a, b string) int {
-		return cmp.Or(slowestFirst(t.queries[a], t.queries[b]), cmp.Compare(a, b))
+		return cmp.Or(order(t.queries[a], t.queries[b]), cmp.Compare(a, b))
 	})
 }
 
@@ -141,23 +141,55 @@ func later[T any](a, b *Reading[T]) *Reading[T] {
 	return a
 }
 
-// Final is what the attempt's node telemetry adds up to once its pod ended, in
-// the whole microseconds the exit record on the Job has. Without a last send it
-// depends on killedAtOnce, which says that the main container was killed before
-// one could come, such as for its memory. The newest send then stands, with the
-// queries of every send, or with none when a restart may have lost some: the others
-// would pass for the slowest of the attempt. Otherwise the telemetry process
-// stopped while the node ran on, and nobody knows what the node did after that:
-// only what the container used until then stays.
+// Final is what the attempt's node telemetry adds up to once its pod ended.
+// Without a last send it depends on killedAtOnce, which says that the main
+// container was killed before one could come, such as for its memory. What the pod
+// told so far then stands. Otherwise the telemetry process stopped while the node
+// ran on, and nobody knows what the node did after that: only what the container
+// used until then stays.
 func (t *Taken) Final(killedAtOnce bool) model.NodeTelemetry {
-	var out model.NodeTelemetry
-	if used := t.usage.CPUTime; used != nil {
-		out.CPUTime = rounded(&used.Value)
+	if t.runtime == nil || !t.runtime.LastSend && !killedAtOnce {
+		return t.used()
 	}
-	if peak := t.usage.MemoryPeak; peak != nil {
-		out.MemoryPeakBytes = &peak.Value
+	return t.soFar()
+}
+
+// Live is what the attempt's node telemetry tells while its pod runs.
+func (t *Taken) Live() model.LiveNumbers {
+	out := model.LiveNumbers{Stage: t.stage(), SoFar: t.soFar()}
+	if memory := t.usage.WorkingSet; memory != nil {
+		out.MemoryBytes = &memory.Value
 	}
-	if t.runtime == nil || t.runtime.Program == "" || !t.runtime.LastSend && !killedAtOnce {
+	if t.runtime != nil && t.runtime.Waiting != nil {
+		q := t.runtime.Waiting
+		out.Waiting = &model.WaitingQuery{Position: q.Position, Kind: q.Kind, Time: between(q.Sent, t.runtime.Ended)}
+	}
+	return out
+}
+
+// stage is the stage the attempt was in at its newest send.
+func (t *Taken) stage() model.AttemptStage {
+	switch r := t.runtime; {
+	case r != nil && r.LastSend:
+		return model.AttemptStageContinuoEnd
+	case r == nil || r.Program == "":
+		return model.AttemptStageRuntime
+	case r.Waiting != nil:
+		return model.AttemptStageWarehouseTime
+	case r.CodeStarted != nil:
+		return model.AttemptStageRuntimeWork
+	default:
+		return model.AttemptStageRuntimeStart
+	}
+}
+
+// soFar is what the attempt's node telemetry adds up to by its newest send, in the
+// whole microseconds the exit record on the Job has. Its queries are those of
+// every send, or none when a restart may have lost some: the others would pass for
+// the slowest of the attempt.
+func (t *Taken) soFar() model.NodeTelemetry {
+	out := t.used()
+	if t.runtime == nil || t.runtime.Program == "" {
 		return out
 	}
 	out.RuntimeStart, out.WarehouseTime, out.RuntimeWork = rounded(t.runtime.StartTime), rounded(t.runtime.WarehouseTime), rounded(t.runtime.WorkTime)
@@ -168,10 +200,21 @@ func (t *Taken) Final(killedAtOnce bool) model.NodeTelemetry {
 	if t.partial {
 		return out
 	}
-	for _, id := range t.slowest() {
+	for _, id := range t.sorted(byPosition) {
 		out.Queries = append(out.Queries, t.queries[id])
 	}
-	out.Queries = inOrder(out.Queries)
+	return out
+}
+
+// used is what the main container used so far.
+func (t *Taken) used() model.NodeTelemetry {
+	var out model.NodeTelemetry
+	if used := t.usage.CPUTime; used != nil {
+		out.CPUTime = rounded(&used.Value)
+	}
+	if peak := t.usage.MemoryPeak; peak != nil {
+		out.MemoryPeakBytes = &peak.Value
+	}
 	return out
 }
 

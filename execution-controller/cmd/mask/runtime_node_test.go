@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -192,6 +193,21 @@ func (s *sent) totals(t testing.TB) []string {
 		totals = append(totals, line)
 	}
 	return totals
+}
+
+// waiting is the query a send says waits for its answer, and empty when it names
+// none. The time it was sent counts from from.
+func (s *sent) waiting(t testing.TB, from time.Time) string {
+	t.Helper()
+	var waiting []string
+	for _, e := range s.runtimeSpan(t).GetEvents() {
+		if e.GetName() == nodetelemetry.EventQueryWaiting {
+			waiting = append(waiting, fmt.Sprintf("%d %s since %s", valueOf(e.GetAttributes(), nodetelemetry.AttrQueryPosition).GetIntValue(),
+				valueOf(e.GetAttributes(), nodetelemetry.AttrDBOperationName).GetStringValue(), short(timeOf(e.GetTimeUnixNano()).Sub(from))))
+		}
+	}
+	require.LessOrEqual(t, len(waiting), 1, "a send names one query at most")
+	return strings.Join(waiting, "")
 }
 
 // queries are the query spans of a send, a line for each. The time a query was

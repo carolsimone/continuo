@@ -14,11 +14,11 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/liveoutput"
 )
 
-// WatchOutput sends the live output of a production attempt until the
-// attempt ended, the caller leaves or the port shuts down. An attempt the
-// port holds no production attempt for is NOT_FOUND; a task id that is no id
-// or a cursor of no entry's form is INVALID_ARGUMENT; a failed read is
-// UNAVAILABLE.
+// WatchOutput sends the live output and the live numbers of a production
+// attempt until the attempt ended, the caller leaves or the port shuts down.
+// An attempt the port holds no production attempt for is NOT_FOUND; a task id
+// that is no id or a cursor of no entry's form is INVALID_ARGUMENT; a failed
+// read is UNAVAILABLE.
 func (s *Server) WatchOutput(req *executionv1.WatchOutputRequest, stream executionv1.WorkerQuery_WatchOutputServer) error {
 	if s.output == nil {
 		return status.Error(codes.Unimplemented, "this port serves no live output")
@@ -75,6 +75,10 @@ func eventToProto(e model.WatchEvent) *executionv1.OutputEvent {
 			c.DownSince = timestamppb.New(*e.Connection.DownSince)
 		}
 		return &executionv1.OutputEvent{Event: &executionv1.OutputEvent_Connection{Connection: c}}
+	case e.Numbers != nil:
+		return &executionv1.OutputEvent{Event: &executionv1.OutputEvent_Numbers{Numbers: numbersToProto(*e.Numbers)}}
+	case e.Queries != nil:
+		return &executionv1.OutputEvent{Event: &executionv1.OutputEvent_Queries{Queries: queriesToProto(*e.Queries)}}
 	}
 	return &executionv1.OutputEvent{Event: &executionv1.OutputEvent_Ended{Ended: &executionv1.AttemptEnded{Status: string(e.Ended)}}}
 }

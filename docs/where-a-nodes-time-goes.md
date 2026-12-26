@@ -14,6 +14,7 @@ This page says:
 - [where you see it](#where-you-see-it)
 - [the eight stages](#the-eight-stages), and what makes each one long
 - [how to read the numbers](#how-to-read-the-numbers), with an example
+- [what you see while the node runs](#while-the-node-runs)
 - [which queries an attempt sent](#the-queries-of-an-attempt)
 - [what `no breakdown` means](#no-breakdown)
 - [what continuo measures in the pod](#what-continuo-measures-in-the-pod), and
@@ -53,10 +54,12 @@ container, and the node's queries added up per kind. `continuo run queries
 [the queries of an attempt](#the-queries-of-an-attempt).
 
 An attempt that still runs shows the stage it is in, and its time says
-`so far`. While the node's runtime works, that stage is called **runtime** on the
-command line. On the pages it has the runtime's name, such as
-`dbt (no breakdown yet)`. The three stages it is made of, and its queries, come
-when the attempt has ended.
+`so far`. The node page shows the most while a node runs: see
+[while the node runs](#while-the-node-runs). On the run page and on the command
+line, the time of the node's runtime is one stage until the attempt has ended. The
+command line calls it **runtime**. The run page calls it by the runtime's name,
+such as `dbt (no breakdown yet)`. The three stages it is made of, and the queries,
+come there when the attempt has ended.
 
 continuo does not mark a node as slower than before. It shows the numbers, and
 you judge them.
@@ -116,6 +119,37 @@ while it works. A stage says how long something took, not when.
 A `0ms` means that the stage took no time that continuo could measure: see
 [how exact the times are](#how-exact-the-times-are). A `—` in the column of a
 system means that the attempt never got to it.
+
+## While the node runs
+
+A node is slow right now. Is it waiting for the warehouse, or does it compute? Open
+its page. Above its output you see the stages of the attempt so far, and the stage
+it is in now. The page gets new numbers about once a second.
+
+A line above the stages shows the attempt's **live numbers**:
+
+- the memory the node's container uses now, and the highest so far
+- the CPU time the container used so far
+- when continuo got these numbers
+- the query the node waits for: its number, its kind, and how long it has run.
+
+Under the line **warehouse time** is the list of queries. It is open, and a query
+comes into it when it has ended. The slowest are first. Choose **As sent** to see
+the newest query last.
+
+Good to know:
+
+- **A Python node names no running query.** The Python runtime tells of a query
+  once it has ended. Until then the time of that query counts as **runtime work**.
+- **A node on dbt v2 shows its memory and its CPU time only.** The same is true for
+  a Python runtime older than 0.22.0. Their runtime stays one part, marked
+  `no breakdown yet`: see [no breakdown](#no-breakdown).
+- **Old numbers mean that no new ones came.** The line says when continuo got them
+  (`read at`). When nothing new came for more than 10 seconds, for example because
+  the worker lost its connection to continuo, the time since then is a part of its
+  own, marked `no breakdown yet`.
+- **continuo keeps only the newest numbers**, and deletes them an hour after the
+  last ones. The final numbers come with the end of the attempt, and stay.
 
 ## The queries of an attempt
 
@@ -211,9 +245,10 @@ continuo's worker, while the node runs and once more when it has ended:
 - when the node's code starts, and when the node's runtime ends
 - the kind, the time and the rows of each query, and its table when the runtime
   names it, but never the SQL
-- the CPU time and the highest memory of the node's container. The memory is read
-  once a second. So a short peak can be missed, and a node that runs for less than
-  a second shows too little memory
+- for a dbt node, the kind of the query that runs now, and when it was sent
+- the CPU time of the node's container, the memory it uses now and the highest
+  memory. The memory is read once a second. So a short peak can be missed, and a
+  node that runs for less than a second shows too little memory
 
 The stages of the runtime, the CPU time, the memory and the queries come from
 these numbers.

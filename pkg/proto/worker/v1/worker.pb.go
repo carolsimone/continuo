@@ -2562,11 +2562,11 @@ func (x *AttemptTelemetry) GetRuntimeExitedAt() *timestamppb.Timestamp {
 	return nil
 }
 
-// NodeTelemetry is what the node telemetry of an attempt that ended adds up to.
-// A number is unset when the worker does not have it. With no runtime_start,
-// warehouse_time and runtime_work there is no breakdown of the attempt, and then
-// there are no query_totals and no queries either. The times are whole
-// microseconds.
+// NodeTelemetry is what the node telemetry of an attempt adds up to: so far while
+// its pod runs (LiveNumbers), and as a whole once it ended (Exit). A number is
+// unset when the worker does not have it. With no runtime_start, warehouse_time
+// and runtime_work there is no breakdown of the attempt, and then there are no
+// query_totals and no queries either. The times are whole microseconds.
 type NodeTelemetry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The CPU time and the most memory the main container used, mask's own
@@ -4181,6 +4181,215 @@ func (x *OutputAnswer) GetRefused() string {
 	return ""
 }
 
+// LiveNumbers is one message of a Numbers call: what an attempt's pod told last.
+type LiveNumbers struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The attempt whose numbers the call carries. The first message holds it and
+	// nothing else, and no later message holds it.
+	Attempt string `protobuf:"bytes,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// The stage the attempt is in, a word of the attempt_stage vocabulary
+	// (pkg/streams/contract.yaml): runtime_start, warehouse_time or runtime_work
+	// while the node's runtime runs, runtime while the pod does not tell which of
+	// the three, and continuo_end once the runtime exited.
+	Stage string `protobuf:"bytes,2,opt,name=stage,proto3" json:"stage,omitempty"`
+	// The memory the main container uses now, unset when it was not measured.
+	MemoryBytes *int64 `protobuf:"varint,3,opt,name=memory_bytes,json=memoryBytes,proto3,oneof" json:"memory_bytes,omitempty"`
+	// The query that has waited longest for its answer, unset when none waits or
+	// the runtime does not tell.
+	Waiting *WaitingQuery `protobuf:"bytes,4,opt,name=waiting,proto3" json:"waiting,omitempty"`
+	// What the attempt's node telemetry adds up to so far.
+	SoFar *NodeTelemetry `protobuf:"bytes,5,opt,name=so_far,json=soFar,proto3" json:"so_far,omitempty"`
+	// True when the query list is the one of the message before, which so_far then
+	// leaves out. The first numbers of a call always carry the list.
+	SameQueries   bool `protobuf:"varint,6,opt,name=same_queries,json=sameQueries,proto3" json:"same_queries,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LiveNumbers) Reset() {
+	*x = LiveNumbers{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LiveNumbers) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LiveNumbers) ProtoMessage() {}
+
+func (x *LiveNumbers) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LiveNumbers.ProtoReflect.Descriptor instead.
+func (*LiveNumbers) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *LiveNumbers) GetAttempt() string {
+	if x != nil {
+		return x.Attempt
+	}
+	return ""
+}
+
+func (x *LiveNumbers) GetStage() string {
+	if x != nil {
+		return x.Stage
+	}
+	return ""
+}
+
+func (x *LiveNumbers) GetMemoryBytes() int64 {
+	if x != nil && x.MemoryBytes != nil {
+		return *x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *LiveNumbers) GetWaiting() *WaitingQuery {
+	if x != nil {
+		return x.Waiting
+	}
+	return nil
+}
+
+func (x *LiveNumbers) GetSoFar() *NodeTelemetry {
+	if x != nil {
+		return x.SoFar
+	}
+	return nil
+}
+
+func (x *LiveNumbers) GetSameQueries() bool {
+	if x != nil {
+		return x.SameQueries
+	}
+	return false
+}
+
+// WaitingQuery is a query whose answer has not come yet. It never holds the
+// query's text.
+type WaitingQuery struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// As in ListedQuery.
+	Position int64  `protobuf:"varint,1,opt,name=position,proto3" json:"position,omitempty"`
+	Kind     string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// How long the query has waited.
+	Time          *durationpb.Duration `protobuf:"bytes,3,opt,name=time,proto3" json:"time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WaitingQuery) Reset() {
+	*x = WaitingQuery{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaitingQuery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaitingQuery) ProtoMessage() {}
+
+func (x *WaitingQuery) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaitingQuery.ProtoReflect.Descriptor instead.
+func (*WaitingQuery) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *WaitingQuery) GetPosition() int64 {
+	if x != nil {
+		return x.Position
+	}
+	return 0
+}
+
+func (x *WaitingQuery) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *WaitingQuery) GetTime() *durationpb.Duration {
+	if x != nil {
+		return x.Time
+	}
+	return nil
+}
+
+// NumbersAnswer is execution-controller's one answer to the first message of a
+// Numbers call.
+type NumbersAnswer struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Why execution-controller refuses the call, for a person (the attempt is not
+	// the worker's); empty when it takes it.
+	Refused       string `protobuf:"bytes,1,opt,name=refused,proto3" json:"refused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NumbersAnswer) Reset() {
+	*x = NumbersAnswer{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NumbersAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NumbersAnswer) ProtoMessage() {}
+
+func (x *NumbersAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NumbersAnswer.ProtoReflect.Descriptor instead.
+func (*NumbersAnswer) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *NumbersAnswer) GetRefused() string {
+	if x != nil {
+		return x.Refused
+	}
+	return ""
+}
+
 // Leave tells the worker to close the control stream and connect again after
 // reconnect_after: the execution-controller instance is shutting down, or the
 // connection reached its maximum age.
@@ -4197,7 +4406,7 @@ type Leave struct {
 
 func (x *Leave) Reset() {
 	*x = Leave{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[48]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4209,7 +4418,7 @@ func (x *Leave) String() string {
 func (*Leave) ProtoMessage() {}
 
 func (x *Leave) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[48]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4222,7 +4431,7 @@ func (x *Leave) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Leave.ProtoReflect.Descriptor instead.
 func (*Leave) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{48}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *Leave) GetReconnectAfter() *durationpb.Duration {
@@ -4252,7 +4461,7 @@ type CertificateRequest struct {
 
 func (x *CertificateRequest) Reset() {
 	*x = CertificateRequest{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[49]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4264,7 +4473,7 @@ func (x *CertificateRequest) String() string {
 func (*CertificateRequest) ProtoMessage() {}
 
 func (x *CertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[49]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4277,7 +4486,7 @@ func (x *CertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertificateRequest.ProtoReflect.Descriptor instead.
 func (*CertificateRequest) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{49}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CertificateRequest) GetCertificateRequest() []byte {
@@ -4301,7 +4510,7 @@ type Certificate struct {
 
 func (x *Certificate) Reset() {
 	*x = Certificate{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[50]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4313,7 +4522,7 @@ func (x *Certificate) String() string {
 func (*Certificate) ProtoMessage() {}
 
 func (x *Certificate) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[50]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4326,7 +4535,7 @@ func (x *Certificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Certificate.ProtoReflect.Descriptor instead.
 func (*Certificate) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{50}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *Certificate) GetResult() isCertificate_Result {
@@ -4691,7 +4900,21 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\fstored_up_to\x18\x01 \x01(\x04R\n" +
 	"storedUpTo\x12\x14\n" +
 	"\x05ended\x18\x02 \x01(\bR\x05ended\x12\x18\n" +
-	"\arefused\x18\x03 \x01(\tR\arefused\"c\n" +
+	"\arefused\x18\x03 \x01(\tR\arefused\"\xfd\x01\n" +
+	"\vLiveNumbers\x12\x18\n" +
+	"\aattempt\x18\x01 \x01(\tR\aattempt\x12\x14\n" +
+	"\x05stage\x18\x02 \x01(\tR\x05stage\x12&\n" +
+	"\fmemory_bytes\x18\x03 \x01(\x03H\x00R\vmemoryBytes\x88\x01\x01\x121\n" +
+	"\awaiting\x18\x04 \x01(\v2\x17.worker.v1.WaitingQueryR\awaiting\x12/\n" +
+	"\x06so_far\x18\x05 \x01(\v2\x18.worker.v1.NodeTelemetryR\x05soFar\x12!\n" +
+	"\fsame_queries\x18\x06 \x01(\bR\vsameQueriesB\x0f\n" +
+	"\r_memory_bytes\"m\n" +
+	"\fWaitingQuery\x12\x1a\n" +
+	"\bposition\x18\x01 \x01(\x03R\bposition\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12-\n" +
+	"\x04time\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x04time\")\n" +
+	"\rNumbersAnswer\x12\x18\n" +
+	"\arefused\x18\x01 \x01(\tR\arefused\"c\n" +
 	"\x05Leave\x12B\n" +
 	"\x0freconnect_after\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x0ereconnectAfter\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"E\n" +
@@ -4700,13 +4923,14 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\vCertificate\x12/\n" +
 	"\x06issued\x18\x01 \x01(\v2\x15.worker.v1.RegisteredH\x00R\x06issued\x12.\n" +
 	"\arefusal\x18\x02 \x01(\v2\x12.worker.v1.RefusalH\x00R\arefusalB\b\n" +
-	"\x06result2\xc7\x02\n" +
+	"\x06result2\x88\x03\n" +
 	"\x10WorkerConnection\x12C\n" +
 	"\bRegister\x12\x1a.worker.v1.RegisterRequest\x1a\x1b.worker.v1.RegisterResponse\x12:\n" +
 	"\bAttempts\x12\x15.worker.v1.FromWorker\x1a\x13.worker.v1.ToWorker(\x010\x01\x128\n" +
 	"\aDeliver\x12\x14.worker.v1.FileChunk\x1a\x15.worker.v1.FileStored(\x01\x129\n" +
 	"\x05Fetch\x12\x17.worker.v1.FetchRequest\x1a\x15.worker.v1.FetchChunk0\x01\x12=\n" +
-	"\x06Output\x12\x16.worker.v1.OutputChunk\x1a\x17.worker.v1.OutputAnswer(\x010\x01B>Z<github.com/carolsimone/continuo/pkg/proto/worker/v1;workerv1b\x06proto3"
+	"\x06Output\x12\x16.worker.v1.OutputChunk\x1a\x17.worker.v1.OutputAnswer(\x010\x01\x12?\n" +
+	"\aNumbers\x12\x16.worker.v1.LiveNumbers\x1a\x18.worker.v1.NumbersAnswer(\x010\x01B>Z<github.com/carolsimone/continuo/pkg/proto/worker/v1;workerv1b\x06proto3"
 
 var (
 	file_proto_worker_v1_worker_proto_rawDescOnce sync.Once
@@ -4720,7 +4944,7 @@ func file_proto_worker_v1_worker_proto_rawDescGZIP() []byte {
 	return file_proto_worker_v1_worker_proto_rawDescData
 }
 
-var file_proto_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_proto_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 56)
 var file_proto_worker_v1_worker_proto_goTypes = []any{
 	(*RegisterRequest)(nil),       // 0: worker.v1.RegisterRequest
 	(*RegisterResponse)(nil),      // 1: worker.v1.RegisterResponse
@@ -4770,107 +4994,115 @@ var file_proto_worker_v1_worker_proto_goTypes = []any{
 	(*OutputChunk)(nil),           // 45: worker.v1.OutputChunk
 	(*OutputEnd)(nil),             // 46: worker.v1.OutputEnd
 	(*OutputAnswer)(nil),          // 47: worker.v1.OutputAnswer
-	(*Leave)(nil),                 // 48: worker.v1.Leave
-	(*CertificateRequest)(nil),    // 49: worker.v1.CertificateRequest
-	(*Certificate)(nil),           // 50: worker.v1.Certificate
-	nil,                           // 51: worker.v1.AdoptableJob.LabelsEntry
-	nil,                           // 52: worker.v1.RecipeJob.LabelsEntry
-	(*timestamppb.Timestamp)(nil), // 53: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 54: google.protobuf.Duration
+	(*LiveNumbers)(nil),           // 48: worker.v1.LiveNumbers
+	(*WaitingQuery)(nil),          // 49: worker.v1.WaitingQuery
+	(*NumbersAnswer)(nil),         // 50: worker.v1.NumbersAnswer
+	(*Leave)(nil),                 // 51: worker.v1.Leave
+	(*CertificateRequest)(nil),    // 52: worker.v1.CertificateRequest
+	(*Certificate)(nil),           // 53: worker.v1.Certificate
+	nil,                           // 54: worker.v1.AdoptableJob.LabelsEntry
+	nil,                           // 55: worker.v1.RecipeJob.LabelsEntry
+	(*timestamppb.Timestamp)(nil), // 56: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 57: google.protobuf.Duration
 }
 var file_proto_worker_v1_worker_proto_depIdxs = []int32{
 	2,  // 0: worker.v1.RegisterResponse.registered:type_name -> worker.v1.Registered
 	3,  // 1: worker.v1.RegisterResponse.refusal:type_name -> worker.v1.Refusal
-	53, // 2: worker.v1.Registered.not_after:type_name -> google.protobuf.Timestamp
+	56, // 2: worker.v1.Registered.not_after:type_name -> google.protobuf.Timestamp
 	8,  // 3: worker.v1.FromWorker.hello:type_name -> worker.v1.Hello
 	27, // 4: worker.v1.FromWorker.progress:type_name -> worker.v1.Progress
 	32, // 5: worker.v1.FromWorker.snapshot_done:type_name -> worker.v1.SnapshotDone
 	34, // 6: worker.v1.FromWorker.exit:type_name -> worker.v1.Exit
 	13, // 7: worker.v1.FromWorker.heartbeat:type_name -> worker.v1.Heartbeat
-	49, // 8: worker.v1.FromWorker.renew:type_name -> worker.v1.CertificateRequest
+	52, // 8: worker.v1.FromWorker.renew:type_name -> worker.v1.CertificateRequest
 	9,  // 9: worker.v1.FromWorker.checks:type_name -> worker.v1.CheckResults
 	11, // 10: worker.v1.ToWorker.welcome:type_name -> worker.v1.Welcome
 	14, // 11: worker.v1.ToWorker.intent:type_name -> worker.v1.Intent
 	38, // 12: worker.v1.ToWorker.exit_stored:type_name -> worker.v1.ExitStored
 	13, // 13: worker.v1.ToWorker.heartbeat:type_name -> worker.v1.Heartbeat
-	50, // 14: worker.v1.ToWorker.certificate:type_name -> worker.v1.Certificate
-	48, // 15: worker.v1.ToWorker.leave:type_name -> worker.v1.Leave
+	53, // 14: worker.v1.ToWorker.certificate:type_name -> worker.v1.Certificate
+	51, // 15: worker.v1.ToWorker.leave:type_name -> worker.v1.Leave
 	7,  // 16: worker.v1.ToWorker.read_log:type_name -> worker.v1.ReadLog
 	6,  // 17: worker.v1.ToWorker.run_checks:type_name -> worker.v1.RunChecks
 	9,  // 18: worker.v1.Hello.checks:type_name -> worker.v1.CheckResults
-	53, // 19: worker.v1.Hello.sent_at:type_name -> google.protobuf.Timestamp
-	54, // 20: worker.v1.CheckResults.clock_offset:type_name -> google.protobuf.Duration
+	56, // 19: worker.v1.Hello.sent_at:type_name -> google.protobuf.Timestamp
+	57, // 20: worker.v1.CheckResults.clock_offset:type_name -> google.protobuf.Duration
 	10, // 21: worker.v1.CheckResults.results:type_name -> worker.v1.CheckResult
-	53, // 22: worker.v1.CheckResult.checked_at:type_name -> google.protobuf.Timestamp
+	56, // 22: worker.v1.CheckResult.checked_at:type_name -> google.protobuf.Timestamp
 	12, // 23: worker.v1.Welcome.accepted:type_name -> worker.v1.Accepted
 	3,  // 24: worker.v1.Welcome.refusal:type_name -> worker.v1.Refusal
 	13, // 25: worker.v1.Accepted.heartbeat:type_name -> worker.v1.Heartbeat
-	53, // 26: worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	53, // 27: worker.v1.Heartbeat.worker_sent_at:type_name -> google.protobuf.Timestamp
-	53, // 28: worker.v1.Heartbeat.received_at:type_name -> google.protobuf.Timestamp
+	56, // 26: worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	56, // 27: worker.v1.Heartbeat.worker_sent_at:type_name -> google.protobuf.Timestamp
+	56, // 28: worker.v1.Heartbeat.received_at:type_name -> google.protobuf.Timestamp
 	19, // 29: worker.v1.Intent.run:type_name -> worker.v1.Run
 	15, // 30: worker.v1.Intent.stop:type_name -> worker.v1.Stop
 	16, // 31: worker.v1.Intent.stop_run:type_name -> worker.v1.StopRun
 	17, // 32: worker.v1.Intent.claim:type_name -> worker.v1.Claim
 	18, // 33: worker.v1.Claim.adoptable_job:type_name -> worker.v1.AdoptableJob
-	51, // 34: worker.v1.AdoptableJob.labels:type_name -> worker.v1.AdoptableJob.LabelsEntry
-	53, // 35: worker.v1.Run.start_by:type_name -> google.protobuf.Timestamp
+	54, // 34: worker.v1.AdoptableJob.labels:type_name -> worker.v1.AdoptableJob.LabelsEntry
+	56, // 35: worker.v1.Run.start_by:type_name -> google.protobuf.Timestamp
 	20, // 36: worker.v1.Run.recipe:type_name -> worker.v1.Recipe
 	22, // 37: worker.v1.Recipe.job:type_name -> worker.v1.RecipeJob
 	23, // 38: worker.v1.Recipe.containers:type_name -> worker.v1.RecipeContainer
 	21, // 39: worker.v1.Recipe.inputs:type_name -> worker.v1.RecipeFile
 	21, // 40: worker.v1.Recipe.outputs:type_name -> worker.v1.RecipeFile
-	52, // 41: worker.v1.RecipeJob.labels:type_name -> worker.v1.RecipeJob.LabelsEntry
+	55, // 41: worker.v1.RecipeJob.labels:type_name -> worker.v1.RecipeJob.LabelsEntry
 	25, // 42: worker.v1.RecipeContainer.env:type_name -> worker.v1.EnvVar
 	26, // 43: worker.v1.RecipeContainer.mounts:type_name -> worker.v1.Mount
 	24, // 44: worker.v1.RecipeContainer.roles:type_name -> worker.v1.RecipeRole
 	33, // 45: worker.v1.Progress.running:type_name -> worker.v1.ContainerRunning
 	28, // 46: worker.v1.Progress.telemetry:type_name -> worker.v1.AttemptTelemetry
-	53, // 47: worker.v1.AttemptTelemetry.job_created_at:type_name -> google.protobuf.Timestamp
-	53, // 48: worker.v1.AttemptTelemetry.pod_has_machine_at:type_name -> google.protobuf.Timestamp
-	53, // 49: worker.v1.AttemptTelemetry.main_container_started_at:type_name -> google.protobuf.Timestamp
-	53, // 50: worker.v1.AttemptTelemetry.code_started_at:type_name -> google.protobuf.Timestamp
-	53, // 51: worker.v1.AttemptTelemetry.runtime_exited_at:type_name -> google.protobuf.Timestamp
-	54, // 52: worker.v1.NodeTelemetry.cpu_time:type_name -> google.protobuf.Duration
-	54, // 53: worker.v1.NodeTelemetry.runtime_start:type_name -> google.protobuf.Duration
-	54, // 54: worker.v1.NodeTelemetry.warehouse_time:type_name -> google.protobuf.Duration
-	54, // 55: worker.v1.NodeTelemetry.runtime_work:type_name -> google.protobuf.Duration
+	56, // 47: worker.v1.AttemptTelemetry.job_created_at:type_name -> google.protobuf.Timestamp
+	56, // 48: worker.v1.AttemptTelemetry.pod_has_machine_at:type_name -> google.protobuf.Timestamp
+	56, // 49: worker.v1.AttemptTelemetry.main_container_started_at:type_name -> google.protobuf.Timestamp
+	56, // 50: worker.v1.AttemptTelemetry.code_started_at:type_name -> google.protobuf.Timestamp
+	56, // 51: worker.v1.AttemptTelemetry.runtime_exited_at:type_name -> google.protobuf.Timestamp
+	57, // 52: worker.v1.NodeTelemetry.cpu_time:type_name -> google.protobuf.Duration
+	57, // 53: worker.v1.NodeTelemetry.runtime_start:type_name -> google.protobuf.Duration
+	57, // 54: worker.v1.NodeTelemetry.warehouse_time:type_name -> google.protobuf.Duration
+	57, // 55: worker.v1.NodeTelemetry.runtime_work:type_name -> google.protobuf.Duration
 	30, // 56: worker.v1.NodeTelemetry.query_totals:type_name -> worker.v1.QueryTotals
 	31, // 57: worker.v1.NodeTelemetry.queries:type_name -> worker.v1.ListedQuery
-	54, // 58: worker.v1.QueryTotals.time:type_name -> google.protobuf.Duration
-	54, // 59: worker.v1.ListedQuery.sent_after:type_name -> google.protobuf.Duration
-	54, // 60: worker.v1.ListedQuery.time:type_name -> google.protobuf.Duration
-	53, // 61: worker.v1.ContainerRunning.since:type_name -> google.protobuf.Timestamp
+	57, // 58: worker.v1.QueryTotals.time:type_name -> google.protobuf.Duration
+	57, // 59: worker.v1.ListedQuery.sent_after:type_name -> google.protobuf.Duration
+	57, // 60: worker.v1.ListedQuery.time:type_name -> google.protobuf.Duration
+	56, // 61: worker.v1.ContainerRunning.since:type_name -> google.protobuf.Timestamp
 	36, // 62: worker.v1.Exit.containers:type_name -> worker.v1.ContainerEnd
 	37, // 63: worker.v1.Exit.output:type_name -> worker.v1.OutputTotal
 	35, // 64: worker.v1.Exit.files:type_name -> worker.v1.FileEnd
 	28, // 65: worker.v1.Exit.telemetry:type_name -> worker.v1.AttemptTelemetry
 	29, // 66: worker.v1.Exit.node_telemetry:type_name -> worker.v1.NodeTelemetry
-	53, // 67: worker.v1.ContainerEnd.started_at:type_name -> google.protobuf.Timestamp
-	53, // 68: worker.v1.ContainerEnd.finished_at:type_name -> google.protobuf.Timestamp
+	56, // 67: worker.v1.ContainerEnd.started_at:type_name -> google.protobuf.Timestamp
+	56, // 68: worker.v1.ContainerEnd.finished_at:type_name -> google.protobuf.Timestamp
 	40, // 69: worker.v1.FileChunk.stamps:type_name -> worker.v1.FileStamp
 	43, // 70: worker.v1.FetchChunk.header:type_name -> worker.v1.FetchHeader
-	53, // 71: worker.v1.OutputChunk.started_at:type_name -> google.protobuf.Timestamp
+	56, // 71: worker.v1.OutputChunk.started_at:type_name -> google.protobuf.Timestamp
 	46, // 72: worker.v1.OutputChunk.end:type_name -> worker.v1.OutputEnd
-	53, // 73: worker.v1.OutputEnd.finished_at:type_name -> google.protobuf.Timestamp
-	54, // 74: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
-	2,  // 75: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
-	3,  // 76: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
-	0,  // 77: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
-	4,  // 78: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
-	39, // 79: worker.v1.WorkerConnection.Deliver:input_type -> worker.v1.FileChunk
-	41, // 80: worker.v1.WorkerConnection.Fetch:input_type -> worker.v1.FetchRequest
-	45, // 81: worker.v1.WorkerConnection.Output:input_type -> worker.v1.OutputChunk
-	1,  // 82: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
-	5,  // 83: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
-	44, // 84: worker.v1.WorkerConnection.Deliver:output_type -> worker.v1.FileStored
-	42, // 85: worker.v1.WorkerConnection.Fetch:output_type -> worker.v1.FetchChunk
-	47, // 86: worker.v1.WorkerConnection.Output:output_type -> worker.v1.OutputAnswer
-	82, // [82:87] is the sub-list for method output_type
-	77, // [77:82] is the sub-list for method input_type
-	77, // [77:77] is the sub-list for extension type_name
-	77, // [77:77] is the sub-list for extension extendee
-	0,  // [0:77] is the sub-list for field type_name
+	56, // 73: worker.v1.OutputEnd.finished_at:type_name -> google.protobuf.Timestamp
+	49, // 74: worker.v1.LiveNumbers.waiting:type_name -> worker.v1.WaitingQuery
+	29, // 75: worker.v1.LiveNumbers.so_far:type_name -> worker.v1.NodeTelemetry
+	57, // 76: worker.v1.WaitingQuery.time:type_name -> google.protobuf.Duration
+	57, // 77: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
+	2,  // 78: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
+	3,  // 79: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
+	0,  // 80: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
+	4,  // 81: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
+	39, // 82: worker.v1.WorkerConnection.Deliver:input_type -> worker.v1.FileChunk
+	41, // 83: worker.v1.WorkerConnection.Fetch:input_type -> worker.v1.FetchRequest
+	45, // 84: worker.v1.WorkerConnection.Output:input_type -> worker.v1.OutputChunk
+	48, // 85: worker.v1.WorkerConnection.Numbers:input_type -> worker.v1.LiveNumbers
+	1,  // 86: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
+	5,  // 87: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
+	44, // 88: worker.v1.WorkerConnection.Deliver:output_type -> worker.v1.FileStored
+	42, // 89: worker.v1.WorkerConnection.Fetch:output_type -> worker.v1.FetchChunk
+	47, // 90: worker.v1.WorkerConnection.Output:output_type -> worker.v1.OutputAnswer
+	50, // 91: worker.v1.WorkerConnection.Numbers:output_type -> worker.v1.NumbersAnswer
+	86, // [86:92] is the sub-list for method output_type
+	80, // [80:86] is the sub-list for method input_type
+	80, // [80:80] is the sub-list for extension type_name
+	80, // [80:80] is the sub-list for extension extendee
+	0,  // [0:80] is the sub-list for field type_name
 }
 
 func init() { file_proto_worker_v1_worker_proto_init() }
@@ -4918,7 +5150,8 @@ func file_proto_worker_v1_worker_proto_init() {
 		(*FetchChunk_Header)(nil),
 		(*FetchChunk_Data)(nil),
 	}
-	file_proto_worker_v1_worker_proto_msgTypes[50].OneofWrappers = []any{
+	file_proto_worker_v1_worker_proto_msgTypes[48].OneofWrappers = []any{}
+	file_proto_worker_v1_worker_proto_msgTypes[53].OneofWrappers = []any{
 		(*Certificate_Issued)(nil),
 		(*Certificate_Refusal)(nil),
 	}
@@ -4928,7 +5161,7 @@ func file_proto_worker_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_worker_v1_worker_proto_rawDesc), len(file_proto_worker_v1_worker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   53,
+			NumMessages:   56,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
