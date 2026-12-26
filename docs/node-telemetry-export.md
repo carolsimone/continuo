@@ -61,7 +61,7 @@ hold them: `Content-Type`, `Content-Encoding`, `Content-Length`, `Host`,
 `Connection`, `Upgrade`, `Trailer` and `Transfer-Encoding`.
 
 **The network.** The worker opens the connection, so your receiver never connects
-to the cluster.
+to the cluster. Each request has a connection of its own.
 
 - An `https://` address goes through the proxy of `worker.proxy.httpsProxy` when
   you set one. List the address's host in `worker.proxy.noProxy` to reach it

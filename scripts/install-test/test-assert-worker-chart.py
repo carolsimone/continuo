@@ -225,9 +225,9 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(self.problems(worker_with_export(mount={"readOnly": None})), ["the folder of the headers is not mounted read-only"])
 
     def test_another_secret_or_one_that_may_be_missing_fails(self):
-        want = "the folder of the headers holds the Secret {}, not otel-headers, which the pod needs to start"
-        self.assertEqual(self.problems(worker_with_export(secret="mine")), [want.format("{'secretName': 'mine'}")])
-        self.assertEqual(self.problems(worker_with_export(volume={"optional": True})), [want.format("{'secretName': 'otel-headers', 'optional': True}")])
+        want = ["the folder of the headers does not hold the Secret otel-headers as one the pod needs to start"]
+        self.assertEqual(self.problems(worker_with_export(secret="mine")), want)
+        self.assertEqual(self.problems(worker_with_export(volume={"optional": True})), want)
 
     def test_a_role_that_names_the_secret_fails(self):
         self.assertEqual(self.problems(worker_with_export(may_read=["identity", "otel-headers"])),

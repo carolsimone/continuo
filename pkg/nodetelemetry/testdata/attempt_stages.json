@@ -82,5 +82,21 @@
     "runtime_start_ms": 800, "warehouse_time_ms": 1700, "runtime_work_ms": 500,
     "ended_ms": 3200,
     "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 380, "runtime_start": 800, "warehouse_time": 1400, "runtime_work": 0, "continuo_end": 0}
+  },
+  {
+    "name": "a code start told with a later clock offset, after more than the runtime start, though no query ran",
+    "dispatched_ms": 100, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "main_container_started_ms": 1000, "code_started_ms": 2030, "runtime_exited_ms": 4000,
+    "runtime_start_ms": 1000, "warehouse_time_ms": 0, "runtime_work_ms": 2000,
+    "ended_ms": 4300,
+    "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 380, "runtime_start": 1000, "warehouse_time": 0, "runtime_work": 2000, "continuo_end": 300}
+  },
+  {
+    "name": "a code start told with a later clock offset, before the runtime start was over",
+    "dispatched_ms": 100, "job_created_ms": 220, "pod_has_machine_ms": 620,
+    "main_container_started_ms": 1000, "code_started_ms": 1970, "runtime_exited_ms": 4000,
+    "runtime_start_ms": 1000, "warehouse_time_ms": 1500, "runtime_work_ms": 500,
+    "ended_ms": 4300,
+    "stages": {"continuo_wait": 120, "kubernetes_wait": 400, "kubernetes_start": 380, "runtime_start": 1000, "warehouse_time": 1500, "runtime_work": 500, "continuo_end": 300}
   }
 ]

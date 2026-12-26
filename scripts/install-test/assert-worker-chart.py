@@ -258,10 +258,10 @@ def job_port_problems(docs):
     return problems
 
 
-def export_problems(docs, endpoint, secret):
+def export_problems(docs, endpoint, headers_name):
     """Returns a sentence for each way the worker of the render would not send node
-    telemetry to endpoint with the headers of the Secret secret, each empty when
-    there is none."""
+    telemetry to endpoint with the headers of the Secret named headers_name, each
+    empty when there is none."""
     objects = {key(d): d for d in docs}
     worker, role = objects.get(("Deployment", "worker")), objects.get(("Role", "worker"))
     if worker is None or role is None:
@@ -274,7 +274,7 @@ def export_problems(docs, endpoint, secret):
     if got != (endpoint or None):
         problems.append(f"the worker gets WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT {got}, not {endpoint or None}")
     folder = env.get("WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR")
-    if not secret:
+    if not headers_name:
         if folder is not None:
             problems.append(f"the worker gets WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR {folder}, and there is no Secret with headers")
         return problems
@@ -284,11 +284,11 @@ def export_problems(docs, endpoint, secret):
     else:
         if not mount.get("readOnly"):
             problems.append("the folder of the headers is not mounted read-only")
-        volume = next((v for v in spec.get("volumes", []) if v["name"] == mount["name"]), {}).get("secret")
-        if volume != {"secretName": secret}:
-            problems.append(f"the folder of the headers holds the Secret {volume}, not {secret}, which the pod needs to start")
-    if any(secret in rule.get("resourceNames", []) for rule in role.get("rules", [])):
-        problems.append(f"the Role worker names the Secret {secret}, which the kubelet mounts: the worker needs no permission to read it")
+        volume = next((v for v in spec.get("volumes", []) if v["name"] == mount["name"]), None)
+        if volume != {"name": mount["name"], "secret": {"secretName": headers_name}}:
+            problems.append(f"the folder of the headers does not hold the Secret {headers_name} as one the pod needs to start")
+    if any(headers_name in rule.get("resourceNames", []) for rule in role.get("rules", [])):
+        problems.append(f"the Role worker names the Secret {headers_name}, which the kubelet mounts: the worker needs no permission to read it")
     return problems
 
 
@@ -321,12 +321,12 @@ def main():
         logger.info("the pods of the worker's Jobs reach its file port and its telemetry port in %s", sys.argv[2])
         return
     if sys.argv[1:2] == ["--export"] and len(sys.argv) == 5:
-        endpoint, secret, render = sys.argv[2:]
-        problems = export_problems(load(render), endpoint, secret)
+        endpoint, headers_name, render = sys.argv[2:]
+        problems = export_problems(load(render), endpoint, headers_name)
         if problems:
             logger.error("FAIL: %s:\n%s", render, "\n".join("- " + p for p in problems))
             sys.exit(1)
-        logger.info("the worker of %s exports node telemetry to %s with the headers of %s", render, endpoint or "no address", secret or "no Secret")
+        logger.info("the worker of %s exports node telemetry to %s with the headers of %s", render, endpoint or "no address", headers_name or "no Secret")
         return
     p = argparse.ArgumentParser()
     p.add_argument("worker")

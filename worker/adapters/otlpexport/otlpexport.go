@@ -4,7 +4,8 @@
 //
 // It follows no redirect, so the headers of the tenant's Secret, which can hold a
 // key, go to that address alone. No error holds the value of a header or a text the
-// address answered with.
+// address answered with, and each request has a connection of its own, because Go
+// writes in the log what comes on a connection it keeps for the next request.
 package otlpexport
 
 import (
@@ -86,6 +87,7 @@ func (s *Sender) Send(ctx context.Context, traces []telemetryexport.Trace) (refu
 	if err != nil {
 		return 0, err
 	}
+	req.Close = true
 	req.Header.Set("User-Agent", "continuo-worker")
 	for name, value := range headers {
 		req.Header.Set(name, value)
@@ -97,11 +99,11 @@ func (s *Sender) Send(ctx context.Context, traces []telemetryexport.Trace) (refu
 		return 0, fmt.Errorf("no answer from the address: %w", withoutItsText(err, connected.Load()))
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// An answer that breaks off still said, with its status, what became of the spans.
-	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes))
 	if status := resp.StatusCode; status < 200 || status > 299 {
 		return 0, notTaken(resp)
 	}
+	// An answer that breaks off still said, with its status, what became of the spans.
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes))
 	return min(rejectedSpans(answer), spans), nil
 }
 

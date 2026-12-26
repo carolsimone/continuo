@@ -216,7 +216,7 @@ func stagesOf(task protocol.TaskAttempt, rec attempt.Record, end time.Time) []st
 		stages = slices.Insert(stages, 0, stage{name: nodetelemetry.SpanContinuoLeaseWait, start: onWorkersClock(task.TaskReadyAt, rec)})
 	}
 	if before, after := runtimeSpans(rec.Runtime); before != "" && n.HasBreakdown() && !rec.Telemetry.CodeStartedAt.IsZero() {
-		stages = append(stages, stage{name: before, runtime: true, start: started}, stage{name: after, runtime: true, start: rec.Telemetry.CodeStartedAt})
+		stages = append(stages, stage{name: before, runtime: true, start: started}, stage{name: after, runtime: true, start: codeStart(rec, started)})
 	} else {
 		stages = append(stages, stage{name: nodetelemetry.SpanRuntime, runtime: true, start: started})
 	}
@@ -297,6 +297,28 @@ func runtimeMoments(rec attempt.Record) (started, exited time.Time) {
 		}
 	}
 	return started, exited
+}
+
+// codeStart is when the node's code started, in an attempt whose main container started
+// at started. The pod tells the two moments in different sends, each by a comparison of
+// the clocks of its own, so the time between them can be off. It is no shorter than the
+// runtime start, and no longer than that and the whole warehouse time, which the pod
+// measured by one clock.
+func codeStart(rec attempt.Record, started time.Time) time.Time {
+	at := rec.Telemetry.CodeStartedAt
+	if started.IsZero() {
+		return at
+	}
+	first := started.Add(*rec.NodeTelemetry.RuntimeStart)
+	last := first.Add(*rec.NodeTelemetry.WarehouseTime)
+	switch {
+	case at.Before(first):
+		return first
+	case at.After(last):
+		return last
+	default:
+		return at
+	}
 }
 
 // spreadWarehouseTime sets the warehouse time inside each of the runtime's stages.

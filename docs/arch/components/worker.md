@@ -695,6 +695,7 @@ Every span names the tenant, the project, the node, the schedule, the run, the t
 The stages are the ones run-controller works out for continuo's own pages ("The stages of an attempt" in `components/run-controller.md`).
 While every moment is known the two tell the same times, which the attempts of `pkg/nodetelemetry/testdata/attempt_stages.json` hold them to: a test of each side reads them.
 A stage whose start or end nobody told is `unknown` in run-controller; a span needs both, so in the export the moment counts as the next one told, or as the attempt's end when there is none, and the next stage has no length.
+The pod tells the start of the main container and the code start in different sends, each with a clock offset of its own, so in the export the code start is no earlier than the runtime start after the first, and no later than that and the whole warehouse time.
 An attempt whose code start is not known, or whose record does not name its runtime, has one span `runtime` in the export, with or without a split.
 Every time is on the worker's clock: "task ready" and "dispatch", which run-controller stamps, are turned by the clock offset of the record, or by the one of now when the record has none.
 The last stage, `continuo end`, and the attempt span end when the worker got ExitStored.
@@ -715,6 +716,7 @@ A request holds whole attempts, up to 512 spans together, or one attempt with mo
 A second try carries the same spans with the same IDs, since those are made from the attempt's ID, so a receiver that had taken the first one can tell.
 The worker reads the headers from the Secret's folder before each request, so a changed value needs no restart, and it follows no redirect, so they go to the tenant's address alone.
 No message holds the value of a header or a text the address answered with: Go's own errors can quote what came back, so once the connection is open the worker tells only the errors of the network, of time and of a closed connection (`withoutItsText`).
+Each request has a connection of its own, which the worker closes after the answer, because Go writes in the log what comes on a connection it keeps for the next request.
 The log tells of the same trouble at most once a minute, and the metrics count every span sent and dropped (see "Metrics").
 
 **When the worker stops**, it goes on for up to 5 seconds and sends what waits, each request once; the rest is dropped (`stopping`), and so is an attempt stored after that.

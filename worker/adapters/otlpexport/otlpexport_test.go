@@ -1,8 +1,11 @@
 package otlpexport_test
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -188,6 +191,58 @@ func TestNoErrorHoldsWhatTheAddressAnswered(t *testing.T) {
 	_, err = send(t, newSender(t, astray.URL, key))
 	require.ErrorIs(t, err, ports.ErrSpansRefused)
 	assert.NotContains(t, err.Error(), "s3cret")
+}
+
+// raw is an address that answers a request with exactly these bytes. closed then tells
+// whether the sender closed the connection, which the address itself does after 5 seconds.
+func raw(t *testing.T, answer string) (to string, closed <-chan bool) {
+	t.Helper()
+	bySender := make(chan bool, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if !assert.NoError(t, err) {
+			return
+		}
+		assert.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+		_, _ = io.WriteString(conn, answer)
+		_, err = io.Copy(io.Discard, conn)
+		_ = conn.Close()
+		bySender <- !errors.Is(err, os.ErrDeadlineExceeded)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL, bySender
+}
+
+// An address can send a header's value after an answer that is complete, and Go's own
+// HTTP client writes in the process's log what comes on a connection it keeps.
+func TestTheLogHoldsNothingThatComesAfterAnAnswer(t *testing.T) {
+	for name, answer := range map[string]string{
+		"a refusal longer than it says":   "HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\nno, invalid key s3cret",
+		"a refusal that says it is empty": "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\ninvalid key s3cret",
+		"a success longer than it says":   "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\nthe key was s3cret",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var written bytes.Buffer
+			log.SetOutput(&written)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			to, closed := raw(t, answer)
+
+			_, _ = send(t, newSender(t, to, ""))
+
+			assert.True(t, <-closed, "the sender closes the connection")
+			assert.Empty(t, written.String())
+		})
+	}
+}
+
+// An address that changes to another protocol says no more in HTTP, so there is
+// nothing to wait for.
+func TestAnAnswerThatChangesTheProtocolEndsTheRequest(t *testing.T) {
+	to, closed := raw(t, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n")
+	_, err := send(t, newSender(t, to, ""))
+	require.ErrorIs(t, err, ports.ErrSpansRefused)
+	assert.True(t, <-closed, "the sender closes the connection")
 }
 
 // An address that cannot be reached answered nothing, so the error says all of it.
