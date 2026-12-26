@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -215,6 +216,24 @@ func TestExit_ACreateThatFailsEveryTryFailsItsLegWithTheJobsMessage(t *testing.T
 	assert.Equal(t, true, leg["candidate_schema_not_created"])
 	assert.Equal(t, denied, leg["error_detail"])
 	assert.Empty(t, f.reports(t))
+}
+
+// A schema Job's message longer than the limit is stored cut before the
+// character the limit falls inside of: Postgres refuses half a character, and
+// the worker would send the exit record again for ever.
+func TestExit_ALongSchemaJobMessageIsCutBetweenCharactersAndEndsTheTry(t *testing.T) {
+	f := newFixture(t)
+	release := f.gatedLeg(t)
+	first := f.tries(t, model.ModeSchemaCreate, release)[0]
+	start := strings.Repeat("x", 1999)
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, first.ID(), ended(1, start+"→ the rest")))
+
+	tries := f.tries(t, model.ModeSchemaCreate, release)
+	require.Len(t, tries, 2, "the failed try is followed by the next one")
+	assert.Equal(t, "failed", tries[0].Outcome())
+	require.NotNil(t, tries[0].ErrorMessage())
+	assert.Equal(t, start+"...[truncated]", *tries[0].ErrorMessage())
 }
 
 // A create the worker refused before its Job ran (its project maps no

@@ -118,6 +118,30 @@ func TestAContainersOutputCrossesTheCarrier(t *testing.T) {
 	assert.Equal(t, uint64(2), f.outputs.messages["a-1/dbt-job"][1].GetOffset())
 }
 
+// The end of a container with no end time crosses the carrier with the zero time,
+// which execution-controller reads as no time.
+func TestAnEndWithNoTimeCrossesTheCarrierWithTheZeroTime(t *testing.T) {
+	f := startFakeEC(t)
+	f.outputs.init()
+	stream, _ := openStream(t, f)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	call, _, err := stream.Output(ctx, "a-1", "dbt-job", time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+
+	require.NoError(t, call.End(protocol.OutputEnd{ExitCode: 137, Reason: "ContainerStatusUnknown"}))
+	call.Close()
+
+	f.outputs.mu.Lock()
+	defer f.outputs.mu.Unlock()
+	end := f.outputs.ends["a-1/dbt-job"]
+	require.NotNil(t, end)
+	assert.Equal(t, int32(137), end.GetExitCode())
+	assert.Equal(t, "ContainerStatusUnknown", end.GetReason())
+	require.NotNil(t, end.GetFinishedAt(), "a time left out would read as 1970")
+	assert.True(t, end.GetFinishedAt().AsTime().IsZero())
+}
+
 // A refused call returns execution-controller's reason and its end.
 func TestARefusedOutputCallSaysWhy(t *testing.T) {
 	f := startFakeEC(t)

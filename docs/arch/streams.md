@@ -1591,6 +1591,8 @@ the pod's machine is off the worker's, and the worker turns them into its own
 clock first.
 `started_at` and `finished_at` are the times the kubelet of the machine the pod
 ran on wrote: that machine's clock, in whole seconds.
+One that Kubernetes does not give is absent, as `finished_at` is of a container
+it cannot find any more, and `execution_seconds` is absent without both.
 `pkg/events.DecodeTaskStatusReport` refuses, as
 permanent, an unreadable envelope or another `schema_version`, a `run_id` or
 `task_id` that is not a UUID, a missing or negative `attempt`, a `status` other

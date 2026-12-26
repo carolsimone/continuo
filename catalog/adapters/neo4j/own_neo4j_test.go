@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/testdeps"
+	"github.com/carolsimone/continuo/pkg/testdeps/testcontainer"
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -48,14 +49,11 @@ func TestMain(m *testing.M) {
 
 func startOwnNeo4j() {
 	ctx := context.Background()
-	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        ownNeo4jImage,
-			ExposedPorts: []string{"7687/tcp"},
-			Env:          map[string]string{"NEO4J_AUTH": "neo4j/" + ownNeo4jPassword},
-			WaitingFor:   wait.ForLog("Started.").WithStartupTimeout(2 * time.Minute),
-		},
-		Started: true,
+	c, err := testcontainer.Start(ctx, testcontainers.ContainerRequest{
+		Image:        ownNeo4jImage,
+		ExposedPorts: []string{"7687/tcp"},
+		Env:          map[string]string{"NEO4J_AUTH": "neo4j/" + ownNeo4jPassword},
+		WaitingFor:   wait.ForLog("Started.").WithStartupTimeout(2 * time.Minute),
 	})
 	if c != nil {
 		ownNeo4jContainer.container = c
