@@ -7,7 +7,7 @@ dependencies = [
     "redis>=8.2.1",
     "grpcio>=1.86.1",
     "protobuf>=7.37.1",
-    "boto3>=1.45.5",
+    "boto3>=1.45.8",
     "prometheus-client==0.27.0",
     "continuo-contracts==0.5.0",
     "cryptography>=51.0.1",
