@@ -380,9 +380,9 @@ It happens in two cases:
   not record these times. The stages before the start of its main container are
   unknown.
 - **Nobody saw the main container end.** The pod's machine was lost, the Job
-  disappeared, Kubernetes deleted the pod because the attempt ran past its time
-  limit, or the pod was gone before the worker saw its end. Every stage after the
-  last moment continuo knows of is unknown.
+  disappeared, or the pod was gone before the worker saw its end, for example
+  because the worker restarted while Kubernetes stopped an attempt that ran past
+  its time limit. Every stage after the last moment continuo knows of is unknown.
 
 continuo still knows the whole time, and how long the unknown stages took
 together. The list of an attempt's stages shows both. There, the hollow bar of an

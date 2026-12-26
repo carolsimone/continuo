@@ -19,7 +19,7 @@ func TestTheRecordNamesItsContainersAndCarriesADigest(t *testing.T) {
 	o := attempt.Observation{JobPresent: true, JobFailed: true, Pods: []attempt.Pod{{Phase: attempt.PhaseFailed,
 		Inits: []attempt.Container{{Name: "setup", StartedAt: &started, Terminated: true, FinishedAt: &started}},
 		Main:  attempt.Container{Name: "dbt-job", StartedAt: &started, Terminated: true, ExitCode: 1, Reason: "Error", FinishedAt: &finished}}}}
-	ends := o.ContainerEnds()
+	ends := o.ContainerEnds(nil)
 	require.Len(t, ends, 2)
 	assert.Equal(t, attempt.ContainerEnd{Name: "setup", Init: true, Terminated: true, StartedAt: &started, FinishedAt: &started}, ends[0])
 	assert.Equal(t, attempt.ContainerEnd{Name: "dbt-job", Terminated: true, ExitCode: 1, Reason: "Error", StartedAt: &started, FinishedAt: &finished}, ends[1])

@@ -258,7 +258,8 @@ const (
 // The attempt runs for about a minute, so its reports also show what the
 // telemetry process in its pod tells: while the attempt runs, when its main
 // container and the node's code started; once it has ended, what the main container
-// used.
+// used, and when and how it ended, though Kubernetes deletes the pod before it marks
+// the Job failed.
 func TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -318,6 +319,11 @@ func TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry(t *testing.T) {
 	require.NotNil(t, failed.NodeTelemetry, "the final report carries what the pod told until the deadline")
 	assert.NotNil(t, failed.NodeTelemetry.CPUTimeSeconds, "the main container's CPU time")
 	assert.NotNil(t, failed.NodeTelemetry.MemoryPeakBytes, "the main container's memory peak")
+	require.NotNil(t, failed.StartedAt, "the final report tells when the main container started")
+	require.NotNil(t, failed.FinishedAt, "the final report tells when the main container ended")
+	assert.False(t, failed.FinishedAt.Before(*failed.StartedAt), "the main container started at %s and ended at %s", failed.StartedAt, failed.FinishedAt)
+	assert.NotNil(t, failed.ExecutionSeconds, "the final report tells how long the main container ran")
+	assert.NotNil(t, failed.ExitCode, "the final report tells the main container's exit code")
 	running := waitForReport(t, ctx, reports, runID, model.AttemptStatusRunning)
 	assert.NotNil(t, running.MainContainerStartedAt, "while the attempt ran, a report told when its main container started")
 	assert.NotNil(t, running.CodeStartedAt, "while the attempt ran, a report told when the node's code started")

@@ -271,12 +271,28 @@ func initBlockLeftOut(container string, size int) string {
 	return fmt.Sprintf("the result block of init container %s was %d bytes, more than an exit record carries", container, size)
 }
 
+// MainEnd returns how the main container of a pod ended, nil while none has.
+func (o Observation) MainEnd() *ContainerEnd {
+	for _, p := range o.Pods {
+		if p.Main.Terminated {
+			end := endOf(p.Main, false)
+			return &end
+		}
+	}
+	return nil
+}
+
 // ContainerEnds returns every container of the pod that decides the
 // attempt, init containers first: the pod whose main container terminated,
-// else the first pod. It returns none when the Job made no pod.
-func (o Observation) ContainerEnds() []ContainerEnd {
+// else the first pod. When o shows no pod, as once Kubernetes deleted it, it
+// returns seen alone, the MainEnd an earlier read of the attempt showed, and
+// none when no read showed one.
+func (o Observation) ContainerEnds(seen *ContainerEnd) []ContainerEnd {
 	if len(o.Pods) == 0 {
-		return nil
+		if seen == nil {
+			return nil
+		}
+		return []ContainerEnd{*seen}
 	}
 	pod := o.Pods[0]
 	for _, p := range o.Pods {
