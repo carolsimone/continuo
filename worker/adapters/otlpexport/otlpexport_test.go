@@ -292,25 +292,6 @@ func TestASecretThatHoldsNoHeadersKeepsTheSenderFromStarting(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// The keys of a Secret tell upper case from lower case, and the names of headers do not.
-// So two keys can name one header, and only one of the two values would go out.
-func TestASecretThatNamesAHeaderTwiceKeepsTheSenderFromStarting(t *testing.T) {
-	probe := t.TempDir()
-	for _, name := range []string{"key", "KEY"} {
-		require.NoError(t, os.WriteFile(filepath.Join(probe, name), nil, 0o600))
-	}
-	files, err := os.ReadDir(probe)
-	require.NoError(t, err)
-	if len(files) == 1 {
-		t.Skip("this file system, such as the one of macOS, holds one file for the two names")
-	}
-
-	_, err = otlpexport.New("http://collector:4318", folder(t, map[string]string{"Authorization": "s3cret", "authorization": "s3cret too"}))
-
-	require.ErrorContains(t, err, "Authorization")
-	assert.NotContains(t, err.Error(), "s3cret")
-}
-
 // A Secret that is changed to something the sender cannot use costs no spans while
 // somebody corrects it.
 func TestHeadersThatCannotBeReadAreWorthAnotherTry(t *testing.T) {

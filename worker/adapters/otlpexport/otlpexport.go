@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -89,9 +90,7 @@ func (s *Sender) Send(ctx context.Context, traces []telemetryexport.Trace) (refu
 	}
 	req.Close = true
 	req.Header.Set("User-Agent", "continuo-worker")
-	for name, value := range headers {
-		req.Header.Set(name, value)
-	}
+	maps.Copy(req.Header, headers)
 	req.Header.Set("Content-Type", nodetelemetry.PortContentType)
 
 	resp, err := s.transport.RoundTrip(req)
@@ -192,7 +191,7 @@ var ownHeaders = []string{"Connection", "Content-Encoding", "Content-Length", "C
 
 // headers reads the headers of the tenant's Secret from its folder, nil when there is
 // no Secret. Its errors name the key, never the value.
-func (s *Sender) headers() (map[string]string, error) {
+func (s *Sender) headers() (http.Header, error) {
 	if s.headersDir == "" {
 		return nil, nil
 	}
@@ -200,7 +199,7 @@ func (s *Sender) headers() (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the headers of node telemetry export: %w", err)
 	}
-	out := map[string]string{}
+	secret := map[string]string{}
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasPrefix(name, "..") {
@@ -210,22 +209,36 @@ func (s *Sender) headers() (map[string]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read the headers of node telemetry export: %w", err)
 		}
-		header := http.CanonicalHeaderKey(name)
-		value := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+		secret[name] = string(raw)
+	}
+	out, err := headersOf(secret)
+	if err != nil {
+		return nil, fmt.Errorf("the headers of node telemetry export: %w", err)
+	}
+	return out, nil
+}
+
+// headersOf are the headers of a Secret with these keys and values. The keys tell upper
+// case from lower case and the names of headers do not, so two keys can name one header:
+// only one of the two values would go out, and which one would be a matter of chance.
+func headersOf(secret map[string]string) (http.Header, error) {
+	out := http.Header{}
+	for name, value := range secret {
+		value = strings.TrimSuffix(strings.TrimSuffix(value, "\n"), "\r")
 		switch {
 		case !httpguts.ValidHeaderFieldName(name):
-			return nil, fmt.Errorf("the headers of node telemetry export: the key %q of the Secret is no name of an HTTP header", name)
-		case slices.Contains(ownHeaders, header):
-			return nil, fmt.Errorf("the headers of node telemetry export: the worker sets the header %s itself, so the Secret cannot hold it", name)
-		case out[header] != "":
-			return nil, fmt.Errorf("the headers of node telemetry export: two keys of the Secret name the header %s, whose name is the same in upper and lower case", header)
+			return nil, fmt.Errorf("the key %q of the Secret is no name of an HTTP header", name)
+		case slices.Contains(ownHeaders, http.CanonicalHeaderKey(name)):
+			return nil, fmt.Errorf("the worker sets the header %s itself, so the Secret cannot hold it", name)
+		case out.Get(name) != "":
+			return nil, fmt.Errorf("two keys of the Secret name the header %s, whose name is the same in upper and lower case", http.CanonicalHeaderKey(name))
 		case value == "" || !httpguts.ValidHeaderFieldValue(value):
-			return nil, fmt.Errorf("the headers of node telemetry export: the value of the key %s of the Secret is empty or has a character that an HTTP header cannot have, such as a line break", name)
+			return nil, fmt.Errorf("the value of the key %s of the Secret is empty or has a character that an HTTP header cannot have, such as a line break", name)
 		}
-		out[header] = value
+		out.Set(name, value)
 	}
 	if len(out) == 0 {
-		return nil, errors.New("the headers of node telemetry export: the Secret holds no key")
+		return nil, errors.New("the Secret holds no key")
 	}
 	return out, nil
 }
