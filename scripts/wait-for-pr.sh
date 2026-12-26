@@ -87,6 +87,7 @@ refuse_handled() {
   echo "cannot read or write the handled file ${HANDLED}" >&2
   exit 2
 }
+# The caller appends to the file, so one it cannot write is refused at the start.
 if [ -d "$HANDLED" ] || { [ -e "$HANDLED" ] && ! { [ -r "$HANDLED" ] && [ -w "$HANDLED" ]; }; } ||
   { ! [ -e "$HANDLED" ] && ! [ -w "$(dirname "$HANDLED")" ]; }; then
   refuse_handled
@@ -152,9 +153,9 @@ while :; do
   read_comments "$work/comments"
   found="$(cat "$work/comments")"
 
-  handled="$HANDLED"
-  [ -e "$handled" ] || handled=/dev/null
-  new="$(printf '%s\n' "$found" | awk -v handled="$handled" '
+  handled_source="$HANDLED"
+  [ -e "$HANDLED" ] || handled_source=/dev/null
+  new="$(printf '%s\n' "$found" | awk -v handled="$handled_source" '
     BEGIN { while ((status = (getline line < handled)) > 0) { split(line, f, " "); seen[f[1] " " f[2]] = 1 }
             if (status < 0) exit 2 }
     NF && !(($1 " " $2) in seen) { print }')" || refuse_handled

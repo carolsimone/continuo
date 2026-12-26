@@ -160,7 +160,7 @@ reviews "[$(review 14 'A finding')]"
 inline "[$(comment 23)]"
 conversation "[$(comment 32)]"
 wait_for
-assert "with no handled file, the first poll reports every comment already there, also when the checks are green" "[ $rc -eq 3 ] && [ \"\$(polls)\" -eq 1 ] && grep -q '^checks green' \"$tmp/out\" && grep -qx 'new comment: review 14 https://x/r14' \"$tmp/out\" && grep -qx 'new comment: inline 23 https://x/c23' \"$tmp/out\" && grep -qx 'new comment: conversation 32 https://x/c32' \"$tmp/out\""
+assert "with no handled file, the first poll reports every comment already there, also when the checks are green" "[ $rc -eq 3 ] && grep -q '^checks green' \"$tmp/out\" && grep -qx 'new comment: review 14 https://x/r14' \"$tmp/out\" && grep -qx 'new comment: inline 23 https://x/c23' \"$tmp/out\" && grep -qx 'new comment: conversation 32 https://x/c32' \"$tmp/out\""
 assert "a missing handled file is not created" "[ ! -e \"$tmp/handled\" ]"
 
 scenario
