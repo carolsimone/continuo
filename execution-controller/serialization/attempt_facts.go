@@ -13,40 +13,46 @@ import (
 // deployments.facts JSONB column. Every field is omitted while unknown;
 // failure_class is written from failure_reason and ignored on reading.
 type AttemptFactsDTO struct {
-	JobCreatedAt        *time.Time                         `json:"job_created_at,omitempty"`
-	PodHasMachineAt     *time.Time                         `json:"pod_has_machine_at,omitempty"`
-	PodName             string                             `json:"pod_name,omitempty"`
-	MachineName         string                             `json:"machine_name,omitempty"`
-	StartedAt           *time.Time                         `json:"started_at,omitempty"`
-	FinishedAt          *time.Time                         `json:"finished_at,omitempty"`
-	ExitCode            *int32                             `json:"exit_code,omitempty"`
-	FailedContainer     string                             `json:"failed_container,omitempty"`
-	TerminationReason   string                             `json:"termination_reason,omitempty"`
-	JobSucceeded        bool                               `json:"job_succeeded,omitempty"`
-	Message             string                             `json:"message,omitempty"`
-	NothingToDo         bool                               `json:"nothing_to_do,omitempty"`
-	LogKey              string                             `json:"log_s3_key,omitempty"`
-	RunResultsKey       string                             `json:"run_results_uri,omitempty"`
-	LogMessage          string                             `json:"log_message,omitempty"`
-	CustomerLog         string                             `json:"customer_log,omitempty"`
-	CustomerLogComplete bool                               `json:"customer_log_complete,omitempty"`
-	ParseCache          string                             `json:"parse_cache,omitempty"`
-	ParseCacheReason    string                             `json:"parse_cache_reason,omitempty"`
-	DependentsCheck     *pkgevents.DependentsCheckFindings `json:"dependents_check,omitempty"`
-	Tables              []pkgevents.TableAnswer            `json:"tables,omitempty"`
-	StopRequestedAt     *time.Time                         `json:"stop_requested_at,omitempty"`
-	FailureClass        string                             `json:"failure_class,omitempty"`
-	FailureReason       string                             `json:"failure_reason,omitempty"`
-	EndingReason        string                             `json:"ending_reason,omitempty"`
-	WorkerStop          string                             `json:"worker_stop,omitempty"`
+	JobCreatedAt           *time.Time                         `json:"job_created_at,omitempty"`
+	PodHasMachineAt        *time.Time                         `json:"pod_has_machine_at,omitempty"`
+	PodName                string                             `json:"pod_name,omitempty"`
+	MachineName            string                             `json:"machine_name,omitempty"`
+	MainContainerStartedAt *time.Time                         `json:"main_container_started_at,omitempty"`
+	CodeStartedAt          *time.Time                         `json:"code_started_at,omitempty"`
+	RuntimeExitedAt        *time.Time                         `json:"runtime_exited_at,omitempty"`
+	NodeTelemetry          *pkgevents.NodeTelemetry           `json:"node_telemetry,omitempty"`
+	StartedAt              *time.Time                         `json:"started_at,omitempty"`
+	FinishedAt             *time.Time                         `json:"finished_at,omitempty"`
+	ExitCode               *int32                             `json:"exit_code,omitempty"`
+	FailedContainer        string                             `json:"failed_container,omitempty"`
+	TerminationReason      string                             `json:"termination_reason,omitempty"`
+	JobSucceeded           bool                               `json:"job_succeeded,omitempty"`
+	Message                string                             `json:"message,omitempty"`
+	NothingToDo            bool                               `json:"nothing_to_do,omitempty"`
+	LogKey                 string                             `json:"log_s3_key,omitempty"`
+	RunResultsKey          string                             `json:"run_results_uri,omitempty"`
+	LogMessage             string                             `json:"log_message,omitempty"`
+	CustomerLog            string                             `json:"customer_log,omitempty"`
+	CustomerLogComplete    bool                               `json:"customer_log_complete,omitempty"`
+	ParseCache             string                             `json:"parse_cache,omitempty"`
+	ParseCacheReason       string                             `json:"parse_cache_reason,omitempty"`
+	DependentsCheck        *pkgevents.DependentsCheckFindings `json:"dependents_check,omitempty"`
+	Tables                 []pkgevents.TableAnswer            `json:"tables,omitempty"`
+	StopRequestedAt        *time.Time                         `json:"stop_requested_at,omitempty"`
+	FailureClass           string                             `json:"failure_class,omitempty"`
+	FailureReason          string                             `json:"failure_reason,omitempty"`
+	EndingReason           string                             `json:"ending_reason,omitempty"`
+	WorkerStop             string                             `json:"worker_stop,omitempty"`
 }
 
 // AttemptFactsFromDomain maps attempt facts to their DTO.
 func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 	return AttemptFactsDTO{
 		JobCreatedAt: f.Telemetry.JobCreatedAt, PodHasMachineAt: f.Telemetry.PodHasMachineAt,
-		PodName: f.Telemetry.PodName, MachineName: f.Telemetry.MachineName,
-		StartedAt: f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode, FailedContainer: f.FailedContainer,
+		PodName: f.Telemetry.PodName, MachineName: f.Telemetry.MachineName, MainContainerStartedAt: f.Telemetry.MainContainerStartedAt,
+		CodeStartedAt: f.Telemetry.CodeStartedAt, RuntimeExitedAt: f.Telemetry.RuntimeExitedAt,
+		NodeTelemetry: pkgevents.NodeTelemetryOf(f.NodeTelemetry),
+		StartedAt:     f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode, FailedContainer: f.FailedContainer,
 		TerminationReason: f.TerminationReason,
 		JobSucceeded:      f.JobSucceeded,
 		Message:           f.Message, NothingToDo: f.NothingToDo,
@@ -65,8 +71,10 @@ func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 func (d AttemptFactsDTO) ToDomain() model.AttemptFacts {
 	return model.AttemptFacts{
 		Telemetry: workerconn.Telemetry{JobCreatedAt: d.JobCreatedAt, PodHasMachineAt: d.PodHasMachineAt,
-			PodName: d.PodName, MachineName: d.MachineName},
-		StartedAt: d.StartedAt, FinishedAt: d.FinishedAt, ExitCode: d.ExitCode, FailedContainer: d.FailedContainer,
+			PodName: d.PodName, MachineName: d.MachineName, MainContainerStartedAt: d.MainContainerStartedAt,
+			CodeStartedAt: d.CodeStartedAt, RuntimeExitedAt: d.RuntimeExitedAt},
+		NodeTelemetry: d.NodeTelemetry.ToDomain(),
+		StartedAt:     d.StartedAt, FinishedAt: d.FinishedAt, ExitCode: d.ExitCode, FailedContainer: d.FailedContainer,
 		TerminationReason: d.TerminationReason,
 		JobSucceeded:      d.JobSucceeded,
 		Message:           d.Message, NothingToDo: d.NothingToDo,

@@ -115,6 +115,14 @@ func taskOf(r *run.Run, table string) uuid.UUID {
 // attemptOf returns the stored attempt n of the task of r at table.
 func attemptOf(t *testing.T, tc *fakeTaskCollection, r *run.Run, table string, n int32) (run.Attempt, bool) {
 	t.Helper()
-	a, ok := tc.attemptRows[attemptKey{taskOf(r, table), n}]
-	return a, ok
+	return tc.Attempt(taskOf(r, table), n)
+}
+
+// telemetryOf returns what the stored attempt n of the task of r at table keeps
+// of its node telemetry.
+func telemetryOf(t *testing.T, tc *fakeTaskCollection, r *run.Run, table string, n int32) *run.AttemptTelemetry {
+	t.Helper()
+	a, ok := attemptOf(t, tc, r, table, n)
+	require.True(t, ok, "attempt %d of %s is stored", n, table)
+	return a.Telemetry
 }

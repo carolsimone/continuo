@@ -17,8 +17,8 @@ import (
 )
 
 // The program is built once, with its secrets folder pointed at a temporary
-// one, and every test runs it as the container runs it, around a real
-// command.
+// one and the pod token's file at one in the folder it runs in (pod), and every
+// test runs it as the container runs it, around a real command.
 var (
 	binDir     string
 	maskBinary string
@@ -43,7 +43,7 @@ func TestMain(m *testing.M) {
 		if err := os.WriteFile(filepath.Join(secretsDir, "warehouse", "POSTGRES_PASSWORD"), []byte(secret), 0o600); err != nil {
 			panic(err)
 		}
-		build := exec.Command("go", "build", "-o", maskBinary, "-ldflags", "-X main.secretsRoot="+secretsDir, ".") //nolint:gosec // G204: the test builds the program into its own temporary folder
+		build := exec.Command("go", "build", "-o", maskBinary, "-ldflags", "-X main.secretsRoot="+secretsDir+" -X main.podTokenFile="+podTokenForTest+" -X main.cgroupRoot="+cgroupForTest, ".") //nolint:gosec // G204: the test builds the program into its own temporary folder
 		build.Stderr = os.Stderr
 		if err := build.Run(); err != nil {
 			panic(err)
@@ -103,22 +103,13 @@ func TestACommandASignalKillsEndsMaskWithTheContainerRuntimesCode(t *testing.T) 
 }
 
 func TestASIGTERMSentToMaskReachesTheCommand(t *testing.T) {
-	cmd := exec.Command(maskBinary, "--", "sh", "-c", `trap 'echo stopping; exit 7' TERM; echo ready; while :; do sleep 0.1; done`)
-	stdout, err := cmd.StdoutPipe()
-	require.NoError(t, err)
-	require.NoError(t, cmd.Start())
-	buf := make([]byte, len("ready\n"))
-	_, err = stdout.Read(buf)
-	require.NoError(t, err)
-	require.Equal(t, "ready\n", string(buf))
-	require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
-	rest := new(bytes.Buffer)
-	_, _ = rest.ReadFrom(stdout)
-	err = cmd.Wait()
-	var exit *exec.ExitError
-	require.ErrorAs(t, err, &exit)
-	assert.Equal(t, 7, exit.ExitCode())
-	assert.Equal(t, "stopping\n", rest.String())
+	r := newPod(t).start("trap 'echo stopping; exit 7' TERM; touch ready; " + untilFile("never"))
+	r.waitForFile("ready")
+
+	require.NoError(t, r.cmd.Process.Signal(syscall.SIGTERM))
+
+	assert.Equal(t, 7, r.wait())
+	assert.Equal(t, "stopping\n", r.stdout.String())
 }
 
 func TestStandardInputReachesTheCommand(t *testing.T) {

@@ -18,7 +18,7 @@ let app: Express;
 let state: MockState;
 
 beforeAll(async () => {
-  state = buildMockState(Date.parse('2026-12-05T12:00:00Z'));
+  state = buildMockState(Date.parse('2026-12-05T12:00:00.250Z'));
   backend = await startMockBackend(state, {
     runController: 'localhost:0', remediation: 'localhost:0', catalog: 'localhost:0', releaseController: 'localhost:0',
     execution: 'localhost:0',
@@ -68,14 +68,14 @@ describe('the mock of the ui API', () => {
   it('serves the workers page: a connected worker, one not ready, a disconnected one and one whose lease ran out', async () => {
     const res = await request(app).get('/api/workers');
     expect(res.status).toBe(200);
-    expect(res.body.read_at).toBe('2026-12-05T12:00:00.000Z');
+    expect(res.body.read_at).toBe('2026-12-05T12:00:00.250Z');
     const rows = res.body.workers.map((w: any) => [
       w.tenant_id, w.worker_id, w.connected, w.disconnected_since, w.clock_offset_seconds, w.takeovers,
     ]);
     expect(rows).toEqual([
       ['acme', 'analytics', true, null, 0.4, 0],
       ['acme', 'reporting', true, null, -0.2, 0],
-      ['acme', 'finance', false, '2026-12-05T11:20:00.000Z', null, 0],
+      ['acme', 'finance', false, '2026-12-05T11:20:00.250Z', null, 0],
       ['globex', 'warehouse', false, null, -12.3, 1],
     ]);
     expect(res.body.workers[0].version).toBe('0.27.0');
@@ -122,6 +122,49 @@ describe('the mock of the ui API', () => {
     expect(again[2].printed).toMatchObject({ cursor: first[4].printed.cursor, offset: first[4].printed.offset });
   });
 
+  it('serves the live numbers of the attempts that run: one sends query after query, and one waits for a long query', async () => {
+    const { attempts } = (await request(app).get(`/api/runs/${await runIdOf('hourly')}/attempts?limit=200&offset=0`)).body;
+    const client = createExecutionClient(`localhost:${backend.ports.execution}`);
+    // What a viewer holds once the second numbers of the attempt have come.
+    const read = ({ task_id, attempt }: any) =>
+      new Promise<any>((resolve) => {
+        const told: any = { queries: null, numbers: [] };
+        const watch = client.watchOutput({ task_id, attempt, after: '' });
+        watch.on('error', () => {});
+        watch.on('data', (ev) => {
+          if (ev.event === 'queries') told.queries = ev.queries.queries;
+          if (ev.event !== 'numbers') return;
+          expect(told.queries).not.toBeNull();
+          told.numbers.push(ev.numbers);
+          if (told.numbers.length < 2) return;
+          watch.cancel();
+          resolve(told);
+        });
+      });
+    const running = attempts.filter((a: any) => a.status === 'running');
+    const told = await Promise.all(running.map(read));
+
+    const timeOf = (n: any) =>
+      Number(n.runtime_start_milliseconds) + Number(n.warehouse_time_milliseconds) + Number(n.runtime_work_milliseconds);
+    told.forEach(({ queries, numbers: [first, second] }, i) => {
+      // The numbers go on from the time run-controller tells, and a second later they tell more.
+      const { milliseconds: runtime } = running[i].telemetry.stages.find((s: any) => s.stage === 'runtime');
+      expect(timeOf(first)).toBeGreaterThanOrEqual(runtime);
+      expect(timeOf(second) - timeOf(first)).toBeGreaterThan(900);
+      expect(Number(second.cpu_time_milliseconds)).toBeGreaterThan(0);
+      expect(Number(second.memory_peak_bytes)).toBeGreaterThanOrEqual(Number(second.memory_bytes));
+      expect(second.stage).toBe(second.waiting ? 'warehouse_time' : 'runtime_work');
+      // Only the queries that ended are listed and counted.
+      expect(second.query_totals.reduce((sum: number, t: any) => sum + Number(t.count), 0)).toBe(queries.length);
+      if (second.waiting) expect(Number(second.waiting.position)).toBe(queries.length + 1);
+    });
+    const [oneAfterTheOther, inALongQuery] = told;
+    expect(oneAfterTheOther.queries.length).toBeGreaterThan(5);
+    expect(inALongQuery.queries.map((q: any) => q.kind)).toEqual(['SELECT', 'SELECT', 'BEGIN']);
+    expect(inALongQuery.numbers[1].waiting).toMatchObject({ position: '4', kind: 'CREATE' });
+    expect(inALongQuery.numbers[1].waiting.milliseconds).toBeGreaterThan(30_000);
+  });
+
   it('serves a schedule graph in the execution order of its fixture', async () => {
     const res = await request(app).get('/api/schedules/crm/graph');
     expect(res.status).toBe(200);
@@ -155,6 +198,10 @@ describe('the mock of the ui API', () => {
     expect(statuses.filter((s: string) => s === 'cancelled')).toHaveLength(1);
     const second = await request(app).get('/api/schedules/daily/runs?limit=10&offset=10');
     expect(second.body.runs).toHaveLength(2);
+    // run-controller gives the two times of a run to the millisecond, in the list as on the run itself.
+    const { run_id, created_at, completed_at } = first.body.runs[0];
+    expect(created_at).toMatch(/\.250Z$/);
+    expect((await request(app).get(`/api/runs/${run_id}`)).body).toMatchObject({ created_at, completed_at });
   });
 
   it('skips every node downstream of the failed node of a failed run', async () => {
@@ -175,9 +222,221 @@ describe('the mock of the ui API', () => {
     const tasks = await request(app).get(`/api/runs/${runId}/tasks?limit=200&offset=0`);
     expect(tasks.body.total_count).toBe(46);
     const counts = tasks.body.tasks.reduce((acc: Record<string, number>, t: any) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }), {});
-    expect(counts).toEqual({ succeeded: 18, running: 3, pending: 25 });
+    expect(counts).toEqual({ succeeded: 18, running: 2, queued: 1, pending: 25 });
     const attempts = await request(app).get(`/api/runs/${runId}/attempts?limit=200&offset=0`);
     expect(attempts.body.attempts.filter((a: any) => a.failure_reason === 'oom_killed')).toHaveLength(1);
+  });
+
+  // The stages of an attempt, each with its state unless it ended.
+  const stagesOf = (a: any): string[] =>
+    a.telemetry.stages.map((s: any) => (s.state === 'ended' ? s.stage : `${s.stage} ${s.state}`));
+  const BEFORE_RUNTIME = ['continuo_wait', 'kubernetes_wait', 'kubernetes_start'];
+  const SPLIT_RUNTIME = ['runtime_start', 'warehouse_time', 'runtime_work'];
+
+  it('serves where the time of each attempt of the live run went, in every case the page draws', async () => {
+    const runId = await runIdOf('hourly');
+    const { attempts } = (await request(app).get(`/api/runs/${runId}/attempts?limit=200&offset=0`)).body;
+    const taskOf = (reason: string) => {
+      const { task_id } = attempts.find((a: any) => a.failure_reason === reason);
+      return attempts.filter((a: any) => a.task_id === task_id);
+    };
+    expect(taskOf('oom_killed').map(stagesOf)).toEqual([
+      ['continuo_lease_wait', ...BEFORE_RUNTIME, ...SPLIT_RUNTIME, 'continuo_end'],
+      [...BEFORE_RUNTIME, 'runtime current'],
+    ]);
+    expect(taskOf('node_lost').map(stagesOf)).toEqual([
+      ['continuo_lease_wait', ...BEFORE_RUNTIME, 'runtime unknown', 'continuo_end unknown'],
+      [...BEFORE_RUNTIME, 'runtime current'],
+    ]);
+    expect(attempts.filter((a: any) => a.status === 'queued').map(stagesOf)).toEqual([
+      ['continuo_lease_wait', 'continuo_wait', 'kubernetes_wait current'],
+    ]);
+    // The stages add up to the whole time, unless one of them is unknown.
+    for (const { status, telemetry } of attempts) {
+      expect(telemetry.end_recorded_at === null).toBe(['dispatched', 'queued', 'running'].includes(status));
+      const known = telemetry.stages.reduce((sum: number, s: any) => sum + (s.milliseconds ?? 0), 0);
+      if (telemetry.stages.every((s: any) => s.state !== 'unknown')) expect(telemetry.whole_milliseconds).toBe(known);
+      else expect(telemetry.whole_milliseconds).toBeGreaterThanOrEqual(known);
+      // run-controller names a pod once it has a machine, and both together.
+      if (telemetry.stages.some((s: any) => s.stage === 'kubernetes_start')) {
+        expect(telemetry.pod_name).toMatch(/^[a-z0-9-]+$/);
+        expect(telemetry.machine_name).toMatch(/^worker-\d$/);
+      } else expect(telemetry).toMatchObject({ pod_name: null, machine_name: null });
+    }
+  });
+
+  it("serves a node's history with the attempts of each task, of the oldest ones no more than their runtime", async () => {
+    const { tasks } = (await request(app).get('/api/nodes/crm/analytics/accounts_clean/runs')).body;
+    expect(tasks.map((t: any) => t.attempts.map(stagesOf))).toEqual([
+      [['continuo_lease_wait', ...BEFORE_RUNTIME, ...SPLIT_RUNTIME, 'continuo_end']],
+      [['continuo_lease_wait unknown', ...BEFORE_RUNTIME.map((stage) => `${stage} unknown`), 'runtime', 'continuo_end']],
+    ]);
+    expect(tasks[1].attempts[0].telemetry).toMatchObject({ pod_name: null, machine_name: null });
+  });
+
+  it('serves the chart of a node: runs that took different times, and the medians of its last 10 that succeeded', async () => {
+    const { tasks, medians } = (await request(app).get('/api/nodes/core/analytics/daily_transactions/runs')).body;
+    const wholeOf = (t: any) => t.attempts[0]?.telemetry.whole_milliseconds;
+    const succeeded = tasks.filter((t: any) => t.task_status === 'succeeded');
+    expect(succeeded.length).toBeGreaterThan(10);
+    expect(new Set(succeeded.map(wholeOf)).size).toBe(succeeded.length);
+    // Of one of the 10, the oldest run of hourly, nobody told the first stages, so its whole
+    // time is not known.
+    const known = succeeded.slice(0, 10).filter((t: any) => !stagesOf(t.attempts[0]).includes('continuo_lease_wait unknown'));
+    expect(known).toHaveLength(9);
+    expect(medians.runs).toBe(10);
+    expect(medians.whole_milliseconds).toEqual({ value: known.map(wholeOf).sort((a: number, b: number) => a - b)[4], runs: 9 });
+    expect(medians.stages.map((s: any) => s.stage)).toEqual(['continuo_lease_wait', ...BEFORE_RUNTIME, ...SPLIT_RUNTIME, 'runtime', 'continuo_end']);
+    expect(medians.cpu_time_milliseconds.value).toBeGreaterThan(0);
+    expect(medians.memory_peak_bytes.value).toBeGreaterThan(0);
+  });
+
+  it('serves the performance of a schedule: its last completed runs with their node time, and its nodes, the slowest first', async () => {
+    const { runs, nodes } = (await request(app).get('/api/schedules/daily/performance')).body;
+    expect(runs).toHaveLength(12);
+    expect(new Set(runs.map((r: any) => r.status))).toEqual(new Set(['succeeded', 'failed', 'cancelled']));
+    expect(new Set(runs.map((r: any) => Date.parse(r.completed_at) - Date.parse(r.created_at))).size).toBeGreaterThan(5);
+    for (const { node_time: time } of runs) {
+      const known = [time.continuo, time.kubernetes, time.runtime, time.warehouse].map((s: any) => s.milliseconds ?? 0);
+      expect(known.reduce((a: number, b: number) => a + b, 0) + (time.no_breakdown_milliseconds ?? 0) + time.unknown_milliseconds)
+        .toBe(time.whole_milliseconds);
+    }
+    expect(nodes).toHaveLength(46);
+    const medians = nodes.map((n: any) => n.whole_milliseconds.value);
+    expect(medians).toEqual([...medians].sort((a, b) => b - a));
+    expect(nodes.some((n: any) => n.no_breakdown_milliseconds)).toBe(true);
+    // Of the oldest run nobody told the first stages, so it has no whole time.
+    expect(nodes[0].whole_milliseconds.runs).toBeLessThan(nodes[0].runs);
+
+    const billing = (await request(app).get('/api/schedules/billing/performance?runs=30')).body;
+    expect(billing.runs).toHaveLength(30);
+    const hourly = (await request(app).get('/api/schedules/hourly/performance')).body;
+    // The live run is not one of them, and of the oldest nobody told the first stages.
+    expect(hourly.runs.map((r: any) => r.status)).toEqual(['succeeded', 'succeeded', 'failed']);
+    expect(hourly.runs[2].node_time.whole_incomplete).toBe(true);
+
+    expect((await request(app).get('/api/schedules/ad-hoc/performance')).body).toEqual({ runs: [], nodes: [] });
+  });
+
+  it('serves the tag of an image, and of one Python node the whole reference its author gave', async () => {
+    const tagOf = async (node: string) => (await request(app).get(`/api/nodes/${node}/runs`)).body.tasks[0].image_tag;
+    expect(await tagOf('core/analytics/daily_transactions')).toBe('mock-1');
+    expect(await tagOf('project-py/analytics/py_daily_kpis')).toBe('ghcr.io/acme/analytics-platform/py-daily-kpis:1.14.2');
+  });
+
+  // Every attempt of a run, each with its node and the answer for its queries.
+  const queriesOfRun = async (runId: string) => {
+    const { tasks } = (await request(app).get(`/api/runs/${runId}/tasks?limit=200&offset=0`)).body;
+    const nodeOf = new Map(tasks.map((t: any) => [t.task_id, `${t.project_name}.${t.schema_name}.${t.table_name}`]));
+    const { attempts } = (await request(app).get(`/api/runs/${runId}/attempts?limit=200&offset=0`)).body;
+    return Promise.all(attempts.map(async (attempt: any) => {
+      const answer = await request(app).get(`/api/attempts/${attempt.task_id}/${attempt.attempt}/queries`);
+      return { node: nodeOf.get(attempt.task_id), attempt, answer: answer.body };
+    }));
+  };
+  const runOfDaily = async (daysAgo: number): Promise<string> =>
+    (await request(app).get('/api/schedules/daily/runs?limit=12&offset=0')).body.runs[daysAgo - 1].run_id;
+  const usedBy = ({ attempt: { telemetry } }: any) =>
+    [telemetry.cpu_time_milliseconds, telemetry.memory_peak_bytes, telemetry.query_count];
+
+  it('serves what each ended attempt used, and its queries, which add up to its warehouse time', async () => {
+    const attempts = await queriesOfRun(await runOfDaily(1));
+    const listed = attempts.filter((a) => a.answer.state === 'listed');
+    expect(listed).toHaveLength(45);
+    for (const { attempt, answer } of listed) {
+      const { telemetry } = attempt;
+      const stage = (name: string) => telemetry.stages.find((s: any) => s.stage === name).milliseconds;
+      const sum = (key: string) => answer.totals.reduce((total: number, t: any) => total + t[key], 0);
+      expect(sum('milliseconds')).toBeCloseTo(stage('warehouse_time'), 3);
+      expect([sum('count'), telemetry.query_count]).toEqual([answer.total_count, answer.total_count]);
+      expect(telemetry.cpu_time_milliseconds).toBeGreaterThan(0);
+      expect(telemetry.memory_peak_bytes).toBeGreaterThan(100 * 1024 * 1024);
+      // Every query lies within the time the main container ran.
+      const runtime = stage('runtime_start') + stage('warehouse_time') + stage('runtime_work');
+      for (const q of answer.queries) expect(q.sent_after_milliseconds + q.milliseconds).toBeLessThanOrEqual(runtime);
+    }
+  });
+
+  it('serves the slowest 300 of a node that sends 312 queries, in the order they were sent', async () => {
+    const attempts = await queriesOfRun(await runOfDaily(1));
+    const cut = attempts.filter((a) => a.answer.total_count > a.answer.queries.length);
+    expect(cut.map((a) => [a.node, a.answer.state, a.answer.queries.length, a.answer.total_count])).toEqual([
+      ['finance.analytics.ltv_cac_by_channel_cohort', 'listed', 300, 312],
+    ]);
+    const [{ answer: { queries, totals } }] = cut;
+    const positions = queries.map((q: any) => q.position);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    const shown = queries.reduce((sum: number, q: any) => sum + q.milliseconds, 0);
+    const all = totals.reduce((sum: number, t: any) => sum + t.milliseconds, 0);
+    const fastestShown = Math.min(...queries.map((q: any) => q.milliseconds));
+    expect((all - shown) / 12).toBeLessThanOrEqual(fastestShown);
+  });
+
+  it('names the tables a Python node writes, and none of a dbt node', async () => {
+    const attempts = await queriesOfRun(await runOfDaily(1));
+    const tablesOf = (node: string) =>
+      new Set(attempts.find((a) => a.node === node)!.answer.queries.map((q: any) => q.table));
+    expect(tablesOf('project-py.analytics.py_daily_kpis')).toEqual(new Set([null, 'analytics.py_daily_kpis']));
+    expect(tablesOf('core.analytics.daily_transactions')).toEqual(new Set([null]));
+  });
+
+  it('serves a node whose pod told the CPU time and the memory but no breakdown, as one on dbt v2 does', async () => {
+    const attempts = await queriesOfRun(await runOfDaily(1));
+    const untold = attempts.filter((a) => a.answer.state === 'no_breakdown');
+    expect(untold.map((a) => [a.node, stagesOf(a.attempt)])).toEqual([
+      ['marketing.analytics.channel_spend_summary', ['continuo_lease_wait', ...BEFORE_RUNTIME, 'runtime', 'continuo_end']],
+    ]);
+    expect(usedBy(untold[0])).toEqual([expect.any(Number), expect.any(Number), null]);
+    expect(untold[0].answer).toEqual({ state: 'no_breakdown', queries: [], total_count: 0, totals: [] });
+  });
+
+  it('serves the failed query of a failed node', async () => {
+    const failed = (await queriesOfRun(await runOfDaily(4))).filter((a) => a.attempt.status === 'failed');
+    expect(failed).toHaveLength(1);
+    expect(failed[0].answer.queries.filter((q: any) => q.failed)).toMatchObject([{ kind: 'CREATE', rows: null }]);
+  });
+
+  it('serves no list of a run older than a week, whose lists were deleted, but its totals', async () => {
+    const statesOf = async (daysAgo: number) => {
+      const attempts = await queriesOfRun(await runOfDaily(daysAgo));
+      return [...new Set(attempts.map((a) => a.answer.state))].sort();
+    };
+    expect(await statesOf(7)).toEqual(['listed', 'no_breakdown']);
+    expect(await statesOf(11)).toEqual(['deleted', 'no_breakdown']);
+    const deleted = (await queriesOfRun(await runOfDaily(11))).filter((a) => a.answer.state === 'deleted');
+    for (const { answer, attempt } of deleted) {
+      expect(answer.queries).toEqual([]);
+      expect(answer.total_count).toBe(attempt.telemetry.query_count);
+      expect(answer.totals.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('serves no numbers of an attempt of which nobody told any', async () => {
+    const oldest = await queriesOfRun(await runOfDaily(12));
+    expect(new Set(oldest.map((a) => a.answer.state))).toEqual(new Set(['no_breakdown']));
+    for (const attempt of oldest) expect(usedBy(attempt)).toEqual([null, null, null]);
+  });
+
+  it('serves the queries of the live run: a lost list, one of which nothing is known and the attempts that go on', async () => {
+    const attempts = await queriesOfRun(await runIdOf('hourly'));
+    const by = (reason: string) => attempts.filter((a) => a.attempt.failure_reason === reason);
+    const [lost] = by('oom_killed');
+    expect([lost.answer.state, lost.answer.queries, lost.answer.total_count]).toEqual(['lost', [], lost.attempt.telemetry.query_count]);
+    expect(lost.answer.total_count).toBeGreaterThan(0);
+    // The main container took all the memory it may use.
+    expect(lost.attempt.telemetry.memory_peak_bytes).toBe(2 * 1024 ** 3);
+    const [unseen] = by('node_lost');
+    expect([unseen.answer.state, usedBy(unseen)]).toEqual(['no_breakdown', [null, null, null]]);
+    const live = attempts.filter((a) => ['running', 'queued'].includes(a.attempt.status));
+    expect(live.map((a) => [a.answer.state, a.answer.totals, usedBy(a)])).toEqual(
+      Array.from({ length: 3 }, () => ['not_ended', [], [null, null, null]]),
+    );
+  });
+
+  it('refuses the queries of an attempt that is not there, as run-controller does', async () => {
+    const taskId = (await queriesOfRun(await runOfDaily(1)))[0].attempt.task_id;
+    expect((await request(app).get(`/api/attempts/${taskId}/7/queries`)).status).toBe(404);
+    expect((await request(app).get('/api/attempts/not-a-uuid/0/queries')).status).toBe(400);
   });
 
   it('answers the empty reads of a schedule that never ran', async () => {
@@ -224,6 +483,7 @@ describe('the mock of the ui API', () => {
   it('serves a node page: its runs, its type and no data contract', async () => {
     const runs = await request(app).get('/api/nodes/crm/analytics/pipeline_daily/runs');
     expect(runs.body.tasks.map((t: any) => t.task_status)).toEqual(['succeeded', 'succeeded']);
+    expect(runs.body.tasks.map((t: any) => t.node_type)).toEqual(['dbt-model', 'dbt-model']);
     expect(runs.body.outage).toBeNull();
     const meta = await request(app).get('/api/nodes/crm/analytics/pipeline_daily/meta');
     expect(meta.body).toMatchObject({ node_type: 'dbt-model', inactive: false });

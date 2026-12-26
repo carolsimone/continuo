@@ -4,6 +4,8 @@ import { render, screen, waitFor, fireEvent, within, act } from '@testing-librar
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router';
 import DetailPage from '../../src/client/DetailPage';
 import { TaskAttempt } from '../../src/client/types';
+import { anAttempt, EVERY_STAGE_KNOWN } from './fixtures/attempt-telemetry';
+import { cellsOf } from './fixtures/table';
 
 // The `url` argument lets a route handler inspect query params (e.g. `offset`)
 // to serve a distinct page per request. Existing handlers that ignore the
@@ -1293,6 +1295,7 @@ describe('DetailPage — attempts pagination regression', () => {
         error_message: i === LATEST_INDEX ? LATEST_ERROR_MESSAGE : `stale-error-${i}`,
         log_s3_key: i === LATEST_INDEX ? LATEST_LOG_S3_KEY : `logs/attempt-${i}.log`,
         run_results_uri: null,
+        telemetry: null,
       });
     }
     return rows;
@@ -1346,7 +1349,10 @@ describe('DetailPage — historical run attempts', () => {
       ...failedRoutes(),
       [`/api/schedules/${SCHED}/runs`]: async () => ({
         runs: [
-          { run_id: OLD_RUN_ID, schedule_name: SCHED, status: 'failed', created_at: '2026-09-01T10:00:00Z', completed_at: '2026-09-01T10:05:00Z' },
+          {
+            run_id: OLD_RUN_ID, schedule_name: SCHED, status: 'failed',
+            created_at: '2026-09-01T10:00:00.850Z', completed_at: '2026-09-01T10:05:00.007Z',
+          },
         ],
       }),
       [`/api/runs/${OLD_RUN_ID}/graph`]: async () => ({
@@ -1373,11 +1379,39 @@ describe('DetailPage — historical run attempts', () => {
           failure_class: 'user_code', failure_reason: n === 0 ? 'timeout' : 'compile_error',
           dispatched_at: null, queued_at: null, started_at: null, finished_at: null,
           execution_seconds: null, error_message: `old failure ${n}`,
-          log_s3_key: `logs/old-t1-${n}.log`, run_results_uri: null,
+          log_s3_key: `logs/old-t1-${n}.log`, run_results_uri: null, telemetry: EVERY_STAGE_KNOWN,
         })),
       }),
     };
   }
+
+  it("names the runtime of a historical run's node after its type in that run's release", async () => {
+    // The node was a Python node then, and is a dbt model in the latest run and in the live release.
+    const ofType = (node_type: string, run_promotion_seq: number) => async () => ({
+      nodes: [{ node_id: 'svc1.public.old_orders', node_type, schedule_name: SCHED, status: 'failed' }],
+      edges: [], run_promotion_seq, latest_promotion_seq: 7,
+    });
+    vi.stubGlobal('fetch', mockFetchSequence({
+      ...historicalRoutes(),
+      [`/api/runs/${OLD_RUN_ID}/graph`]: ofType('python-node', 6),
+      [`/api/runs/${RUN_ID}/graph`]: ofType('dbt-model', 7),
+      [`/api/schedules/${SCHED}/graph`]: ofType('dbt-model', 7),
+    }));
+    try {
+      const { container } = render(withRouter({ last_run_id: RUN_ID }));
+      fireEvent.click(await screen.findByRole('tab', { name: /past runs/i }));
+      await waitFor(() => expect(container.querySelectorAll('.run-row')).toHaveLength(1));
+      fireEvent.click(container.querySelector('.run-row')!);
+      fireEvent.click(screen.getByRole('tab', { name: /^run$/i }));
+
+      const row = (await screen.findByText('old_orders')).closest('tr')!;
+      await waitFor(() => (
+        expect(within(row).getByRole('img').getAttribute('aria-label')!.split('; ')[2]).toBe('Python 12.800s')
+      ));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('shows the attempts of a historical run', async () => {
     const fetchMock = mockFetchSequence(historicalRoutes());
@@ -1397,12 +1431,15 @@ describe('DetailPage — historical run attempts', () => {
       const row = nameCell.closest('tr')!;
       expect(row.querySelector('.nodes-attempt')?.textContent).toBe('2 / 2');
       expect(screen.queryByText('orders')).toBeNull();
+      // The header gives the past run's own length, and the time of its two attempts.
+      expect(container.querySelector('.node-time__what')?.textContent)
+        .toBe('Run length 4m 59.157s · node time 1m 36.600s');
 
       fireEvent.click(row);
       const block = container.querySelector('.run-attempts') as HTMLElement;
       expect(block).toBeTruthy();
-      const rows = within(block).getAllByRole('row').slice(1);
-      expect(rows.map(r => r.querySelector('td')?.textContent)).toEqual(['1', '2']);
+      const rows = Array.from(block.querySelectorAll<HTMLElement>('.attempt-row'));
+      expect(rows.map(r => cellsOf(r)[0])).toEqual(['1', '2']);
       expect(within(block).getByText('user_code · compile_error')).toBeInTheDocument();
       expect(within(rows[0]).getByRole('link', { name: 'open log ↗' }).getAttribute('href'))
         .toContain(encodeURIComponent('logs/old-t1-0.log'));
@@ -1539,6 +1576,31 @@ describe('DetailPage — Run List project grouping', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('DetailPage — the runtime of a node', () => {
+  it("has the name of the node's type in the run's release, and no name before that is known", async () => {
+    // The node was a dbt model when the run ran, and is a Python node in the live release.
+    const ofType = (node_type: string) => ({
+      nodes: [{ node_id: SAMPLE_NODE_ID, node_type, schedule_name: SCHED, status: 'failed' }],
+      edges: [], run_promotion_seq: 7, latest_promotion_seq: 8,
+    });
+    let answerRunGraph = (_graph: unknown) => {};
+    globalThis.fetch = mockFetchSequence({
+      ...freshRoutes(),
+      [`/api/runs/${RUN_ID}/graph`]: () => new Promise((resolve) => { answerRunGraph = resolve; }),
+      [`/api/schedules/${SCHED}/graph`]: async () => ofType('python-node'),
+      [`/api/runs/${RUN_ID}/attempts`]: async () => ({
+        attempts: [anAttempt({ status: 'failed', telemetry: EVERY_STAGE_KNOWN })], total_count: 1,
+      }),
+    }) as unknown as typeof fetch;
+    render(withRouter({ last_run_id: RUN_ID }));
+    const row = (await screen.findByText('orders')).closest('tr')!;
+    const runtime = async () => (await within(row).findByRole('img')).getAttribute('aria-label')!.split('; ')[2];
+    expect(await runtime()).toBe('runtime 6.400s');
+    await act(async () => { answerRunGraph(ofType('dbt-model')); });
+    expect(await runtime()).toBe('dbt 6.400s');
   });
 });
 

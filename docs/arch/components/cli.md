@@ -20,13 +20,14 @@ It provides:
 - `schedule graph <name>` — the dependency graph (nodes and edges) of a schedule, including an `unknown-external` node for each table its nodes read and no node builds and each dormant node they read (a node continuo builds that belongs to no schedule, marked `dormant`)
 - `run show <run-id>` — one run and, for each of its tasks, its own operation, its plan reason (why the planner chose it, such as a seed's load reason or `rebuild: …`), the status, attempt number, failure class and reason of its latest attempt and node-lease wait
 - `run graph <run-id>` — the nodes of a run and the dependencies among them, with the run's promotion sequence beside the live one
-- `run attempts <run-id> [task-id]` — every attempt of a run's tasks, or of one task, with timings, exit code, error and the locations of its log and results
+- `run attempts <run-id> [task-id]` — every attempt of a run's tasks, or of one task, with timings, exit code, error and the locations of its log and results, its stages: where its time went, with the pod and the machine it ran on, its CPU time, its memory peak and its queries added up per kind
+- `run queries <task-id> <attempt>` — the queries one attempt sent its warehouse, or the slowest of them, each with its kind, table, time and rows and never its text
 - `run cancel <run-id> <reason>` — cancel one run by id, recording why
 - `run rerun <run-id>` — re-execute what did not succeed in a failed or cancelled run, on the release it ran on
 - `run rebase-preview <run-id> [with-changed-upstream]` — what a rebase of a failed or cancelled run on the live release would re-execute, and the `release_id` of that live release; creates no run
 - `run rebase <run-id> <release-id> [with-changed-upstream]` — restart a failed or cancelled run from its failure on the live release; `<release-id>` is the `release_id` that `run rebase-preview` printed
 - `node list` — the node list, one page at a time: every node the live release builds, one that never ran included, each with its `node_type` and whether it is `dormant` (`--dormant` lists only the dormant nodes), with per-node run statistics over each node's most recent 50 runs and the task timeout the node's tasks get (`timeout_seconds`, always present: the live release's declared timeout, else the install default) with whether it is declared (`timeout_declared`, always present); resolves a bare table name into the `<project> <schema> <table>` triple every other node command takes
-- `node history <project> <schema> <table>` — the recent run history of one model node, enriched with the `content_hash` each run executed (in `--human` mode, rendered as an `EXECUTED_HASH` column) the node-lease wait of a run whose task waits for another run to finish writing the node, and the `blocking_objects` of a seed task whose load stopped with `unowned_dependents`
+- `node history <project> <schema> <table>` — the recent run history of one model node, enriched with the `content_hash` each run executed (in `--human` mode, rendered as an `EXECUTED_HASH` column), the `node_type` the node had in it, the node-lease wait of a run whose task waits for another run to finish writing the node, and the `blocking_objects` of a seed task whose load stopped with `unowned_dependents`
 - `node run <project> <schema> <table> [source-run-id]` — run one model node now; by default with its latest metadata, or pinned to the metadata snapshot of a past run when a run id is given
 - `node test <project> <schema> <table> [source-run-id]` — run one model node's dbt tests now, with the same latest-or-earlier-release choice
 - `node build <project> <schema> <table> [source-run-id]` — run and test one model node now (`dbt build`), with the same latest-or-earlier-release choice
@@ -101,6 +102,7 @@ None.
 | `run show <run-id>` | `run-controller` | `GetRun` + `ListTasks` + `ListRunAttempts` (composed client-side) |
 | `run graph <run-id>` | `run-controller` | `GetRunGraph` |
 | `run attempts <run-id> [task-id]` | `run-controller` | `ListRunAttempts` |
+| `run queries <task-id> <attempt>` | `run-controller` | `ListAttemptQueries` |
 | `run cancel <run-id> <reason>` | `run-controller` | `CancelRun` |
 | `run rerun <run-id>` | `run-controller` | `StartRerun` |
 | `run rebase-preview <run-id> [with-changed-upstream]` | `run-controller` | `PreviewRebase` |
@@ -145,14 +147,20 @@ A schedule that has never run prints `{"run":null,"tasks":[]}`, and a name `sche
 `model_count` counts the models of the live release with the schedule's tag, so a schedule with a cron and a `model_count` of 0 records a failed run at each fire.
 `cron_words`, `next_fire_at`, `description`, `last_run_at`, `updated_by` and `updated_at` are omitted when empty, and `next_fire_at` is absent while the schedule is paused.
 
-`schedule runs <name>` prints `{runs:[{run_id, schedule_name, status, created_at, completed_at, failure_reason}], total_count}` from one `ListRuns` page: the newest completed runs (`succeeded`, `failed`, `cancelled` or `skipped`) at the server's default page size.
+`schedule runs <name>` prints `{runs:[{run_id, schedule_name, status, created_at, completed_at, failure_reason}], total_count}` from one `ListRuns` page: the newest completed runs (`succeeded`, `failed`, `cancelled` or `skipped`) at the server's default page size, each with its two times in UTC to the millisecond.
 `total_count` counts every completed run of the schedule, so a count above the length of `runs` means older runs exist that the command does not list.
 A run that has not ended is not listed (`schedule status` shows it), and a schedule with no completed run, or one that does not exist, prints `{"runs":[],"total_count":0}` with exit 0.
 
 The `run` commands address one run by its UUID; an id that is not a UUID is a `usage` error (exit 2).
 `run show` prints the same JSON as `schedule status`.
 `run graph` prints `{nodes:[{project_name, schema_name, table_name, schedule_name, node_type, status, task_id, wait_reason, waiting_on_run_id, waiting_since}], edges:[{from_node_id, to_node_id}], run_promotion_seq, latest_promotion_seq}` from `GetRunGraph`: an edge points from the dependent node to its dependency, node ids are `<project>.<schema>.<table>`, and the two promotion sequences differ when a release was promoted after the run started (0 means unknown).
-`run attempts` prints `{attempts:[{task_id, attempt, job_name, status, failure_class, failure_reason, exit_code, dispatched_at, queued_at, started_at, finished_at, execution_seconds, error_message, log_s3_key, run_results_uri}], total_count}`, ordered by task id and attempt number, as one page of at most 200 attempts; the optional `[task-id]` restricts it to one task, and a count above the length of `attempts` means the list is truncated.
+`run attempts` prints `{attempts:[{task_id, attempt, job_name, status, failure_class, failure_reason, exit_code, dispatched_at, queued_at, started_at, finished_at, execution_seconds, telemetry, error_message, log_s3_key, run_results_uri}], total_count}`, ordered by task id and attempt number, as one page of at most 200 attempts; the optional `[task-id]` restricts it to one task, and a count above the length of `attempts` means the list is truncated.
+`telemetry` is `{stages:[{stage, state, milliseconds}], whole_milliseconds, task_ready_at, job_created_at, pod_has_machine_at, main_container_started_at, code_started_at, runtime_exited_at, end_recorded_at, pod_name, machine_name, cpu_time_milliseconds, memory_peak_bytes, query_totals:[{kind, count, milliseconds, rows}]}`, as `run-controller` works it out ("The stages of an attempt" in `docs/arch/components/run-controller.md`): its times and the attempt's `dispatched_at` and `queued_at` carry milliseconds, `started_at` and `finished_at` are in whole seconds, a stage whose length is `unknown` has no `milliseconds`, a number that was not measured is left out, and an attempt that was refused has no `telemetry`.
+With `--human` the command writes a line of the stages under each attempt, a line with its CPU time and memory peak (or `not measured`), a line with its queries per kind when it has any, and a line with its pod and machine once one is known.
+The split of the runtime, the CPU time and the memory peak come with the attempt's end: only once an attempt has ended does a `runtime` with no split read `runtime (no breakdown)`, whether its length is known or not, and only then is the line with the CPU time there, when the attempt can have got to its runtime.
+`run queries` prints `{state, queries:[{position, kind, table, sent_after_milliseconds, milliseconds, rows, before_code_start, failed}], total_count, totals:[{kind, count, milliseconds, rows}]}` from `ListAttemptQueries` ("The query list of an attempt" in `docs/arch/components/run-controller.md`): `queries` is empty in every `state` but `listed`, and a `total_count` above its length means it holds the slowest queries.
+With `--human` it says how many queries it shows (`300 of 1204 queries shown: the slowest`) or why there is no list, writes a line per query, with `before the model started` on one sent before the node's code started, and ends with the queries per kind.
+Its `<attempt>` counts from 0; one that is no whole number of 0 or more is a `usage` error (exit 2), and an attempt that does not exist is `not_found` (exit 3).
 An unknown run lists nothing for `run graph` and `run attempts` and exits 0, where `run show` is `not_found` (exit 3).
 
 `run cancel <run-id> <reason>` calls `CancelRun` and prints `{run}` with the run as the cancel left it: `cancelling` while an attempt is still being stopped, `cancelled` when nothing was in flight.
@@ -200,7 +208,8 @@ Its JSON is `{run_id, schedule_name, cancelled_at}`, where `cancelled_at` is the
 The cancelling identity (`cancelled_by`) is sourced from the `CONTINUO_ACTOR` environment variable rather than a command argument — when it is unset or empty, the `run-controller` component records its own system identity as the canceller.
 
 `node history` and `node run` both address a single model node by its `<project> <schema> <table>` identity triple.
-`node history` requests the newest 50 tasks of that node (the page size is fixed; `run-controller` clamps it) and passes every `NodeTask` field through to JSON under `runs` (`run_status` is the run's status, `task_status` the task's), so the caller sees the image each run used alongside its status and any error.
+`node history` requests the newest 50 tasks of that node (the page size is fixed; `run-controller` clamps it) and passes every `NodeTask` field but the task's `attempts` through to JSON under `runs` (`run_status` is the run's status, `task_status` the task's), so the caller sees the image each run used alongside its status and any error.
+`run attempts <run-id> <task-id>` prints the attempts of one of these tasks.
 An unknown node yields `{"runs":[]}`, not an error.
 
 Each run's JSON carries `wait_reason`, `waiting_on_run_id` and `waiting_since` (RFC3339, as `NodeTask` carries it) while the run's pending task waits for its node's write lease: `wait_reason` is `node_lease`, `waiting_on_run_id` the run whose task holds the lease (empty while no task holds it and the grant is on its way).
@@ -208,9 +217,10 @@ The three are omitted when the task waits for nothing.
 
 Each run's JSON carries `attempt`, the zero-based number of the task's current attempt (0 on the first try), and `failure_class` and `failure_reason`, which say why the task's latest attempt failed and are omitted while empty (an attempt that did not fail carries neither).
 
-Each run's JSON also carries `content_hash` — the node's content hash in the release the run ran on, read by `run-controller` and returned on `ListNodeTasks` (`NodeTask.content_hash`).
+Each run's JSON also carries `content_hash` and `node_type` — the node's content hash and type in the release the run ran on, read by `run-controller` and returned on `ListNodeTasks` (`NodeTask.content_hash`, `NodeTask.node_type`).
+So the runs from before a dbt model became a Python node keep `dbt-model`.
 No second component is called, so `node history` has a single source.
-`content_hash` is omitted for a run that names no release or whose release lacks the node.
+Both are omitted for a run that names no release or whose release lacks the node.
 Each run also carries `blocking_objects` (`NodeTask.blocking_objects`), the `<schema>.<name>` of each object outside continuo that stopped a seed task's load with `failure_reason` `unowned_dependents`, and `[]` on every other run; these are the objects to name with `node full-refresh --acknowledge`, and the chat reads them here.
 Under `--human`, each line ends with an `EXECUTED_HASH` column (the first 12 characters of `content_hash`, or `-` when unavailable).
 
@@ -340,7 +350,7 @@ The CLI runs no server and consumes no Redis streams.
 
 | Component | Methods used |
 |---|---|
-| `run-controller` | `ListSchedules`, `GetScheduleGraph`, `GetRun`, `ListRuns`, `GetRunGraph`, `ListRunAttempts`, `ListTasks`, `CancelRun`, `StartRerun`, `PreviewRebase`, `StartRebase`, `StartRun` (`operation` in `{"", "test", "build"}`), `CancelActiveRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule`, `ListNodes`, `ListNodeTasks`, `StartSingleNodeRun` (`operation` in `{"", "test", "build", "full_refresh"}`); `EraseTenant`, `EraseAttempts` (`run.v1.FailedLogErasure`) |
+| `run-controller` | `ListSchedules`, `GetScheduleGraph`, `GetRun`, `ListRuns`, `GetRunGraph`, `ListRunAttempts`, `ListAttemptQueries`, `ListTasks`, `CancelRun`, `StartRerun`, `PreviewRebase`, `StartRebase`, `StartRun` (`operation` in `{"", "test", "build"}`), `CancelActiveRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule`, `ListNodes`, `ListNodeTasks`, `StartSingleNodeRun` (`operation` in `{"", "test", "build", "full_refresh"}`); `EraseTenant`, `EraseAttempts` (`run.v1.FailedLogErasure`) |
 | `catalog` | `GetNodeVersions`, `GetNodeVersionDiff`, `GetUpstreamChanges`, `GetCodeUnitVersions`, `GetPrecedents`, `GetNodeDataContract`, `ListNodeDataContractVersions`, `GetNodeDataContractDiff`; `EraseTenant`, `ErasePrecedents` (`catalog.v1.FailedLogErasure`) |
 | `release-controller` | `GetReleaseNotices` (`release.v1.ReleaseQuery`); `EraseTenant`, `ErasePrecedents` (`release.v1.FailedLogErasure`) |
 | `execution-controller` | `EraseTenant`, `EraseAttempts`, `ErasePrecedents` (`execution.v1.FailedLogErasure`, the internal port) |

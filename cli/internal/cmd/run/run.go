@@ -36,6 +36,7 @@ func NewCommand(cfg *config.Config, stdout, stderr io.Writer) *cobra.Command {
 	cmd.AddCommand(NewShowCommand(defaultFactory, cfg, stdout, stderr))
 	cmd.AddCommand(NewGraphCommand(defaultFactory, cfg, stdout, stderr))
 	cmd.AddCommand(NewAttemptsCommand(defaultFactory, cfg, stdout, stderr))
+	cmd.AddCommand(NewQueriesCommand(defaultFactory, cfg, stdout, stderr))
 	cmd.AddCommand(NewCancelCommand(defaultFactory, cfg, stdout, stderr))
 	cmd.AddCommand(NewRerunCommand(defaultFactory, cfg, stdout, stderr))
 	cmd.AddCommand(NewRebasePreviewCommand(defaultFactory, cfg, stdout, stderr))

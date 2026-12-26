@@ -25,7 +25,7 @@
 set -uo pipefail
 
 # Single source of truth for the pinned versions. Bump here only.
-GOVULNCHECK_VERSION="v1.1.4"
+GOVULNCHECK_VERSION="v1.11.0"
 GITLEAKS_IMAGE="ghcr.io/gitleaks/gitleaks:v8.24.3"
 TRIVY_IMAGE="aquasec/trivy:0.58.2"
 
@@ -129,7 +129,7 @@ scan_vuln() {
 
     # Second pass, for reporting only. `-format sarif` writes the report to
     # stdout and exits 0 EVEN WHEN VULNERABILITIES ARE FOUND (verified against
-    # v1.1.4: text mode exits 1 on the same input that SARIF mode exits 0 on).
+    # v1.11.0: text mode exits 3 on the same input that SARIF mode exits 0 on).
     # So it cannot replace the gating run above — using it alone would leave
     # this blocking gate permanently green while still appearing to work.
     # `|| true` keeps a reporting failure from turning the gate red on its own.

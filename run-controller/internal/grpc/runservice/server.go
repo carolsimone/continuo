@@ -29,6 +29,8 @@ type Reads struct {
 	Runs *runreads.RunDetails
 	// Attempts serves ListRunAttempts.
 	Attempts *runreads.Attempts
+	// Queries serves ListAttemptQueries.
+	Queries *runreads.QueryLists
 	// Nodes serves ListNodeTasks, ListNodes, ListNodeNames and
 	// ListNodeProjects.
 	Nodes *runreads.Nodes
@@ -36,6 +38,8 @@ type Reads struct {
 	Graphs *runreads.Service
 	// ScheduleGraphs serves GetScheduleGraph and ListScheduleTopologies.
 	ScheduleGraphs *runreads.ScheduleGraphs
+	// Times serves GetSchedulePerformance.
+	Times *runreads.ScheduleTimes
 	// Rebases serves PreviewRebase.
 	Rebases RebasePreviewer
 	// SingleNodeRuns serves PreviewSingleNodeRun.

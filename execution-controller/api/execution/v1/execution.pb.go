@@ -543,7 +543,9 @@ func (x *WatchOutputRequest) GetAfter() string {
 
 // OutputEvent is one event of a WatchOutput call. printed, container_started
 // and container_ended are the live buffer's entries, each with its cursor;
-// accepted, connection and ended say how the attempt and its worker stand.
+// numbers and queries are the attempt's live numbers, each taking the place of
+// the last one of its kind; accepted, connection and ended say how the attempt
+// and its worker stand.
 type OutputEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Event:
@@ -554,6 +556,8 @@ type OutputEvent struct {
 	//	*OutputEvent_Accepted
 	//	*OutputEvent_Connection
 	//	*OutputEvent_Ended
+	//	*OutputEvent_Numbers
+	//	*OutputEvent_Queries
 	Event         isOutputEvent_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -650,6 +654,24 @@ func (x *OutputEvent) GetEnded() *AttemptEnded {
 	return nil
 }
 
+func (x *OutputEvent) GetNumbers() *LiveNumbers {
+	if x != nil {
+		if x, ok := x.Event.(*OutputEvent_Numbers); ok {
+			return x.Numbers
+		}
+	}
+	return nil
+}
+
+func (x *OutputEvent) GetQueries() *QueryList {
+	if x != nil {
+		if x, ok := x.Event.(*OutputEvent_Queries); ok {
+			return x.Queries
+		}
+	}
+	return nil
+}
+
 type isOutputEvent_Event interface {
 	isOutputEvent_Event()
 }
@@ -678,6 +700,14 @@ type OutputEvent_Ended struct {
 	Ended *AttemptEnded `protobuf:"bytes,6,opt,name=ended,proto3,oneof"`
 }
 
+type OutputEvent_Numbers struct {
+	Numbers *LiveNumbers `protobuf:"bytes,7,opt,name=numbers,proto3,oneof"`
+}
+
+type OutputEvent_Queries struct {
+	Queries *QueryList `protobuf:"bytes,8,opt,name=queries,proto3,oneof"`
+}
+
 func (*OutputEvent_Printed) isOutputEvent_Event() {}
 
 func (*OutputEvent_ContainerStarted) isOutputEvent_Event() {}
@@ -689,6 +719,10 @@ func (*OutputEvent_Accepted) isOutputEvent_Event() {}
 func (*OutputEvent_Connection) isOutputEvent_Event() {}
 
 func (*OutputEvent_Ended) isOutputEvent_Event() {}
+
+func (*OutputEvent_Numbers) isOutputEvent_Event() {}
+
+func (*OutputEvent_Queries) isOutputEvent_Event() {}
 
 // OutputPrinted is bytes a container printed. offset is the position of the
 // first byte in the container's output: when it is past the end of what the
@@ -1008,6 +1042,417 @@ func (x *WorkerConnectionState) GetDownSince() *timestamppb.Timestamp {
 	return nil
 }
 
+// LiveNumbers are the numbers of an attempt that runs, as its pod told them last.
+// A number is unset when it was not measured.
+type LiveNumbers struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// When execution-controller took them from the worker.
+	At *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
+	// The stage the attempt is in, a value of the attempt_stage vocabulary:
+	// runtime_start, warehouse_time or runtime_work while the node's runtime runs,
+	// runtime while the pod does not tell which of the three, and continuo_end once
+	// the runtime exited.
+	Stage string `protobuf:"bytes,2,opt,name=stage,proto3" json:"stage,omitempty"`
+	// The memory the main container uses now, and the most it used so far.
+	MemoryBytes     *int64 `protobuf:"varint,3,opt,name=memory_bytes,json=memoryBytes,proto3,oneof" json:"memory_bytes,omitempty"`
+	MemoryPeakBytes *int64 `protobuf:"varint,4,opt,name=memory_peak_bytes,json=memoryPeakBytes,proto3,oneof" json:"memory_peak_bytes,omitempty"`
+	// The CPU time the main container used so far: one second on two cores is 2000.
+	CpuTimeMilliseconds *int64 `protobuf:"varint,5,opt,name=cpu_time_milliseconds,json=cpuTimeMilliseconds,proto3,oneof" json:"cpu_time_milliseconds,omitempty"`
+	// How the runtime's time splits up so far. All three are unset while the pod
+	// does not tell, and runtime_work alone until the node's code starts.
+	RuntimeStartMilliseconds  *int64 `protobuf:"varint,6,opt,name=runtime_start_milliseconds,json=runtimeStartMilliseconds,proto3,oneof" json:"runtime_start_milliseconds,omitempty"`
+	WarehouseTimeMilliseconds *int64 `protobuf:"varint,7,opt,name=warehouse_time_milliseconds,json=warehouseTimeMilliseconds,proto3,oneof" json:"warehouse_time_milliseconds,omitempty"`
+	RuntimeWorkMilliseconds   *int64 `protobuf:"varint,8,opt,name=runtime_work_milliseconds,json=runtimeWorkMilliseconds,proto3,oneof" json:"runtime_work_milliseconds,omitempty"`
+	// The query that has waited longest for its answer, unset when none waits or the
+	// pod does not tell.
+	Waiting *WaitingQuery `protobuf:"bytes,9,opt,name=waiting,proto3" json:"waiting,omitempty"`
+	// The queries that ended so far, added up, one entry for each kind.
+	QueryTotals   []*QueryTotals `protobuf:"bytes,10,rep,name=query_totals,json=queryTotals,proto3" json:"query_totals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LiveNumbers) Reset() {
+	*x = LiveNumbers{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LiveNumbers) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LiveNumbers) ProtoMessage() {}
+
+func (x *LiveNumbers) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LiveNumbers.ProtoReflect.Descriptor instead.
+func (*LiveNumbers) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *LiveNumbers) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *LiveNumbers) GetStage() string {
+	if x != nil {
+		return x.Stage
+	}
+	return ""
+}
+
+func (x *LiveNumbers) GetMemoryBytes() int64 {
+	if x != nil && x.MemoryBytes != nil {
+		return *x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *LiveNumbers) GetMemoryPeakBytes() int64 {
+	if x != nil && x.MemoryPeakBytes != nil {
+		return *x.MemoryPeakBytes
+	}
+	return 0
+}
+
+func (x *LiveNumbers) GetCpuTimeMilliseconds() int64 {
+	if x != nil && x.CpuTimeMilliseconds != nil {
+		return *x.CpuTimeMilliseconds
+	}
+	return 0
+}
+
+func (x *LiveNumbers) GetRuntimeStartMilliseconds() int64 {
+	if x != nil && x.RuntimeStartMilliseconds != nil {
+		return *x.RuntimeStartMilliseconds
+	}
+	return 0
+}
+
+func (x *LiveNumbers) GetWarehouseTimeMilliseconds() int64 {
+	if x != nil && x.WarehouseTimeMilliseconds != nil {
+		return *x.WarehouseTimeMilliseconds
+	}
+	return 0
+}
+
+func (x *LiveNumbers) GetRuntimeWorkMilliseconds() int64 {
+	if x != nil && x.RuntimeWorkMilliseconds != nil {
+		return *x.RuntimeWorkMilliseconds
+	}
+	return 0
+}
+
+func (x *LiveNumbers) GetWaiting() *WaitingQuery {
+	if x != nil {
+		return x.Waiting
+	}
+	return nil
+}
+
+func (x *LiveNumbers) GetQueryTotals() []*QueryTotals {
+	if x != nil {
+		return x.QueryTotals
+	}
+	return nil
+}
+
+// WaitingQuery is a query whose answer has not come yet. It never holds the query's
+// text.
+type WaitingQuery struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Position      int64                  `protobuf:"varint,1,opt,name=position,proto3" json:"position,omitempty"`          // its place among all the queries of the attempt, from 1, in the order they were sent
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`                   // its first SQL keyword, such as SELECT, or OTHER
+	Milliseconds  float64                `protobuf:"fixed64,3,opt,name=milliseconds,proto3" json:"milliseconds,omitempty"` // how long it has waited
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WaitingQuery) Reset() {
+	*x = WaitingQuery{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaitingQuery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaitingQuery) ProtoMessage() {}
+
+func (x *WaitingQuery) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaitingQuery.ProtoReflect.Descriptor instead.
+func (*WaitingQuery) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *WaitingQuery) GetPosition() int64 {
+	if x != nil {
+		return x.Position
+	}
+	return 0
+}
+
+func (x *WaitingQuery) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *WaitingQuery) GetMilliseconds() float64 {
+	if x != nil {
+		return x.Milliseconds
+	}
+	return 0
+}
+
+// QueryTotals are all the queries of one kind, added up.
+type QueryTotals struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // the first SQL keyword of the queries, such as SELECT, or OTHER
+	Count         int64                  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	Milliseconds  float64                `protobuf:"fixed64,3,opt,name=milliseconds,proto3" json:"milliseconds,omitempty"` // how long the node's runtime waited for their answers
+	Rows          *int64                 `protobuf:"varint,4,opt,name=rows,proto3,oneof" json:"rows,omitempty"`            // the rows the warehouse reported; unset when it reported none for any of them
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryTotals) Reset() {
+	*x = QueryTotals{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryTotals) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryTotals) ProtoMessage() {}
+
+func (x *QueryTotals) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryTotals.ProtoReflect.Descriptor instead.
+func (*QueryTotals) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *QueryTotals) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *QueryTotals) GetCount() int64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *QueryTotals) GetMilliseconds() float64 {
+	if x != nil {
+		return x.Milliseconds
+	}
+	return 0
+}
+
+func (x *QueryTotals) GetRows() int64 {
+	if x != nil && x.Rows != nil {
+		return *x.Rows
+	}
+	return 0
+}
+
+// QueryList is the query list of an attempt so far: the queries that ended, in the
+// order they were sent, or the slowest of them when there are many. It is sent when
+// it changed, ahead of the numbers that came with it. It is empty beside totals that
+// count queries when a restart of the worker may have lost some of them.
+type QueryList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Queries       []*ListedQuery         `protobuf:"bytes,1,rep,name=queries,proto3" json:"queries,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryList) Reset() {
+	*x = QueryList{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryList) ProtoMessage() {}
+
+func (x *QueryList) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryList.ProtoReflect.Descriptor instead.
+func (*QueryList) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *QueryList) GetQueries() []*ListedQuery {
+	if x != nil {
+		return x.Queries
+	}
+	return nil
+}
+
+// ListedQuery is one query of an attempt's query list. It never holds the query's
+// text.
+type ListedQuery struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	Position              int64                  `protobuf:"varint,1,opt,name=position,proto3" json:"position,omitempty"`                                                           // its place among all the queries of the attempt, from 1, in the order they were sent
+	Kind                  string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`                                                                    // its first SQL keyword, such as SELECT, or OTHER
+	Table                 string                 `protobuf:"bytes,3,opt,name=table,proto3" json:"table,omitempty"`                                                                  // the table it is about; empty when the node's runtime does not name one
+	SentAfterMilliseconds float64                `protobuf:"fixed64,4,opt,name=sent_after_milliseconds,json=sentAfterMilliseconds,proto3" json:"sent_after_milliseconds,omitempty"` // how long after the start of the main container it was sent
+	Milliseconds          float64                `protobuf:"fixed64,5,opt,name=milliseconds,proto3" json:"milliseconds,omitempty"`                                                  // how long the node's runtime waited for the answer
+	Rows                  *int64                 `protobuf:"varint,6,opt,name=rows,proto3,oneof" json:"rows,omitempty"`                                                             // the rows the warehouse reported; unset when it reported none
+	BeforeCodeStart       bool                   `protobuf:"varint,7,opt,name=before_code_start,json=beforeCodeStart,proto3" json:"before_code_start,omitempty"`                    // it was sent before the node's code started
+	Failed                bool                   `protobuf:"varint,8,opt,name=failed,proto3" json:"failed,omitempty"`                                                               // it failed
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *ListedQuery) Reset() {
+	*x = ListedQuery{}
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListedQuery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListedQuery) ProtoMessage() {}
+
+func (x *ListedQuery) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListedQuery.ProtoReflect.Descriptor instead.
+func (*ListedQuery) Descriptor() ([]byte, []int) {
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ListedQuery) GetPosition() int64 {
+	if x != nil {
+		return x.Position
+	}
+	return 0
+}
+
+func (x *ListedQuery) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ListedQuery) GetTable() string {
+	if x != nil {
+		return x.Table
+	}
+	return ""
+}
+
+func (x *ListedQuery) GetSentAfterMilliseconds() float64 {
+	if x != nil {
+		return x.SentAfterMilliseconds
+	}
+	return 0
+}
+
+func (x *ListedQuery) GetMilliseconds() float64 {
+	if x != nil {
+		return x.Milliseconds
+	}
+	return 0
+}
+
+func (x *ListedQuery) GetRows() int64 {
+	if x != nil && x.Rows != nil {
+		return *x.Rows
+	}
+	return 0
+}
+
+func (x *ListedQuery) GetBeforeCodeStart() bool {
+	if x != nil {
+		return x.BeforeCodeStart
+	}
+	return false
+}
+
+func (x *ListedQuery) GetFailed() bool {
+	if x != nil {
+		return x.Failed
+	}
+	return false
+}
+
 // AttemptEnded is the last event of a WatchOutput call: the attempt's status,
 // a value of the attempt_status vocabulary (succeeded, failed or stopped).
 type AttemptEnded struct {
@@ -1019,7 +1464,7 @@ type AttemptEnded struct {
 
 func (x *AttemptEnded) Reset() {
 	*x = AttemptEnded{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[13]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1031,7 +1476,7 @@ func (x *AttemptEnded) String() string {
 func (*AttemptEnded) ProtoMessage() {}
 
 func (x *AttemptEnded) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[13]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1044,7 +1489,7 @@ func (x *AttemptEnded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttemptEnded.ProtoReflect.Descriptor instead.
 func (*AttemptEnded) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{13}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *AttemptEnded) GetStatus() string {
@@ -1071,7 +1516,7 @@ type ReadLogRequest struct {
 
 func (x *ReadLogRequest) Reset() {
 	*x = ReadLogRequest{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[14]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1083,7 +1528,7 @@ func (x *ReadLogRequest) String() string {
 func (*ReadLogRequest) ProtoMessage() {}
 
 func (x *ReadLogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[14]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1096,7 +1541,7 @@ func (x *ReadLogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadLogRequest.ProtoReflect.Descriptor instead.
 func (*ReadLogRequest) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{14}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ReadLogRequest) GetTaskId() string {
@@ -1135,7 +1580,7 @@ type ReadLogResponse struct {
 
 func (x *ReadLogResponse) Reset() {
 	*x = ReadLogResponse{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[15]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1147,7 +1592,7 @@ func (x *ReadLogResponse) String() string {
 func (*ReadLogResponse) ProtoMessage() {}
 
 func (x *ReadLogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[15]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1160,7 +1605,7 @@ func (x *ReadLogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadLogResponse.ProtoReflect.Descriptor instead.
 func (*ReadLogResponse) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{15}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ReadLogResponse) GetPart() isReadLogResponse_Part {
@@ -1220,7 +1665,7 @@ type ReadLogHeader struct {
 
 func (x *ReadLogHeader) Reset() {
 	*x = ReadLogHeader{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[16]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1232,7 +1677,7 @@ func (x *ReadLogHeader) String() string {
 func (*ReadLogHeader) ProtoMessage() {}
 
 func (x *ReadLogHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[16]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1245,7 +1690,7 @@ func (x *ReadLogHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadLogHeader.ProtoReflect.Descriptor instead.
 func (*ReadLogHeader) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{16}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ReadLogHeader) GetWorkerId() string {
@@ -1286,7 +1731,7 @@ type ReadStoredFileRequest struct {
 
 func (x *ReadStoredFileRequest) Reset() {
 	*x = ReadStoredFileRequest{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[17]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1298,7 +1743,7 @@ func (x *ReadStoredFileRequest) String() string {
 func (*ReadStoredFileRequest) ProtoMessage() {}
 
 func (x *ReadStoredFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[17]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1311,7 +1756,7 @@ func (x *ReadStoredFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadStoredFileRequest.ProtoReflect.Descriptor instead.
 func (*ReadStoredFileRequest) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{17}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ReadStoredFileRequest) GetKey() string {
@@ -1331,7 +1776,7 @@ type ReadStoredFileChunk struct {
 
 func (x *ReadStoredFileChunk) Reset() {
 	*x = ReadStoredFileChunk{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[18]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1343,7 +1788,7 @@ func (x *ReadStoredFileChunk) String() string {
 func (*ReadStoredFileChunk) ProtoMessage() {}
 
 func (x *ReadStoredFileChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[18]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1356,7 +1801,7 @@ func (x *ReadStoredFileChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadStoredFileChunk.ProtoReflect.Descriptor instead.
 func (*ReadStoredFileChunk) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{18}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ReadStoredFileChunk) GetData() []byte {
@@ -1380,7 +1825,7 @@ type EraseTenantRequest struct {
 
 func (x *EraseTenantRequest) Reset() {
 	*x = EraseTenantRequest{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[19]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1392,7 +1837,7 @@ func (x *EraseTenantRequest) String() string {
 func (*EraseTenantRequest) ProtoMessage() {}
 
 func (x *EraseTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[19]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1405,7 +1850,7 @@ func (x *EraseTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EraseTenantRequest.ProtoReflect.Descriptor instead.
 func (*EraseTenantRequest) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{19}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *EraseTenantRequest) GetTenantId() string {
@@ -1440,7 +1885,7 @@ type AttemptRef struct {
 
 func (x *AttemptRef) Reset() {
 	*x = AttemptRef{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[20]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1452,7 +1897,7 @@ func (x *AttemptRef) String() string {
 func (*AttemptRef) ProtoMessage() {}
 
 func (x *AttemptRef) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[20]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1465,7 +1910,7 @@ func (x *AttemptRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttemptRef.ProtoReflect.Descriptor instead.
 func (*AttemptRef) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{20}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *AttemptRef) GetTaskId() string {
@@ -1495,7 +1940,7 @@ type EraseAttemptsRequest struct {
 
 func (x *EraseAttemptsRequest) Reset() {
 	*x = EraseAttemptsRequest{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[21]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1507,7 +1952,7 @@ func (x *EraseAttemptsRequest) String() string {
 func (*EraseAttemptsRequest) ProtoMessage() {}
 
 func (x *EraseAttemptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[21]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1520,7 +1965,7 @@ func (x *EraseAttemptsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EraseAttemptsRequest.ProtoReflect.Descriptor instead.
 func (*EraseAttemptsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{21}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *EraseAttemptsRequest) GetAttempts() []*AttemptRef {
@@ -1556,7 +2001,7 @@ type PrecedentRef struct {
 
 func (x *PrecedentRef) Reset() {
 	*x = PrecedentRef{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[22]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1568,7 +2013,7 @@ func (x *PrecedentRef) String() string {
 func (*PrecedentRef) ProtoMessage() {}
 
 func (x *PrecedentRef) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[22]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1581,7 +2026,7 @@ func (x *PrecedentRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrecedentRef.ProtoReflect.Descriptor instead.
 func (*PrecedentRef) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{22}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *PrecedentRef) GetReleaseId() string {
@@ -1611,7 +2056,7 @@ type ErasePrecedentsRequest struct {
 
 func (x *ErasePrecedentsRequest) Reset() {
 	*x = ErasePrecedentsRequest{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[23]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1623,7 +2068,7 @@ func (x *ErasePrecedentsRequest) String() string {
 func (*ErasePrecedentsRequest) ProtoMessage() {}
 
 func (x *ErasePrecedentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[23]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1636,7 +2081,7 @@ func (x *ErasePrecedentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasePrecedentsRequest.ProtoReflect.Descriptor instead.
 func (*ErasePrecedentsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{23}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ErasePrecedentsRequest) GetPrecedents() []*PrecedentRef {
@@ -1676,7 +2121,7 @@ type FailedLogErasureResult struct {
 
 func (x *FailedLogErasureResult) Reset() {
 	*x = FailedLogErasureResult{}
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[24]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1688,7 +2133,7 @@ func (x *FailedLogErasureResult) String() string {
 func (*FailedLogErasureResult) ProtoMessage() {}
 
 func (x *FailedLogErasureResult) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_execution_v1_execution_proto_msgTypes[24]
+	mi := &file_proto_execution_v1_execution_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1701,7 +2146,7 @@ func (x *FailedLogErasureResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailedLogErasureResult.ProtoReflect.Descriptor instead.
 func (*FailedLogErasureResult) Descriptor() ([]byte, []int) {
-	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{24}
+	return file_proto_execution_v1_execution_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *FailedLogErasureResult) GetFailedLogCopies() int64 {
@@ -1767,7 +2212,7 @@ const file_proto_execution_v1_execution_proto_rawDesc = "" +
 	"\x12WatchOutputRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x18\n" +
 	"\aattempt\x18\x02 \x01(\x05R\aattempt\x12\x14\n" +
-	"\x05after\x18\x03 \x01(\tR\x05after\"\x9f\x03\n" +
+	"\x05after\x18\x03 \x01(\tR\x05after\"\x8b\x04\n" +
 	"\vOutputEvent\x127\n" +
 	"\aprinted\x18\x01 \x01(\v2\x1b.execution.v1.OutputPrintedH\x00R\aprinted\x12M\n" +
 	"\x11container_started\x18\x02 \x01(\v2\x1e.execution.v1.ContainerStartedH\x00R\x10containerStarted\x12G\n" +
@@ -1776,7 +2221,9 @@ const file_proto_execution_v1_execution_proto_rawDesc = "" +
 	"\n" +
 	"connection\x18\x05 \x01(\v2#.execution.v1.WorkerConnectionStateH\x00R\n" +
 	"connection\x122\n" +
-	"\x05ended\x18\x06 \x01(\v2\x1a.execution.v1.AttemptEndedH\x00R\x05endedB\a\n" +
+	"\x05ended\x18\x06 \x01(\v2\x1a.execution.v1.AttemptEndedH\x00R\x05ended\x125\n" +
+	"\anumbers\x18\a \x01(\v2\x19.execution.v1.LiveNumbersH\x00R\anumbers\x123\n" +
+	"\aqueries\x18\b \x01(\v2\x17.execution.v1.QueryListH\x00R\aqueriesB\a\n" +
 	"\x05event\"q\n" +
 	"\rOutputPrinted\x12\x16\n" +
 	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12\x1c\n" +
@@ -1799,7 +2246,47 @@ const file_proto_execution_v1_execution_proto_rawDesc = "" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x0e\n" +
 	"\x02up\x18\x02 \x01(\bR\x02up\x129\n" +
 	"\n" +
-	"down_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tdownSince\"&\n" +
+	"down_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tdownSince\"\xbc\x05\n" +
+	"\vLiveNumbers\x12*\n" +
+	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x14\n" +
+	"\x05stage\x18\x02 \x01(\tR\x05stage\x12&\n" +
+	"\fmemory_bytes\x18\x03 \x01(\x03H\x00R\vmemoryBytes\x88\x01\x01\x12/\n" +
+	"\x11memory_peak_bytes\x18\x04 \x01(\x03H\x01R\x0fmemoryPeakBytes\x88\x01\x01\x127\n" +
+	"\x15cpu_time_milliseconds\x18\x05 \x01(\x03H\x02R\x13cpuTimeMilliseconds\x88\x01\x01\x12A\n" +
+	"\x1aruntime_start_milliseconds\x18\x06 \x01(\x03H\x03R\x18runtimeStartMilliseconds\x88\x01\x01\x12C\n" +
+	"\x1bwarehouse_time_milliseconds\x18\a \x01(\x03H\x04R\x19warehouseTimeMilliseconds\x88\x01\x01\x12?\n" +
+	"\x19runtime_work_milliseconds\x18\b \x01(\x03H\x05R\x17runtimeWorkMilliseconds\x88\x01\x01\x124\n" +
+	"\awaiting\x18\t \x01(\v2\x1a.execution.v1.WaitingQueryR\awaiting\x12<\n" +
+	"\fquery_totals\x18\n" +
+	" \x03(\v2\x19.execution.v1.QueryTotalsR\vqueryTotalsB\x0f\n" +
+	"\r_memory_bytesB\x14\n" +
+	"\x12_memory_peak_bytesB\x18\n" +
+	"\x16_cpu_time_millisecondsB\x1d\n" +
+	"\x1b_runtime_start_millisecondsB\x1e\n" +
+	"\x1c_warehouse_time_millisecondsB\x1c\n" +
+	"\x1a_runtime_work_milliseconds\"b\n" +
+	"\fWaitingQuery\x12\x1a\n" +
+	"\bposition\x18\x01 \x01(\x03R\bposition\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\"\n" +
+	"\fmilliseconds\x18\x03 \x01(\x01R\fmilliseconds\"}\n" +
+	"\vQueryTotals\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\x03R\x05count\x12\"\n" +
+	"\fmilliseconds\x18\x03 \x01(\x01R\fmilliseconds\x12\x17\n" +
+	"\x04rows\x18\x04 \x01(\x03H\x00R\x04rows\x88\x01\x01B\a\n" +
+	"\x05_rows\"@\n" +
+	"\tQueryList\x123\n" +
+	"\aqueries\x18\x01 \x03(\v2\x19.execution.v1.ListedQueryR\aqueries\"\x95\x02\n" +
+	"\vListedQuery\x12\x1a\n" +
+	"\bposition\x18\x01 \x01(\x03R\bposition\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05table\x18\x03 \x01(\tR\x05table\x126\n" +
+	"\x17sent_after_milliseconds\x18\x04 \x01(\x01R\x15sentAfterMilliseconds\x12\"\n" +
+	"\fmilliseconds\x18\x05 \x01(\x01R\fmilliseconds\x12\x17\n" +
+	"\x04rows\x18\x06 \x01(\x03H\x00R\x04rows\x88\x01\x01\x12*\n" +
+	"\x11before_code_start\x18\a \x01(\bR\x0fbeforeCodeStart\x12\x16\n" +
+	"\x06failed\x18\b \x01(\bR\x06failedB\a\n" +
+	"\x05_rows\"&\n" +
 	"\fAttemptEnded\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\"b\n" +
 	"\x0eReadLogRequest\x12\x17\n" +
@@ -1870,7 +2357,7 @@ func file_proto_execution_v1_execution_proto_rawDescGZIP() []byte {
 	return file_proto_execution_v1_execution_proto_rawDescData
 }
 
-var file_proto_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_proto_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_proto_execution_v1_execution_proto_goTypes = []any{
 	(*ListWorkersRequest)(nil),      // 0: execution.v1.ListWorkersRequest
 	(*RunWorkerChecksRequest)(nil),  // 1: execution.v1.RunWorkerChecksRequest
@@ -1885,62 +2372,73 @@ var file_proto_execution_v1_execution_proto_goTypes = []any{
 	(*ContainerEnded)(nil),          // 10: execution.v1.ContainerEnded
 	(*AttemptAccepted)(nil),         // 11: execution.v1.AttemptAccepted
 	(*WorkerConnectionState)(nil),   // 12: execution.v1.WorkerConnectionState
-	(*AttemptEnded)(nil),            // 13: execution.v1.AttemptEnded
-	(*ReadLogRequest)(nil),          // 14: execution.v1.ReadLogRequest
-	(*ReadLogResponse)(nil),         // 15: execution.v1.ReadLogResponse
-	(*ReadLogHeader)(nil),           // 16: execution.v1.ReadLogHeader
-	(*ReadStoredFileRequest)(nil),   // 17: execution.v1.ReadStoredFileRequest
-	(*ReadStoredFileChunk)(nil),     // 18: execution.v1.ReadStoredFileChunk
-	(*EraseTenantRequest)(nil),      // 19: execution.v1.EraseTenantRequest
-	(*AttemptRef)(nil),              // 20: execution.v1.AttemptRef
-	(*EraseAttemptsRequest)(nil),    // 21: execution.v1.EraseAttemptsRequest
-	(*PrecedentRef)(nil),            // 22: execution.v1.PrecedentRef
-	(*ErasePrecedentsRequest)(nil),  // 23: execution.v1.ErasePrecedentsRequest
-	(*FailedLogErasureResult)(nil),  // 24: execution.v1.FailedLogErasureResult
-	(*timestamppb.Timestamp)(nil),   // 25: google.protobuf.Timestamp
+	(*LiveNumbers)(nil),             // 13: execution.v1.LiveNumbers
+	(*WaitingQuery)(nil),            // 14: execution.v1.WaitingQuery
+	(*QueryTotals)(nil),             // 15: execution.v1.QueryTotals
+	(*QueryList)(nil),               // 16: execution.v1.QueryList
+	(*ListedQuery)(nil),             // 17: execution.v1.ListedQuery
+	(*AttemptEnded)(nil),            // 18: execution.v1.AttemptEnded
+	(*ReadLogRequest)(nil),          // 19: execution.v1.ReadLogRequest
+	(*ReadLogResponse)(nil),         // 20: execution.v1.ReadLogResponse
+	(*ReadLogHeader)(nil),           // 21: execution.v1.ReadLogHeader
+	(*ReadStoredFileRequest)(nil),   // 22: execution.v1.ReadStoredFileRequest
+	(*ReadStoredFileChunk)(nil),     // 23: execution.v1.ReadStoredFileChunk
+	(*EraseTenantRequest)(nil),      // 24: execution.v1.EraseTenantRequest
+	(*AttemptRef)(nil),              // 25: execution.v1.AttemptRef
+	(*EraseAttemptsRequest)(nil),    // 26: execution.v1.EraseAttemptsRequest
+	(*PrecedentRef)(nil),            // 27: execution.v1.PrecedentRef
+	(*ErasePrecedentsRequest)(nil),  // 28: execution.v1.ErasePrecedentsRequest
+	(*FailedLogErasureResult)(nil),  // 29: execution.v1.FailedLogErasureResult
+	(*timestamppb.Timestamp)(nil),   // 30: google.protobuf.Timestamp
 }
 var file_proto_execution_v1_execution_proto_depIdxs = []int32{
 	4,  // 0: execution.v1.ListWorkersResponse.workers:type_name -> execution.v1.Worker
-	25, // 1: execution.v1.ListWorkersResponse.read_at:type_name -> google.protobuf.Timestamp
-	25, // 2: execution.v1.Worker.connected_since:type_name -> google.protobuf.Timestamp
-	25, // 3: execution.v1.Worker.disconnected_since:type_name -> google.protobuf.Timestamp
-	25, // 4: execution.v1.Worker.renewed_at:type_name -> google.protobuf.Timestamp
+	30, // 1: execution.v1.ListWorkersResponse.read_at:type_name -> google.protobuf.Timestamp
+	30, // 2: execution.v1.Worker.connected_since:type_name -> google.protobuf.Timestamp
+	30, // 3: execution.v1.Worker.disconnected_since:type_name -> google.protobuf.Timestamp
+	30, // 4: execution.v1.Worker.renewed_at:type_name -> google.protobuf.Timestamp
 	5,  // 5: execution.v1.Worker.checks:type_name -> execution.v1.WorkerCheck
-	25, // 6: execution.v1.WorkerCheck.checked_at:type_name -> google.protobuf.Timestamp
+	30, // 6: execution.v1.WorkerCheck.checked_at:type_name -> google.protobuf.Timestamp
 	8,  // 7: execution.v1.OutputEvent.printed:type_name -> execution.v1.OutputPrinted
 	9,  // 8: execution.v1.OutputEvent.container_started:type_name -> execution.v1.ContainerStarted
 	10, // 9: execution.v1.OutputEvent.container_ended:type_name -> execution.v1.ContainerEnded
 	11, // 10: execution.v1.OutputEvent.accepted:type_name -> execution.v1.AttemptAccepted
 	12, // 11: execution.v1.OutputEvent.connection:type_name -> execution.v1.WorkerConnectionState
-	13, // 12: execution.v1.OutputEvent.ended:type_name -> execution.v1.AttemptEnded
-	25, // 13: execution.v1.ContainerStarted.at:type_name -> google.protobuf.Timestamp
-	25, // 14: execution.v1.ContainerEnded.at:type_name -> google.protobuf.Timestamp
-	25, // 15: execution.v1.AttemptAccepted.at:type_name -> google.protobuf.Timestamp
-	25, // 16: execution.v1.WorkerConnectionState.down_since:type_name -> google.protobuf.Timestamp
-	16, // 17: execution.v1.ReadLogResponse.header:type_name -> execution.v1.ReadLogHeader
-	20, // 18: execution.v1.EraseAttemptsRequest.attempts:type_name -> execution.v1.AttemptRef
-	22, // 19: execution.v1.ErasePrecedentsRequest.precedents:type_name -> execution.v1.PrecedentRef
-	0,  // 20: execution.v1.WorkerQuery.ListWorkers:input_type -> execution.v1.ListWorkersRequest
-	1,  // 21: execution.v1.WorkerQuery.RunWorkerChecks:input_type -> execution.v1.RunWorkerChecksRequest
-	6,  // 22: execution.v1.WorkerQuery.WatchOutput:input_type -> execution.v1.WatchOutputRequest
-	14, // 23: execution.v1.WorkerQuery.ReadLog:input_type -> execution.v1.ReadLogRequest
-	17, // 24: execution.v1.StoredFileQuery.ReadStoredFile:input_type -> execution.v1.ReadStoredFileRequest
-	19, // 25: execution.v1.FailedLogErasure.EraseTenant:input_type -> execution.v1.EraseTenantRequest
-	21, // 26: execution.v1.FailedLogErasure.EraseAttempts:input_type -> execution.v1.EraseAttemptsRequest
-	23, // 27: execution.v1.FailedLogErasure.ErasePrecedents:input_type -> execution.v1.ErasePrecedentsRequest
-	3,  // 28: execution.v1.WorkerQuery.ListWorkers:output_type -> execution.v1.ListWorkersResponse
-	2,  // 29: execution.v1.WorkerQuery.RunWorkerChecks:output_type -> execution.v1.RunWorkerChecksResponse
-	7,  // 30: execution.v1.WorkerQuery.WatchOutput:output_type -> execution.v1.OutputEvent
-	15, // 31: execution.v1.WorkerQuery.ReadLog:output_type -> execution.v1.ReadLogResponse
-	18, // 32: execution.v1.StoredFileQuery.ReadStoredFile:output_type -> execution.v1.ReadStoredFileChunk
-	24, // 33: execution.v1.FailedLogErasure.EraseTenant:output_type -> execution.v1.FailedLogErasureResult
-	24, // 34: execution.v1.FailedLogErasure.EraseAttempts:output_type -> execution.v1.FailedLogErasureResult
-	24, // 35: execution.v1.FailedLogErasure.ErasePrecedents:output_type -> execution.v1.FailedLogErasureResult
-	28, // [28:36] is the sub-list for method output_type
-	20, // [20:28] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	18, // 12: execution.v1.OutputEvent.ended:type_name -> execution.v1.AttemptEnded
+	13, // 13: execution.v1.OutputEvent.numbers:type_name -> execution.v1.LiveNumbers
+	16, // 14: execution.v1.OutputEvent.queries:type_name -> execution.v1.QueryList
+	30, // 15: execution.v1.ContainerStarted.at:type_name -> google.protobuf.Timestamp
+	30, // 16: execution.v1.ContainerEnded.at:type_name -> google.protobuf.Timestamp
+	30, // 17: execution.v1.AttemptAccepted.at:type_name -> google.protobuf.Timestamp
+	30, // 18: execution.v1.WorkerConnectionState.down_since:type_name -> google.protobuf.Timestamp
+	30, // 19: execution.v1.LiveNumbers.at:type_name -> google.protobuf.Timestamp
+	14, // 20: execution.v1.LiveNumbers.waiting:type_name -> execution.v1.WaitingQuery
+	15, // 21: execution.v1.LiveNumbers.query_totals:type_name -> execution.v1.QueryTotals
+	17, // 22: execution.v1.QueryList.queries:type_name -> execution.v1.ListedQuery
+	21, // 23: execution.v1.ReadLogResponse.header:type_name -> execution.v1.ReadLogHeader
+	25, // 24: execution.v1.EraseAttemptsRequest.attempts:type_name -> execution.v1.AttemptRef
+	27, // 25: execution.v1.ErasePrecedentsRequest.precedents:type_name -> execution.v1.PrecedentRef
+	0,  // 26: execution.v1.WorkerQuery.ListWorkers:input_type -> execution.v1.ListWorkersRequest
+	1,  // 27: execution.v1.WorkerQuery.RunWorkerChecks:input_type -> execution.v1.RunWorkerChecksRequest
+	6,  // 28: execution.v1.WorkerQuery.WatchOutput:input_type -> execution.v1.WatchOutputRequest
+	19, // 29: execution.v1.WorkerQuery.ReadLog:input_type -> execution.v1.ReadLogRequest
+	22, // 30: execution.v1.StoredFileQuery.ReadStoredFile:input_type -> execution.v1.ReadStoredFileRequest
+	24, // 31: execution.v1.FailedLogErasure.EraseTenant:input_type -> execution.v1.EraseTenantRequest
+	26, // 32: execution.v1.FailedLogErasure.EraseAttempts:input_type -> execution.v1.EraseAttemptsRequest
+	28, // 33: execution.v1.FailedLogErasure.ErasePrecedents:input_type -> execution.v1.ErasePrecedentsRequest
+	3,  // 34: execution.v1.WorkerQuery.ListWorkers:output_type -> execution.v1.ListWorkersResponse
+	2,  // 35: execution.v1.WorkerQuery.RunWorkerChecks:output_type -> execution.v1.RunWorkerChecksResponse
+	7,  // 36: execution.v1.WorkerQuery.WatchOutput:output_type -> execution.v1.OutputEvent
+	20, // 37: execution.v1.WorkerQuery.ReadLog:output_type -> execution.v1.ReadLogResponse
+	23, // 38: execution.v1.StoredFileQuery.ReadStoredFile:output_type -> execution.v1.ReadStoredFileChunk
+	29, // 39: execution.v1.FailedLogErasure.EraseTenant:output_type -> execution.v1.FailedLogErasureResult
+	29, // 40: execution.v1.FailedLogErasure.EraseAttempts:output_type -> execution.v1.FailedLogErasureResult
+	29, // 41: execution.v1.FailedLogErasure.ErasePrecedents:output_type -> execution.v1.FailedLogErasureResult
+	34, // [34:42] is the sub-list for method output_type
+	26, // [26:34] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_proto_execution_v1_execution_proto_init() }
@@ -1955,8 +2453,13 @@ func file_proto_execution_v1_execution_proto_init() {
 		(*OutputEvent_Accepted)(nil),
 		(*OutputEvent_Connection)(nil),
 		(*OutputEvent_Ended)(nil),
+		(*OutputEvent_Numbers)(nil),
+		(*OutputEvent_Queries)(nil),
 	}
-	file_proto_execution_v1_execution_proto_msgTypes[15].OneofWrappers = []any{
+	file_proto_execution_v1_execution_proto_msgTypes[13].OneofWrappers = []any{}
+	file_proto_execution_v1_execution_proto_msgTypes[15].OneofWrappers = []any{}
+	file_proto_execution_v1_execution_proto_msgTypes[17].OneofWrappers = []any{}
+	file_proto_execution_v1_execution_proto_msgTypes[20].OneofWrappers = []any{
 		(*ReadLogResponse_Header)(nil),
 		(*ReadLogResponse_Data)(nil),
 	}
@@ -1966,7 +2469,7 @@ func file_proto_execution_v1_execution_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_execution_v1_execution_proto_rawDesc), len(file_proto_execution_v1_execution_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

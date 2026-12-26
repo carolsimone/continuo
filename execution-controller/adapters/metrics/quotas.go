@@ -9,9 +9,9 @@ import (
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 )
 
-// Quotas counts, per tenant, the bytes of files and of live output the
-// tenant's quota let through this instance's worker port, and the time it
-// held the tenant's worker back.
+// Quotas counts, per tenant, the bytes of files, and of live output and live
+// numbers together, the tenant's quota let through this instance's worker port,
+// and the time it held the tenant's worker back.
 type Quotas struct {
 	fileBytes   *prometheus.CounterVec
 	outputBytes *prometheus.CounterVec
@@ -31,7 +31,7 @@ func NewQuotas(reg *pkgmetrics.Registry) *Quotas {
 		}, []string{"tenant", "direction"}),
 		outputBytes: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "continuo_tenant_output_bytes_total",
-			Help: "Bytes of live output a tenant's worker sent this execution-controller instance.",
+			Help: "Bytes of live output and live numbers a tenant's worker sent this execution-controller instance.",
 		}, []string{"tenant"}),
 		waited: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "continuo_tenant_quota_wait_seconds_total",
@@ -47,7 +47,7 @@ func (q *Quotas) FileBytes(tenant, direction string, n int) {
 	q.fileBytes.WithLabelValues(tenant, direction).Add(float64(n))
 }
 
-// OutputBytes counts n bytes of tenant's live output.
+// OutputBytes counts n bytes of tenant's live output or live numbers.
 func (q *Quotas) OutputBytes(tenant string, n int) {
 	q.outputBytes.WithLabelValues(tenant).Add(float64(n))
 }

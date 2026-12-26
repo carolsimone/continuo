@@ -16,11 +16,12 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/projection"
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
+	"github.com/carolsimone/continuo/run-controller/service/runreads"
 )
 
-// runSummaryTimeLayout is the RFC3339 UTC, whole-second layout of a run
-// summary's timestamps.
-const runSummaryTimeLayout = "2006-01-02T15:04:05Z"
+// runSummaryTimeLayout is the RFC3339 UTC layout of a run summary's timestamps, to
+// the millisecond: as exact as the stages of the run's attempts.
+const runSummaryTimeLayout = "2006-01-02T15:04:05.000Z"
 
 // operationName is the operation as the API names it: the empty operation is
 // "run".
@@ -194,7 +195,7 @@ func (s *Server) ListRunAttempts(ctx context.Context, req *runv1.ListRunAttempts
 	return resp, nil
 }
 
-func toProtoAttempt(a projection.TaskAttempt) *runv1.TaskAttempt {
+func toProtoAttempt(a runreads.Attempt) *runv1.TaskAttempt {
 	out := &runv1.TaskAttempt{
 		TaskId:        a.TaskID.String(),
 		Attempt:       num.ClampInt32(a.Attempt),
@@ -209,6 +210,7 @@ func toProtoAttempt(a projection.TaskAttempt) *runv1.TaskAttempt {
 		ErrorMessage:  stringOrEmpty(a.ErrorMessage),
 		LogS3Key:      stringOrEmpty(a.LogS3Key),
 		RunResultsUri: stringOrEmpty(a.RunResultsURI),
+		Telemetry:     toProtoTelemetry(a),
 	}
 	out.DependentsCheck = toProtoFindings(a.DependentsCheck)
 	if a.ExitCode != nil {
@@ -216,6 +218,36 @@ func toProtoAttempt(a projection.TaskAttempt) *runv1.TaskAttempt {
 	}
 	if a.ExecutionSeconds != nil {
 		out.ExecutionSeconds = *a.ExecutionSeconds
+	}
+	return out
+}
+
+// toProtoTelemetry is where a's time went, where its pod ran and what was
+// measured of it; nil on an attempt with no stages: it was refused, so it has none
+// of it.
+func toProtoTelemetry(a runreads.Attempt) *runv1.AttemptTelemetry {
+	if len(a.Stages) == 0 {
+		return nil
+	}
+	out := &runv1.AttemptTelemetry{
+		Stages:            make([]*runv1.AttemptStage, 0, len(a.Stages)),
+		WholeMilliseconds: a.Whole.Milliseconds(),
+		EndRecordedAt:     timestampOrNil(a.EndRecordedAt),
+	}
+	for _, s := range a.Stages {
+		out.Stages = append(out.Stages, &runv1.AttemptStage{Stage: string(s.Name), State: string(s.State), Milliseconds: s.Length.Milliseconds()})
+	}
+	if t := a.Telemetry; t != nil {
+		out.TaskReadyAt, out.JobCreatedAt = timestampOrNil(t.TaskReadyAt), timestampOrNil(t.JobCreatedAt)
+		out.PodHasMachineAt = timestampOrNil(t.PodHasMachineAt)
+		out.PodName, out.MachineName = t.PodName, t.MachineName
+		out.MainContainerStartedAt, out.CodeStartedAt = timestampOrNil(t.MainContainerStartedAt), timestampOrNil(t.CodeStartedAt)
+		out.RuntimeExitedAt = timestampOrNil(t.RuntimeExitedAt)
+		if used := t.Measured.CPUTime; used != nil {
+			out.CpuTimeMilliseconds = new(used.Milliseconds())
+		}
+		out.MemoryPeakBytes = t.Measured.MemoryPeakBytes
+		out.QueryTotals = toProtoQueryTotals(t.Measured.QueryTotals)
 	}
 	return out
 }
@@ -292,21 +324,25 @@ func (s *Server) ListRuns(ctx context.Context, req *runv1.ListRunsRequest) (*run
 		TotalCount: num.ClampInt32(total),
 	}
 	for _, r := range runs {
-		summary := &runv1.RunSummary{
-			RunId:         r.RunID.String(),
-			ScheduleName:  r.ScheduleName,
-			Status:        string(r.Status),
-			CreatedAt:     r.CreatedAt.UTC().Format(runSummaryTimeLayout),
-			FailureReason: string(r.FailureReason),
-			Kind:          string(r.Kind),
-			ReleaseId:     r.ReleaseID,
-		}
-		if r.CompletedAt != nil {
-			summary.CompletedAt = r.CompletedAt.UTC().Format(runSummaryTimeLayout)
-		}
-		resp.Runs = append(resp.Runs, summary)
+		resp.Runs = append(resp.Runs, toProtoRunSummary(r))
 	}
 	return resp, nil
+}
+
+func toProtoRunSummary(r projection.RunSummary) *runv1.RunSummary {
+	out := &runv1.RunSummary{
+		RunId:         r.RunID.String(),
+		ScheduleName:  r.ScheduleName,
+		Status:        string(r.Status),
+		CreatedAt:     r.CreatedAt.UTC().Format(runSummaryTimeLayout),
+		FailureReason: string(r.FailureReason),
+		Kind:          string(r.Kind),
+		ReleaseId:     r.ReleaseID,
+	}
+	if r.CompletedAt != nil {
+		out.CompletedAt = r.CompletedAt.UTC().Format(runSummaryTimeLayout)
+	}
+	return out
 }
 
 // ListActiveRunDrifts returns the live promotion seq and every schedule's

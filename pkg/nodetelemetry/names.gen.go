@@ -27,7 +27,7 @@ const (
 	SpanRuntime = "runtime"
 	// SpanContinuoEnd — The telemetry process sends what is left, and the worker seals the exit record and sends it. On continuo's own pages this stage is a little longer, because there it ends when run-controller has recorded the attempt's end. It starts when the node's runtime exits and ends when execution-controller has stored the attempt's exit record. Missing: When the attempt ended before this stage.
 	SpanContinuoEnd = "continuo end"
-	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. When dbt exits while a query waits, the query ends there, as failed. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing. A query has no span until it ends, so it has none when the main container was killed before a send carried it, or when the Python runtime exited while it waited. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`, and `continuo.query.count` says how many there were.
+	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. When dbt exits while a query waits, the query ends there, as failed. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing. A query has no span until it ends, so it has none when the main container was killed before a send carried it, or when the Python runtime exited while it waited. No query of an attempt has one when the main container was killed at once after the worker restarted and may have lost some of them. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`. `continuo.query.count` says how many there were.
 )
 
 // The attributes.
@@ -66,15 +66,15 @@ const (
 	AttrWarehouseTime = "continuo.warehouse.time"
 	// AttrDBSystemName (string) — The warehouse's engine. The worker adds it from its own settings. OpenTelemetry has no name for DuckDB, so `duckdb` is continuo's. Missing: Never.
 	AttrDBSystemName = "db.system.name"
-	// AttrDBOperationName (string) — The query's kind: its first SQL keyword, in capitals. A keyword that is not one of these values is `OTHER`, so a kind never holds a piece of the query. Missing: Never.
+	// AttrDBOperationName (string) — The query's kind: its first SQL keyword, in capitals. A keyword that is not one of these values is `OTHER`, so a kind never holds a piece of the query. The kind is `OTHER` too when comments fill the first 64 KiB of the query's text in dbt's log. Missing: Never.
 	AttrDBOperationName = "db.operation.name"
-	// AttrDBCollectionName (string) — The table of the query, such as `analytics.orders`. Missing: When the node's runtime does not name the table. dbt names none, and the Python runtime names the ones it knows.
+	// AttrDBCollectionName (string) — The table of the query, such as `analytics.orders`. Missing: When the node's runtime does not name the table, or gives it a name longer than 1 KiB or one with a control character. dbt names none, and the Python runtime names the ones it knows.
 	AttrDBCollectionName = "db.collection.name"
 	// AttrDBResponseReturnedRows (int) — The rows the warehouse reported for the query, such as the rows a SELECT returned or an INSERT wrote. OpenTelemetry still develops this name, so it can change there. Missing: When the warehouse reported no number of rows.
 	AttrDBResponseReturnedRows = "db.response.returned_rows"
 	// AttrErrorType (string) — The query failed. The status of its span is then ERROR, with no message. `_OTHER` is OpenTelemetry's value for an error without a type. Missing: When the query did not fail.
 	AttrErrorType = "error.type"
-	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1. Missing: Never.
+	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1, and no two queries share a place. On a Python node this order is known only at the last send, because the Python runtime writes a query down when it ends. Until then, and when the worker took no last send, the queries are in the order they ended. Missing: Never.
 	AttrQueryPosition = "continuo.query.position"
 	// AttrQueryBeforeCodeStart (boolean) — True when the query was sent before the node's code started, and on every query when the code start is missing. Missing: Never.
 	AttrQueryBeforeCodeStart = "continuo.query.before_code_start"
@@ -88,7 +88,7 @@ const (
 	AttrRuntimeStartTime = "continuo.runtime_start.time"
 	// AttrRuntimeWorkTime (double, s) — The stage runtime work so far, dbt work or Python work, less the warehouse time inside it. Missing: Until the node's code starts, and when the code start is missing.
 	AttrRuntimeWorkTime = "continuo.runtime_work.time"
-	// AttrNodeRuntime (string) — The node's runtime, whose files the telemetry process reads. The worker names the spans of runtime start and runtime work after it. Missing: Until the telemetry process has read a file of the runtime. The queries are missing as long as it is.
+	// AttrNodeRuntime (string) — The node's runtime, whose files the telemetry process reads. The worker names the spans of runtime start and runtime work after it. Missing: Until the telemetry process has read a file of the runtime, and always with dbt v2 or a Python runtime older than 0.22.0. The queries are missing as long as it is.
 	AttrNodeRuntime = "continuo.node.runtime"
 	// AttrMachineClockOffset (double, s) — The worker's clock less the clock of the pod's machine. The worker adds it to every time of the send to get that time on its own clock. Missing: Until the worker has answered a request of this telemetry process.
 	AttrMachineClockOffset = "continuo.machine.clock_offset"
@@ -224,6 +224,8 @@ const (
 	EventNodeCodeStart = "continuo.node.code_start"
 	// EventQueryTotals — The queries of one kind that ended so far, added up, the ones with no query span included. Each kind has its own event, whose time is the time of the send. Missing: Until the attempt's first query ends, and when the queries are missing.
 	EventQueryTotals = "continuo.query.totals"
+	// EventQueryWaiting — The query that waits for its answer, with its kind and its place. Of several, the one that has waited longest. The event's time is when the query was sent. Missing: When no query waits, on the last send, and when the queries are missing. It is always missing on a Python node, because the Python runtime writes a query down when it ends.
+	EventQueryWaiting = "continuo.query.waiting"
 )
 
 // The metrics.
@@ -244,7 +246,7 @@ const (
 	PortMetricsPath = "/v1/metrics"
 	// PortTracesPath — Takes the spans: the runtime span with the attempt's numbers so far, and under it one query span for each query that ended since the last send the worker took.
 	PortTracesPath = "/v1/traces"
-	// PortQueryLimit — The most query spans one send can have. When there are more, the slowest are sent, in the order the node's runtime sent them. The totals count them all. The exit record has 16 KiB for the attempt's queries, and the worker cuts them to that when it seals the record.
+	// PortQueryLimit — The most query spans one send can have. When there are more, the slowest are sent. They come in the order of their `continuo.query.position`. The totals count them all. The exit record has 16 KiB for the attempt's queries, and the worker cuts them to that when it seals the record.
 	PortQueryLimit = 300
 	// PortBodyLimit — The most bytes the body of a request can have. The worker refuses a longer one.
 	PortBodyLimit = 1048576

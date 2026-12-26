@@ -2,7 +2,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import NodeTableBody from '../../src/client/NodeTableBody';
-import RunNodeTable from '../../src/client/RunNodeTable';
 import RunSwimlane from '../../src/client/RunSwimlane';
 import {
   leaseWaitOf,
@@ -14,6 +13,7 @@ import {
   toScheduleGraph,
 } from '../../src/client/detail-page-helpers';
 import type { GraphEdge, GraphNode, RunGraph, Task, TaskAttempt } from '../../src/client/types';
+import RunTable from './fixtures/RunTable';
 
 const HOLDER = '9f1c2d3e-4b5a-6789-abcd-ef0123456789';
 const SINCE = '2026-10-24T10:05:00Z';
@@ -93,7 +93,7 @@ describe('lease wait helpers', () => {
 describe('the waiting for node pill', () => {
   it('shows on a run page row waiting for its node, linking the holder run', () => {
     render(
-      <RunNodeTable tasks={[waiting('orders'), task('customers', 'pending')]} attemptsByTask={noAttempts}
+      <RunTable tasks={[waiting('orders'), task('customers', 'pending')]} attemptsByTask={noAttempts}
         edges={[]} expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     const pill = screen.getByText('waiting for node');
@@ -109,7 +109,7 @@ describe('the waiting for node pill', () => {
 
   it('is not a link while no task holds the node', () => {
     render(
-      <RunNodeTable tasks={[waiting('orders', null)]} attemptsByTask={noAttempts}
+      <RunTable tasks={[waiting('orders', null)]} attemptsByTask={noAttempts}
         edges={[]} expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     const pill = screen.getByText('waiting for node');

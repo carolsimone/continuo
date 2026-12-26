@@ -16,6 +16,15 @@ import (
 
 const password = "S3cr3t!pa ss/word" //nolint:gosec // G101: a made-up value the tests mask, no credential
 
+// newTestList is the list of values in a container with no pod token.
+func newTestList(values ...string) *List {
+	list, err := NewList(values, nil, "no-such-file")
+	if err != nil {
+		panic(err)
+	}
+	return list
+}
+
 func newTestMasker(t *testing.T, values []string, patterns ...string) *Masker {
 	t.Helper()
 	var compiled []*regexp.Regexp
@@ -79,7 +88,7 @@ func TestTheMaskerMasksEveryMatchOfAnExtraPattern(t *testing.T) {
 
 func TestAWriterMasksASecretSplitAcrossTwoWrites(t *testing.T) {
 	var out bytes.Buffer
-	w := NewWriter(&out, newTestMasker(t, []string{password}), 1<<16)
+	w := NewWriter(&out, newTestList(password), 1<<16)
 	line := "dbt connects with " + password + "\n"
 	cut := strings.Index(line, password) + 4
 	_, err := w.Write([]byte(line[:cut]))
@@ -92,7 +101,7 @@ func TestAWriterMasksASecretSplitAcrossTwoWrites(t *testing.T) {
 
 func TestAWriterWritesEachLineOnceItEnds(t *testing.T) {
 	var out bytes.Buffer
-	w := NewWriter(&out, newTestMasker(t, []string{password}), 1<<16)
+	w := NewWriter(&out, newTestList(password), 1<<16)
 	_, err := w.Write([]byte("one\ntwo " + password + "\nthree"))
 	require.NoError(t, err)
 	assert.Equal(t, "one\ntwo [MASKED]\n", out.String(), "a line with no newline yet waits")
@@ -104,7 +113,7 @@ func TestAWriterCutsALongLineWithoutCuttingASecret(t *testing.T) {
 	const limit = 64
 	for offset := 0; offset < limit+len(password); offset++ {
 		var out bytes.Buffer
-		w := NewWriter(&out, newTestMasker(t, []string{password}), limit)
+		w := NewWriter(&out, newTestList(password), limit)
 		text := strings.Repeat("x", offset) + password + strings.Repeat("y", 3*limit)
 		for i := 0; i < len(text); i += 7 {
 			_, err := w.Write([]byte(text[i:min(i+7, len(text))]))
@@ -157,7 +166,7 @@ func TestTheMaskerMasksEachLineOfAMultiLineSecretAndItsJSONForm(t *testing.T) {
 	key := "-----BEGIN TEST BLOCK-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nk9w0BAQEFAASCBKcwggSjAgEAAoIBAQ\n-----END TEST BLOCK-----\n"
 	m := newTestMasker(t, []string{key})
 	var out bytes.Buffer
-	w := NewWriter(&out, m, 1<<16)
+	w := NewWriter(&out, newTestList(key), 1<<16)
 	_, err := w.Write([]byte("key:\n" + key))
 	require.NoError(t, err)
 	require.NoError(t, w.Flush())
@@ -173,7 +182,7 @@ func TestTheMaskerMasksEachLineOfAMultiLineSecretAndItsJSONForm(t *testing.T) {
 // one.
 func TestAWriterCutsALineThatSecretsCoverEndToEnd(t *testing.T) {
 	var out bytes.Buffer
-	w := NewWriter(&out, newTestMasker(t, []string{"aaaaaaaa"}), 64)
+	w := NewWriter(&out, newTestList("aaaaaaaa"), 64)
 	_, err := w.Write([]byte(strings.Repeat("a", 4096)))
 	require.NoError(t, err)
 	assert.NotEmpty(t, out.String(), "a piece is written before the line ends")
@@ -195,7 +204,7 @@ func TestAWriterCutAtACoveredStartLeaksNoTailOfALaterSecret(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
-			w := NewWriter(&out, newTestMasker(t, c.secrets), 16)
+			w := NewWriter(&out, newTestList(c.secrets...), 16)
 			for _, s := range c.writes {
 				_, err := w.Write([]byte(s))
 				require.NoError(t, err)

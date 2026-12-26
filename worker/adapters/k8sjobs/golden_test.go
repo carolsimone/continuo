@@ -34,10 +34,12 @@ const (
 )
 
 // goldenImage and goldenFileURL are the worker's image and the address of its
-// file port, which its stage steps run from and reach.
+// file port, which its stage steps run from and reach, and goldenTelemetryURL
+// the address of its telemetry port, which mask's telemetry process sends to.
 const (
-	goldenImage   = "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1"
-	goldenFileURL = "http://worker-files.continuo:8098"
+	goldenImage        = "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1"
+	goldenFileURL      = "http://worker-files.continuo:8098"
+	goldenTelemetryURL = "http://worker.continuo:8101"
 )
 
 // goldenContinuoDbt and goldenRuntime are continuo's own images the golden
@@ -72,7 +74,8 @@ func goldenSettings(t testing.TB) k8sjobs.Settings {
 	links, err := filelink.NewSigner(goldenLinkKey)
 	require.NoError(t, err)
 	return k8sjobs.Settings{Namespace: "continuo-jobs", WorkerID: "worker", JobServiceAccount: "continuo-job",
-		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}, ScratchSizeLimitBytes: 10 << 30,
+		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}, TelemetryURL: goldenTelemetryURL,
+		ScratchSizeLimitBytes: 10 << 30,
 		Rules: rules.Rules{ContinuoDbt: goldenContinuoDbt, ContinuoImages: []string{goldenRuntime},
 			AllowedImages: []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"}, MaxDeadlineSeconds: 612000,
 			SecretRoles: goldenSecretRoles}}

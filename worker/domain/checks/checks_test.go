@@ -91,7 +91,7 @@ func TestResultsAreListedInVocabularyOrder(t *testing.T) {
 	b := checks.NewBoard()
 	passAll(&b)
 	report := checks.Judge(b, checks.Pass(model.WorkerCheckClock, at), checks.Pass(model.WorkerCheckLogBucket, at),
-		checks.Pass(model.WorkerCheckPolicyFile, at), checks.Pass(model.WorkerCheckFileFolder, at), checks.Pause(nil))
+		checks.Pass(model.WorkerCheckPolicyFile, at), checks.Pass(model.WorkerCheckFileFolder, at), checks.NodeTelemetry(checks.Part{At: at}), checks.Pause(nil))
 	var got []model.WorkerCheck
 	for _, r := range report.Results {
 		got = append(got, r.Check)
@@ -312,4 +312,35 @@ func TestThePausesProblemIsBounded(t *testing.T) {
 	r := checks.Pause(errors.New(strings.Repeat("x", 5000)))
 	assert.LessOrEqual(t, len(r.Problem), 2000)
 	assert.True(t, strings.HasSuffix(r.Problem, "…"))
+}
+
+// Node telemetry is nice to have, and the nodes are the work: a worker that
+// cannot get it takes work all the same, before and after its start-up checks
+// passed, and reports the failed check.
+func TestTheNodeTelemetryCheckNeverKeepsTheWorkerFromWork(t *testing.T) {
+	failed := checks.Fail(model.WorkerCheckNodeTelemetry, "no keys", at)
+
+	report := checks.Judge(checks.ProvenBoard(), failed)
+	assert.True(t, report.Ready)
+	assert.Equal(t, []checks.Result{failed}, report.Results)
+
+	board := checks.NewBoard()
+	for _, c := range checks.StartUpChecks() {
+		board.End(checks.Pass(c, at))
+	}
+	assert.True(t, checks.Judge(board, failed, checks.Pass(model.WorkerCheckClock, at)).Ready)
+	report = checks.Judge(checks.NewBoard(), failed)
+	assert.Equal(t, model.WorkerCheckKubernetesPermissions, report.Blocker.Check)
+}
+
+func TestTheNodeTelemetryCheckPassesOnceEachPartIsKnownAndGood(t *testing.T) {
+	good, later := checks.Part{At: at}, checks.Part{At: at.Add(time.Minute)}
+	bad := checks.Part{Problem: "no keys", At: at.Add(time.Second)}
+
+	assert.Equal(t, checks.Pass(model.WorkerCheckNodeTelemetry, later.At), checks.NodeTelemetry(good, later))
+	assert.Equal(t, checks.Fail(model.WorkerCheckNodeTelemetry, "no keys", later.At), checks.NodeTelemetry(bad, later))
+	assert.Equal(t, checks.Fail(model.WorkerCheckNodeTelemetry, "no keys; no way in", bad.At),
+		checks.NodeTelemetry(bad, checks.Part{Problem: "no way in", At: at}))
+	assert.Equal(t, checks.Fail(model.WorkerCheckNodeTelemetry, checks.NotCheckedYet, time.Time{}), checks.NodeTelemetry(good, checks.Part{}))
+	assert.Equal(t, checks.Fail(model.WorkerCheckNodeTelemetry, "no keys", bad.At), checks.NodeTelemetry(bad, checks.Part{}))
 }

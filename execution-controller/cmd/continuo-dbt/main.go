@@ -89,12 +89,13 @@
 //
 // Every message it writes to the termination message is masked first, as mask
 // masks a line of output, since the termination message leaves the pod without
-// passing through mask: each value of the Secrets under /continuo/secrets,
-// read when the program starts and again when it writes (none when the folder
-// is absent), with its encoded forms
-// (cmd/internal/masking), and each match of CONTINUO_MASK_PATTERNS becomes
-// [MASKED]; when it cannot read them, the whole message after the
-// reason is written as [MASKED].
+// passing through mask. Each value of the Secrets under /continuo/secrets (none
+// when the folder is absent), read when the program starts and again when it
+// writes, each pod token its file has held since the program started (none when
+// the file is absent then), the encoded forms of both (cmd/internal/masking),
+// and each match of CONTINUO_MASK_PATTERNS become [MASKED]. When it cannot read
+// one of them, as it starts or as it writes, the whole message after the reason
+// is written as [MASKED].
 package main
 
 import (
@@ -104,7 +105,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -132,6 +132,10 @@ const (
 // (recipe.SecretsRoot), which the program reads to mask its termination
 // message.
 var secretsRoot = recipe.SecretsRoot
+
+// podTokenFile holds the pod token in the main container of a task's Job
+// (recipe.PodTokenFile). Tests set another.
+var podTokenFile = recipe.PodTokenFile
 
 // refusal is a step that refused, for reason.
 type refusal struct {
@@ -297,28 +301,43 @@ func copiedProject(cwd string, opts options) (string, error) {
 	return projectCopy, nil
 }
 
-// startSecrets are the values of the Secrets mounted under secretsRoot when the
-// program started, or the error that kept it from reading them. dbt reads a
-// Secret from its environment, which keeps the value the container started
-// with when Kubernetes later updates the mounted Secret, so a message is masked
-// with the values read at the start as well as those read when it is written.
+// startSecrets is the list of what a message is masked with, from the moment
+// the program started, or the error that kept the program from making it. dbt
+// reads a Secret from its environment, which keeps the value the container
+// started with when Kubernetes later updates the mounted Secret, and it can
+// hold a pod token Kubernetes has replaced since. So the list keeps the values
+// read at the start and every token the file holds while dbt runs.
 type startSecrets struct {
-	values []string
-	err    error
+	list *masking.List
+	err  error
 }
 
-// readStartSecrets reads the values of the Secrets as the program starts.
+// readStartSecrets reads the Secrets, the pod token and the extra patterns of
+// CONTINUO_MASK_PATTERNS as the program starts, and follows the token.
 func readStartSecrets() startSecrets {
 	values, err := secretValues()
-	return startSecrets{values: values, err: err}
+	if err != nil {
+		return startSecrets{err: err}
+	}
+	_, patterns, err := recipe.ParseMaskPatterns(os.Getenv(recipe.MaskPatternsEnv))
+	if err != nil {
+		return startSecrets{err: fmt.Errorf("%s cannot be read: %w", recipe.MaskPatternsEnv, err)}
+	}
+	list, err := masking.NewList(values, patterns, podTokenFile)
+	if err != nil {
+		return startSecrets{err: err}
+	}
+	go list.Follow()
+	return startSecrets{list: list}
 }
 
 // writeTerminationMessage writes "<reason>: <message>", or message alone when
 // reason is empty, to the container's termination message, which
 // execution-controller reads back. message is masked first, as mask masks a
 // line of output: it can quote what dbt printed, and the termination message
-// leaves the pod without passing through mask. When the Secrets or the extra
-// patterns cannot be read, the whole message is written as [MASKED].
+// leaves the pod without passing through mask. When the Secrets, the pod token
+// or the extra patterns cannot be read, the whole message is written as
+// [MASKED].
 func writeTerminationMessage(start startSecrets, reason pkgmodel.FailureReason, message string) {
 	m, err := terminationMasker(start)
 	if err != nil {
@@ -339,8 +358,8 @@ func writeTerminationMessage(start startSecrets, reason pkgmodel.FailureReason, 
 	}
 }
 
-// terminationMasker is the masker of the Secret values read when the program
-// started (start) and now, and of the extra patterns of CONTINUO_MASK_PATTERNS.
+// terminationMasker is the masker of start's list, with the values of the
+// Secrets as they are now added.
 func terminationMasker(start startSecrets) (*masking.Masker, error) {
 	if start.err != nil {
 		return nil, start.err
@@ -349,16 +368,13 @@ func terminationMasker(start startSecrets) (*masking.Masker, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, patterns, err := recipe.ParseMaskPatterns(os.Getenv(recipe.MaskPatternsEnv))
-	if err != nil {
-		return nil, fmt.Errorf("%s cannot be read: %w", recipe.MaskPatternsEnv, err)
-	}
-	return masking.New(append(slices.Clone(start.values), values...), patterns), nil
+	start.list.Add(values...)
+	return start.list.Refresh()
 }
 
 // secretValues are the values of every Secret mounted under secretsRoot. With
-// no Secrets folder there is none: a container with no secret role gets
-// neither the folder nor the patterns, and nothing is masked.
+// no Secrets folder there is none: a container with no secret role gets no
+// such folder.
 func secretValues() ([]string, error) {
 	if _, err := os.Stat(secretsRoot); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

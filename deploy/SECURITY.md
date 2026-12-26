@@ -25,8 +25,11 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   mounts no token, and no Job pod mounts one for the Kubernetes API. The main
   container of a task's Job has the pod token instead: Kubernetes writes it
   for continuo's worker alone, it names that one pod and lasts an hour, and
-  the Kubernetes API refuses it. A team's code in that container can read it
-  and can print it into the attempt's log. Every container carries
+  the Kubernetes API refuses it. The worker's telemetry port takes a request
+  only with the pod token of a live pod of one of its own Jobs, which it checks
+  against the public keys of its cluster. A team's code in that container can read it,
+  and continuo's `mask` program writes `[MASKED]` in its place when that code
+  prints it. Every container carries
   Kubernetes' Restricted settings (`runAsNonRoot`, `seccompProfile:
   RuntimeDefault`, `allowPrivilegeEscalation: false`, `capabilities: drop:
   ["ALL"]`) and starts in the working folder its image names. continuo's own
@@ -34,6 +37,13 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   as the user it names, which must be a number other than 0, with a read-only
   root filesystem for dbt (whose target, log and temporary files go to scratch
   folders) and a writable one for a Python node.
+- **Node telemetry without SQL.** In the pod of each task, continuo's `mask`
+  program sends the worker how long the parts of the node took, its CPU time
+  and memory, and of each query the kind, the time, the rows and the table,
+  never the SQL. It reads the queries from a file the node's runtime writes
+  into a folder of the pod: dbt's debug log, which does hold the SQL, or the
+  spans of the Python runtime. That folder is on the machine's disk, nothing
+  copies it, and it is gone with the pod.
 - **Default-deny NetworkPolicies** (`networkPolicy.enabled: true` by
   default) with allow rules derived from the real component graph. On
   policy-enforcing CNIs these are load-bearing — the CI install test
@@ -43,7 +53,8 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   policies for them, or disable the policies.
 - **The Job network policy.** A Job pod, which runs a team's code with a
   warehouse login, may connect only to the cluster's DNS, the worker's file
-  port, the bundled Postgres and the destinations `networkPolicy.jobs` lists;
+  and telemetry ports, the bundled Postgres and the destinations
+  `networkPolicy.jobs` lists;
   never to the Kubernetes API server or a cloud metadata address, which the
   chart cuts out of every range it admits. The worker proves at start-up that
   the cluster enforces it, and that the policy is there (its network policy

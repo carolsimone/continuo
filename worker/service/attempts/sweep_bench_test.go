@@ -43,7 +43,7 @@ func BenchmarkAnAttemptEndsWhileTheSweepDeletes(b *testing.B) {
 	if err := o.Restore(ctx); err != nil {
 		b.Fatal(err)
 	}
-	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil, nil)
+	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil, nil, nil)
 	wait := func(i int, what string) {
 		deadline := time.After(30 * time.Second)
 		for {

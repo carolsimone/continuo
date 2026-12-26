@@ -80,5 +80,5 @@ It bounds Jobs, not bytes: a tenant's file and output bytes are its Tenant quota
 _Avoid_: plan limit, Job quota
 
 **Tenant quota**:
-How much a tenant's worker may move through execution-controller's worker port: its file streams (fetches and deliveries) open at once, its file bytes a second and its containers' live output bytes a second (`execution.tenantQuotas`). Each tenant has its own, from the install's defaults or its own setting. A tenant over its quota waits; it is never refused, and no other tenant waits for it.
+How much a tenant's worker may move through execution-controller's worker port: its file streams (fetches and deliveries) open at once, its file bytes a second, and the bytes a second of its containers' live output and its attempts' live numbers together (`execution.tenantQuotas`). Each tenant has its own, from the install's defaults or its own setting. A tenant over its quota waits; it is never refused, and no other tenant waits for it.
 _Avoid_: rate limit, throttle, bandwidth cap

@@ -1,16 +1,30 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import PageHeader from './PageHeader';
 import Tabs, { useActiveTab } from './Tabs';
 import NodeDataContractPanel from './NodeDataContractPanel';
+import { useNodeHistory } from './useNodeHistory';
 import { useSingleNodeRun } from './useSingleNodeRun';
-import type { NodeOutage, NodeRun, NodeRunsResponse, NodeDetailFrom, NodesResponse } from './types';
-import { MEDIAN_RUNS, kindLabel, computeNodeStats, dormantTitle, formatDuration, formatRelative, formatTimeout } from './node-helpers';
-import { isTerminalStatus, taskPillClass, taskStatusTitle } from './detail-page-helpers';
+import type { NodeMedians, NodeRun, NodeDetailFrom, NodesResponse } from './types';
+import { kindLabel, computeNodeStats, dormantTitle, formatRelative, formatTimeout, tagOfImage } from './node-helpers';
+import { isLiveAttempt, isTerminalStatus, latestAttempt, taskPillClass, taskStatusTitle } from './detail-page-helpers';
+import type { LiveNews } from './live-output/live-output';
 import LiveOutputPanel from './live-output/LiveOutputPanel';
 import { attemptLogHref } from './attempt-log';
+import AttemptsRow from './attempt-stages/AttemptsRow';
+import { p95WholeTime, wholeMedianText } from './attempt-stages/medians';
+import StagesCard from './attempt-stages/StagesCard';
+import { SystemCells, SystemHeads } from './attempt-stages/SystemColumns';
+import RunChart from './attempt-stages/RunChart';
+import SystemsLegend from './attempt-stages/SystemsLegend';
+import { TaskTime } from './attempt-stages/TimeCell';
+import { formatMilliseconds, hasContinuoLeaseWait, longestOf, runtimeName, sharedRuntimeName, splitTime } from './attempt-stages/stages';
+import { useLiveQueryList, useOpenAttempts, type OpenAttempts, type OpenQueryLists } from './attempt-stages/useOpenAttempts';
+import ErrorCell from './ErrorCell';
+import LogLink from './LogLink';
 import NodeTypeIcon from './NodeTypeIcon';
+import RowToggle from './RowToggle';
 import RunSourcePickerDialog from './RunSourcePickerDialog';
 import FullRefreshConfirmDialog from './FullRefreshConfirmDialog';
 import { type NodeType, type RunStatus, NODE_TYPES_SUPPORTING_FULL_REFRESH } from '../server/generated/vocabulary.gen';
@@ -38,61 +52,108 @@ function formatTime(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
-function durationSec(r: NodeRun): number | null {
-  if (!r.started_at || !r.completed_at) return null;
-  const ms = new Date(r.completed_at).getTime() - new Date(r.started_at).getTime();
-  if (Number.isNaN(ms) || ms < 0) return null;
-  return Math.round(ms / 1000);
+const HISTORY_COLUMNS = 11;
+
+// ImageTag shows the tag of an image alone, with the whole reference as its title. An image
+// that is a tag alone, as a dbt node's is, or that has no tag, shows as it is.
+function ImageTag({ image }: { image: string }) {
+  const tag = tagOfImage(image);
+  return <code title={tag === image ? undefined : image}>{tag || '—'}</code>;
 }
 
-function NodeRunRow({ run: r }: { run: NodeRun }) {
-  const [expanded, setExpanded] = useState(false);
+// NodeRunRow is one task of the node's history: how it ended and where the time of all
+// its attempts went, on the scale of longest, the time of the longest task of the
+// history. The row opens and closes the table of every attempt beneath it, which
+// openAttempts keeps, and medians are the node's.
+function NodeRunRow({ run: r, longest, medians, openAttempts }: {
+  run: NodeRun;
+  longest: number;
+  medians: NodeMedians | undefined;
+  openAttempts: OpenAttempts;
+}) {
+  const attempts = r.attempts ?? [];
+  const runtime = runtimeName(r.node_type);
+  const newest = latestAttempt(attempts);
+  const toggle = newest && (() => openAttempts.toggleTask(r.task_id, newest.attempt));
+  const isOpen = openAttempts.taskOf(r.task_id) !== undefined;
+  const created = formatTime(r.created_at);
   const logHref = attemptLogHref(r, r.task_status === 'succeeded' || r.task_status === 'failed' || r.task_status === 'cancelled');
 
   return (
-    <tr key={r.task_id}>
-      <td>{formatTime(r.created_at)}</td>
-      <td>{kindLabel(r.kind)}</td>
-      <td>
-        <span className={`pill-sm ${taskPillClass(r.task_status)}`} title={taskStatusTitle(r.task_status)}>{r.task_status || '—'}</span>
-        {(r.failure_class || r.failure_reason) && (
-          <div className="nodes-reason">{[r.failure_class, r.failure_reason].filter(Boolean).join(' · ')}</div>
-        )}
-        {r.operation === 'full_refresh' && <span className="pill-sm pill-sm--muted">Full refresh</span>}
-        {r.error_message && (
-          <div className="nodes-error-text">
-            <span
-              className={['nodes-error-short', expanded ? 'nodes-error-short--hidden' : ''].filter(Boolean).join(' ')}
-              title={r.error_message}
-            >
-              {r.error_message}
-            </span>
-            <span className={['nodes-error-full', expanded ? 'nodes-error-full--visible' : ''].filter(Boolean).join(' ')}>
-              {r.error_message}
-            </span>
-            <button
-              type="button"
-              className="nodes-error-toggle"
-              onClick={() => setExpanded(e => !e)}
-            >
-              {expanded ? 'less' : 'more'}
-            </button>
-          </div>
-        )}
-      </td>
-      <td>{r.attempt + 1}</td>
-      <td>{formatDuration(durationSec(r))}</td>
-      <td><code>{r.image_tag || '—'}</code></td>
-      <td>
-        {logHref
-          ? <a href={logHref} target="_blank" rel="noopener noreferrer">logs</a>
-          : <span className="nodes-dash">—</span>}
-      </td>
-    </tr>
+    <Fragment>
+      <tr
+        className={newest ? (isOpen ? 'nodes-row--no-border remediation-group--open' : '') : 'nodes-row--static'}
+        onClick={toggle}
+      >
+        <td>
+          <RowToggle label={`Attempts in the run created ${created}`} isOpen={isOpen} onToggle={toggle}>
+            {created}
+          </RowToggle>
+        </td>
+        <td>{kindLabel(r.kind)}</td>
+        <td>
+          <span className={`pill-sm ${taskPillClass(r.task_status)}`} title={taskStatusTitle(r.task_status)}>{r.task_status || '—'}</span>
+          {(r.failure_class || r.failure_reason) && (
+            <div className="nodes-reason">{[r.failure_class, r.failure_reason].filter(Boolean).join(' · ')}</div>
+          )}
+          {r.operation === 'full_refresh' && <span className="pill-sm pill-sm--muted">Full refresh</span>}
+          {r.error_message && <ErrorCell message={r.error_message} />}
+        </td>
+        <td>{r.attempt + 1}</td>
+        <td><TaskTime attempts={attempts} longest={longest} runtime={runtime} /></td>
+        <SystemCells attempts={attempts} />
+        <td><ImageTag image={r.image_tag} /></td>
+        <td><LogLink href={logHref} label="logs" /></td>
+      </tr>
+      <AttemptsRow
+        taskId={r.task_id}
+        attempts={attempts}
+        runtime={runtime}
+        openAttempts={openAttempts}
+        columns={HISTORY_COLUMNS}
+        liveOutput={false}
+        medians={medians}
+      />
+    </Fragment>
   );
 }
 
-const HISTORY_POLL_INTERVAL_MS = 5000;
+// watchedRun is the task whose attempt the page watches: the newest one with an attempt that
+// runs, as a newer task can wait for its turn to write the node, or else the newest one when
+// it has not ended.
+function watchedRun(runs: NodeRun[]): NodeRun | undefined {
+  const [newest] = runs;
+  return runs.find(({ attempts }) => {
+    const attempt = latestAttempt(attempts);
+    return attempt && isLiveAttempt(attempt);
+  }) ?? (newest && !isTerminalStatus(newest.task_status as RunStatus) ? newest : undefined);
+}
+
+// WatchedAttempt shows an attempt while it runs: where its time went so far and what it uses
+// now, beside the medians of its node, above its live output. run is its task, and onNews
+// gets what its live output tells.
+function WatchedAttempt({ run: { task_id, attempt, attempts = [], node_type }, medians, openQueryList, onNews }: {
+  run: NodeRun;
+  medians: NodeMedians | undefined;
+  openQueryList: (taskId: string, attempt: number) => OpenQueryLists;
+  onNews: (news: LiveNews) => void;
+}) {
+  const running = attempts.find(a => a.attempt === attempt && isLiveAttempt(a));
+  return (
+    <div className="live-attempt">
+      {running && (
+        <StagesCard
+          attempt={running}
+          taskHasContinuoLeaseWait={hasContinuoLeaseWait(attempts)}
+          runtime={runtimeName(node_type)}
+          open={openQueryList(task_id, attempt)}
+          medians={medians}
+        />
+      )}
+      <LiveOutputPanel key={`${task_id}/${attempt}`} taskId={task_id} attempt={attempt} onNews={onNews} />
+    </div>
+  );
+}
 
 // The page's tabs, as the `tab` query parameter names them; History is the
 // default and writes nothing to the URL.
@@ -111,15 +172,10 @@ export default function NodeDetailPage() {
   let backPath = '/?tab=nodes';
   if (from?.type === 'schedule') {
     backLabel = `← Back to ${from.name}`;
-    backPath = from.mode === 'latest' ? `/schedule/${from.name}/latest` : `/schedule/${from.name}`;
+    backPath = (from.mode === 'latest' ? `/schedule/${from.name}/latest` : `/schedule/${from.name}`) + (from.search ?? '');
   }
-  const [runs, setRuns] = useState<NodeRun[]>([]);
-  // Whether runs holds the answer of the latest history read: false while a
-  // read is in flight and after one failed.
-  const [runsKnown, setRunsKnown] = useState(false);
-  // The outage of the node's production object the latest history read
-  // reported, null when it has none.
-  const [outage, setOutage] = useState<NodeOutage | null>(null);
+  const openAttempts = useOpenAttempts();
+  const openLiveQueryList = useLiveQueryList();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [operation, setOperation] = useState<NodeOperation>(initialOperation);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -136,7 +192,6 @@ export default function NodeDetailPage() {
   // schedule), and when it last ran; null while unknown or when the node has no
   // node-list row.
   const [dormant, setDormant] = useState<{ lastRunAt: string | null } | null>(null);
-  const genRef = useRef(0);
   const activeTab = useActiveTab('tab', 'history', TAB_SLUGS);
 
   const parts = (fqn ?? '').split('.');
@@ -144,44 +199,7 @@ export default function NodeDetailPage() {
   const schema  = parts[1] ?? '';
   const table   = parts.slice(2).join('.');
 
-  // The history route filters on run | test | build; a full refresh is a run
-  // of the node, so its history is queried on the run dimension.
-  const historyOperation = operation === 'full_refresh' ? 'run' : operation;
-
-  // A poll leaves what the page holds in place until its answer lands, and when
-  // the read fails, so the next poll can try again.
-  const fetchRuns = useCallback((poll = false) => {
-    if (!project || !schema || !table) return;
-    const myGen = ++genRef.current;
-    if (!poll) setRunsKnown(false);
-    fetch(`/api/nodes/${encodeURIComponent(project)}/${encodeURIComponent(schema)}/${encodeURIComponent(table)}/runs?operation=${encodeURIComponent(historyOperation)}`)
-      .then(r => {
-        if (!r.ok) throw new Error(`node history answered ${r.status}`);
-        return r.json();
-      })
-      .then((data: NodeRunsResponse) => {
-        if (myGen !== genRef.current) return;
-        setRuns(data.tasks || []);
-        setRunsKnown(Array.isArray(data.tasks));
-        setOutage(data.outage ?? null);
-      })
-      .catch(() => {
-        if (poll || myGen !== genRef.current) return;
-        setRuns([]);
-        setRunsKnown(false);
-        setOutage(null);
-      });
-  }, [project, schema, table, historyOperation]);
-
-  useEffect(() => { fetchRuns(); }, [fetchRuns]);
-
-  // The history is read again every 5 s while a row has not ended.
-  const historyInFlight = runs.some(r => !isTerminalStatus(r.task_status as RunStatus));
-  useEffect(() => {
-    if (!historyInFlight) return;
-    const timer = window.setInterval(() => fetchRuns(true), HISTORY_POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [historyInFlight, fetchRuns]);
+  const { runs, runsKnown, outage, medians, readAgain, onNews } = useNodeHistory({ project, schema, table }, operation);
 
   useEffect(() => {
     setTestCount(null);
@@ -290,9 +308,9 @@ export default function NodeDetailPage() {
   // A started run reads the history again, and the node's row of the node list,
   // whose last run a run or a full refresh moves.
   const handleStarted = useCallback(() => {
-    fetchRuns();
+    readAgain();
     fetchNodeSummary();
-  }, [fetchRuns, fetchNodeSummary]);
+  }, [readAgain, fetchNodeSummary]);
 
   // A press is one action while the history shows no single-node run newer than the
   // one the press saw.
@@ -325,6 +343,12 @@ export default function NodeDetailPage() {
     : undefined;
 
   const stats = computeNodeStats(runs);
+  const watched = watchedRun(runs);
+  const attemptsOfRuns = runs.map(r => r.attempts ?? []);
+  const longest = longestOf(attemptsOfRuns);
+  const p95 = p95WholeTime(attemptsOfRuns);
+  const time = splitTime(attemptsOfRuns.flat());
+  const runtime = sharedRuntimeName(runs.map(r => runtimeName(r.node_type)));
 
   const runLatestClass = ['btn', 'btn--secondary', runState === 'loading' ? 'is-loading' : '', runState === 'success' ? 'is-success' : ''].filter(Boolean).join(' ');
 
@@ -504,38 +528,43 @@ export default function NodeDetailPage() {
               <div className="section-header__main">
                 <span className="section-header__title">Node history</span>
                 <span className="section-header__count">{stats.total}</span>
+                {time && <SystemsLegend split={time} runtime={runtime} />}
               </div>
               <div className="section-header__sub">
                 {stats.successRatePct !== null ? `${stats.successRatePct}% succeeded` : 'no terminal runs'}
-                {' · '}median {formatDuration(stats.medianDurationSec)} (last {MEDIAN_RUNS} runs)
-                {' · '}p95 {formatDuration(stats.p95DurationSec)}
-                {stats.lastRunAt && <> {' · '}last {formatRelative(stats.lastRunAt)}</>}
+                {' · '}{wholeMedianText(medians)}
+                {' · '}p95 {p95 === null ? '—' : formatMilliseconds(p95)}
+                {stats.lastRunAt && <>{' · '}last {formatRelative(stats.lastRunAt)}</>}
               </div>
             </div>
-            {runs.length > 0 && !isTerminalStatus(runs[0].task_status as RunStatus) && (
-              <LiveOutputPanel key={`${runs[0].task_id}/${runs[0].attempt}`} taskId={runs[0].task_id} attempt={runs[0].attempt} />
+            {watched && (
+              <WatchedAttempt run={watched} medians={medians} openQueryList={openLiveQueryList} onNews={onNews} />
             )}
+            <RunChart runs={runs} medians={medians} />
             {runs.length === 0 ? (
               <p className="empty">No runs yet on this node.</p>
             ) : (
-              <table className="nodes-table">
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>Kind</th>
-                    <th>Status</th>
-                    <th>Attempt</th>
-                    <th>Duration</th>
-                    <th>Image tag</th>
-                    <th>Logs</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {runs.map(r => (
-                    <NodeRunRow key={r.task_id} run={r} />
-                  ))}
-                </tbody>
-              </table>
+              <div className="times-table-wrap">
+                <table className="nodes-table times-table">
+                  <thead>
+                    <tr>
+                      <th>Run created</th>
+                      <th>Kind</th>
+                      <th>Status</th>
+                      <th>Attempt</th>
+                      <th>Time</th>
+                      <SystemHeads runtime={runtime} />
+                      <th>Image tag</th>
+                      <th>Logs</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {runs.map(r => (
+                      <NodeRunRow key={r.task_id} run={r} longest={longest} medians={medians} openAttempts={openAttempts} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </section>
         )}

@@ -359,14 +359,16 @@ func promotePythonContractRelease(t *testing.T, ctx context.Context, clients *te
 // run through the worker end to end. It promotes the python fixture project,
 // then runs each of its nodes, each in a Job the worker creates: the
 // conforming script node materializes real rows in the warehouse through the
-// harness, the non-conforming one fails
-// with the harness's deterministic error class reaching the control plane as
-// structured JSON rather than scraped text, and the python-csv node — a
-// scriptless node in the same mixed topology — fetches its declared S3 source
-// itself and materializes the csv's rows with the declared column types.
+// harness, and the ui's API tells where the time of its attempt went; the
+// non-conforming one fails with the harness's deterministic error class
+// reaching the control plane as structured JSON rather than scraped text; and
+// the python-csv node — a scriptless node in the same mixed topology — fetches
+// its declared S3 source itself and materializes the csv's rows with the
+// declared column types.
 // Finally the python-api node runs twice: with its continuo-api-* Secret
-// present the script sees the Secret's key as an env var, and with the Secret
-// deleted the pod cannot start and the run fails rather than hanging.
+// present the script sees the Secret's key as an env var, and the pod token it
+// logs is masked in its log; with the Secret deleted the pod cannot start and
+// the run fails rather than hanging.
 func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -388,6 +390,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 	defer cleanup()
 
 	t.Run("conforming node materializes its declared rows", func(t *testing.T) {
+		reports := startStreamTap(t, ctx, clients.redisClient, streams.TaskStatusUpdatedV1)
 		runID, scheduleName := startPythonNodeRun(t, ctx, clients, "py_probe")
 		defer cleanupSingleNodeRun(t, ctx, clients, runID, scheduleName)
 
@@ -396,6 +399,8 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		// pulled its repository by that digest.
 		assertJobRunsImage(t, ctx, "run-id="+runID.String(), "python-job", recordedJobImage(t, pyFixtureSource).ByDigest)
 		assertJobRanOnTheWorker(t, ctx, "run-id="+runID.String())
+		verifyAttemptStages(t, ctx, clients, runID, pyE2EProject+"/e2e_schema/py_probe", model.NodeTypePythonNode)
+		verifyNodeTelemetry(t, ctx, clients, reports, runID, "e2e_schema.py_probe", 3)
 
 		var count int
 		require.NoError(t, clients.dbtDB.QueryRowContext(ctx,
@@ -513,7 +518,9 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		require.NoError(t, clients.dbtDB.QueryRowContext(ctx,
 			`SELECT key_present FROM e2e_schema.py_api WHERE id = 1`).Scan(&present))
 		assert.Equal(t, 1, present, "PROBE_API_KEY from continuo-api-probe must reach the script")
-		t.Log("✅ python-api node ran with its continuo-api-* Secret attached")
+		assert.Regexp(t, `(?m)pod token: \[MASKED\]$`, customerLogText(t, ctx, clients, taskOfRun(t, ctx, clients, runID, "py_api")),
+			"the script logs the pod token, and its log holds none of it")
+		t.Log("✅ python-api node ran with its continuo-api-* Secret attached, and its log holds no pod token")
 	})
 
 	t.Run("python-api node fails when its Secret is missing", func(t *testing.T) {

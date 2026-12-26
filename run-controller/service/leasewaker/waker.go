@@ -122,8 +122,9 @@ func (w *Waker) grant(ctx context.Context, waiter repository.LeaseWaiter) error 
 		if err := u.Outbox().Append(ctx, events, uuid.Nil); err != nil {
 			return fmt.Errorf("append the dispatch of task %s of run %s: %w", waiter.TaskID, waiter.RunID, err)
 		}
-		// The wait began on the database clock; a clock behind it reads as no
-		// wait rather than a negative one.
+		// Another replica of run-controller, on its own clock, can have begun the
+		// wait; a clock behind that one reads as no wait rather than a negative
+		// one.
 		waited = max(now.Sub(waiter.WaitingSince), 0)
 		granted = true
 		return nil

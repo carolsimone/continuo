@@ -16,7 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/projection"
 )
 
@@ -114,4 +116,73 @@ func TestTaskAttemptReadRepository_PagesWithAStableOrder(t *testing.T) {
 	assert.Equal(t, 3, total)
 
 	assert.Equal(t, want, append(attemptKeys(first), attemptKeys(second)...))
+}
+
+// An attempt is read with the moments its stages come from: when its task was
+// ready, when its Job was created and its pod got its machine, and when
+// run-controller recorded its end, which an attempt still going on does not
+// have though it has reported. An attempt that keeps no node telemetry is read
+// with none.
+func TestTaskAttemptReadRepository_ReadsWhenThePartsOfAnAttemptHappened(t *testing.T) {
+	db := newTestDB(t)
+	tenant := oneNodeSchedule(t, db)
+	clock := clockFrom(t, db, -time.Hour)
+	ready := clock.Now()
+	f := statusFlow{db: db, tenant: tenant, r: startScheduleRunOn(t, db, clock, tenant, "one-clock", model.OperationRun)}
+	task := run.TaskIDFor(tenant, f.r.RunID(), oneClockKey)
+	created, hasMachine := ready.Add(120*time.Millisecond), ready.Add(520*time.Millisecond)
+	clock.set(ready.Add(10 * time.Second))
+	f.reportOn(t, clock, run.AttemptReport{TaskID: task, Attempt: 0, Status: run.AttemptRunning, JobCreatedAt: &created,
+		PodHasMachineAt: &hasMachine, PodName: ptr("orders-x7k2m"), MachineName: ptr("machine-1")})
+	failed := clock.set(ready.Add(time.Minute))
+	f.reportOn(t, clock, run.AttemptReport{TaskID: task, Attempt: 0, Status: run.AttemptFailed, FailureReason: model.FailureReasonOOMKilled})
+	retryCreated := failed.Add(80 * time.Millisecond)
+	clock.set(failed.Add(10 * time.Second))
+	f.reportOn(t, clock, run.AttemptReport{TaskID: task, Attempt: 1, Status: run.AttemptQueued, JobCreatedAt: &retryCreated})
+	insertAttemptRow(t, db, storedAttempt{TaskID: task, Attempt: 2, Status: "running"})
+
+	rows, _, err := postgres.NewTaskAttemptReadRepository(db).ListRunAttempts(context.Background(), tenant, f.r.RunID(), nil, 50, 0)
+
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	first, retry, keepsNone := rows[0], rows[1], rows[2]
+	assertTime(t, ready, &first.DispatchedAt, "the first attempt's dispatch")
+	assertTime(t, failed, first.EndRecordedAt, "the first attempt's end")
+	require.NotNil(t, first.Telemetry)
+	assertTime(t, ready, first.Telemetry.TaskReadyAt, "the first attempt's task ready")
+	assertTime(t, created, first.Telemetry.JobCreatedAt, "the first attempt's Job created")
+	assertTime(t, hasMachine, first.Telemetry.PodHasMachineAt, "the first attempt's pod has its machine")
+	assert.Equal(t, "orders-x7k2m", first.Telemetry.PodName)
+	assert.Equal(t, "machine-1", first.Telemetry.MachineName)
+
+	assertTime(t, failed, &retry.DispatchedAt, "the retry's dispatch")
+	assert.Nil(t, retry.EndRecordedAt, "the retry reported, and has not ended")
+	require.NotNil(t, retry.Telemetry)
+	assert.Nil(t, retry.Telemetry.TaskReadyAt, "a retry waits for no lease")
+	assertTime(t, retryCreated, retry.Telemetry.JobCreatedAt, "the retry's Job created")
+	assert.Nil(t, retry.Telemetry.PodHasMachineAt)
+	assert.Empty(t, retry.Telemetry.PodName)
+
+	assert.Nil(t, keepsNone.Telemetry)
+	for _, a := range rows {
+		assert.False(t, a.Refused, "attempt %d was dispatched", a.Attempt)
+	}
+}
+
+// The attempt 0 of a task its run refused is read as refused, with the end the
+// refusal recorded and no node telemetry.
+func TestTaskAttemptReadRepository_ReadsARefusedAttemptAsRefused(t *testing.T) {
+	db := newTestDB(t)
+	tenant := oneNodeSchedule(t, db)
+	clock := clockFrom(t, db, -time.Hour)
+	r := refusedRunOn(t, db, clock, tenant)
+
+	rows, _, err := postgres.NewTaskAttemptReadRepository(db).ListRunAttempts(context.Background(), tenant, r.RunID(), nil, 50, 0)
+
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.True(t, rows[0].Refused)
+	assert.Equal(t, "failed", rows[0].Status)
+	assertTime(t, clock.Now(), rows[0].EndRecordedAt, "the refusal's end")
+	assert.Nil(t, rows[0].Telemetry)
 }

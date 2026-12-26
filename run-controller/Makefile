@@ -8,7 +8,7 @@ test:
 test-unit:
 	go test -v -short ./...
 
-# Run integration tests with testcontainers
+# Run integration tests against the migrated run-controller database the POSTGRES_* settings name.
 test-integration:
 	go test -v ./test/... -timeout 5m
 

@@ -14,6 +14,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/runplan"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/carolsimone/continuo/run-controller/service/attemptreconcile"
+	"github.com/carolsimone/continuo/run-controller/service/leasewaker"
 	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -26,8 +27,8 @@ import (
 // The tests of this file run run-controller on a clock set far from the
 // database's, so a time the database stamped, or compared with its own clock,
 // shows as a gap of an hour or more: run-controller writes every time of a
-// runs or task_attempts row from its own clock, and compares those times only
-// with its own clock. A test that runs a reconcile pass sets its clock behind
+// runs or task_attempts row, and the start of a task's lease wait, from its own
+// clock, and compares those times only with its own clock. A test that runs a reconcile pass sets its clock behind
 // the database's: the rows the other tests of the shared database write are
 // then never due or stalled on it, so none of them can take its row's place
 // under a scan's limit.
@@ -77,6 +78,31 @@ func oneNodeSchedule(t *testing.T, db *sqlx.DB) string {
 }
 
 const oneClockKey = topology.NodeKey("e2e_schema.otable_a")
+
+// refusedRunOn creates, starts and commits a run of the one-clock schedule of
+// tenant whose plan refuses its one task, at the time clock reads. The run is
+// deleted when the test ends.
+func refusedRunOn(t *testing.T, db *sqlx.DB, clock ports.Clock, tenant string) *run.Run {
+	t.Helper()
+	ctx := context.Background()
+	r, err := run.NewPendingRun(tenant, uuid.New(), "one-clock", run.KindCron, nil, identity.SystemUserID, model.OperationRun,
+		run.ReleaseStamp{ReleaseID: "rel-1", PromotionSeq: 1}, clock.Now())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM runs WHERE run_id = $1`, r.RunID())
+	})
+	inUoWOn(t, db, clock, func(u *postgres.PostgresUnitOfWork) {
+		require.NoError(t, u.Run().SaveRun(ctx, r))
+		g, err := u.Topology().ScheduleGraph(ctx, tenant, "rel-1", "one-clock")
+		require.NoError(t, err)
+		plan := runplan.Plan{Tasks: []runplan.PlannedTask{{Key: oneClockKey, Reason: "refused",
+			Refusal: model.FailureReasonSeedFullRefreshDisabled}}}
+		_, err = r.Start(ctx, u.TaskCollection(tenant), plan, g, testTaskDefaults, u.Clock().Now())
+		require.NoError(t, err)
+		require.NoError(t, u.Run().SaveRun(ctx, r))
+	})
+	return r
+}
 
 type runTimes struct {
 	Status        string     `db:"status"`
@@ -255,31 +281,60 @@ func TestOneClock_AnAttemptsTimesAreRunControllersClock(t *testing.T) {
 	assertTime(t, cancelled.Add(5*time.Minute), retry.NextCheckAt, "attempt 1 next_check_at once asked to stop")
 }
 
+// A task waits for its node's lease since the moment it was ready on
+// run-controller's clock. Its dispatch ends the wait, and its attempt 0 keeps
+// that moment, so the attempt tells how long its task waited.
+func TestOneClock_ALeaseWaitIsRunControllersClock(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	tenant := oneNodeSchedule(t, db)
+	clock := clockFrom(t, db, -time.Hour)
+	free := clock.Now()
+	holder := statusFlow{db: db, tenant: tenant, r: startScheduleRunOn(t, db, clock, tenant, "one-clock", model.OperationRun)}
+	holderTask := run.TaskIDFor(tenant, holder.r.RunID(), oneClockKey)
+
+	ready := clock.set(free.Add(time.Minute))
+	waiter, err := run.NewSingleNodeRun(tenant, uuid.New(), "one-clock-again", model.OperationRun, nil, identity.SystemUserID,
+		run.ReleaseStamp{ReleaseID: "rel-1", PromotionSeq: 1}, ready)
+	require.NoError(t, err)
+	startRunOn(t, db, clock, waiter, "one-clock")
+	waiterTask := run.TaskIDFor(tenant, waiter.RunID(), oneClockKey)
+	assertTime(t, ready, waitOf(t, db, waiterTask).Since, "lease_wait_since")
+
+	clock.set(free.Add(2 * time.Minute))
+	holder.reportOn(t, clock, run.AttemptReport{TaskID: holderTask, Attempt: 0, Status: run.AttemptSucceeded})
+	granted := clock.set(free.Add(3 * time.Minute))
+	metrics := &leaseMetrics{}
+	require.NoError(t, leasewaker.New(scopedUoWOn(db, clock, tenant), testTaskDefaults, metrics, discardLogger()).Pass(ctx))
+
+	assert.Equal(t, leaseWait{Status: run.TaskStatusDispatched}, waitOf(t, db, waiterTask), "the dispatch ends the wait")
+	assert.Equal(t, []time.Duration{2 * time.Minute}, metrics.granted, "the wait the metric counts")
+	inUoWOn(t, db, clock, func(u *postgres.PostgresUnitOfWork) {
+		for name, want := range map[string]struct {
+			task                uuid.UUID
+			ready, dispatchedAt time.Time
+		}{
+			"the task whose lease was free": {holderTask, free, free},
+			"the task that waited":          {waiterTask, ready, granted},
+		} {
+			a, found, err := u.TaskCollection(tenant).LoadAttempt(ctx, want.task, 0)
+			require.NoError(t, err, name)
+			require.True(t, found, name)
+			require.NotNil(t, a.Telemetry, name)
+			assertTime(t, want.ready, a.Telemetry.TaskReadyAt, name+": task ready")
+			assertTime(t, want.dispatchedAt, a.DispatchedAt, name+": dispatch")
+		}
+	})
+}
+
 // The attempt 0 a refusal stores, never dispatched, is stored at the refusal's
 // time on run-controller's clock.
 func TestOneClock_ARefusedAttemptIsStoredAtRunControllersTime(t *testing.T) {
-	ctx := context.Background()
 	db := newTestDB(t)
 	tenant := oneNodeSchedule(t, db)
 	clock := clockFrom(t, db, time.Hour)
 	refused := clock.Now()
-	r, err := run.NewPendingRun(tenant, uuid.New(), "one-clock", run.KindCron, nil, identity.SystemUserID, model.OperationRun,
-		run.ReleaseStamp{ReleaseID: "rel-1", PromotionSeq: 1}, refused)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = db.ExecContext(context.Background(), `DELETE FROM runs WHERE run_id = $1`, r.RunID())
-	})
-
-	inUoWOn(t, db, clock, func(u *postgres.PostgresUnitOfWork) {
-		require.NoError(t, u.Run().SaveRun(ctx, r))
-		g, err := u.Topology().ScheduleGraph(ctx, tenant, "rel-1", "one-clock")
-		require.NoError(t, err)
-		plan := runplan.Plan{Tasks: []runplan.PlannedTask{{Key: oneClockKey, Reason: "refused",
-			Refusal: model.FailureReasonSeedFullRefreshDisabled}}}
-		_, err = r.Start(ctx, u.TaskCollection(tenant), plan, g, testTaskDefaults, u.Clock().Now())
-		require.NoError(t, err)
-		require.NoError(t, u.Run().SaveRun(ctx, r))
-	})
+	r := refusedRunOn(t, db, clock, tenant)
 
 	a := attemptTimesOf(t, db, tenant, r.RunID(), 0)
 	assertTime(t, refused, &a.DispatchedAt, "dispatched_at")

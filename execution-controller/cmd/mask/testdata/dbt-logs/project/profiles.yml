@@ -1,0 +1,26 @@
+shop:
+  target: "{{ env_var('ENGINE') }}"
+  outputs:
+    postgres:
+      type: postgres
+      host: "{{ env_var('WAREHOUSE_HOST') }}"
+      port: 5432
+      dbname: postgres
+      user: postgres
+      password: postgres
+      schema: analytics
+      threads: 2
+    trino:
+      type: trino
+      method: none
+      host: "{{ env_var('WAREHOUSE_HOST') }}"
+      port: 8080
+      user: dbt
+      database: memory
+      schema: analytics
+      threads: 2
+    duckdb:
+      type: duckdb
+      path: shop.duckdb
+      schema: analytics
+      threads: 2

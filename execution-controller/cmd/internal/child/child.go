@@ -61,15 +61,13 @@ func (r *Relay) Run(cmd *exec.Cmd) (int, error) {
 
 // Status is the exit status of a finished command, from its wait error and
 // its process state: its own exit code, 128 plus the signal's number when a
-// signal ended it, and FailedExit when neither can be read. A wait that
-// stopped copying the command's output (exec.ErrWaitDelay) still reports the
-// command's own ending.
+// signal ended it, and FailedExit when neither can be read.
 func Status(err error, state *os.ProcessState) int {
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit):
 		state = exit.ProcessState
-	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
+	case err != nil:
 		return FailedExit
 	}
 	if state == nil {

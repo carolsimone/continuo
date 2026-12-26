@@ -42,7 +42,9 @@ import (
 
 // fakeEC plays execution-controller's worker port on a real gRPC connection
 // over mutual TLS: it signs every registration with its test certificate
-// authority and welcomes every worker that shows a certificate.
+// authority and welcomes every worker that shows a certificate. Its real
+// counterpart is covered by execution-controller's workergrpc tests; a worker test
+// cannot run execution-controller itself.
 type fakeEC struct {
 	workerv1.UnimplementedWorkerConnectionServer
 	t      testing.TB
@@ -81,8 +83,10 @@ type fakeEC struct {
 	// data.
 	fetchable map[string][]byte
 	fetchGate chan struct{}
-	// outputs are the Output calls the fake took (output_test.go).
+	// outputs are the Output calls the fake took (output_test.go), and numbers the
+	// Numbers calls (numbers_test.go).
 	outputs fakeOutputs
+	numbers fakeNumbers
 }
 
 // startFakeEC starts a fakeEC; each tune changes its TLS settings.

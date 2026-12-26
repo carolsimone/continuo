@@ -122,6 +122,29 @@ func TestExit_ALateBindingLoadThatSucceededHoldsItsReportUntilTheDropAnswers(t *
 	assert.Len(t, f.reports(t), 1, "the load's record sent again changes nothing")
 }
 
+// The report of a load that waits for its dependents drop is written from the
+// load's row, which keeps the query list until then and no longer.
+func TestExit_ALoadThatWaitedForItsDropReportsItsWholeNodeTelemetry(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.lateBindingFullRefresh(t)
+	rec := withDependentsCheck(ended(0, "Completed successfully"), 0, acknowledgedCheckBlock)
+	rec.NodeTelemetry = numbers()
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+	assert.Empty(t, f.reports(t), "the report waits for the drop")
+
+	require.NoError(t, f.svc.Exit(ctx, acme, f.dropOf(t, d).ID(), dropped(dropBlock)))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, numbers(), reports[0].NodeTelemetry.ToDomain())
+	kept := numbers()
+	kept.Queries = nil
+	got := f.load(t, d.ID())
+	assert.Equal(t, kept, got.Facts().NodeTelemetry)
+	assert.Equal(t, kept, got.LastReport().NodeTelemetry)
+}
+
 // On a late-binding warehouse too, an object outside continuo that no
 // operator acknowledged stops a full refresh before dbt runs: the attempt
 // fails with the check's reason and nothing is dropped.

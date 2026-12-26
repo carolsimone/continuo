@@ -100,8 +100,8 @@ type Server struct {
 	// answers takes the workers' answers to the reads of logs.
 	answers *logreads.Service
 	output  *liveoutput.Service
-	// quotas holds each tenant's worker to its tenant's quota on the file
-	// and live output calls; nil holds none.
+	// quotas holds each tenant's worker to its tenant's quota on the calls that
+	// carry files, live output and live numbers; nil holds none.
 	quotas *quotas.Limiter
 	logger *slog.Logger
 	pacing Pacing

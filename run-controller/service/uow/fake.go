@@ -77,6 +77,9 @@ type FakeUnitOfWork struct {
 
 	// FailureTextRepo backs FailureTexts().
 	FailureTextRepo repository.FailureTextRepository
+
+	// QueryListRepo backs QueryLists().
+	QueryListRepo repository.QueryListRepository
 }
 
 func (f *FakeUnitOfWork) MessageProcessingRepo() messageprocessing.Repository {
@@ -179,6 +182,10 @@ func (f *FakeUnitOfWork) LiveScheduleModels() repository.LiveScheduleModels { re
 // FailureTexts returns the repository.FailureTextRepository set via the
 // FailureTextRepo field.
 func (f *FakeUnitOfWork) FailureTexts() repository.FailureTextRepository { return f.FailureTextRepo }
+
+// QueryLists returns the repository.QueryListRepository set via the
+// QueryListRepo field.
+func (f *FakeUnitOfWork) QueryLists() repository.QueryListRepository { return f.QueryListRepo }
 
 // Clock returns the configured clock, falling back to ports.SystemClock{} when
 // no override has been set.

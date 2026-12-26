@@ -15,8 +15,8 @@ import (
 )
 
 // WithLiveOutput makes the worker port take the live output of the workers'
-// attempts (Output) through live. Without it the port refuses every Output
-// call.
+// attempts (Output) and their live numbers (Numbers) through live. Without it
+// the port refuses every one of those calls.
 func WithLiveOutput(live *liveoutput.Service) Option {
 	return func(s *Server) { s.output = live }
 }

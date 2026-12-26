@@ -89,7 +89,8 @@ streams, the dead-letter streams (`continuo:consumer.dead_letter:v1`,
 cache (`continuo:llmcache:<hash>`) and execution-controller's live buffer of
 the running attempts' output (`continuo:attempt-output:{<attempt>}`, a stream
 of plain entries, read with `XREAD` by no consumer group, and its hash
-`…:held`, see `components/execution-controller.md`, "Live buffer") and its
+`…:held`, see `components/execution-controller.md`, "Live buffer"), the hash
+of their live numbers beside it (`…:numbers`, see "Live numbers" there) and its
 log read relay (`continuo:log-read:requests` and `continuo:log-read:{<read>}`,
 plain streams read with `XREAD` by no consumer group, see
 `components/execution-controller.md`, "Log read relay").
@@ -489,6 +490,30 @@ Three more vocabularies describe runs and travel as strings on
   The
   TypeScript bindings expose `OPERATIONS` and `SINGLE_NODE_ONLY_OPERATIONS`.
 
+Three vocabularies name where the time of an attempt went and what became of its
+query list, and travel as strings on gRPC calls, not on a stream:
+
+- **`attempt_stage`** (`model.AttemptStage`) — the stages of an attempt, in the
+  order they happen: `continuo_lease_wait`, `continuo_wait`,
+  `kubernetes_wait`, `kubernetes_start`, `runtime_start`, `warehouse_time`,
+  `runtime_work`, `runtime` and `continuo_end`.
+  `runtime` stands in the place of the three before it in what `run.v1.RunService`
+  returns of an attempt that goes on, and wherever nobody told how the time of its
+  runtime splits up.
+  "The stages of an attempt" in `components/run-controller.md` says when each
+  starts and ends.
+  `ListRunAttempts` and `ListNodeTasks` carry it, with the next one.
+  The live numbers of a running attempt (`Numbers` and `WatchOutput`) use it for
+  the stage the attempt is in.
+- **`attempt_stage_state`** (`model.AttemptStageState`) — what is known of the
+  length of a stage: `ended`, `current` (the attempt is in it now) or `unknown`
+  (when it started, when it ended or whether the attempt got to it was not told).
+- **`query_list_state`** (`model.QueryListState`) — what became of the query list
+  of an attempt, which `ListAttemptQueries` returns: `not_ended`, `no_breakdown`,
+  `listed`, `lost` or `deleted`.
+  "The query list of an attempt" in `components/run-controller.md` says what each
+  means.
+
 The graph-node vocabularies are `node_type` (`model.NodeType`: `dbt-model`,
 `dbt-seed`, `dbt-snapshot`, `python-node`, `python-csv`, `python-api`,
 `dbt-test`, `unknown-external`) and `node_runtime` (`model.NodeRuntime`:
@@ -601,7 +626,9 @@ stream:
   `pause` (the customer's pause switch, listed first), `log_bucket`,
   `file_folder` (the worker's file folder is nearly full; "File folder" in
   `components/worker.md`), `policy_file` and `clock`, which keep it from
-  work whenever they fail;
+  work whenever they fail, and `node_telemetry` (the worker can take node
+  telemetry; "Telemetry port" in `components/worker.md`), which never keeps
+  it from work;
   declaration order is the order the worker lists them in and
   the first failed one is the check a `not_ready` refusal names.
   A check the worker's settings switch off (`network_policy`, with
@@ -1407,12 +1434,14 @@ travels as separate stream fields (`event_id`, `tenant_id`, `occurred_at`,
 task_id, attempt, known_status, schedule_name, node_key, project_name,
 schema_name, table_name, node_type, operation, image_tag, image_digest, secret_ref,
 job_name, timeout_seconds, content_hash, plan_reason, dependents_check,
-overrides_full_refresh_setting}` (`pkg/events.TaskDispatch`, pinned by
+overrides_full_refresh_setting, release_id, task_ready_at, dispatched_at}`
+(`pkg/events.TaskDispatch`, pinned by
 `pkg/events/testdata/task_dispatch_v1.json`, for a seed's load with its
 dependents check by `task_dispatch_v1_dependents_check.json`, for a load
 that overrides the seed's full refresh setting by
-`task_dispatch_v1_overrides_full_refresh_setting.json`, and for a node whose
-image has a digest by `task_dispatch_v1_image_digest.json`).
+`task_dispatch_v1_overrides_full_refresh_setting.json`, for a node whose
+image has a digest by `task_dispatch_v1_image_digest.json`, and for a task whose
+dispatch tells when it was ready by `task_dispatch_v1_node_telemetry.json`).
 `image_digest` is
 the node's in the run's release, omitted when the release named none:
 execution-controller then runs the image by digest instead of by `image_tag`.
@@ -1440,6 +1469,14 @@ Every
 dispatch of a task, retries, lease grants and questions included, carries the
 same `operation`, `plan_reason`, `dependents_check` and
 `overrides_full_refresh_setting`.
+`release_id` is the release the run runs on, `task_ready_at` when the attempt's
+task was ready to be dispatched and `dispatched_at` when the attempt was
+dispatched, both on `run-controller`'s clock and in UTC: execution-controller
+hands them to the worker in the attempt's Run intent, for the attempt's node
+telemetry, and decides nothing from them.
+`task_ready_at` is omitted when the attempt has no continuo lease wait: on a task that
+takes no write lease, such as a test, and on every attempt after a task's first.
+A question about an attempt repeats the three as the first dispatch told them.
 `attempt` is 0-based and
 `run-controller`'s numbering; `known_status` is `run-controller`'s view of the attempt, a value of
 the `attempt_status` vocabulary — `dispatched` until execution-controller
@@ -1479,10 +1516,11 @@ The envelope (`producer`
 `tenant_id` the tenant of the dispatch the attempt came from) travels beside a
 JSON `payload` of `{run_id, task_id, attempt, job_name,
 status, queued_at, job_created_at, pod_has_machine_at, pod_name, machine_name,
+main_container_started_at, code_started_at, runtime_exited_at, node_telemetry,
 started_at, finished_at, execution_seconds, exit_code,
 failure_class, failure_reason, error_message, log_s3_key, run_results_uri,
 parse_cache, parse_cache_reason, dependents_check}` (`pkg/events.TaskStatusReport`, pinned by
-`pkg/events/testdata/task_status_updated_{queued,running,succeeded,failed,dependents_check,dependents_drop}.json`).
+`pkg/events/testdata/task_status_updated_v1_{queued,running,succeeded,failed,dependents_check,dependents_drop,node_telemetry}.json`).
 `dependents_check`, omitted on a report of an attempt that ran no dependents check, is
 what the seed's dependents check found (`pkg/events.DependentsCheckFindings`):
 `{drop_semantics, completeness, checked, dependents, drops}`, each dependant
@@ -1498,18 +1536,61 @@ the attempt so far, with an unknown fact omitted and times in UTC.
 `job_created_at` is when the attempt's Job was created and `pod_has_machine_at`
 when its pod got a machine; `pod_name` and `machine_name` name the pod and the
 machine it runs on.
+`run-controller` stores the four with the attempt (`attempt_telemetry`).
+`main_container_started_at` is when `mask` started in the attempt's main
+container, `code_started_at` when the node's runtime handed over to the node's
+code, and `runtime_exited_at` when the runtime exited, as the telemetry process
+in the pod told the worker; the last one is known at the attempt's end.
 execution-controller writes another `queued` or `running` report
-each time the worker tells it one of these.
-The times come from several clocks and are only displayed, so nothing is
-decided by comparing two of them.
+each time the worker tells it one of these seven.
+`node_telemetry`, which only the report of an attempt's end carries, is what the
+rest of its node telemetry adds up to (`pkg/events.NodeTelemetry`):
+`{cpu_time_seconds, memory_peak_bytes, runtime_start_seconds,
+warehouse_time_seconds, runtime_work_seconds, query_totals, queries}`.
+`cpu_time_seconds` and `memory_peak_bytes` are the main container's, `mask`'s own
+processes included.
+The memory is read once a second, so a peak shorter than that can be missed, and
+of an attempt that ran for less than a second most of it.
+Runtime start, warehouse time and runtime work split the time from
+`main_container_started_at` to `runtime_exited_at`.
+Warehouse time is all the time in which at least one query waited for the
+warehouse; runtime start is what is left of the time until the node's code
+started, and runtime work what is left of the time after that.
+`query_totals` has one `{kind, count, time_seconds, rows}` for each kind of query,
+over the attempt's queries that ended, as its pod told them.
+`queries` is the query list, at most the 300 slowest queries that fit the exit
+record ("Telemetry port" in `components/worker.md`), in the order the node sent
+them: each `{position, kind, table, sent_after_seconds, time_seconds, rows,
+before_code_start, failed}`, `position` its place among all of the attempt's
+queries and `sent_after_seconds` counted from `main_container_started_at`.
+It holds kinds, names of tables, times and numbers, and no SQL.
+A number nobody measured is omitted, so a reader never takes it for 0: the three
+of the split, with the totals and the list, when nothing told the attempt's
+queries ("no breakdown"), and `rows` when the warehouse reported none.
+`queries` alone is omitted, beside totals that count them, when a restart of the
+worker may have lost some of them.
+A reader goes by the split: without it, a `code_started_at` that an earlier report
+told is still there and divides nothing.
+The answer to a repeated dispatch or a cancel tells the last report again without
+its `queries`, since an attempt's row keeps no list a report told.
+`run-controller` stores the three moments and the numbers of `node_telemetry` with
+the attempt (`attempt_telemetry`), and `queries` in rows of their own
+(`attempt_queries`), which it deletes after the days the install keeps query lists.
+The times come from several clocks.
+People read them, as an attempt's stages or a node's usual duration, and nothing
+is decided by comparing two of them.
 `queued_at` is execution-controller's clock.
 `job_created_at` and `pod_has_machine_at` are continuo's server time, the
 database's clock, which the worker turns its own into, in milliseconds.
 For a moment the worker missed or saw late, Kubernetes' own time stands, which
 is cut to the second; "Attempts" in `components/worker.md` says how far off it
 can be.
-`started_at` and `finished_at` are the clock of the machine the pod ran on, in
-whole seconds.
+`main_container_started_at`, `code_started_at` and `runtime_exited_at` are
+continuo's server time too: the telemetry process measures how far the clock of
+the pod's machine is off the worker's, and the worker turns them into its own
+clock first.
+`started_at` and `finished_at` are the times the kubelet of the machine the pod
+ran on wrote: that machine's clock, in whole seconds.
 `pkg/events.DecodeTaskStatusReport` refuses, as
 permanent, an unreadable envelope or another `schema_version`, a `run_id` or
 `task_id` that is not a UUID, a missing or negative `attempt`, a `status` other

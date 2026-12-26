@@ -585,14 +585,15 @@ execution:
   # never slow another's: how many file streams (a worker's Fetch and Deliver
   # calls) the tenant's worker may hold open at once (fileStreams, at least 1),
   # and how many bytes a second its files (fileBytesPerSecond, at least
-  # 1048576, one file chunk) and its containers' live output
-  # (outputBytesPerSecond, at least 16384, one output chunk) may move. A
-  # tenant over its quota waits: its worker's streams slow down, nothing is
-  # refused. tenants gives a tenant its own quota, by tenant, each field it
-  # leaves out taken from the defaults above it, for example
-  # {acme: {fileStreams: 4, fileBytesPerSecond: 104857600}}. The defaults give
-  # a worker room for its own file streams (worker.files.streams) and its reads
-  # of logs, at rates no single tenant reaches today. Size fileStreams and
+  # 1048576, one file chunk) and, together, its containers' live output and
+  # its attempts' live numbers (outputBytesPerSecond, at least 16384, one
+  # output chunk) may move. A tenant over its quota waits: its worker's
+  # streams slow down, nothing is refused. tenants gives a tenant its own
+  # quota, by tenant, each field it leaves out taken from the defaults above
+  # it, for example {acme: {fileStreams: 4, fileBytesPerSecond: 104857600}}.
+  # The defaults give a worker room for its own file streams
+  # (worker.files.streams) and its reads of logs, at rates no single tenant
+  # reaches today. Size fileStreams and
   # fileBytesPerSecond for all the files a tenant's attempts store at the
   # same time, outputs and failed-log copies: the worker waits two minutes
   # for an attempt's files, an output it could not store in that time fails
@@ -699,9 +700,10 @@ worker:
   # step, which hands them to the worker; both run the worker's image. The
   # worker asks execution-controller for each input and keeps one copy of an
   # input that never changes, so the pods of one release cause one download.
-  # Its file port (8099, or 8100 when metrics.port is 8099) is on the Service
-  # worker; with networkPolicy.enabled only the pods of the worker's Jobs
-  # reach it.
+  # Its file port (8099, or 8100 when metrics.port is 8099) and its telemetry
+  # port (8101, or 8102 when metrics.port is 8101), which takes the node
+  # telemetry of the Jobs' pods, are on the Service worker; with
+  # networkPolicy.enabled only the pods of the worker's Jobs reach them.
   files:
     # How many bytes the copies of the inputs that never change may take in
     # the worker's file folder, from 67108864 (64 MiB) to 1099511627776 (1 TiB); the
@@ -995,6 +997,19 @@ runs:
   taskMaxRetries: 2
   taskTimeoutHours: 24
 
+# How long run-controller keeps the query list of each attempt of a node: which
+# queries the node's runtime sent, with their kind, table, time and rows, never
+# their text. `queryListDays` is a whole number of days from 1 to 36500 (100
+# years), counted from the attempt's end. run-controller's retention sweeper
+# deletes an older list; the attempt keeps its other numbers and the totals of
+# its queries per kind. The message that brought a list to run-controller is a
+# copy of it, which stays in run-controller's database for at least 30 days, also
+# with a lower value here. The value reaches run-controller through the shared
+# ConfigMap as NODE_TELEMETRY_QUERY_LIST_DAYS; one outside this rule fails the
+# install, and run-controller refuses to start on it.
+nodeTelemetry:
+  queryListDays: 90
+
 # catalog's backup. On `schedule`, catalog backs up each tenant's whole graph
 # (nodes and relationships, including the code-version history and the
 # remediation case base that nothing else holds) as one gzipped JSON-lines file
@@ -1217,13 +1232,16 @@ networkPolicy:
   # network plugin.
   enabled: true
   # The Job network policy: the pods of the worker's Jobs, and of its check
-  # Jobs, may connect only to the cluster's DNS, the worker's file port, the
-  # bundled Postgres (with postgresql.enabled) and the destinations below.
+  # Jobs, may connect only to the cluster's DNS, the worker's file and telemetry
+  # ports, the bundled Postgres (with postgresql.enabled) and the destinations
+  # below.
   # Every other connection is dropped, the Kubernetes API server's and the
   # cloud metadata address's among them. At start-up the worker's network
   # policy check (worker_check network_policy) runs a Job pod that must reach
   # the worker's file port and must not reach the API server or the worker's
-  # status port, and the worker takes no work until it passes. The chart tells
+  # status port, and the worker takes no work until it passes. The same pod
+  # tries the telemetry port: a pod that cannot reach it fails the check
+  # node_telemetry, which never keeps the worker from work. The chart tells
   # the worker the policy is installed as WORKER_JOB_NETWORK_POLICY.
   # deploy/JOB-NETWORK.md explains what a Job pod reaches and how to list it.
   jobs:

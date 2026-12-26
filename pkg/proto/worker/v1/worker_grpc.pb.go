@@ -24,6 +24,7 @@ const (
 	WorkerConnection_Deliver_FullMethodName  = "/worker.v1.WorkerConnection/Deliver"
 	WorkerConnection_Fetch_FullMethodName    = "/worker.v1.WorkerConnection/Fetch"
 	WorkerConnection_Output_FullMethodName   = "/worker.v1.WorkerConnection/Output"
+	WorkerConnection_Numbers_FullMethodName  = "/worker.v1.WorkerConnection/Numbers"
 )
 
 // WorkerConnectionClient is the client API for WorkerConnection service.
@@ -38,7 +39,9 @@ const (
 // authority. Register is the one call execution-controller accepts from a
 // worker that shows no certificate; every other call needs the certificate
 // Register returned, and the tenant and the worker of a call are the ones
-// that certificate names. A message never names its own tenant.
+// that certificate names. A message never names its own tenant: the one that
+// names a tenant, TaskAttempt, tells the worker which tenant's node telemetry
+// an attempt's is, and decides nothing.
 //
 // Every message holds its whole meaning in its own fields: a refusal is a
 // message (Refusal), never a gRPC status, so a later carrier can move the same
@@ -91,6 +94,14 @@ type WorkerConnectionClient interface {
 	// and HTTP/2 gives each call its own flow control, so a flood of output
 	// never holds back an intent.
 	Output(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[OutputChunk, OutputAnswer], error)
+	// Numbers carries the live numbers of one attempt whose pod runs, for the
+	// people who watch the attempt live: what it does now, the memory and the
+	// CPU time it uses, and its queries so far. The worker's first message names
+	// the attempt, and execution-controller answers it once, with why it refuses
+	// the call or with nothing. Every later message carries the newest numbers,
+	// which take the place of the ones before; the worker sends at most one a
+	// second. It shares the connection of the control stream, as Output does.
+	Numbers(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[LiveNumbers, NumbersAnswer], error)
 }
 
 type workerConnectionClient struct {
@@ -169,6 +180,19 @@ func (c *workerConnectionClient) Output(ctx context.Context, opts ...grpc.CallOp
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerConnection_OutputClient = grpc.BidiStreamingClient[OutputChunk, OutputAnswer]
 
+func (c *workerConnectionClient) Numbers(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[LiveNumbers, NumbersAnswer], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &WorkerConnection_ServiceDesc.Streams[4], WorkerConnection_Numbers_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[LiveNumbers, NumbersAnswer]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerConnection_NumbersClient = grpc.BidiStreamingClient[LiveNumbers, NumbersAnswer]
+
 // WorkerConnectionServer is the server API for WorkerConnection service.
 // All implementations must embed UnimplementedWorkerConnectionServer
 // for forward compatibility.
@@ -181,7 +205,9 @@ type WorkerConnection_OutputClient = grpc.BidiStreamingClient[OutputChunk, Outpu
 // authority. Register is the one call execution-controller accepts from a
 // worker that shows no certificate; every other call needs the certificate
 // Register returned, and the tenant and the worker of a call are the ones
-// that certificate names. A message never names its own tenant.
+// that certificate names. A message never names its own tenant: the one that
+// names a tenant, TaskAttempt, tells the worker which tenant's node telemetry
+// an attempt's is, and decides nothing.
 //
 // Every message holds its whole meaning in its own fields: a refusal is a
 // message (Refusal), never a gRPC status, so a later carrier can move the same
@@ -234,6 +260,14 @@ type WorkerConnectionServer interface {
 	// and HTTP/2 gives each call its own flow control, so a flood of output
 	// never holds back an intent.
 	Output(grpc.BidiStreamingServer[OutputChunk, OutputAnswer]) error
+	// Numbers carries the live numbers of one attempt whose pod runs, for the
+	// people who watch the attempt live: what it does now, the memory and the
+	// CPU time it uses, and its queries so far. The worker's first message names
+	// the attempt, and execution-controller answers it once, with why it refuses
+	// the call or with nothing. Every later message carries the newest numbers,
+	// which take the place of the ones before; the worker sends at most one a
+	// second. It shares the connection of the control stream, as Output does.
+	Numbers(grpc.BidiStreamingServer[LiveNumbers, NumbersAnswer]) error
 	mustEmbedUnimplementedWorkerConnectionServer()
 }
 
@@ -258,6 +292,9 @@ func (UnimplementedWorkerConnectionServer) Fetch(*FetchRequest, grpc.ServerStrea
 }
 func (UnimplementedWorkerConnectionServer) Output(grpc.BidiStreamingServer[OutputChunk, OutputAnswer]) error {
 	return status.Error(codes.Unimplemented, "method Output not implemented")
+}
+func (UnimplementedWorkerConnectionServer) Numbers(grpc.BidiStreamingServer[LiveNumbers, NumbersAnswer]) error {
+	return status.Error(codes.Unimplemented, "method Numbers not implemented")
 }
 func (UnimplementedWorkerConnectionServer) mustEmbedUnimplementedWorkerConnectionServer() {}
 func (UnimplementedWorkerConnectionServer) testEmbeddedByValue()                          {}
@@ -330,6 +367,13 @@ func _WorkerConnection_Output_Handler(srv interface{}, stream grpc.ServerStream)
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerConnection_OutputServer = grpc.BidiStreamingServer[OutputChunk, OutputAnswer]
 
+func _WorkerConnection_Numbers_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(WorkerConnectionServer).Numbers(&grpc.GenericServerStream[LiveNumbers, NumbersAnswer]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerConnection_NumbersServer = grpc.BidiStreamingServer[LiveNumbers, NumbersAnswer]
+
 // WorkerConnection_ServiceDesc is the grpc.ServiceDesc for WorkerConnection service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -362,6 +406,12 @@ var WorkerConnection_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Output",
 			Handler:       _WorkerConnection_Output_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "Numbers",
+			Handler:       _WorkerConnection_Numbers_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
 		},

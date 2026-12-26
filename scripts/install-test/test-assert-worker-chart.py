@@ -152,5 +152,45 @@ class FileFolderTest(unittest.TestCase):
         self.assertEqual(checker.file_folder_problems([obj("Deployment", "run-controller")], "9Gi"), ["the render has no Deployment worker"])
 
 
+def worker_with_ports(files=8099, telemetry=8101, metrics=9464, **changes):
+    """A render of the worker's Deployment and Service with these ports, less
+    or other than changes says: env, container and service each map a name to
+    another value, None leaving it out."""
+    def changed(what, values):
+        return {k: v for k, v in {**values, **changes.get(what, {})}.items() if v is not None}
+    env = changed("env", {"WORKER_FILE_PORT": str(files), "WORKER_FILE_URL": f"http://worker.acme.svc:{files}",
+                          "WORKER_TELEMETRY_PORT": str(telemetry), "WORKER_TELEMETRY_URL": f"http://worker.acme.svc:{telemetry}"})
+    container = changed("container", {"http": 8097, "metrics": metrics, "files": files, "telemetry": telemetry})
+    service = changed("service", {"files": files, "telemetry": telemetry})
+    svc = obj("Service", "worker", spec={"ports": [{"name": n, "port": p, "targetPort": p} for n, p in service.items()]})
+    svc["metadata"]["namespace"] = "acme"
+    return [svc, obj("Deployment", "worker", spec={"template": {"spec": {"containers": [{
+        "name": "worker", "env": [{"name": k, "value": v} for k, v in env.items()],
+        "ports": [{"name": n, "containerPort": p} for n, p in container.items()]}]}}})]
+
+
+class JobPortsTest(unittest.TestCase):
+    def test_a_worker_whose_two_ports_its_jobs_reach_holds(self):
+        self.assertEqual(checker.job_port_problems(worker_with_ports()), [])
+
+    def test_a_service_without_the_telemetry_port_fails(self):
+        problems = checker.job_port_problems(worker_with_ports(service={"telemetry": None}))
+        self.assertEqual(problems, ["the Service worker sends its port telemetry as (port, target) None, not to the telemetry port 8101"])
+
+    def test_a_container_port_other_than_the_one_the_worker_listens_on_fails(self):
+        problems = checker.job_port_problems(worker_with_ports(env={"WORKER_TELEMETRY_PORT": "8102", "WORKER_TELEMETRY_URL": "http://worker.acme.svc:8102"}))
+        self.assertEqual(problems, ["the worker gets WORKER_TELEMETRY_PORT 8102 for its telemetry port, and its container port telemetry is 8101"])
+
+    def test_a_url_with_another_port_fails(self):
+        problems = checker.job_port_problems(worker_with_ports(env={"WORKER_TELEMETRY_URL": "http://worker.acme.svc:8099"}))
+        self.assertEqual(problems, ["the worker gets WORKER_TELEMETRY_URL http://worker.acme.svc:8099 for its telemetry port, not http://worker.acme.svc:8101"])
+
+    def test_a_telemetry_port_on_the_metrics_port_fails(self):
+        self.assertEqual(checker.job_port_problems(worker_with_ports(metrics=8101)), ["the worker's ports metrics and telemetry are both 8101"])
+
+    def test_a_render_without_the_worker_fails(self):
+        self.assertEqual(checker.job_port_problems([obj("Deployment", "run-controller")]), ["the render has no Deployment worker or no Service worker"])
+
+
 if __name__ == "__main__":
     unittest.main()

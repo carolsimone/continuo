@@ -484,6 +484,41 @@ func TestPlanner_StartStoresTheTasksAndWritesTheDispatches(t *testing.T) {
 	assert.NotNil(t, r.PlannedAt())
 }
 
+// The dispatches Start writes carry the run's release, when the task was ready
+// and when it was dispatched, the same moment for a task whose lease was free. A
+// test takes no lease, so its dispatch tells no task ready.
+func TestPlanner_StartsDispatchesCarryTheReleaseAndTheTwoMoments(t *testing.T) {
+	ctx := context.Background()
+	dataTests := 2
+	rawA := topology.Node{Key: "raw.a", ProjectName: "svc", SchemaName: "raw", TableName: "a", NodeType: "dbt-model",
+		ImageTag: "svc:7", ScheduleName: "daily", TestCount: &dataTests}
+	for op, takesLease := range map[model.Operation]bool{model.OperationRun: true, model.OperationTest: false} {
+		t.Run(string(op), func(t *testing.T) {
+			u, topo := fakeUoW(topology.Pointer{ReleaseID: "rel-7", PromotionSeq: 12}, nil)
+			topo.graph = topology.NewGraph([]topology.Node{rawA}, nil)
+			outbox := &appendedEvents{}
+			u.SetRunRepo(&savedRuns{})
+			u.SetOutboxPublisher(outbox)
+			sel, err := planner.Schedule(ctx, u, pkgevents.DefaultTenantID, "daily", op)
+			require.NoError(t, err)
+			r, err := run.NewPendingRun(pkgevents.DefaultTenantID, uuid.New(), "daily", run.KindCron, nil, identity.SystemUserID, op, sel.Stamp, planNow)
+			require.NoError(t, err)
+
+			require.NoError(t, planner.Start(ctx, u, r, sel, uuid.Nil))
+
+			require.Len(t, outbox.events, 1)
+			d := outbox.events[0].(run.TaskDispatched)
+			assert.Equal(t, "rel-7", d.ReleaseID)
+			assert.Equal(t, *r.PlannedAt(), d.DispatchedAt)
+			if takesLease {
+				assert.Equal(t, r.PlannedAt(), d.TaskReadyAt)
+			} else {
+				assert.Nil(t, d.TaskReadyAt)
+			}
+		})
+	}
+}
+
 // Each selection reads the releases of the tenant it is given, and a
 // selection derived from a source run reads the source's tenant's; Start
 // stores a run's tasks under the run's tenant, with that tenant's task ids.

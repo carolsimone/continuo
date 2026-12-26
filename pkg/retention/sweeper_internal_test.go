@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,22 @@ func TestPruneTarget_LongerConfiguredRetentionWinsOverMinRetention(t *testing.T)
 	s.sweep(context.Background())
 	if got != 90*24*time.Hour {
 		t.Fatalf("retention = %v, want 90 days", got)
+	}
+}
+
+// A target with a retention of its own is pruned with it, whether it is shorter
+// or longer than the sweeper's.
+func TestPruneTarget_ATargetsOwnRetentionReplacesTheSweepers(t *testing.T) {
+	var got []time.Duration
+	record := func(_ context.Context, r time.Duration, _ int) (int64, error) { got = append(got, r); return 0, nil }
+	s := NewSweeper([]Target{
+		{Name: "shorter", Retention: 24 * time.Hour, Prune: record},
+		{Name: "longer", Retention: 90 * 24 * time.Hour, Prune: record},
+		{Name: "the sweeper's", Prune: record},
+	}, Config{Retention: 7 * 24 * time.Hour}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.sweep(context.Background())
+	if want := []time.Duration{24 * time.Hour, 90 * 24 * time.Hour, 7 * 24 * time.Hour}; !slices.Equal(got, want) {
+		t.Fatalf("retentions = %v, want %v", got, want)
 	}
 }
 

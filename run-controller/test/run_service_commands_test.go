@@ -73,6 +73,7 @@ func requireReused(t *testing.T, err error) {
 }
 
 func TestStartRun_ARetryReturnsTheSameRun(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rs-start-retry"
 	promoteSchedules(t, runControllerDB, schedule)
@@ -80,7 +81,6 @@ func TestStartRun_ARetryReturnsTheSameRun(t *testing.T) {
 
 	first, err := runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: requestID, ScheduleName: schedule})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, first.GetRunId()) })
 	dispatched := outboxRowsOf(t, first.GetRunId())
 	require.Equal(t, 1, dispatched, "the run dispatched the schedule's one node")
 	again, err := runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: requestID, ScheduleName: schedule})
@@ -104,6 +104,7 @@ func TestStartRun_ARetryReturnsTheSameRun(t *testing.T) {
 // one creates the run and the other answers with it, so the run, its command
 // record and its dispatch exist once.
 func TestStartRun_TwoConcurrentIdenticalCallsStartOneRun(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rs-start-concurrent"
 	promoteSchedules(t, runControllerDB, schedule)
@@ -129,7 +130,6 @@ func TestStartRun_TwoConcurrentIdenticalCallsStartOneRun(t *testing.T) {
 
 	require.NoError(t, errs[0])
 	require.NoError(t, errs[1])
-	t.Cleanup(func() { finishRun(t, ids[0]) })
 	assert.Equal(t, ids[0], ids[1], "both calls answer with the one run")
 	assert.Equal(t, 1, countOf(t, runControllerDB, `SELECT count(*) FROM runs WHERE schedule_name = $1`, schedule))
 	assert.Equal(t, 1, commandRecords(t, req.GetRequestId()))
@@ -139,6 +139,7 @@ func TestStartRun_TwoConcurrentIdenticalCallsStartOneRun(t *testing.T) {
 // A refused call stores nothing: the same request id sent once the refusal
 // no longer holds is evaluated afresh and starts a run.
 func TestStartRun_ARefusedCallStoresNothing(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rs-start-refused"
 	promoteSchedules(t, runControllerDB, schedule)
@@ -152,7 +153,6 @@ func TestStartRun_ARefusedCallStoresNothing(t *testing.T) {
 	finishRun(t, active)
 	retry, err := runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: requestID, ScheduleName: schedule})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, retry.GetRunId()) })
 	assert.NotEqual(t, active, retry.GetRunId())
 	assert.Equal(t, 1, commandRecords(t, requestID))
 }
@@ -160,6 +160,7 @@ func TestStartRun_ARefusedCallStoresNothing(t *testing.T) {
 // A request id is a tenant's own: the same id sent for two tenants starts a
 // run in each.
 func TestStartRun_TheSameRequestIDInTwoTenantsIsTwoRuns(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	other := newEdgeTenant(t, runControllerDB)
 	_, err := runControllerDB.Exec(`UPDATE runs SET status = 'failed', completed_at = $3 WHERE tenant_id = $1 AND run_id = $2`, other.id, other.runID, time.Now())
@@ -174,14 +175,10 @@ func TestStartRun_TheSameRequestIDInTwoTenantsIsTwoRuns(t *testing.T) {
 		TenantID: pkgevents.DefaultTenantID, RequestID: requestID, ScheduleName: schedule, Initiator: alice,
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, mine.RunID.String()) })
 	theirs, err := runCommands.StartRun(ctx, svchandlers.StartRunCommand{
 		TenantID: other.id, RequestID: requestID, ScheduleName: other.schedule, Initiator: alice,
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = runControllerDB.Exec(`DELETE FROM run_controller_outbox WHERE aggregate_id = $1`, theirs.RunID)
-	})
 
 	assert.False(t, mine.Replayed)
 	assert.False(t, theirs.Replayed, "another tenant's record of the id is not a repeat")
@@ -204,6 +201,7 @@ func failedSource(t *testing.T, schedule string) string {
 }
 
 func TestStartRerun_ARetryReturnsTheSameRun(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rs-rerun-retry"
 	promoteSchedules(t, runControllerDB, schedule)
@@ -212,7 +210,6 @@ func TestStartRerun_ARetryReturnsTheSameRun(t *testing.T) {
 
 	first, err := runClient.StartRerun(ctx, &runv1.StartRerunRequest{RequestId: requestID, SourceRunId: src})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, first.GetRunId()) })
 	again, err := runClient.StartRerun(ctx, &runv1.StartRerunRequest{RequestId: requestID, SourceRunId: src})
 	require.NoError(t, err)
 	assert.Equal(t, first.GetRunId(), again.GetRunId())
@@ -225,6 +222,7 @@ func TestStartRerun_ARetryReturnsTheSameRun(t *testing.T) {
 }
 
 func TestStartRebase_ARetryReturnsTheSameRun(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rs-rebase-retry"
 	live := promoteSchedules(t, runControllerDB, schedule)
@@ -234,7 +232,6 @@ func TestStartRebase_ARetryReturnsTheSameRun(t *testing.T) {
 
 	first, err := runClient.StartRebase(ctx, req)
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, first.GetRunId()) })
 	again, err := runClient.StartRebase(ctx, req)
 	require.NoError(t, err)
 	assert.Equal(t, first.GetRunId(), again.GetRunId())
@@ -249,6 +246,7 @@ func TestStartRebase_ARetryReturnsTheSameRun(t *testing.T) {
 }
 
 func TestStartSingleNodeRun_ReuseForAnotherNodeIsAlreadyExists(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rs-single"
 	promoteRelease(t, runControllerDB,
@@ -263,7 +261,6 @@ func TestStartSingleNodeRun_ReuseForAnotherNodeIsAlreadyExists(t *testing.T) {
 
 	first, err := runClient.StartSingleNodeRun(ctx, nodeRun("rs_single_a"))
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, first.GetRunId()) })
 	assert.True(t, strings.HasPrefix(first.GetScheduleName(), "single-node-run-"), first.GetScheduleName())
 	again, err := runClient.StartSingleNodeRun(ctx, nodeRun("rs_single_a"))
 	require.NoError(t, err)
@@ -279,6 +276,7 @@ func TestStartSingleNodeRun_ReuseForAnotherNodeIsAlreadyExists(t *testing.T) {
 // A retry of a cancel by schedule name answers with the run its first call
 // cancelled, and leaves the run the schedule started since then running.
 func TestCancelActiveRun_ARetryAfterCronStartedTheNextRunCancelsNothingMore(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rs-cancel-active"
 	promoteSchedules(t, runControllerDB, schedule)
@@ -296,7 +294,6 @@ func TestCancelActiveRun_ARetryAfterCronStartedTheNextRunCancelsNothingMore(t *t
 	r2, outcome, err := h.fire(ctx, pkgevents.DefaultTenantID, schedule, time.Now().Truncate(time.Minute))
 	require.NoError(t, err)
 	require.Equal(t, svchandlers.OutcomeRunStarted, outcome)
-	t.Cleanup(func() { finishRun(t, r2.String()) })
 
 	retry, err := runClient.CancelActiveRun(ctx, cancel)
 	require.NoError(t, err)
@@ -311,6 +308,7 @@ func TestCancelActiveRun_ARetryAfterCronStartedTheNextRunCancelsNothingMore(t *t
 // A cancel of a schedule with no active run stores nothing, so the same
 // request id cancels the run the schedule starts later.
 func TestCancelActiveRun_NoActiveRunStoresNothing(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rs-cancel-none"
 	promoteSchedules(t, runControllerDB, schedule)
@@ -322,7 +320,6 @@ func TestCancelActiveRun_NoActiveRunStoresNothing(t *testing.T) {
 	assert.Zero(t, commandRecords(t, requestID))
 
 	r := startRun(t, schedule)
-	t.Cleanup(func() { endCancelled(t, r) })
 	got, err := runClient.CancelActiveRun(ctx, cancel)
 	require.NoError(t, err)
 	assert.Equal(t, r, got.GetRunId())
@@ -332,6 +329,7 @@ func TestCancelActiveRun_NoActiveRunStoresNothing(t *testing.T) {
 // A cancel of a run that is cancelling or cancelled answers with the run as
 // it is and writes nothing; a run that ended otherwise is FailedPrecondition.
 func TestCancelRun_ACancelledRunIsReturnedAsItIs(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rs-cancel-run"
 	promoteSchedules(t, runControllerDB, schedule)
@@ -373,6 +371,7 @@ func TestCancelRun_ACancelledRunIsReturnedAsItIs(t *testing.T) {
 // PreviewRebase on RunService reports the rebase of a failed run and refuses
 // an unknown source as NotFound.
 func TestPreviewRebase_IsServedOnRunService(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	const schedule = "rs-preview"
 	live := promoteSchedules(t, runControllerDB, schedule)
@@ -391,6 +390,7 @@ func TestPreviewRebase_IsServedOnRunService(t *testing.T) {
 // the run, another list reuses the id, and a call naming none keeps the
 // fingerprint every earlier call of the id had.
 func TestStartSingleNodeRun_TheAcknowledgedObjectsArePartOfTheFingerprint(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	promoteRelease(t, runControllerDB, scheduledNode("raw", "rs_ack_seed", "dbt-seed", "rs-ack"))
 	h := newBuiltHarness(runControllerDB)
@@ -406,7 +406,6 @@ func TestStartSingleNodeRun_TheAcknowledgedObjectsArePartOfTheFingerprint(t *tes
 
 	first, err := commands.StartSingleNodeRun(ctx, fullRefresh("bi.a", "bi.b"))
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, first.RunID.String()) })
 	assert.False(t, first.Replayed)
 
 	again, err := commands.StartSingleNodeRun(ctx, fullRefresh("bi.a", "bi.b"))
@@ -426,6 +425,7 @@ func TestStartSingleNodeRun_TheAcknowledgedObjectsArePartOfTheFingerprint(t *tes
 // table is planned, not refused: its task stores the plain seed command and
 // the override of the setting, and its first dispatch carries the override.
 func TestStartSingleNodeRun_AFullRefreshOfASeedThatKeepsItsTableOverridesTheSetting(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	h := newBuiltHarness(runControllerDB)
 	planner := runstart.Planner{Tasks: defaultPlanner.Tasks, Family: warehouse.SchemaBound, Engine: "postgres"}
@@ -442,7 +442,6 @@ func TestStartSingleNodeRun_AFullRefreshOfASeedThatKeepsItsTableOverridesTheSett
 			MetadataSource: run.MetadataSourceLatest, Operation: model.OperationFullRefresh,
 		}})
 	require.NoError(t, err)
-	t.Cleanup(func() { finishRun(t, started.RunID.String()) })
 
 	var stored struct {
 		Operation  string `db:"operation"`
@@ -463,6 +462,7 @@ func TestStartSingleNodeRun_AFullRefreshOfASeedThatKeepsItsTableOverridesTheSett
 // A single-node call the planner refuses stores no command record and no run,
 // so the same request id may be sent again once the refusal no longer holds.
 func TestStartSingleNodeRun_ARefusedCallStoresNothing(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	h := newBuiltHarness(runControllerDB)
 	planner := runstart.Planner{Tasks: defaultPlanner.Tasks, Family: warehouse.SchemaBound, Engine: "postgres"}
@@ -487,9 +487,8 @@ func TestStartSingleNodeRun_ARefusedCallStoresNothing(t *testing.T) {
 		assert.Zero(t, commandRecords(t, requestID.String()))
 		assert.Zero(t, tasksAt(table))
 
-		retry, err := commands.StartSingleNodeRun(ctx, single(requestID, table, model.OperationRun))
+		_, err = commands.StartSingleNodeRun(ctx, single(requestID, table, model.OperationRun))
 		require.NoError(t, err)
-		t.Cleanup(func() { finishRun(t, retry.RunID.String()) })
 		assert.Equal(t, 1, commandRecords(t, requestID.String()))
 	})
 }

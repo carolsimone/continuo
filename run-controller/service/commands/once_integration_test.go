@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	pkgconfig "github.com/carolsimone/continuo/pkg/config"
-	pkgdb "github.com/carolsimone/continuo/pkg/db"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
@@ -20,6 +18,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/service/commands"
 	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/carolsimone/continuo/run-controller/service/uow"
+	rctest "github.com/carolsimone/continuo/run-controller/test"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
@@ -37,9 +36,7 @@ type onceFixture struct {
 
 func newOnceFixture(t *testing.T) *onceFixture {
 	t.Helper()
-	db, err := pkgdb.Open(context.Background(), pkgconfig.LoadPostgres(&pkgconfig.Validator{}), pkgconfig.PoolConfig{MaxOpenConns: 10, MaxIdleConns: 2})
-	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
+	db := rctest.OpenPostgres(t)
 	f := &onceFixture{db: db, tenant: "t-" + uuid.NewString(), metrics: newOutcomeCounter()}
 	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM runs WHERE tenant_id = $1`, f.tenant) })
 	return f

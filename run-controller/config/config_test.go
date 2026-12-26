@@ -118,27 +118,67 @@ func TestLoad_TaskTimeout(t *testing.T) {
 	assert.Equal(t, 3*time.Hour, Load(&pkgconfig.Validator{}).TaskTimeout)
 }
 
-// The chart's runs.taskMaxRetries is the range run-controller accepts: a value the chart
-// allows but run-controller refused would render and then stop run-controller at startup.
-func TestTaskMaxRetriesRangeMatchesTheChart(t *testing.T) {
+func TestLoad_QueryListRetention(t *testing.T) {
+	const day = 24 * time.Hour
+	cases := []struct {
+		raw   string
+		want  time.Duration
+		valid bool
+	}{
+		{raw: "", want: 90 * day, valid: true},
+		{raw: "1", want: day, valid: true},
+		{raw: "36500", want: 36500 * day, valid: true},
+		{raw: "0"},
+		{raw: "-1"},
+		{raw: "36501"},
+		{raw: "1.5"},
+		{raw: "ninety"},
+		// 90 again if it were cut to 32 bits after parsing.
+		{raw: "4294967386"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			t.Setenv("NODE_TELEMETRY_QUERY_LIST_DAYS", tc.raw)
+			v := &pkgconfig.Validator{}
+			cfg := Load(v)
+			invalid := strings.Contains(strings.Join(v.Missing(), " "), "NODE_TELEMETRY_QUERY_LIST_DAYS")
+			if tc.valid {
+				assert.False(t, invalid)
+				assert.Equal(t, tc.want, cfg.QueryListRetention)
+				return
+			}
+			assert.True(t, invalid, "NODE_TELEMETRY_QUERY_LIST_DAYS=%q must be refused", tc.raw)
+		})
+	}
+}
+
+// The chart's runs.taskMaxRetries and nodeTelemetry.queryListDays have the ranges
+// run-controller accepts: a value the chart allows but run-controller refused would
+// render and then stop run-controller at startup.
+func TestSettingRangesMatchTheChart(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json"))
 	require.NoError(t, err)
+	type setting struct {
+		Minimum int `json:"minimum"`
+		Maximum int `json:"maximum"`
+	}
 	var schema struct {
 		Properties struct {
 			Runs struct {
 				Properties struct {
-					TaskMaxRetries struct {
-						Minimum int `json:"minimum"`
-						Maximum int `json:"maximum"`
-					} `json:"taskMaxRetries"`
+					TaskMaxRetries setting `json:"taskMaxRetries"`
 				} `json:"properties"`
 			} `json:"runs"`
+			NodeTelemetry struct {
+				Properties struct {
+					QueryListDays setting `json:"queryListDays"`
+				} `json:"properties"`
+			} `json:"nodeTelemetry"`
 		} `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &schema))
-	got := schema.Properties.Runs.Properties.TaskMaxRetries
-	assert.Equal(t, MinTaskMaxRetries, got.Minimum)
-	assert.Equal(t, MaxTaskMaxRetries, got.Maximum)
+	assert.Equal(t, setting{MinTaskMaxRetries, MaxTaskMaxRetries}, schema.Properties.Runs.Properties.TaskMaxRetries)
+	assert.Equal(t, setting{MinQueryListDays, MaxQueryListDays}, schema.Properties.NodeTelemetry.Properties.QueryListDays)
 }
 
 // run-controller plans seed reloads by the warehouse family of

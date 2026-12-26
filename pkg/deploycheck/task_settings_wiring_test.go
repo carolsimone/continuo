@@ -10,19 +10,24 @@ import (
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 )
 
-// The task settings reach every process that acts on them: the chart's shared
-// ConfigMap, and run-controller and execution-controller in compose, where the
-// e2e suite runs them too.
+// queryListDaysKey is the environment key the chart's nodeTelemetry.queryListDays
+// reaches run-controller through.
+const queryListDaysKey = "NODE_TELEMETRY_QUERY_LIST_DAYS"
+
+// The task settings, and how long the query lists of tasks' attempts are kept,
+// reach every process that acts on them: the chart's shared ConfigMap, and
+// run-controller and execution-controller in compose, where the e2e suite runs
+// them too.
 func TestTaskSettingsReachEveryDeploymentPath(t *testing.T) {
 	cm := readRepoFile(t, "deploy", "continuo", "templates", "configmap.yaml")
-	for _, key := range []string{"TASK_MAX_RETRIES", pkgconfig.TaskTimeoutEnvKey} {
+	for _, key := range []string{"TASK_MAX_RETRIES", pkgconfig.TaskTimeoutEnvKey, queryListDaysKey} {
 		if !strings.Contains(cm, key+":") {
 			t.Errorf("templates/configmap.yaml does not set %s", key)
 		}
 	}
 	compose := readRepoFile(t, "docker-compose.yml")
 	for svc, keys := range map[string][]string{
-		"run-controller":       {"TASK_MAX_RETRIES", pkgconfig.TaskTimeoutEnvKey},
+		"run-controller":       {"TASK_MAX_RETRIES", pkgconfig.TaskTimeoutEnvKey, queryListDaysKey},
 		"execution-controller": {pkgconfig.TaskTimeoutEnvKey},
 	} {
 		block := regexp.MustCompile(`(?ms)^  ` + regexp.QuoteMeta(svc) + `:\n(.*?)(?:^  \S|\z)`).FindStringSubmatch(compose)

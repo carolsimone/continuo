@@ -163,7 +163,7 @@
         "jobs": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The Job network policy: where the pods of the worker's Jobs and check Jobs may connect besides DNS and the worker's file port (deploy/JOB-NETWORK.md).",
+          "description": "The Job network policy: where the pods of the worker's Jobs and check Jobs may connect besides DNS and the worker's file and telemetry ports (deploy/JOB-NETWORK.md).",
           "properties": {
             "destinations": {
               "type": "array",

@@ -29,6 +29,7 @@ import { RUNS_PAGE_SIZE, useScheduleRuns } from './detail-page/useScheduleRuns';
 import { useSelectedRunGraph } from './detail-page/useSelectedRunGraph';
 import { useProjectTree } from './detail-page/useProjectTree';
 import { useManualRun } from './detail-page/useManualRun';
+import { useSchedulePerformance } from './performance/useSchedulePerformance';
 import RebaseDialog from './RebaseDialog';
 import RerunDialog from './RerunDialog';
 
@@ -76,9 +77,12 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
     lastRunId, selectedRunId, mode, onScheduler: setScheduler,
   });
   const { runGraph, readFailed: runGraphReadFailed } = useSelectedRunGraph(selectedRunId);
+  // The page of the latest graph has no tabs, so it reads no performance.
+  const performance = useSchedulePerformance(mode === 'run' ? name : undefined, pastRunsVersion);
   const manualRun = useManualRun(name, lastRunId, requestId, refreshLastRun);
   // Any read of this page is failing and being retried.
-  const readFailed = lastRunReadFailed || graphState === 'error' || runsReadFailed || rowsReadFailed || runGraphReadFailed;
+  const readFailed = lastRunReadFailed || graphState === 'error' || runsReadFailed || rowsReadFailed || runGraphReadFailed
+    || performance.readFailed;
   const [rerunState, setRerunState] = useState<'idle' | 'success'>('idle');
   const [rebaseState, setRebaseState] = useState<'idle' | 'success'>('idle');
   const [openDialog, setOpenDialog] = useState<'rerun' | 'rebase' | null>(null);
@@ -240,13 +244,16 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
             })}
             selectedRunId={selectedRunId}
             releaseId={shownReleaseId}
+            run={selectedRunId ? selectedRun : scheduler}
             tasks={tasks}
             attemptsByTask={attemptsByTask}
             activeGraph={activeGraph}
+            runGraph={runOnScreenGraph}
             projects={tree.projects}
             expandedProjects={tree.effectiveExpandedProjects}
             onProjectToggle={tree.handleProjectToggle}
             pastRuns={pastRuns}
+            performance={{ schedule: name ?? '', ...performance }}
           />
         )}
       </main>

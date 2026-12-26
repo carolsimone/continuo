@@ -95,6 +95,32 @@ func TestParseTaskStatusReport_ReadsWhatTheWorkerSawInKubernetes(t *testing.T) {
 	assert.Nil(t, queued.Report.MachineName)
 }
 
+// The moments from inside the attempt's pod reach the report as they become
+// known, and what the rest of its node telemetry adds up to with its end.
+func TestParseTaskStatusReport_ReadsTheNodeTelemetry(t *testing.T) {
+	begun := time.Date(2026, 10, 20, 23, 1, 24, 318000000, time.UTC)
+	coding := time.Date(2026, 10, 20, 23, 1, 32, 655000000, time.UTC)
+	exited := time.Date(2026, 10, 20, 23, 1, 51, 902000000, time.UTC)
+
+	running, err := ParseTaskStatusReport(reportEntry(t, "running"))
+	require.NoError(t, err)
+	assert.Equal(t, &begun, running.Report.MainContainerStartedAt)
+	assert.Equal(t, &coding, running.Report.CodeStartedAt)
+	assert.Nil(t, running.Report.RuntimeExitedAt)
+	assert.Nil(t, running.Report.NodeTelemetry)
+
+	ended, err := ParseTaskStatusReport(reportEntry(t, "node_telemetry"))
+	require.NoError(t, err)
+	assert.Equal(t, &begun, ended.Report.MainContainerStartedAt)
+	assert.Equal(t, &coding, ended.Report.CodeStartedAt)
+	assert.Equal(t, &exited, ended.Report.RuntimeExitedAt)
+	require.NotNil(t, ended.Report.NodeTelemetry)
+	assert.Equal(t, new(int64(412876800)), ended.Report.NodeTelemetry.MemoryPeakBytes)
+	assert.Equal(t, new(16300512*time.Microsecond), ended.Report.NodeTelemetry.WarehouseTime)
+	assert.Len(t, ended.Report.NodeTelemetry.QueryTotals, 2)
+	assert.Len(t, ended.Report.NodeTelemetry.Queries, 3)
+}
+
 // The dependents check findings a report carries reach the attempt; a report
 // without them carries none.
 func TestParseTaskStatusReport_MapsTheDependentsCheckFindings(t *testing.T) {

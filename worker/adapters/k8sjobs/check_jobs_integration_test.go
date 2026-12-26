@@ -204,7 +204,7 @@ func TestTheNetworkPolicyCheckJobIsOneTheAPIServerAccepts(t *testing.T) {
 	c.Next(t, checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"network": {Exit: 1, Message: verdict + "\n"}}})
 
 	o, err := c.RunCheckJob(context.Background(), checks.NetworkJob(checks.Network{Image: "w@sha256:1",
-		FileAddress: "worker.checks.svc:8099", StatusAddress: "10.244.0.5:8097"}))
+		FileAddress: "worker.checks.svc:8099", TelemetryAddress: "worker.checks.svc:8101", StatusAddress: "10.244.0.5:8097"}))
 	require.NoError(t, err)
 	assert.Empty(t, o.Problem, "the Job was created and its pod ran")
 	assert.Equal(t, verdict, checks.NetworkProblem(o))

@@ -48,8 +48,13 @@ func TestDbtTaskPod_TheDbtContainerRunsTheCommandWithItsEnvAndScratchFolders(t *
 				{Name: "TABLE_NAME", Value: params.TableName},
 				{Name: "JOB_NAME", Value: params.JobName},
 				{Name: "DBT_TARGET_PATH", Value: "/project/target"},
-				{Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
+				{Name: "DBT_LOG_PATH", Value: "/continuo/telemetry"},
 				{Name: "DO_NOT_TRACK", Value: "1"}, {Name: "DBT_SEND_ANONYMOUS_USAGE_STATS", Value: "false"},
+				{Name: "CONTINUO_NODE_TELEMETRY_FOLDER", Value: "/continuo/telemetry"},
+				{Name: "DBT_ENGINE_LOG_PATH", Value: "/continuo/telemetry"},
+				{Name: "DBT_LOG_FORMAT_FILE", Value: "json"}, {Name: "DBT_ENGINE_LOG_FORMAT_FILE", Value: "json"},
+				{Name: "DBT_LOG_LEVEL_FILE", Value: "debug"}, {Name: "DBT_ENGINE_LOG_LEVEL_FILE", Value: "debug"},
+				{Name: "DBT_LOG_FILE_MAX_BYTES", Value: "10485760"}, {Name: "DBT_ENGINE_LOG_FILE_MAX_BYTES", Value: "10485760"},
 			}, main.Env)
 			assert.Equal(t, wantLogin(), main.Roles, "the dbt container names the project's login, and no storage keys")
 		})
@@ -59,12 +64,12 @@ func TestDbtTaskPod_TheDbtContainerRunsTheCommandWithItsEnvAndScratchFolders(t *
 // assertDbtScratch fails unless r's dbt container has its scratch folders,
 // and only those besides its /tmp: the parse-cache scratch folder at the
 // project's target directory, where dbt writes its target and reads the parse
-// cache, the dbt-logs scratch folder at /dbt-logs, and the folder the setup
-// step copies mask into.
+// cache, the telemetry folder, where dbt writes its log, and the folder the
+// setup step copies mask into.
 func assertDbtScratch(t *testing.T, r recipe.Recipe) {
 	t.Helper()
-	assert.Equal(t, []string{"parse-cache", "dbt-logs", "continuo-bin"}, scratchNames(r))
-	assert.Equal(t, []string{"parse-cache /project/target", "dbt-logs /dbt-logs", "continuo-bin /continuo-bin ro"}, mountsOf(r.Main()))
+	assert.Equal(t, []string{"parse-cache", "telemetry", "continuo-bin"}, scratchNames(r))
+	assert.Equal(t, []string{"parse-cache /project/target", "telemetry /continuo/telemetry", "continuo-bin /continuo-bin ro"}, mountsOf(r.Main()))
 }
 
 // A run of an image named by digest reads the parse cache the compile leg

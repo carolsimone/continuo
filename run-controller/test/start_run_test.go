@@ -19,6 +19,7 @@ import (
 // and stores nothing, while a name a model carries starts with no cron and
 // nothing else to say it exists.
 func TestStartRun_ANameNoModelHasIsNotFound(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	known := "start-known-" + uuid.NewString()[:8]
 	unknown := "start-unknown-" + uuid.NewString()[:8]
@@ -31,7 +32,6 @@ func TestStartRun_ANameNoModelHasIsNotFound(t *testing.T) {
 	assert.Zero(t, countOf(t, runControllerDB, `SELECT count(*) FROM runs WHERE schedule_name = $1`, unknown))
 
 	runID := startRun(t, known)
-	t.Cleanup(func() { finishRun(t, runID) })
 	assert.Equal(t, "running", runStatusOf(t, runID), "a name a model of the live release carries starts")
 	assert.Zero(t, scheduleRowsOf(t, known), "with no cron")
 }
@@ -40,8 +40,9 @@ func TestStartRun_ANameNoModelHasIsNotFound(t *testing.T) {
 // carrying it) is a schedule run-controller knows with nothing to run: a manual run of it
 // is refused as an empty selection, creates no run and stores no record.
 func TestStartRun_ANameWithACronButNoModelsIsAnEmptySelection(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
-	name := newScheduleName(t, "start-cron-only")
+	name := newScheduleName("start-cron-only")
 	promoteSchedules(t, runControllerDB, name)
 	upsertYearly(t, "alice@example.com", name, 0, true)
 	promoteSchedules(t, runControllerDB, "start-elsewhere-"+uuid.NewString()[:8])
@@ -60,6 +61,7 @@ func TestStartRun_ANameWithACronButNoModelsIsAnEmptySelection(t *testing.T) {
 // whether or not a model of the live release carries the name, and creates
 // no run and stores no record; a name of 50 characters starts.
 func TestStartRun_ANameLongerThanARunCarriesIsInvalidArgument(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	prefix := "start-long-" + uuid.NewString()[:8] + "-"
 	fifty := prefix + strings.Repeat("f", 50-len(prefix))
@@ -81,15 +83,15 @@ func TestStartRun_ANameLongerThanARunCarriesIsInvalidArgument(t *testing.T) {
 	}
 
 	runID := startRun(t, fifty)
-	t.Cleanup(func() { finishRun(t, runID) })
 	assert.Equal(t, "running", runStatusOf(t, runID), "a name of 50 characters starts")
 }
 
 // A schedule whose stored cron no longer parses is still a schedule run-controller
 // knows: a manual run of it with no models is the empty selection, not NotFound.
 func TestStartRun_ANameWhoseStoredCronNoLongerParsesIsKnown(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
-	name := newScheduleName(t, "start-bad-cron")
+	name := newScheduleName("start-bad-cron")
 	insertUnparsableRow(t, name, 1)
 	promoteSchedules(t, runControllerDB, "start-elsewhere-"+uuid.NewString()[:8])
 
@@ -105,6 +107,7 @@ func TestStartRun_ANameWhoseStoredCronNoLongerParsesIsKnown(t *testing.T) {
 // the seed reconcile's, which TestSeedReconcile starts in tenants with no
 // schedules.)
 func TestStartRun_TheMadeUpNameOfASingleNodeRunNeedsNoModelOrCron(t *testing.T) {
+	needServer(t)
 	ctx := context.Background()
 	table := "made_up_" + uuid.NewString()[:8]
 	promoteRelease(t, runControllerDB, scheduledNode("mart", table, "dbt-model", ""))
@@ -120,7 +123,6 @@ func TestStartRun_TheMadeUpNameOfASingleNodeRunNeedsNoModelOrCron(t *testing.T) 
 
 	rerun, err := runClient.StartRerun(ctx, &runv1.StartRerunRequest{RequestId: uuid.NewString(), SourceRunId: single.GetRunId()})
 	require.NoError(t, err, "a rerun of it starts under the same name")
-	t.Cleanup(func() { finishRun(t, rerun.GetRunId()) })
 	assert.Equal(t, single.GetScheduleName(), rerun.GetScheduleName())
 
 	_, err = runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: uuid.NewString(), ScheduleName: single.GetScheduleName()})

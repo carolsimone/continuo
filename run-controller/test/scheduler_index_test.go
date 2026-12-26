@@ -59,8 +59,7 @@ func TestConcurrentActivation_OneWinnerOneActiveRunError(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	rawDB, cleanup := setupPostgres(t)
-	defer cleanup()
+	rawDB := setupPostgres(t)
 
 	h := newBuiltHarness(rawDB)
 	promoteSchedules(t, rawDB, "race-schedule")
@@ -112,8 +111,7 @@ func TestActiveScheduleLookupUsesIndex(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	rawDB, cleanup := setupPostgres(t)
-	defer cleanup()
+	rawDB := setupPostgres(t)
 
 	for i := 0; i < 200; i++ {
 		_, err := rawDB.Exec(`
@@ -142,8 +140,7 @@ func TestGetLastRunPerSchedule_UsesIndex(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	rawDB, cleanup := setupPostgres(t)
-	defer cleanup()
+	rawDB := setupPostgres(t)
 
 	for i := 0; i < 200; i++ {
 		_, err := rawDB.Exec(`

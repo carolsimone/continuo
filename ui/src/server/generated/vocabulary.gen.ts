@@ -40,8 +40,8 @@ export const WORKER_ENDINGS: readonly WorkerEnding[] = ['none', 'killed_by_signa
 export type WorkerRefusal = 'recipe_unsupported' | 'run_fenced' | 'start_by_passed' | 'clock_off' | 'stamp_mismatch' | 'image_without_digest' | 'image_not_allowed' | 'deadline_over_cap' | 'folder_refused' | 'stamp_refused' | 'unknown_secret_role' | 'mask_missing' | 'policy_refused' | 'not_ready';
 export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 'run_fenced', 'start_by_passed', 'clock_off', 'stamp_mismatch', 'image_without_digest', 'image_not_allowed', 'deadline_over_cap', 'folder_refused', 'stamp_refused', 'unknown_secret_role', 'mask_missing', 'policy_refused', 'not_ready'];
 
-export type WorkerCheck = 'pause' | 'kubernetes_permissions' | 'images' | 'warehouse' | 'quota' | 'network_policy' | 'log_bucket' | 'file_folder' | 'policy_file' | 'clock';
-export const WORKER_CHECKS: readonly WorkerCheck[] = ['pause', 'kubernetes_permissions', 'images', 'warehouse', 'quota', 'network_policy', 'log_bucket', 'file_folder', 'policy_file', 'clock'];
+export type WorkerCheck = 'pause' | 'kubernetes_permissions' | 'images' | 'warehouse' | 'quota' | 'network_policy' | 'log_bucket' | 'file_folder' | 'policy_file' | 'clock' | 'node_telemetry';
+export const WORKER_CHECKS: readonly WorkerCheck[] = ['pause', 'kubernetes_permissions', 'images', 'warehouse', 'quota', 'network_policy', 'log_bucket', 'file_folder', 'policy_file', 'clock', 'node_telemetry'];
 
 export type SecretRole = 'warehouse' | 'warehouse_verify' | 'csv_source' | 'api_secret';
 export const SECRET_ROLES: readonly SecretRole[] = ['warehouse', 'warehouse_verify', 'csv_source', 'api_secret'];
@@ -77,6 +77,15 @@ export const SINGLE_NODE_ONLY_OPERATIONS: readonly SingleNodeOnlyOperation[] = [
 
 export type AttemptStatus = 'dispatched' | 'queued' | 'running' | 'succeeded' | 'failed' | 'stopped';
 export const ATTEMPT_STATUSES: readonly AttemptStatus[] = ['dispatched', 'queued', 'running', 'succeeded', 'failed', 'stopped'];
+
+export type AttemptStage = 'continuo_lease_wait' | 'continuo_wait' | 'kubernetes_wait' | 'kubernetes_start' | 'runtime_start' | 'warehouse_time' | 'runtime_work' | 'runtime' | 'continuo_end';
+export const ATTEMPT_STAGES: readonly AttemptStage[] = ['continuo_lease_wait', 'continuo_wait', 'kubernetes_wait', 'kubernetes_start', 'runtime_start', 'warehouse_time', 'runtime_work', 'runtime', 'continuo_end'];
+
+export type AttemptStageState = 'ended' | 'current' | 'unknown';
+export const ATTEMPT_STAGE_STATES: readonly AttemptStageState[] = ['ended', 'current', 'unknown'];
+
+export type QueryListState = 'not_ended' | 'no_breakdown' | 'listed' | 'lost' | 'deleted';
+export const QUERY_LIST_STATES: readonly QueryListState[] = ['not_ended', 'no_breakdown', 'listed', 'lost', 'deleted'];
 
 export type FailureClass = 'task' | 'resource' | 'infra' | 'start' | 'timeout' | 'invalid';
 export const FAILURE_CLASSES: readonly FailureClass[] = ['task', 'resource', 'infra', 'start', 'timeout', 'invalid'];

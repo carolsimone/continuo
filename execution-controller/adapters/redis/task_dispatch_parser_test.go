@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
@@ -131,4 +132,23 @@ func TestParseTaskDispatch_ReadsTheOverrideOfTheFullRefreshSetting(t *testing.T)
 	plain, err := ParseTaskDispatch(goldenDispatch(t, "task_dispatch_v1_dependents_check.json"))
 	require.NoError(t, err)
 	assert.False(t, plain.OverridesFullRefreshSetting)
+}
+
+// The release and the two moments run-controller stamps reach the attempt's
+// command; a dispatch of an older run-controller, which tells none, is taken
+// without them.
+func TestParseTaskDispatch_ReadsTheReleaseAndTheTwoMoments(t *testing.T) {
+	evt, err := ParseTaskDispatch(goldenDispatch(t, "task_dispatch_v1_node_telemetry.json"))
+	require.NoError(t, err)
+	cmd := evt.Command()
+	ready, dispatched := time.Date(2026, 10, 20, 23, 1, 49, 871204000, time.UTC), time.Date(2026, 10, 20, 23, 1, 52, 398000, time.UTC)
+	assert.Equal(t, "rel-9f2c4e71", cmd.ReleaseID)
+	assert.Equal(t, &ready, cmd.TaskReadyAt)
+	assert.Equal(t, &dispatched, cmd.DispatchedAt)
+
+	older, err := ParseTaskDispatch(fixtureDispatch(t))
+	require.NoError(t, err)
+	assert.Empty(t, older.Command().ReleaseID)
+	assert.Nil(t, older.Command().TaskReadyAt)
+	assert.Nil(t, older.Command().DispatchedAt)
 }

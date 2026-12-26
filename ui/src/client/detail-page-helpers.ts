@@ -1,8 +1,7 @@
 import { GraphEdge, GraphNode, RunGraph, RunSummary, ScheduleGraph, Task, TaskAttempt } from './types';
 import { compareIds } from './graph-boxes';
-import { formatDuration } from './node-helpers';
 import { getDriftBadge, getDriftState, type DriftState } from './drift-helpers';
-import type { RunStatus } from '../server/generated/vocabulary.gen';
+import type { AttemptStatus, RunStatus } from '../server/generated/vocabulary.gen';
 
 // Which of the detail page's two layouts is shown: one run's rows, or the
 // schedule's catalog graph beside its past runs.
@@ -203,6 +202,15 @@ export function latestAttempt(attempts: TaskAttempt[] | undefined): TaskAttempt 
   return attempts && attempts.length > 0 ? attempts[attempts.length - 1] : undefined;
 }
 
+// LIVE_ATTEMPT_STATUSES are the statuses of an attempt that has not ended.
+const LIVE_ATTEMPT_STATUSES = new Set<AttemptStatus>(['dispatched', 'queued', 'running']);
+
+// isLiveAttempt tells an attempt that has not ended: it can still print output,
+// and its time still grows.
+export function isLiveAttempt(attempt: TaskAttempt): boolean {
+  return LIVE_ATTEMPT_STATUSES.has(attempt.status);
+}
+
 // attemptPillClass maps a task attempt's status to a .pill-sm variant. An
 // attempt that is dispatched or queued has not started yet, so both read as
 // pending; running, succeeded, failed, cancelled and stopped (its Job is gone
@@ -254,22 +262,6 @@ export function runFailureLabel(reason: string | null | undefined): string | nul
 export function attemptClassReason(a: TaskAttempt): string {
   const parts = [a.failure_class, a.failure_reason].filter((p): p is string => !!p);
   return parts.length > 0 ? parts.join(' · ') : '—';
-}
-
-// attemptWaitSeconds is how long an attempt waited between being queued and
-// starting, or null when either time is unknown. The two times come from
-// separate status reports; a start stamped before its queue time is clock
-// skew and reads as no wait.
-export function attemptWaitSeconds(a: TaskAttempt): number | null {
-  if (!a.queued_at || !a.started_at) return null;
-  const ms = new Date(a.started_at).getTime() - new Date(a.queued_at).getTime();
-  if (Number.isNaN(ms)) return null;
-  return Math.max(0, ms / 1000);
-}
-
-// formatAttemptSeconds renders a duration in whole seconds.
-export function formatAttemptSeconds(sec: number | null): string {
-  return sec === null ? '—' : formatDuration(Math.round(sec));
 }
 
 interface GraphBadgeLabelArgs {

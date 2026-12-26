@@ -15,6 +15,8 @@
       "pod_has_machine_at": "2026-10-20T23:01:21.356Z",
       "pod_name": "service-1-e2e-schema-ftable-e-7f3e1a2b-x7k2m",
       "machine_name": "machine-1",
+      "main_container_started_at": "2026-10-20T23:01:24.318Z",
+      "code_started_at": "2026-10-20T23:01:32.655Z",
       "started_at": "2026-10-20T23:01:24.105Z",
       "parse_cache": "hydrated"
     }
@@ -36,6 +38,8 @@
       "pod_has_machine_at": "2026-10-20T23:01:21.356Z",
       "pod_name": "service-1-e2e-schema-ftable-e-7f3e1a2b-x7k2m",
       "machine_name": "machine-1",
+      "main_container_started_at": "2026-10-20T23:01:24.318Z",
+      "code_started_at": "2026-10-20T23:01:32.655Z",
       "started_at": "2026-10-20T23:01:24.105Z",
       "parse_cache": "hydrated"
     }

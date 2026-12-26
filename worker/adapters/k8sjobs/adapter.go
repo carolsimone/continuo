@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -63,6 +64,7 @@ type Jobs struct {
 var (
 	_ ports.Jobs         = (*Jobs)(nil)
 	_ ports.PodAddresses = (*Jobs)(nil)
+	_ ports.JobPods      = (*Jobs)(nil)
 )
 
 // New returns the adapter over clientset.
@@ -213,6 +215,31 @@ func addressesOf(pods []*corev1.Pod) []string {
 		}
 	}
 	return out
+}
+
+// LivePod implements ports.JobPods on the watch's copies of the worker's own
+// Jobs and their pods. The pod's owner reference has to name one of those Jobs,
+// by its UID, as the pod's controller, as the Job controller writes it: the
+// label with the Job's name is also on the pod of a deleted Job while a new Job
+// of that name runs. A pod that is being deleted lives until it is gone, so what
+// it sends while it stops is still its attempt's.
+func (j *Jobs) LivePod(pod telemetry.Pod) (telemetry.Sender, bool) {
+	if j.podLister == nil || pod.Namespace != j.settings.Namespace {
+		return telemetry.Sender{}, false
+	}
+	held, err := j.podLister.Pods(j.settings.Namespace).Get(pod.Name)
+	if err != nil || string(held.UID) != pod.UID || held.Status.Phase == corev1.PodSucceeded || held.Status.Phase == corev1.PodFailed {
+		return telemetry.Sender{}, false
+	}
+	owner := metav1.GetControllerOf(held)
+	if owner == nil {
+		return telemetry.Sender{}, false
+	}
+	job, err := j.jobLister.Jobs(j.settings.Namespace).Get(owner.Name)
+	if err != nil || job.UID != owner.UID {
+		return telemetry.Sender{}, false
+	}
+	return telemetry.Sender{Pod: held.Name, Job: job.Name, Attempt: job.Annotations[annotationAttempt], PodCreated: held.CreationTimestamp.Time}, true
 }
 
 // Changes receives the name of a Job whose Job or pods changed.
@@ -439,15 +466,23 @@ func (j *Jobs) Judge(ctx context.Context, name string, judged attempt.Judged) er
 
 // Seal writes the exit record on the Job.
 func (j *Jobs) Seal(ctx context.Context, name string, rec attempt.Record) error {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	// Left unescaped, <, > and & cost one byte each, as attempt.TextCost
-	// counts them.
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(recordToJSON(rec)); err != nil {
+	raw, err := encode(recordToJSON(rec))
+	if err != nil {
 		return fmt.Errorf("encode the exit record of Job %s: %w", name, err)
 	}
-	return j.annotate(ctx, name, annotationExit, strings.TrimRight(buf.String(), "\n"))
+	return j.annotate(ctx, name, annotationExit, string(raw))
+}
+
+// encode is v in JSON with <, > and & unescaped, so they cost one byte each, as
+// attempt.TextCost counts them.
+func encode(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 // MarkStored notes on the Job when execution-controller stored its record.
@@ -619,9 +654,10 @@ type recordJSON struct {
 	Files        []fileJSON      `json:"files,omitempty"`
 	// CustomerLog is where the attempt's full log lies in the customer's
 	// bucket, and CustomerLogComplete whether that copy is complete there.
-	CustomerLog         string `json:"customer_log,omitempty"`
-	CustomerLogComplete bool   `json:"customer_log_complete,omitempty"`
-	Digest              string `json:"digest"`
+	CustomerLog         string        `json:"customer_log,omitempty"`
+	CustomerLogComplete bool          `json:"customer_log_complete,omitempty"`
+	Telemetry           telemetryJSON `json:"telemetry,omitzero"`
+	Digest              string        `json:"digest"`
 }
 
 type containerJSON struct {
@@ -656,7 +692,7 @@ func recordToJSON(r attempt.Record) recordJSON {
 	out := recordJSON{Version: 1, Attempt: r.Attempt, Intent: r.Intent, DoneUpTo: r.DoneUpTo, Ending: string(r.Ending),
 		Refusal: string(r.Refusal), PlatformText: r.PlatformText, LogLocation: r.LogLocation, ResultBlock: r.ResultBlock,
 		LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest, CustomerLog: r.CustomerLog,
-		CustomerLogComplete: r.CustomerLogComplete}
+		CustomerLogComplete: r.CustomerLogComplete, Telemetry: telemetryToJSON(r)}
 	for _, c := range r.Containers {
 		out.Containers = append(out.Containers, containerJSON{Name: c.Name, Init: c.Init, Terminated: c.Terminated, ExitCode: c.ExitCode,
 			Reason: c.Reason, Message: c.Message, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt, ResultBlock: c.ResultBlock})
@@ -675,6 +711,7 @@ func (r recordJSON) toDomain() attempt.Record {
 		Refusal: pkgmodel.WorkerRefusal(r.Refusal), PlatformText: r.PlatformText, LogLocation: r.LogLocation,
 		ResultBlock: r.ResultBlock, LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest,
 		CustomerLog: r.CustomerLog, CustomerLogComplete: r.CustomerLogComplete}
+	r.Telemetry.addTo(&out)
 	for _, c := range r.Containers {
 		out.Containers = append(out.Containers, attempt.ContainerEnd{Name: c.Name, Init: c.Init, Terminated: c.Terminated,
 			ExitCode: c.ExitCode, Reason: c.Reason, Message: c.Message, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt,

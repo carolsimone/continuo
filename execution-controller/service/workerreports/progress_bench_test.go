@@ -50,14 +50,17 @@ func BenchmarkProgress_OneAttempt(b *testing.B) {
 }
 
 // progressOf is every progress message the worker sends of the attempt of the
-// Run intent, in order: it created the Job, the pod got its machine, and the
-// main container started. Each tells again what the ones before it told.
+// Run intent, in order: it created the Job, the pod got its machine, the main
+// container started, and the node's code started. Each tells again what the ones
+// before it told.
 func progressOf(attempt uuid.UUID, intent uint64) []workerconn.Progress {
 	created := workerconn.Progress{Attempt: attempt, AcceptedIntent: intent, Telemetry: workerconn.Telemetry{JobCreatedAt: &jobCreated}}
 	placed := created
 	placed.Telemetry = allSeen
 	running := placed
 	running.Running = &workerconn.ContainerRunning{Container: "dbt-job", Main: true, Since: mainBegan}
+	coding := running
+	coding.Telemetry.MainContainerStartedAt, coding.Telemetry.CodeStartedAt = &mainBegan, &codeBegan
 	created.DoneUpTo = intent
-	return []workerconn.Progress{created, placed, running}
+	return []workerconn.Progress{created, placed, running, coding}
 }

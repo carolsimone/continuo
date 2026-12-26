@@ -1,0 +1,31 @@
+dbt
+code start at 891.29ms
+runtime start 869.12ms
+warehouse time 65.04ms
+runtime work 183.34ms
+ALTER: 2 queries, 1.67ms
+COMMIT: 6 queries, 10.26ms
+CREATE: 5 queries, 38.7ms, 6 rows
+DROP: 2 queries, 1.09ms
+INSERT: 1 queries, 290µs, 3 rows
+SELECT: 4 queries, 21.51ms, 5 rows
+1 SELECT at 846.25ms for 5.96ms, 4 rows, before the code start
+2 CREATE at 856.51ms for 4.42ms, before the code start
+3 COMMIT at 861.9ms for 630µs, before the code start
+4 SELECT at 868.72ms for 5.67ms, 0 rows, before the code start
+5 SELECT at 878.11ms for 5.31ms, 0 rows, before the code start
+6 COMMIT at 885.02ms for 180µs, before the code start
+7 CREATE at 905.46ms for 6.78ms
+8 INSERT at 919.79ms for 290µs, 3 rows
+9 COMMIT at 932.82ms for 520µs
+10 CREATE at 968.84ms for 9.02ms, 3 rows
+11 CREATE at 969.49ms for 8.74ms, 3 rows
+12 ALTER at 983.71ms for 280µs
+13 ALTER at 983.93ms for 1.39ms
+14 COMMIT at 985.36ms for 990µs
+15 COMMIT at 986.28ms for 3.72ms
+16 DROP at 995.09ms for 210µs
+17 DROP at 995.85ms for 880µs
+18 SELECT at 1.06095s for 4.57ms, 1 rows
+19 CREATE at 1.07626s for 9.74ms, failed
+20 COMMIT at 1.09118s for 4.22ms

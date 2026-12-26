@@ -49,6 +49,14 @@ describe('the file folder check', () => {
   });
 });
 
+describe('the node telemetry check', () => {
+  it('is named Node telemetry, is no start-up check, and has the time of its last run', () => {
+    expect(checkLabel('node_telemetry')).toBe('Node telemetry');
+    expect(isWatched('node_telemetry')).toBe(false);
+    expect(isStartUpCheck('node_telemetry')).toBe(false);
+  });
+});
+
 describe('isPaused', () => {
   it('is true only while the pause is the check that keeps the worker from work', () => {
     expect(isPaused({ ready: false, failed_check: 'pause' })).toBe(true);

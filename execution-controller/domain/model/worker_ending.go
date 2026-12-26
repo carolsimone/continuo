@@ -47,10 +47,13 @@ type ExitRecord struct {
 	// Files says what became of each file the recipe names: each input the
 	// worker's stage-in step reported on, then each output.
 	Files []FileEnd
-	// Telemetry is what the worker saw of the attempt in Kubernetes. It is no
-	// part of the sealed record: the record's message tells it once more, so a
-	// Progress that was not stored takes nothing with it.
-	Telemetry workerconn.Telemetry
+	// Telemetry is the attempt's moments and where its pod ran. The record tells
+	// them once more, so a Progress that was not stored takes nothing with it: only
+	// the start of the node's code is missing when NodeTelemetry has no split.
+	// NodeTelemetry is what the rest of the attempt's node telemetry adds up to,
+	// nil when the record tells nothing of it.
+	Telemetry     workerconn.Telemetry
+	NodeTelemetry *pkgmodel.NodeTelemetry
 }
 
 // FileEnd says what became of one file an attempt's recipe names: its id,
@@ -182,8 +185,8 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 	return reason, ok
 }
 
-// Facts returns what the record shows of the attempt: what the worker saw of
-// it in Kubernetes (Telemetry), the main container's start, the end of the
+// Facts returns what the record shows of the attempt: its node telemetry
+// (Telemetry and NodeTelemetry), the main container's start, the end of the
 // container that decides the attempt (the main container once it terminated,
 // else the first init container that failed), the first container that exited
 // non-zero, the failure reason the ending stands for (decided outright, or
@@ -202,7 +205,7 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 // why it could not write the compiled code archive; Deployment.Observe keeps
 // that reason only for an attempt that runs that step.
 func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
-	f := AttemptFacts{JobSucceeded: r.JobSucceeded, WorkerStop: WorkerStopOwnEnd, Telemetry: r.Telemetry}
+	f := AttemptFacts{JobSucceeded: r.JobSucceeded, WorkerStop: WorkerStopOwnEnd, Telemetry: r.Telemetry, NodeTelemetry: r.NodeTelemetry}
 	r.parseCacheFacts(&f)
 	reason, _ := ReasonOfEnding(r.Ending)
 	if byRefusal, ok := refusalReasons[r.Refusal]; ok && r.Ending == pkgmodel.WorkerEndingRefused {

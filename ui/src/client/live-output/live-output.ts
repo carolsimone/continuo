@@ -2,6 +2,7 @@
 // sends them.
 import type { OutputFrame } from '../../server/ws/output-frame';
 import type { AttemptStatus } from '../../server/generated/vocabulary.gen';
+import type { ListedQuery, LiveTelemetry } from '../types';
 
 export type { OutputFrame };
 
@@ -17,6 +18,15 @@ export interface ContainerOutput {
   // next is the position, in the container's output, of the next byte the
   // viewer expects.
   next: number;
+}
+
+// LiveNews is what the live output of an attempt told last beside its output: the numbers of
+// its pod, null while it brought none, and whether the attempt has ended.
+export interface LiveNews {
+  taskId: string;
+  attempt: number;
+  numbers: LiveTelemetry | null;
+  hasEnded: boolean;
 }
 
 // GAP is the line that stands for output the live buffer no longer held.
@@ -68,12 +78,13 @@ function bytesOf(base64: string): Uint8Array {
 }
 
 // LiveOutput is what a viewer of one attempt holds: each container's text,
-// in the order the containers appeared, how each ended, the attempt's
-// acceptance, its worker's connection, its end, and the cursor of the last
-// entry, which a viewer that connects again passes on. apply takes the
-// frames in the order the socket delivers them.
+// in the order the containers appeared, how each ended, what the attempt's pod
+// told last while it runs, the attempt's acceptance, its worker's connection, its
+// end, and the cursor of the last entry, which a viewer that connects again passes
+// on. apply takes the frames in the order the socket delivers them.
 export class LiveOutput {
   containers: ContainerOutput[] = [];
+  numbers: LiveTelemetry | null = null;
   accepted: string | null = null;
   connection: { workerId: string; up: boolean; downSince: string | null } | null = null;
   ended: AttemptStatus | null = null;
@@ -82,6 +93,9 @@ export class LiveOutput {
   // held is, per container, the unfinished control sequence its last chunk
   // ended with.
   private held = new Map<string, string>();
+  // queries is the newest query list. The server sends one when it changed, ahead of
+  // the numbers it came with, which tell it.
+  private queries: ListedQuery[] = [];
 
   constructor(private readonly maxChars = DEFAULT_MAX_CHARS) {}
 
@@ -102,6 +116,14 @@ export class LiveOutput {
       case 'connection':
         this.connection = { workerId: frame.worker_id, up: frame.up, downSince: frame.down_since };
         return;
+      case 'queries':
+        this.queries = frame.queries;
+        return;
+      case 'numbers': {
+        const { type: _, ...numbers } = frame;
+        this.numbers = { ...numbers, queries: this.queries };
+        return;
+      }
       case 'ended':
         this.ended = frame.status;
         return;

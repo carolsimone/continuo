@@ -1,0 +1,6 @@
+version: 2
+models:
+  - name: orders
+    columns:
+      - name: id
+        tests: [not_null]

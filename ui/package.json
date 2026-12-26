@@ -27,8 +27,8 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
-    "react-router": "^8.5.4",
-    "ws": "^8.23.2"
+    "react-router": "^8.5.5",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",
@@ -43,7 +43,7 @@
     "@vitejs/plugin-react": "^4.7.0",
     "concurrently": "^8.2.2",
     "jsdom": "^29.1.1",
-    "knip": "6.56.0",
+    "knip": "6.57.0",
     "prettier": "^3.10.3",
     "supertest": "^7.3.2",
     "tsx": "^4.23.16",

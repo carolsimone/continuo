@@ -3,6 +3,7 @@
   assert-worker-chart.py WORKER_RENDER MAIN_RENDER
   assert-worker-chart.py --labels RENDER
   assert-worker-chart.py --file-folder LIMIT RENDER
+  assert-worker-chart.py --job-ports RENDER
 
 WORKER_RENDER is `helm template` of continuo-worker, MAIN_RENDER of continuo,
 both with the same worker settings (the worker block, the images, the
@@ -35,8 +36,13 @@ With --file-folder it checks one render alone: the worker's file folder, the
 emptyDir worker-files, has the size limit LIMIT, and the worker gets LIMIT as
 WORKER_FILE_DIR_SIZE_LIMIT, the limit it measures the folder against.
 
-test-assert-worker-chart.py runs check(), label_problems() and
-file_folder_problems() on hand-made renders.
+With --job-ports it checks one render alone: the worker's file port and its
+telemetry port, which the pods of its Jobs reach, are each a port of the
+worker's container and of the Service worker, are the port of the URL the worker
+gives those pods, and are no other port of the worker.
+
+test-assert-worker-chart.py runs check(), label_problems(),
+file_folder_problems() and job_port_problems() on hand-made renders.
 """
 import argparse
 import copy
@@ -211,6 +217,41 @@ def file_folder_problems(docs, limit):
     return problems
 
 
+# The worker's ports for the pods of its Jobs: what each is, the variables that
+# give the worker its number and its URL, and its name on the container and on
+# the Service.
+JOB_PORTS = (("file port", "WORKER_FILE_PORT", "WORKER_FILE_URL", "files"),
+             ("telemetry port", "WORKER_TELEMETRY_PORT", "WORKER_TELEMETRY_URL", "telemetry"))
+
+
+def job_port_problems(docs):
+    """Returns a sentence for each way the pods of the worker's Jobs would not
+    reach one of its ports for them (JOB_PORTS)."""
+    objects = {key(d): d for d in docs}
+    worker, service = objects.get(("Deployment", "worker")), objects.get(("Service", "worker"))
+    if worker is None or service is None:
+        return ["the render has no Deployment worker or no Service worker"]
+    container = worker["spec"]["template"]["spec"]["containers"][0]
+    env = {e["name"]: e.get("value") for e in container.get("env", [])}
+    listens = {p["name"]: p["containerPort"] for p in container.get("ports", [])}
+    serves = {p["name"]: (p["port"], p["targetPort"]) for p in service["spec"]["ports"]}
+    problems = []
+    for what, port_variable, url_variable, name in JOB_PORTS:
+        number = env.get(port_variable)
+        if number is None or str(listens.get(name)) != number:
+            problems.append(f"the worker gets {port_variable} {number} for its {what}, and its container port {name} is {listens.get(name)}")
+        if serves.get(name) != (listens.get(name), listens.get(name)):
+            problems.append(f"the Service worker sends its port {name} as (port, target) {serves.get(name)}, not to the {what} {listens.get(name)}")
+        url = f"http://worker.{service['metadata'].get('namespace')}.svc:{number}"
+        if env.get(url_variable) != url:
+            problems.append(f"the worker gets {url_variable} {env.get(url_variable)} for its {what}, not {url}")
+    for number in set(listens.values()):
+        same = sorted(n for n, p in listens.items() if p == number)
+        if len(same) > 1:
+            problems.append(f"the worker's ports {' and '.join(same)} are both {number}")
+    return problems
+
+
 def load(path):
     with open(path) as f:
         return [d for d in yaml.safe_load_all(f) if d]
@@ -231,6 +272,13 @@ def main():
             logger.error("FAIL: %s:\n%s", sys.argv[3], "\n".join("- " + p for p in problems))
             sys.exit(1)
         logger.info("the worker of %s measures its file folder against the folder's size limit, %s", sys.argv[3], sys.argv[2])
+        return
+    if sys.argv[1:2] == ["--job-ports"] and len(sys.argv) == 3:
+        problems = job_port_problems(load(sys.argv[2]))
+        if problems:
+            logger.error("FAIL: %s:\n%s", sys.argv[2], "\n".join("- " + p for p in problems))
+            sys.exit(1)
+        logger.info("the pods of the worker's Jobs reach its file port and its telemetry port in %s", sys.argv[2])
         return
     p = argparse.ArgumentParser()
     p.add_argument("worker")

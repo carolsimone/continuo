@@ -64,8 +64,7 @@ func TestE2E_Masking_APasswordAJobPrintsIsMaskedInEveryCopyOfItsOutput(t *testin
 	taskID := taskOfRun(t, ctx, clients, runID, maskTable)
 	t.Logf("run %s, task %s of %s", runID, taskID, maskTable)
 
-	conn := dialAttemptOutput(t, taskID.String(), 0, "")
-	frames := readOutput(t, conn, 5*time.Minute, func(fs []outputFrame) bool {
+	frames := openAttemptOutput(t, taskID.String(), 0, "").read(t, 5*time.Minute, func(fs []outputFrame) bool {
 		return len(fs) > 0 && fs[len(fs)-1].Type == "ended"
 	})
 	live := printedText(t, frames, "dbt-job")

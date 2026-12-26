@@ -6,7 +6,9 @@
 // wait when the connection ends. It tunnels through the proxy HTTPS_PROXY
 // names, and when a proxy opens the traffic it says so in its log and on
 // /status. Its own metrics are served on METRICS_PORT, and the files its Jobs
-// read and write on WORKER_FILE_PORT. It writes the full log of every
+// read and write on WORKER_FILE_PORT. On WORKER_TELEMETRY_PORT it takes the
+// node telemetry of its Jobs' pods, which it tells execution-controller while an
+// attempt runs and in its exit record. It writes the full log of every
 // container its Jobs run into the customer's bucket (WORKER_LOG_BUCKET) as
 // the container prints it, and reads it from there when execution-controller
 // asks (ReadLog).
@@ -15,9 +17,10 @@
 // stage step of a Job's pod (adapters/stage): it moves the files its
 // environment lists through the worker's file port, and exits. Run as "worker
 // check-sql <folder> <schema>", it writes the SQL the warehouse check's Jobs
-// build from, and exits. Run as "worker check-network <file address> <status
-// address>", it is the network policy check's step (adapters/netcheck): it
-// tries what a Job pod may and may not reach, prints its verdict, and exits.
+// build from, and exits. Run as "worker check-network <file address>
+// <telemetry address> <status address>", it is the network policy check's step
+// (adapters/netcheck): it tries what a Job pod may and may not reach, prints its
+// verdict, and exits.
 package main
 
 import (
@@ -41,6 +44,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/liveness"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/worker/adapters/clusterkeys"
 	"github.com/carolsimone/continuo/worker/adapters/diskfiles"
 	"github.com/carolsimone/continuo/worker/adapters/diskspool"
 	"github.com/carolsimone/continuo/worker/adapters/fileserver"
@@ -57,6 +61,7 @@ import (
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/adapters/netcheck"
 	"github.com/carolsimone/continuo/worker/adapters/stage"
+	"github.com/carolsimone/continuo/worker/adapters/telemetryport"
 	"github.com/carolsimone/continuo/worker/config"
 	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/clock"
@@ -68,9 +73,11 @@ import (
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/files"
 	"github.com/carolsimone/continuo/worker/service/foldercheck"
+	"github.com/carolsimone/continuo/worker/service/livenumbers"
 	"github.com/carolsimone/continuo/worker/service/liveoutput"
 	"github.com/carolsimone/continuo/worker/service/logreads"
 	"github.com/carolsimone/continuo/worker/service/startupchecks"
+	"github.com/carolsimone/continuo/worker/service/telemetrysends"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -135,12 +142,17 @@ func main() {
 	lifecycleManager.RegisterShutdownHandler(healthServer.Shutdown)
 	lifecycleManager.RegisterShutdownHandler(metricsServer.Shutdown)
 
-	// The file port is bound now, before the first outgoing connection, so none
-	// of the worker's own connections can hold it; it serves once the file
-	// service below exists.
+	// The file port and the telemetry port are bound now, before the first
+	// outgoing connection, so none of the worker's own connections can hold
+	// them; each serves once its service below exists.
 	fileServer := fileserver.NewServer(cfg.FilePort, logger)
 	if err := fileServer.Listen(); err != nil {
 		logger.Error("Failed to bind the file port", "port", cfg.FilePort, "error", err)
+		os.Exit(1)
+	}
+	telemetryServer := telemetryport.NewServer(cfg.TelemetryPort, logger)
+	if err := telemetryServer.Listen(); err != nil {
+		logger.Error("Failed to bind the telemetry port", "port", cfg.TelemetryPort, "error", err)
 		os.Exit(1)
 	}
 
@@ -181,7 +193,7 @@ func main() {
 	// attempt to its sealed exit record.
 	jobs := k8sjobs.New(clientset, k8sjobs.Settings{Namespace: cfg.Namespace, WorkerID: cfg.WorkerID,
 		JobServiceAccount: cfg.JobServiceAccount, JobTTL: cfg.JobTTL,
-		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}, Rules: cfg.Rules,
+		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}, TelemetryURL: cfg.TelemetryURL, Rules: cfg.Rules,
 		ScratchSizeLimitBytes: cfg.ScratchSizeLimitBytes, MaskPatterns: cfg.MaskPatterns})
 	if err := jobs.Watch(ctx); err != nil {
 		logger.Error("Failed to watch the worker's Jobs", "error", err)
@@ -259,13 +271,21 @@ func main() {
 		foldercheck.WithKeptCopies(cache))
 	lifecycleManager.Go(func() { folder.Run(ctx) })
 	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckFileFolder), time.Second, func(context.Context) error { return folder.Problem() })
+	// The telemetry port takes the node telemetry of the live pods of the
+	// worker's Jobs alone: a pod token proves which pod sends, checked with the
+	// cluster's published keys, and the watch of the Jobs says whether the pod
+	// is one of them. The node telemetry check says whether the worker can take
+	// it. The check never keeps the worker from work, so /ready leaves it out.
+	telemetry := telemetrysends.New(telemetrysends.Config{PortIsTried: cfg.JobNetworkPolicy}, clusterkeys.New(clientset), jobs, observed, logger)
+	lifecycleManager.Go(func() { telemetry.Run(ctx) })
 	// The start-up checks: the worker's Kubernetes permissions, continuo's
 	// images, the warehouse logins it maps, its namespace's quota and, while
 	// the install puts the Job network policy in its namespace, that policy,
 	// each in check Jobs or calls of its own; the warehouse check builds in
 	// the candidate schema of the tenant the worker's certificate names, and
-	// the network policy check's Job tries the worker's file port, at the
-	// address the Jobs reach it, and its status port, on its own pod. Until
+	// the network policy check's Job tries the worker's file and telemetry
+	// ports, at the addresses the Jobs reach them, and its status port, on its
+	// own pod. Until
 	// every one has passed at once the worker takes no work, and /ready names
 	// the one that keeps it from work (checks.Blocker).
 	startUp := startupchecks.New(startupchecks.Config{Namespace: cfg.Namespace,
@@ -276,8 +296,9 @@ func main() {
 			Images: checks.Images{Worker: cfg.Image, ContinuoDbt: cfg.Rules.ContinuoDbt, Validation: cfg.ValidationImage}},
 		Roles:         cfg.Rules.SecretRoles,
 		NetworkPolicy: cfg.JobNetworkPolicy,
-		Network: checks.Network{Image: cfg.Image, FileAddress: cfg.FileAddress(),
-			StatusAddress: net.JoinHostPort(cfg.PodIP, cfg.HTTPPort)}}, jobs, k8saccess.New(clientset, cfg.Namespace, cfg.WorkerID), secrets, logger)
+		Network: checks.Network{Image: cfg.Image, FileAddress: cfg.FileAddress(), TelemetryAddress: cfg.TelemetryAddress(),
+			StatusAddress: net.JoinHostPort(cfg.PodIP, cfg.HTTPPort)}}, jobs, k8saccess.New(clientset, cfg.Namespace, cfg.WorkerID), secrets, logger,
+		startupchecks.WithTelemetryPort(telemetry.PortTried))
 	lifecycleManager.Go(func() { startUp.Run(ctx) })
 	for _, c := range checks.StartUpChecks() {
 		liveReg.AddDependencyProbe(string(c), time.Second, func(context.Context) error {
@@ -305,6 +326,14 @@ func main() {
 		logger.Error("Failed to read the worker's Jobs", "error", err)
 		os.Exit(1)
 	}
+	// The owner keeps the node telemetry of the attempts it follows, so the
+	// telemetry port, bound above, answers once the owner knows them.
+	go func() {
+		if err := telemetryServer.Start(telemetry.Into(owner)); err != nil {
+			logger.Error("Telemetry port error", "error", err)
+		}
+	}()
+	lifecycleManager.RegisterShutdownHandler(telemetryServer.Shutdown)
 
 	// The connector keeps stamps up to date with the worker's identity: the key
 	// every registration makes, for the tenant the certificate names.
@@ -314,7 +343,7 @@ func main() {
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
 		connector.WithObserver(observed), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge),
 		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithPause(pause), connector.WithBucketCheck(copies), connector.WithFileFolderCheck(folder),
-		connector.WithStartUpChecks(startUp),
+		connector.WithStartUpChecks(startUp), connector.WithNodeTelemetryCheck(telemetry),
 		connector.WithLogReads(logreads.New(bucket, logSpool, logger)))
 	// The files the Jobs read and write move through the worker: the outputs
 	// it holds until it hands them on live in its file folder, beside the
@@ -341,7 +370,8 @@ func main() {
 	}()
 	lifecycleManager.RegisterShutdownHandler(fileServer.Shutdown)
 	live := liveoutput.New(liveoutput.Config{}, jobs, conn, logger)
-	lifecycleManager.Go(func() { owner.Run(ctx, fileService, fileService, live) })
+	numbers := livenumbers.New(ctx, conn, logger)
+	lifecycleManager.Go(func() { owner.Run(ctx, fileService, fileService, live, numbers) })
 
 	liveReg.RegisterWorker("connector")
 	lifecycleManager.Go(func() {
@@ -363,8 +393,9 @@ func main() {
 // runStep runs the step a Job's pod names, and returns its exit code: 0 once
 // it moved its files, wrote the warehouse check's SQL (check-sql) or found the
 // pod limited as the Job network policy says (check-network), 1 when it
-// failed, and 2 for a step this binary does not know or arguments check-network
-// cannot read.
+// failed, 2 for a step this binary does not know or arguments check-network
+// cannot read, and 3 when check-network found nothing wrong but a telemetry
+// port the pod cannot reach.
 func runStep(step string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()

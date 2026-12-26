@@ -226,13 +226,13 @@ func TestStartedRun_TasksNeedTheRunRowFirst(t *testing.T) {
 	assert.Equal(t, "23503", pqCode(t, err))
 }
 
-// A TaskDispatched is stored as the task.dispatch:v1 row whose payload is the
-// golden fixture's, and which the publisher renders, under the envelope of the
-// row, as the fixture's fields.
+// A TaskDispatched of a task that waited for its lease is stored as the
+// task.dispatch:v1 row whose payload is the golden fixture's, and which the
+// publisher renders, under the envelope of the row, as the fixture's fields.
 func TestOutboxPublisher_TaskDispatchedMatchesTheGoldenFixture(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "pkg", "events", "testdata", "task_dispatch_v1.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "pkg", "events", "testdata", "task_dispatch_v1_node_telemetry.json"))
 	require.NoError(t, err)
 	var fixture struct {
 		Input struct {
@@ -264,6 +264,8 @@ func TestOutboxPublisher_TaskDispatchedMatchesTheGoldenFixture(t *testing.T) {
 		JobName:   in.JobName,
 		Operation: model.Operation(in.Operation),
 		Timeout:   time.Duration(in.TimeoutSeconds) * time.Second,
+
+		ReleaseID: in.ReleaseID, TaskReadyAt: in.TaskReadyAt, DispatchedAt: *in.DispatchedAt,
 	}}, uuid.Nil))
 	require.NoError(t, tx.Commit())
 

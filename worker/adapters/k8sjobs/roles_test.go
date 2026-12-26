@@ -60,8 +60,9 @@ func digestOf(prefix string) string {
 // role mapped without keys is the whole Secret (envFrom), in the recipe's
 // order, so the warehouse login listed after an API Secret wins a key both
 // hold; a role mapped with keys gives the container only those keys, each by
-// reference, and its plain values; the container's own values come last, so
-// no mapping overrides one the recipe sets. The worker writes only names.
+// reference, and its plain values; the container's own values come after them,
+// so no mapping overrides one the recipe sets, and the address of the worker's
+// telemetry port comes last. The worker writes only names.
 func TestEachRoleBecomesTheEnvironmentOfItsProjectsSecret(t *testing.T) {
 	job := k8sjobs.JobOf(roleSettings(t), pythonCSV("sales"), "attempt-1", 1, goldenNow)
 	c := job.Spec.Template.Spec.Containers[0]
@@ -77,6 +78,7 @@ func TestEachRoleBecomesTheEnvironmentOfItsProjectsSecret(t *testing.T) {
 		{Name: "AWS_DEFAULT_REGION", Value: "eu-central-1"},
 		{Name: "S3_ENDPOINT_URL", Value: "https://s3.example.com"},
 		{Name: "TABLE_NAME", Value: "orders_csv"},
+		{Name: "CONTINUO_NODE_TELEMETRY_URL", Value: goldenTelemetryURL},
 	}, c.Env)
 }
 

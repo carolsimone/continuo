@@ -67,7 +67,7 @@ func BenchmarkLiveOutputLatency(b *testing.B) {
 		b.StopTimer()
 		reader := fakes.NewFakeAttemptWatchReader()
 		svc := liveoutput.New(liveoutput.Config{ReadWait: watchReadWait}, ecredis.NewLiveOutputBuffer(client, maxBytes, time.Minute),
-			reader, slog.New(slog.DiscardHandler))
+			ecredis.NewLiveNumbersStore(client, time.Minute), reader, slog.New(slog.DiscardHandler))
 		tasks := make([]uuid.UUID, attempts)
 		ids := make([]uuid.UUID, attempts)
 		for i := range attempts {

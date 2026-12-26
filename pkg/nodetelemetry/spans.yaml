@@ -1,9 +1,10 @@
 # The span list: every name in node telemetry.
 #
 # Node telemetry is what continuo learns about one attempt of a task while it
-# runs: the time of each of its stages, the time and the rows of each of its
-# queries, and the CPU and the memory of its pod. It is the tenant's data. It
-# never holds SQL text, an error message or a line the node printed.
+# runs: the time of each of its stages, the kind, the table, the time and the
+# rows of each of its queries, and the CPU and the memory of its pod. It is the
+# tenant's data. It never holds SQL text, an error message or a line the node
+# printed.
 #
 # This list is the contract of the two ways it travels, both as OpenTelemetry
 # over HTTP (OTLP). Each way has its receiver:
@@ -44,27 +45,34 @@
 # the attempt's end, and the later stages are missing.
 #
 # The telemetry process learns what happens inside the runtime from the files
-# the node's runtime writes. dbt writes a query down when it sends it and again
+# the node's runtime writes. dbt v1 writes a query down when it sends it and again
 # when it is answered, the Python runtime only when it has ended. So a query that
-# still waits is known on a dbt node alone. Two things can be missing:
+# still waits is known on a node of dbt v1 alone. Two things can be missing:
 #
 #   the code start   The moment the node's code starts. It is missing when the
 #                    code never started, such as after a compile error. When the
 #                    main container started, one runtime span then stands in for
 #                    runtime start and runtime work, with the queries under it.
 #   the queries      They are missing when the telemetry process finds no file it
-#                    can read, such as with an older Python runtime. They are
-#                    also missing when the worker took no last send, such as when
-#                    the telemetry process stopped while the runtime went on,
-#                    unless the main container was killed at once (SIGKILL). The
-#                    code start is then missing too, and the runtime span stands
-#                    in for warehouse time as well. The CPU time and the memory
-#                    peak stay: they are those of the newest send the worker
-#                    took.
+#                    can take them from, such as with dbt v2 or a Python runtime
+#                    older than 0.22.0. They are also missing when the worker took
+#                    no last send, such as when the telemetry process stopped while
+#                    the runtime went on, unless the main container was killed at
+#                    once (SIGKILL). The code start is then missing too, and the
+#                    runtime span stands in for warehouse time as well. The CPU time
+#                    and the memory peak stay: they are those of the newest send the
+#                    worker took.
 #
 # A main container is killed at once when it uses too much memory, for example, or
 # when its machine is lost. Its attempt has the numbers of the newest send the
 # worker took, and the queries of every send it took.
+#
+# The worker keeps what it takes in memory until the attempt ends. When it restarts
+# meanwhile, it loses that. The next send tells everything again but the queries the
+# worker had taken, and the last send tells those too. When the main container is
+# killed at once after a restart that may have lost queries, no query has a span,
+# while the numbers that count and add up the queries stay. An attempt that sent
+# nothing after the restart has none of these numbers.
 #
 # The worker gets times on the clock of the pod's machine, and the tenant gets
 # them on the clock of the worker. When continuo did not see a moment itself, it
@@ -191,8 +199,10 @@ spans:
     missing: >-
       When the queries are missing. A query has no span until it ends, so it has
       none when the main container was killed before a send carried it, or when
-      the Python runtime exited while it waited. An attempt that sent many queries
-      has only its slowest ones, at most the telemetry port's `query limit`, and
+      the Python runtime exited while it waited. No query of an attempt has one
+      when the main container was killed at once after the worker restarted and
+      may have lost some of them. An attempt that sent many queries has only its
+      slowest ones, at most the telemetry port's `query limit`.
       `continuo.query.count` says how many there were.
 
 # ----------------------------------------------------------------- attributes
@@ -371,7 +381,7 @@ attributes:
 
   - name: db.operation.name
     to:
-      worker: [query, continuo.query.totals]
+      worker: [query, continuo.query.totals, continuo.query.waiting]
       tenant: [query]
     type: string
     values:
@@ -412,6 +422,8 @@ attributes:
     meaning: >-
       The query's kind: its first SQL keyword, in capitals. A keyword that is not
       one of these values is `OTHER`, so a kind never holds a piece of the query.
+      The kind is `OTHER` too when comments fill the first 64 KiB of the query's
+      text in dbt's log.
     missing: Never.
 
   - name: db.collection.name
@@ -421,8 +433,9 @@ attributes:
     type: string
     meaning: The table of the query, such as `analytics.orders`.
     missing: >-
-      When the node's runtime does not name the table. dbt names none, and the
-      Python runtime names the ones it knows.
+      When the node's runtime does not name the table, or gives it a name longer
+      than 1 KiB or one with a control character. dbt names none, and the Python
+      runtime names the ones it knows.
 
   - name: db.response.returned_rows
     to:
@@ -448,12 +461,15 @@ attributes:
 
   - name: continuo.query.position
     to:
-      worker: [query]
+      worker: [query, continuo.query.waiting]
       tenant: [query]
     type: int
     meaning: >-
       The query's place among all queries of the attempt, in the order they were
-      sent. The first one is 1.
+      sent. The first one is 1, and no two queries share a place. On a Python node
+      this order is known only at the last send, because the Python runtime writes a
+      query down when it ends. Until then, and when the worker took no last send,
+      the queries are in the order they ended.
     missing: Never.
 
   - name: continuo.query.before_code_start
@@ -523,8 +539,9 @@ attributes:
       The node's runtime, whose files the telemetry process reads. The worker names
       the spans of runtime start and runtime work after it.
     missing: >-
-      Until the telemetry process has read a file of the runtime. The queries are
-      missing as long as it is.
+      Until the telemetry process has read a file of the runtime, and always with
+      dbt v2 or a Python runtime older than 0.22.0. The queries are missing as long
+      as it is.
 
   - name: continuo.machine.clock_offset
     to:
@@ -545,7 +562,7 @@ attributes:
 
 # --------------------------------------------------------------------- events
 #
-# Both are on the runtime span, and only the worker gets them.
+# They are on the runtime span, and only the worker gets them.
 events:
   - name: continuo.node.code_start
     meaning: >-
@@ -561,6 +578,15 @@ events:
       span included. Each kind has its own event, whose time is the time of the
       send.
     missing: Until the attempt's first query ends, and when the queries are missing.
+
+  - name: continuo.query.waiting
+    meaning: >-
+      The query that waits for its answer, with its kind and its place. Of several,
+      the one that has waited longest. The event's time is when the query was sent.
+    missing: >-
+      When no query waits, on the last send, and when the queries are missing. It is
+      always missing on a Python node, because the Python runtime writes a query
+      down when it ends.
 
 # -------------------------------------------------------------------- metrics
 #
@@ -630,7 +656,8 @@ port:
     value: 300
     meaning: >-
       The most query spans one send can have. When there are more, the slowest are
-      sent, in the order the node's runtime sent them. The totals count them all.
+      sent. They come in the order of their `continuo.query.position`. The totals
+      count them all.
       The exit record has 16 KiB for the attempt's queries, and the worker cuts
       them to that when it seals the record.
 
@@ -652,8 +679,10 @@ port:
       The telemetry process always makes one, when the node's runtime has exited.
       `continuo.last_send` is true on its runtime span, which ends when the runtime
       exited. It carries the final numbers, and the query spans of the whole
-      attempt up to the query limit, the ones the worker already took included.
-      The text above the spans says what is missing when the worker took none.
+      attempt up to the query limit, the ones the worker already took included,
+      each with its final `continuo.query.position`. So its queries take the place
+      of the ones in the sends before it. The text above the spans says what is
+      missing when the worker took none.
 
   - name: taken
     meaning: >-
@@ -663,6 +692,16 @@ port:
       most 2 seconds after the node's runtime. All spans of an attempt have the
       same trace id, and a query has the same span id in every send, so the worker
       counts it once.
+
+  - name: order
+    meaning: >-
+      The telemetry process sends one request after the other. It gives one up
+      when no answer came within half a second, or when the node's runtime exits,
+      and sends the next one on another connection. So the worker can read a
+      request after a newer one. It then keeps the newer numbers: of two metrics
+      requests the ones read later, and of two spans requests the one whose
+      runtime span ends later. The last send is newer than every other one, also
+      when its runtime span ends a moment earlier than theirs.
 
   - name: received at header
     value: Continuo-Received-At

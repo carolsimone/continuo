@@ -94,7 +94,7 @@ for entry in "${renders[@]:0:4}"; do
 done
 
 # The Job network policy: the pods of the worker's Jobs and check Jobs reach
-# only DNS, the worker's file port, the bundled Postgres and
+# only DNS, the worker's file and telemetry ports, the bundled Postgres and
 # networkPolicy.jobs.destinations, with the loopback, link-local and cloud
 # metadata ranges and networkPolicy.jobs.apiServerAddresses cut out of every
 # range; values-job-network.yaml sets every kind of destination over the
@@ -2247,6 +2247,37 @@ refuse_render 'LLM_BASE_URL' --set-json 'components=[{"name":"agent-chat","enabl
 refuse_render 'secretEnv sets LLM_BASE_URL' --set-json 'components=[{"name":"agent-chat","enabled":true,"secretEnv":[{"name":"LLM_BASE_URL","ref":"llm"}]}]'
 if ! helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set llm.baseUrl=null > /dev/null; then
   echo "FAIL: a release without llm.baseUrl must render"; exit 1
+fi
+
+# nodeTelemetry.queryListDays reaches run-controller through the shared ConfigMap
+# as NODE_TELEMETRY_QUERY_LIST_DAYS. A value that is not a whole number from 1 to
+# 36500 (100 years) fails the render, in the helper as well as in the schema (the
+# helper refuses it with the schema check skipped), a key the schema does not name
+# is refused, and values without a nodeTelemetry block (as `helm upgrade
+# --reuse-values` can produce) render the default.
+echo "--- nodeTelemetry.queryListDays reaches the ConfigMap; a value run-controller cannot honour is refused"
+grep -qF 'NODE_TELEMETRY_QUERY_LIST_DAYS: "90"' "${tmp}/defaults.yaml" \
+  || { echo "FAIL: the default render does not set NODE_TELEMETRY_QUERY_LIST_DAYS to 90"; exit 1; }
+for days in 1 36500; do
+  helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set nodeTelemetry.queryListDays="$days" > "${tmp}/query-list-days.yaml" \
+    || { echo "FAIL: nodeTelemetry.queryListDays=${days} must render"; exit 1; }
+  grep -qF "NODE_TELEMETRY_QUERY_LIST_DAYS: \"${days}\"" "${tmp}/query-list-days.yaml" \
+    || { echo "FAIL: nodeTelemetry.queryListDays=${days} does not reach the shared ConfigMap"; exit 1; }
+done
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set nodeTelemetry=null > "${tmp}/query-list-absent.yaml" \
+  || { echo "FAIL: values without a nodeTelemetry block must render"; exit 1; }
+grep -qF 'NODE_TELEMETRY_QUERY_LIST_DAYS: "90"' "${tmp}/query-list-absent.yaml" \
+  || { echo "FAIL: a release without a nodeTelemetry block must keep query lists 90 days"; exit 1; }
+refuse_render "at '/nodeTelemetry/queryListDays'" --set nodeTelemetry.queryListDays=0
+refuse_render "additional properties 'bogus' not allowed" --set nodeTelemetry.bogus=1
+refuse_render 'nodeTelemetry.queryListDays=0 must be' --skip-schema-validation --set nodeTelemetry.queryListDays=0
+refuse_render 'nodeTelemetry.queryListDays=36501 must be' --skip-schema-validation --set nodeTelemetry.queryListDays=36501
+refuse_render 'nodeTelemetry.queryListDays=1.5 must be' --skip-schema-validation --set nodeTelemetry.queryListDays=1.5
+refuse_render 'nodeTelemetry.queryListDays=30 must be' --skip-schema-validation --set-string nodeTelemetry.queryListDays=30
+shadows="$(deployment_env_entries run-controller "${tmp}/defaults.yaml" 'NODE_TELEMETRY_QUERY_LIST_DAYS')" \
+  || { echo "FAIL: the default render has no Deployment named run-controller"; exit 1; }
+if [ -n "$shadows" ]; then
+  echo "FAIL: run-controller's own env must not shadow the ConfigMap's NODE_TELEMETRY_QUERY_LIST_DAYS:"; echo "$shadows"; exit 1
 fi
 
 # The validation image gate refuses a runner that cannot run what continuo

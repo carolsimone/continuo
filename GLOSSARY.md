@@ -223,7 +223,7 @@ _Avoid_: escalation, give-up
 ### Running attempts on a worker
 
 **Worker connection**:
-The one long-lived, encrypted connection a worker opens to execution-controller. Intents travel down it, and progress, live output, files and exit records travel up.
+The one long-lived, encrypted connection a worker opens to execution-controller. Intents travel down it, and progress, live output, live numbers, files and exit records travel up.
 _Avoid_: line, tunnel, channel, session
 
 **Offline worker**:
@@ -302,8 +302,12 @@ _Avoid_: stamp (the code itself), file id (the recipe's own name for a file), st
 The lines a running attempt's containers print, shown to users as they are printed.
 _Avoid_: live log, log stream, tail
 
+**Live numbers**:
+What a running attempt does now, shown to users about every second: the stage it is in and how long each took so far, its memory, its CPU time and its queries. continuo keeps only the newest ones. The final numbers come with the exit record.
+_Avoid_: fast numbers, live metrics, live stats
+
 **Masking**:
-Replacing each secret value in the lines a Job prints, inside the Job's own pod, before a line leaves it. continuo's `mask` program does it: every container that receives a secret runs its command under `mask`, which reads the values of that container's secrets and the extra patterns the tenant's worker settings give, and writes each match as `[MASKED]`. continuo-dbt masks its termination message the same way, since that message leaves the pod without passing through `mask`. The worker refuses a recipe that runs a container with a secret role outside `mask`.
+Replacing each secret value in the lines a Job prints, inside the Job's own pod, before a line leaves it. continuo's `mask` program does it: every container that receives a secret runs its command under `mask`, which reads the values of that container's secrets, its pod token and the extra patterns the tenant's worker settings give, and writes each match as `[MASKED]`. continuo-dbt masks its termination message the same way, since that message leaves the pod without passing through `mask`. The worker refuses a recipe that runs a container with a secret role outside `mask`.
 _Avoid_: redaction (the markers continuo puts over credentials and email addresses in text it already holds), scrubbing, sanitising
 
 **Customer bucket**:
@@ -361,7 +365,7 @@ The stage from the start of an attempt's main container until the node's code st
 _Avoid_: preparation, setup (`mask-setup` is an init step), compile (a Python node compiles nothing)
 
 **Warehouse time**:
-The stage in which an attempt waits for the warehouse, before or after the node's code starts: from sending each query until its answer is back, as the node's runtime measures it, added up over the queries. The runtime's own queries count too, such as dbt's before the model starts.
+The stage in which an attempt waits for the warehouse, before or after the node's code starts: from sending each query until its answer is back, as the node's runtime measures it. Time in which several queries wait counts once. The runtime's own queries count too, such as dbt's before the model starts.
 _Avoid_: query time, execution time (execution is avoided for an attempt), SQL time
 
 **Runtime work**:
@@ -372,13 +376,29 @@ _Avoid_: local work, compute time (the warehouse computes too), run time (a run 
 The stage from the moment the node's runtime exits until continuo has recorded the attempt's end: continuo sends the attempt's last node telemetry, the worker seals and sends its exit record, and continuo's components record it. The next attempt, or the downstream tasks, are dispatched only once it is over.
 _Avoid_: wrap-up, teardown, reporting time
 
+**Node time**:
+The time of every attempt of every node of a run, added up. Nodes run in parallel, so it can be longer than the run.
+_Avoid_: total time, run time, compute time
+
 **Node telemetry**:
-What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' times and rows, and its pod's CPU and memory. Part of it comes from inside the pod, and the worker adds what it sees in Kubernetes. It is the tenant's data.
+What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' kinds, tables, times and rows, and its pod's CPU and memory. Part of it comes from inside the pod, and the worker adds what it sees in Kubernetes. It is the tenant's data.
 _Avoid_: node metrics (continuo's metrics are continuo telemetry), attempt metrics, node trace
+
+**Query list**:
+The queries one attempt sent to the warehouse, one entry per query: its kind (its first SQL keyword), its table when known, when it was sent, its time and its rows, and never its text. When the attempt sent many, it holds only the slowest, at most 300. The last queries of an attempt that was killed or stopped can be missing. continuo deletes it after 90 days, or the number of days an admin sets, and keeps the rest of the attempt's node telemetry.
+_Avoid_: query log, query history, SQL log
 
 **Node telemetry export**:
 The worker's copy of node telemetry, sent as OpenTelemetry spans to an address the tenant sets, so that the tenant's own tools receive it. It is off until the tenant sets the address.
 _Avoid_: copy 2, telemetry forwarding
+
+**Telemetry process**:
+The second process of continuo's `mask` program, beside the node's command in the attempt's pod. It sends the node telemetry that comes from inside the pod to the worker's telemetry port, and whatever happens to it, the node runs on.
+_Avoid_: sidecar (a container of its own), telemetry agent, collector
+
+**Telemetry folder**:
+The folder in an attempt's pod into which the node's runtime writes the file the telemetry process reads: dbt's log, or the spans of the Python runtime.
+_Avoid_: log folder, telemetry directory, spool
 
 ### Operating continuo
 

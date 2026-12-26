@@ -408,9 +408,26 @@ func BindRole(t testing.TB, ns, name string, rules []rbacv1.PolicyRule) {
 // for an hour.
 func Token(t testing.TB, ns, name string) string {
 	t.Helper()
+	return mint(t, ns, name, authenticationv1.TokenRequestSpec{})
+}
+
+// PodToken returns a token of pod's ServiceAccount for audience, bound to pod
+// and valid for an hour, as the kubelet asks for one when it fills a projected
+// volume of the pod.
+func PodToken(t testing.TB, pod *corev1.Pod, audience string) string {
+	t.Helper()
+	return mint(t, pod.Namespace, pod.Spec.ServiceAccountName, authenticationv1.TokenRequestSpec{Audiences: []string{audience},
+		BoundObjectRef: &authenticationv1.BoundObjectReference{APIVersion: "v1", Kind: "Pod", Name: pod.Name, UID: pod.UID}})
+}
+
+// mint asks the API server for the token of the ServiceAccount name of
+// namespace ns that spec describes, valid for an hour.
+func mint(t testing.TB, ns, name string, spec authenticationv1.TokenRequestSpec) string {
+	t.Helper()
 	expiry := int64(time.Hour.Seconds())
+	spec.ExpirationSeconds = &expiry
 	token, err := Admin(t).CoreV1().ServiceAccounts(ns).CreateToken(context.Background(), name,
-		&authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{ExpirationSeconds: &expiry}}, metav1.CreateOptions{})
+		&authenticationv1.TokenRequest{Spec: spec}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	return token.Status.Token
 }

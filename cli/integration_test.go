@@ -138,7 +138,10 @@ func (s *stubRunServer) PreviewSchedule(_ context.Context, _ *runv1.PreviewSched
 	return &runv1.PreviewScheduleResponse{CronWords: s.previewMsg}, nil
 }
 
-const integRunID = "11111111-1111-4111-8111-111111111111"
+const (
+	integRunID  = "11111111-1111-4111-8111-111111111111"
+	integTaskID = "33333333-3333-4333-8333-333333333333"
+)
 
 func (s *stubRunServer) GetRun(_ context.Context, req *runv1.GetRunRequest) (*runv1.RunResponse, error) {
 	if req.GetRunId() != integRunID {
@@ -155,8 +158,26 @@ func (s *stubRunServer) ListTasks(context.Context, *runv1.ListTasksRequest) (*ru
 
 func (s *stubRunServer) ListRunAttempts(context.Context, *runv1.ListRunAttemptsRequest) (*runv1.ListRunAttemptsResponse, error) {
 	return &runv1.ListRunAttemptsResponse{TotalCount: 1, Attempts: []*runv1.TaskAttempt{
-		{TaskId: "t1", Attempt: 1, Status: "failed", FailureClass: "task", FailureReason: "dbt_error"},
+		{TaskId: "t1", Attempt: 1, Status: "failed", FailureClass: "task", FailureReason: "dbt_error",
+			Telemetry: &runv1.AttemptTelemetry{
+				Stages: []*runv1.AttemptStage{
+					{Stage: "continuo_wait", State: "ended", Milliseconds: 120},
+					{Stage: "kubernetes_wait", State: "unknown"},
+				},
+				WholeMilliseconds: 9350, PodName: "orders-x7k2m", MachineName: "machine-1",
+			}},
 	}}, nil
+}
+
+func (s *stubRunServer) ListAttemptQueries(_ context.Context, req *runv1.ListAttemptQueriesRequest) (*runv1.ListAttemptQueriesResponse, error) {
+	if req.GetTaskId() != integTaskID || req.GetAttempt() != 1 {
+		return nil, status.Error(codes.NotFound, "attempt not found")
+	}
+	return &runv1.ListAttemptQueriesResponse{
+		State: "listed", TotalCount: 1,
+		Queries: []*runv1.ListedQuery{{Position: 1, Kind: "CREATE", Table: "raw.orders", SentAfterMilliseconds: 9125, Milliseconds: 16000}},
+		Totals:  []*runv1.QueryTotals{{Kind: "CREATE", Count: 1, Milliseconds: 16000}},
+	}, nil
 }
 
 // serveRun serves srv on a loopback port and returns its address.
@@ -453,6 +474,34 @@ func TestCLI_RunShowAgainstInProcessServer(t *testing.T) {
 	require.Len(t, payload.Tasks, 1)
 	assert.Equal(t, "svc.raw.orders", payload.Tasks[0].Node)
 	assert.Equal(t, "dbt_error", payload.Tasks[0].FailureReason)
+}
+
+func TestCLI_RunAttemptsAgainstInProcessServer(t *testing.T) {
+	endpoint := serveRun(t, &stubRunServer{})
+
+	out, err := cliCommand(endpoint, "run", "attempts", integRunID).Output()
+	require.NoError(t, err)
+
+	var payload struct {
+		Attempts []struct {
+			Telemetry json.RawMessage `json:"telemetry"`
+		} `json:"attempts"`
+	}
+	require.NoError(t, json.Unmarshal(out, &payload))
+	require.Len(t, payload.Attempts, 1)
+	assert.JSONEq(t, `{"stages":[{"stage":"continuo_wait","state":"ended","milliseconds":120},{"stage":"kubernetes_wait","state":"unknown"}],
+		"whole_milliseconds":9350,"pod_name":"orders-x7k2m","machine_name":"machine-1"}`, string(payload.Attempts[0].Telemetry))
+}
+
+func TestCLI_RunQueriesAgainstInProcessServer(t *testing.T) {
+	endpoint := serveRun(t, &stubRunServer{})
+
+	out, err := cliCommand(endpoint, "run", "queries", integTaskID, "1").Output()
+	require.NoError(t, err)
+
+	assert.JSONEq(t, `{"state":"listed",
+		"queries":[{"position":1,"kind":"CREATE","table":"raw.orders","sent_after_milliseconds":9125,"milliseconds":16000,"before_code_start":false,"failed":false}],
+		"total_count":1,"totals":[{"kind":"CREATE","count":1,"milliseconds":16000}]}`, string(out))
 }
 
 func TestCLI_RunShowOfAnUnknownRunExitsNotFound(t *testing.T) {

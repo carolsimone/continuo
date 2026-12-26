@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useRunRows } from '../../../src/client/detail-page/useRunRows';
 import type { Scheduler } from '../../../src/client/types';
+import { anAttempt } from '../fixtures/attempt-telemetry';
 
 // Only the interval is faked, and the reads run through act: waitFor polls
 // through setInterval, so it cannot be used here.
@@ -21,12 +22,7 @@ const tasksOf = (table: string, status = 'running') => ({
 });
 const attemptsOf = (taskId: string) => ({
   total_count: 1,
-  attempts: [{
-    task_id: taskId, attempt: 0, job_name: taskId, status: 'running',
-    failure_class: null, failure_reason: null,
-    dispatched_at: null, queued_at: null, started_at: null, finished_at: null,
-    execution_seconds: null, error_message: null, log_s3_key: null, run_results_uri: null,
-  }],
+  attempts: [anAttempt({ task_id: taskId, job_name: taskId, status: 'running' })],
 });
 
 // Answers each request by its path, without the query string.

@@ -65,6 +65,11 @@ type Attempt struct {
 	StartedAt    *time.Time
 	FinishedAt   *time.Time
 
+	// Telemetry is what the attempt keeps of its node telemetry beside the times
+	// above. Every attempt that is dispatched keeps one; nil when it keeps none:
+	// it was refused, or dispatched before run-controller kept it.
+	Telemetry *AttemptTelemetry
+
 	ExecutionSeconds *float64
 	ExitCode         *int32
 

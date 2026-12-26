@@ -1,0 +1,11 @@
+continuo-contracts==0.5.0
+continuo-engine-contract==0.15.0
+continuo-python-runtime==0.22.0
+continuo-trino-adapter==0.9.0
+opentelemetry-api==1.46.2
+opentelemetry-exporter-otlp-common==0.67b2
+opentelemetry-exporter-otlp-json-common==0.67b2
+opentelemetry-exporter-otlp-json-file==0.67b2
+opentelemetry-proto-json==0.67b2
+opentelemetry-sdk==1.46.2
+opentelemetry-semantic-conventions==0.67b2

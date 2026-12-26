@@ -70,7 +70,7 @@ A fire that does not end within 30 seconds, fails, or meets a run another caller
 > Because the tasks and their attempts commit with the dispatches, every `task.dispatch:v1` names a task and an attempt `run-controller` already holds.
 > A `task.status.updated:v1` report for a run `run-controller` never created under the tenant of the report's envelope (`postgres.ErrNotFound` from the run's lock, which a run of another tenant returns too), for a task the run it names does not hold (`run.ErrTaskNotHeld`, including a task another run holds) or for an attempt `run-controller` never dispatched (`run.ErrAttemptNotIssued`) never becomes valid; the stream binding wraps each in `pkg/events.ErrPermanent`, so the consumer dead-letters it at once instead of retrying it.
 
-> The `task.dispatch:v1` payload carries the run (`run_id`, `schedule_name`), the task and its attempt (`task_id`, `attempt`, `known_status`, `job_name`), the node as the run's release holds it (`node_key`, `project_name`, `schema_name`, `table_name`, `node_type`, `image_tag`, `image_digest` when the release named one, `secret_ref`), the run's `operation` and the attempt's `timeout_seconds`.
+> The `task.dispatch:v1` payload carries the run (`run_id`, `schedule_name`), the task and its attempt (`task_id`, `attempt`, `known_status`, `job_name`), the node as the run's release holds it (`node_key`, `project_name`, `schema_name`, `table_name`, `node_type`, `image_tag`, `image_digest` when the release named one, `secret_ref`), the run's `operation`, the attempt's `timeout_seconds`, and, for the attempt's node telemetry, the run's `release_id`, `task_ready_at` when the attempt has a continuo lease wait, and `dispatched_at`.
 > No retry budget travels: `run-controller` decides every retry.
 
 > `StartRun` carries `operation` (`""` \| `"run"` \| `"test"` \| `"build"`); a single-node-only operation (`full_refresh`) is refused with `InvalidArgument` before any transaction opens.
@@ -194,6 +194,7 @@ Step by step:
 4. `run-controller` consumes it on `run-controller-task-status-updated`, deduplicated on the message id and the carried `outbox_entry_id`.
 5. In one transaction `AttemptReportHandler` locks the run row, then the task row, then the attempt row.
    The report ranks higher than `running`, so the attempt becomes `succeeded` with the report's facts and no next check; it names the task's current attempt, so the task becomes `succeeded` and counts terminal.
+   What the node telemetry of the attempt adds up to is stored with it, and its query list in `attempt_queries` ("The stages of an attempt" and "The query list of an attempt" in `components/run-controller.md`).
 6. On a run whose `planned_at` is set, `TaskGraph.ReadyCandidates` reads the tasks that read this node directly over the run's release edges; each whose every in-run upstream has succeeded is ready.
    On a run that writes its nodes each ready task first claims its node's write lease (`TakeLeases`), and one that gets none stays `pending` and waits for the lease waker (Flow 9a).
    Each other ready task is made `dispatched` by `MarkDispatched`, gets its attempt 0 (`dispatched`, first check in 5 minutes) and one `task.dispatch:v1` row.
@@ -493,7 +494,7 @@ sequenceDiagram
   loop every 60 s
     L->>PG: DueAttempts — open attempts (dispatched, queued, running) not asked to stop, with next_check_at ≤ the pass's time on run-controller's clock, of a pending or running run, whose node the run's release holds (≤ 500, longest due first)
     loop each due attempt, one transaction each
-      L->>PG: LockQuestion — the attempt FOR UPDATE SKIP LOCKED, still open, due and of an active run, with its task, run and node in the run's release
+      L->>PG: LockQuestion — the attempt FOR UPDATE SKIP LOCKED, still open, due and of an active run, with its task, run, node in the run's release and two moments
       Note over L,PG: Question.Dispatch → the attempt's TaskDispatched again, known_status = the attempt's status<br/>MarkQuestioned — checks_sent + 1, next_check_at = the question's time + the next window<br/>run_controller_outbox: one task.dispatch:v1
     end
     L->>R: (relay) publish task.dispatch:v1 per question
@@ -525,9 +526,9 @@ Step by step:
 1. **Due attempts.**
    `AttemptRepository.DueAttempts` reads, through `idx_task_attempts_due`, up to 500 `dispatched`, `queued` or `running` attempts that were not asked to stop and whose `next_check_at` is at or before the pass's time on `run-controller`'s clock, whose run is `pending` or `running` and whose node the run's release holds for the tenant, longest due first, across every tenant; the rest wait for the next pass.
 2. **Lock.**
-   For each, a transaction of its own, under the tenant of its attempt: `LockQuestion` locks the attempt (`FOR UPDATE SKIP LOCKED`) and re-checks that it is still open, due and of an active run, reading its task, its run and its node in the run's release; an attempt another transaction holds, or that no longer qualifies, is skipped.
+   For each, a transaction of its own, under the tenant of its attempt: `LockQuestion` locks the attempt (`FOR UPDATE SKIP LOCKED`) and re-checks that it is still open, due and of an active run, reading its task, its run with its release, its node in that release and when its task was ready and it was dispatched; an attempt another transaction holds, or that no longer qualifies, is skipped.
 3. **Ask.**
-   `Question.Dispatch` rebuilds the attempt's dispatch — the same attempt number, Job name, node and timeout — with `known_status` the attempt's status as `run-controller` knows it.
+   `Question.Dispatch` rebuilds the attempt's dispatch — the same attempt number, Job name, node, release, two moments and timeout — with `known_status` the attempt's status as `run-controller` knows it.
    `MarkQuestioned` adds one to `checks_sent` and moves `next_check_at` to the next window, and the dispatch goes to `run_controller_outbox`.
 4. **Answer.**
    execution-controller answers by what it holds of `(task_id, attempt)` (`model.DecideDispatch`): a held row's last report again; no row, while `run-controller` still knows the attempt as `dispatched` — the attempt created and a `queued` report; no row, though `run-controller` knows it as `queued` or `running` — the row rebuilt waiting for the tenant's worker and a Claim of the attempt written for that worker in the same transaction, answered with what the worker holds of it (the Claim names the attempt's Job, which the worker adopts when it holds no Job of its own for the attempt, Flow 21), or, when the worker holds nothing or the tenant has no worker, a `failed` report, `infra` / `attempt_lost`.
@@ -621,7 +622,7 @@ sequenceDiagram
 
 Before it starts a single-node run the UI fetches the node's task history: `GET /api/nodes/:project/:schema/:table/runs` → `run-controller.ListNodeTasks(project_name, schema_name, table_name, limit=50)`.
 This is a pure read with no side effects.
-`run-controller` executes one SQL query (`NodeRunRepository.List`) that joins `tasks × runs × task_attempts` via a `target_tasks → latest_attempt` CTE chain (each task's highest-numbered attempt) and returns the most recent rows ordered by `runs.created_at DESC`.
+`run-controller` executes one SQL query (`NodeRunRepository.List`) that picks the node's newest tasks, ordered by `runs.created_at DESC`, and joins every attempt of them, and works out where the time of each attempt went ("The stages of an attempt" in `components/run-controller.md`) and the medians of the node's last 10 succeeded runs ("`ListNodeTasks`" there).
 The result drives the node detail page and populates the release picker used by the `metadata_source=release_of_run` branch of Flow 9.
 The picker groups these runs client-side into the distinct releases the node can be re-run against — one entry per `image_tag` — and resolves the operator's pick to that snapshot's most-recent terminal run, whose `run_id` becomes the `source_run_id` sent to `StartSingleNodeRun`.
 
@@ -652,7 +653,7 @@ sequenceDiagram
   ST->>R: task.dispatch:v1 (run C, table_a)
   R->>EC: consume — table_a's Job of run C runs (Flow 1)
   U->>ST: StartSingleNodeRun(table_a, latest) — run S
-  Note over ST,PG: Planner.SingleNode, Run.Start — the task claims its node's lease: the node is held, so TakeLeases inserts nothing<br/>WaitForLeases: task pending, wait_reason node_lease, lease_wait_since = now(), no attempt, no task.dispatch:v1
+  Note over ST,PG: Planner.SingleNode, Run.Start — the task claims its node's lease: the node is held, so TakeLeases inserts nothing<br/>WaitForLeases: task pending, wait_reason node_lease, lease_wait_since = run-controller's time, no attempt, no task.dispatch:v1
   ST-->>U: StartSingleNodeRunResponse { run_id, schedule_name }
   U->>ST: ListTasks(run S) and GetRunGraph(run S)
   ST-->>U: status pending, wait_reason node_lease, waiting_on_run_id = run C (joined from node_leases when read), waiting_since
@@ -661,7 +662,7 @@ sequenceDiagram
   Note over ST,PG: Run.RecordAttemptReport (run C) — table_a succeeded, the tasks it readies take their leases,<br/>then ReleaseLease deletes the table_a row<br/>the statement trigger sends pg_notify('node_leases'), delivered at the commit
   PG-->>W: notification on node_leases (else the 60 s pass, or the attempt reconcile's pass)
   W->>PG: RepairEnded (nothing to repair), Grantable → run S's table_a task, the oldest waiter of the free node
-  Note over W,PG: one transaction — LoadRunForUpdate(run S), Run.GrantLease: TakeLeaseForWaiter inserts the row for run S's task<br/>MarkDispatched (wait_reason and lease_wait_since cleared), attempt 0 added, TaskDispatched, progress clock<br/>SaveRun, run_controller_outbox task.dispatch:v1
+  Note over W,PG: one transaction — LoadRunForUpdate(run S), Run.GrantLease: TakeLeaseForWaiter inserts the row for run S's task<br/>MarkDispatched (wait_reason and lease_wait_since cleared), attempt 0 added with that time as its task_ready_at, TaskDispatched, progress clock<br/>SaveRun, run_controller_outbox task.dispatch:v1
   ST->>R: (relay) publish task.dispatch:v1 (run S, table_a)
   R->>EC: consume — table_a's Job of run S starts only now (Flow 1)
   EC->>R: task.status.updated:v1 (run S, table_a, succeeded)
@@ -1742,7 +1743,8 @@ sequenceDiagram
   W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection, sent at)
   EC->>EC: Judge: worker matches the certificate, the current protocol, same minor version or the one before
   EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, Job capacity, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
-  PG-->>EC: epoch, done_up_to, clock_timestamp()
+  PG-->>EC: epoch, done_up_to
+  EC->>PG: read the database's clock: clock_timestamp(), a statement of its own
   EC-->>W: Welcome(epoch, done up to, the first Heartbeat)
   W->>EC: snapshot: Progress(snapshot) per attempt it holds, Exit of each sealed record not stored, then SnapshotDone (Flow 18)
   loop every 15 s, by the worker
@@ -1751,6 +1753,7 @@ sequenceDiagram
   end
   loop every 15 s, by execution-controller
     EC->>PG: renew every lease ec-1 holds, one statement (valid_until and renewed_at)
+    EC->>PG: read the database's clock, a statement of its own
     EC-->>W: Heartbeat (the same times)
   end
   W->>EC: CheckResults(ready, clock offset), at the first offset it measures and when it moves by 1 s or more
@@ -1829,7 +1832,7 @@ sequenceDiagram
   EC1->>PG: commit, then NOTIFY worker_intents (tenant/worker)
   PG-->>EC2: notification wakes the connections it holds
   Note over EC2,PG: 1 tx: lock the lease row at its epoch, number the unsent intents from last_intent
-  EC2->>W: Intent(number, epoch, Run: attempt, start_by, recipe)
+  EC2->>W: Intent(number, epoch, Run: attempt, start_by, recipe, and which attempt of which task it is)
   W->>K: create the Job (labels + continuo.dev/worker and continuo.dev/job-network, notes, the stage-in init container after mask-setup) or adopt the attempt's own Job of that name (same labels, same attempt)
   W->>EC2: Progress(attempt, accepted_intent, done_up_to, Job created)
   EC2->>PG: done_up_to rises, deployed_at set, Job created in the facts, queued report in the outbox
@@ -1847,6 +1850,12 @@ sequenceDiagram
   K-->>W: watch: the main container started
   W->>EC2: Progress(attempt, all of the above, running since)
   EC2->>PG: starting → running, running report in the outbox
+  loop at most once a second while the command runs, and once after it ended (the last send)
+    J->>W: mask's telemetry process: POST /v1/traces and /v1/metrics, with the pod token
+    Note over W: keeps in memory what they add to the attempt
+  end
+  W->>EC2: Progress(attempt, all of the above, main container starts, the node's code starts)
+  EC2->>PG: facts, running report in the outbox
   K-->>W: watch: the pod succeeded (a pod that failed: and the Job finished)
   W->>K: live read: Get the Job, List its pods (the copy may lag)
   Note over W: has written each container's log into the customer's bucket as it printed (customer_log)
@@ -1857,7 +1866,7 @@ sequenceDiagram
     EC2-->>W: FileStored(location)
   end
   W->>K: seal the exit record on the Job (annotation)
-  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, customer_log, files: parse-cache staged, digest, and once more when the Job was created, when the pod had a machine and both names)
+  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, customer_log, files: parse-cache staged, digest, once more the moments told and both names, when the node's runtime exited, and the numbers and the query list of its node telemetry)
   alt a late-binding seed load that succeeded, with objects an operator acknowledged
     Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts, dependents check findings stored, the report held back<br/>+ the dependents drop's try (dependents_drop) and its Run intent to the same worker
     EC2-->>W: ExitStored(attempt, digest)
@@ -1865,7 +1874,7 @@ sequenceDiagram
     W->>EC2: Exit(drop, result block with what it did to each object)
     Note over EC2,PG: 1 tx: the drop ends, the load's drops from the block (or failed: why) → model.Classify → report, row done<br/>no answer within 55 s → overdue_drops_settler reports each object failed
   else every other attempt
-    Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts (parse_cache hydrated), dependents check findings → model.Classify → report, row done (capacity released)
+    Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts (parse_cache hydrated), dependents check findings → model.Classify → report with the numbers and the query list, row done (capacity released)
     EC2-->>W: ExitStored(attempt, digest)
   end
   EC2->>R: publish task.status.updated:v1
@@ -1884,12 +1893,13 @@ Step by step:
    An optional input that is absent or cannot be read is left out, and dbt parses the project in full.
 4. The worker follows the Job from the watch's copy, on each change and every 5 seconds, with no request to the API server, and reads it live before a step that cannot be undone.
    It tells when the pod got its machine, with the names of both, and when the main container started ("Attempts" in `components/worker.md`, step 4).
+   From inside the pod `mask`'s telemetry process tells the worker, on its telemetry port, when `mask` started, when the node's code started, the container's CPU time and memory, and the node's queries; the worker passes the two moments on and keeps the rest for the exit record ("Telemetry port" in `components/worker.md`).
    execution-controller keeps each new thing it tells in the attempt's facts and writes one report of all it knows by then, `queued` until the main container's start and `running` from then on.
    A start error, the start timeout or the deadline, once a live read shows it too, make the worker delete the Job and keep the word it judged.
-5. While the containers print, the worker writes each one's full log into the customer's bucket, in one pass that also finds what the exit record carries of the log and writes its failed-log copy in the worker's file folder ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, the failed-log copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), takes the result block each init container printed from the pass over its log and reads the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
+5. While the containers print, the worker writes each one's full log into the customer's bucket, in one pass that also finds what the exit record carries of the log and writes its failed-log copy in the worker's file folder ("Logs" in `components/worker.md`); once the attempt ended, it delivers, for an attempt that failed, the failed-log copy of the main container's log with its long runs of printed rows cut, which execution-controller stores under the attempt's log key, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), takes the result block each init container printed from the pass over its log and reads the stage-in step's log for what became of each input, seals the exit record on the Job, with what the attempt's node telemetry adds up to, and sends it.
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
    A late-binding seed load the record shows succeeded, whose dependents check names objects an operator acknowledged, has those objects dropped by a dependents drop the same worker runs: the record's transaction stores the record, writes the drop's try and its Run intent, and holds the load's report back until the drop's exit record arrives or 55 seconds pass (`model.Deployment.DependentsDropDue`, `workerreports.Service.SettleOverdueDrops`).
-7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
+7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings, its node telemetry and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
    The worker deletes the Job once `JOB_TTL_SECONDS` passed.
 
 - A Run the worker refuses, or whose Job it cannot create (a refused recipe, a Job name that is another task's or attempt's, a Job Kubernetes refused three times), is answered by an exit record that carries the worker's "done up to".
@@ -1914,7 +1924,7 @@ sequenceDiagram
   EC->>PG: take the lease: epoch + 1
   EC-->>W: Welcome(epoch, saved done up to)
   W->>EC: Progress(attempt, accepted intent, snapshot, all the worker knows of it while it follows it) for every attempt it holds
-  W->>EC: Exit(sealed record, what Kubernetes still shows of the attempt) for each one execution-controller has not stored
+  W->>EC: Exit(sealed record) for each one execution-controller has not stored
   W->>EC: SnapshotDone
   Note over EC,PG: 1 tx: hold the lease row at epoch and instance,<br/>lock the attempts the worker accepted that have no exit record,<br/>each one the snapshot did not list: fail job_missing (infra) and write a Stop intent
   EC->>PG: commit, then NOTIFY worker_intents (tenant/worker)
@@ -1928,7 +1938,9 @@ Step by step:
 
 1. A worker pod that replaced an earlier one lists its Jobs by their labels and reads the notes on them (the intent, the judgement, the sealed exit record), follows the Jobs without a record again, and learns its "done up to" from Welcome.
    It missed when those Jobs were created, and when a pod that already has a machine got it, so it tells the times Kubernetes gives for these, in whole seconds; execution-controller keeps the moment the earlier pod told when it holds one.
-2. After Welcome the worker sends its snapshot: for each attempt it holds, in the order of the attempt ids, a Progress with `snapshot` set (the Run or the Claim it acted on and, while it follows the attempt, all it knows of it: when its Job was created, its pod, when the pod got a machine and which, and when its main container started) and, when the attempt's record is sealed and execution-controller has not stored it, the Exit; then SnapshotDone.
+   What the pods sent to the earlier pod's telemetry port is gone with it.
+   The next send of a pod that still runs tells all but the queries again and its last send those too, and an attempt whose last send came before, or while no worker ran, has none of these numbers in its exit record.
+2. After Welcome the worker sends its snapshot: for each attempt it holds, in the order of the attempt ids, a Progress with `snapshot` set (the Run or the Claim it acted on and, while it follows the attempt, all it knows of it: when its Job was created, its pod, when the pod got a machine and which, and when its main container and its node's code started) and, when the attempt's record is sealed and execution-controller has not stored it, the Exit; then SnapshotDone.
    The snapshot is built in one critical section and sent before anything else, whatever its size.
 3. execution-controller handles each Progress and Exit as it arrives.
    At SnapshotDone one transaction fails every attempt it holds as accepted, with no exit record, that the snapshot does not list: the Job was deleted while no worker watched it.
@@ -2087,13 +2099,15 @@ Step by step:
 - execution-controller refuses a worker that speaks only an older protocol, whose Claim names no Job to adopt (`protocol_unsupported`, see "Worker port" in `components/execution-controller.md`), since such a worker would answer `unknown_attempt` while the Job's pod still runs.
 - A launch an earlier execution-controller had in progress when it stopped, whose Job it created and never recorded, left its row `reserved` with no worker: the upgrade's migration `V13` makes that row `starting`, or `terminating` with the stop recorded when its run was cancelled, so step 1 claims it, and the worker adopts the Job, or answers `unknown_attempt` when that launch created none.
 
-## 22. A Running Node's Output Reaches a Viewer
+## 22. A Running Node's Output and Numbers Reach a Viewer
 
 While a node runs, the worker sends what each of its containers prints, and a person on the node's page or in the run's view sees each line within a second.
-The output passes through a Redis buffer that only viewers read; neither the full log in the customer's bucket nor a failed attempt's failed-log copy depends on it.
+The worker also sends the attempt's live numbers, about once a second, and the node's page shows the stage the attempt is in, its memory, its CPU time and its queries so far.
+Both pass through Redis keys that only viewers read; neither the full log in the customer's bucket, nor a failed attempt's failed-log copy, nor the attempt's exit record depends on them.
 
 ```mermaid
 sequenceDiagram
+  participant P as the attempt's pod (telemetry process)
   participant K as Kubernetes (the worker's cluster)
   participant W as worker
   participant EC as execution-controller (any instance)
@@ -2113,11 +2127,21 @@ sequenceDiagram
     EC->>R: take the bytes past what the hash holds, keep the latest 2 MiB, expire in 1 h
   end
   W->>EC: OutputChunk(end: exit code, reason)
+  P->>W: node telemetry (telemetry port), once a second
+  W->>EC: Numbers(attempt)
+  EC->>PG: is the attempt the worker's? (deployments, no lock)
+  EC-->>W: NumbersAnswer
+  loop after each send of the pod, at most once a second
+    W->>EC: LiveNumbers(stage, memory now, waiting query, numbers so far, query list when it changed)
+    EC->>R: put them in the place of the ones before, expire in 1 h (Lua script)
+  end
   B->>UI: WebSocket /ws/attempt-output?task=…&attempt=…&after=<last cursor>
   UI->>EC: WatchOutput(task, attempt, after) on the internal port
   EC->>PG: the production attempt of (task, attempt), every 2 s with its worker's lease (no lock)
   EC->>R: XREAD after the cursor, waiting up to 1 s
   EC-->>UI: accepted, connection, container_started, printed, container_ended (each entry with its cursor)
+  EC->>R: HMGET the live numbers, every 1 s while the attempt runs
+  EC-->>UI: queries (when the list changed), then numbers (when there are newer ones)
   UI-->>B: JSON frames
   Note over EC: once the attempt's last report ended and its containers' ends are in (or 20 s passed), one more read
   EC-->>UI: ended(status), then the call ends
@@ -2132,9 +2156,14 @@ Step by step:
 4. A viewer's browser opens `/ws/attempt-output`, and the ui opens one `WatchOutput` call for it (`components/ui.md`, "WebSockets").
 5. The watch sends what the buffer holds after the viewer's cursor, then each new entry, with the worker's acceptance and its connection, and, once the attempt ended, its status.
 6. A viewer whose socket closes opens it again with the cursor of the last entry it took, so it neither misses nor repeats output.
+7. The telemetry process in the attempt's pod sends its node telemetry to the worker every second, and after each send the worker sends the attempt's live numbers on one `Numbers` call per attempt: at most one message a second, always the newest numbers, and the query list only when it changed (`components/worker.md`, "Live numbers").
+8. execution-controller keeps only the newest numbers of each attempt, for an hour after the last (`components/execution-controller.md`, "Live numbers").
+9. The watch reads them every second while the attempt runs and sends the ones that are newer than the last it sent, so a viewer that comes late has all the numbers at once, and its page shows them in the attempt's Stages card (`components/ui.md`, "Where an attempt's time went").
+10. Once the attempt ended, the page reads the numbers the exit record sealed from run-controller instead, with the attempt.
 
 - The worker reads a container's log only as fast as it sends it, and each `Output` call has its own flow control on the worker's connection, so a flood of output never holds back an intent.
-- Any execution-controller instance takes a worker's output and serves a watch, since every instance reads the same Postgres and Redis.
+- Any execution-controller instance takes a worker's output and live numbers and serves a watch, since every instance reads the same Postgres and Redis.
+- An attempt whose pod sends no node telemetry has no live numbers, and its page shows its live output and the moments its worker told alone.
 
 ## 23. Someone Opens a Succeeded Attempt's Log
 

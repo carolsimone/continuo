@@ -15,13 +15,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	pkgconfig "github.com/carolsimone/continuo/pkg/config"
-	pkgdb "github.com/carolsimone/continuo/pkg/db"
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/run-controller/domain/failuretext"
 	"github.com/carolsimone/continuo/run-controller/service/failedlogerasure"
 	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/carolsimone/continuo/run-controller/service/uow"
+	rctest "github.com/carolsimone/continuo/run-controller/test"
 )
 
 // pgFixture is the failed-log erasure service over a real run-controller database, with
@@ -35,9 +34,7 @@ type pgFixture struct {
 
 func newPGFixture(t *testing.T, batchSize int) *pgFixture {
 	t.Helper()
-	db, err := pkgdb.Open(context.Background(), pkgconfig.LoadPostgres(&pkgconfig.Validator{}), pkgconfig.PoolConfig{MaxOpenConns: 10, MaxIdleConns: 2})
-	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
+	db := rctest.OpenPostgres(t)
 	suffix := uuid.NewString()[:8]
 	f := &pgFixture{db: db, acme: "acme-" + suffix, globex: "globex-" + suffix}
 	t.Cleanup(func() {

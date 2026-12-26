@@ -24,10 +24,17 @@ const runAsProgram = "CONTINUO_DBT_TEST_RUN_AS_PROGRAM"
 // reads the Secrets from in place of the pod's.
 const secretsRootForTest = "CONTINUO_DBT_TEST_SECRETS_ROOT" //nolint:gosec // G101: the name of a variable that names a folder, no credential
 
+// podTokenForTest names, for the program the tests start, the file it reads the
+// pod token from in place of the pod's.
+const podTokenForTest = "CONTINUO_DBT_TEST_POD_TOKEN_FILE" //nolint:gosec // G101: the name of a variable that names a file, no credential
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runAsProgram) == "1" {
 		if root := os.Getenv(secretsRootForTest); root != "" {
 			secretsRoot = root
+		}
+		if file := os.Getenv(podTokenForTest); file != "" {
+			podTokenFile = file
 		}
 		os.Exit(run(os.Args[1:]))
 	}
@@ -131,6 +138,44 @@ func TestRun_TheCommandRunsInACopyOfTheProjectWithTheCopyAsItsPwd(t *testing.T) 
 	code, _, out = b.run(t, nil, []string{"env"}, "PWD="+b.project)
 	require.Equal(t, 0, code, out)
 	assert.Contains(t, strings.Split(out, "\n"), "PWD="+b.copyOf())
+}
+
+// The dbt of a seed load on Trino gets every setting the load's recipe gives
+// the container, those of the log node telemetry reads among them.
+func TestRun_ASeedLoadPassesTheSettingsOfItsRecipeOnToDbt(t *testing.T) {
+	raw, err := os.ReadFile("../../../pkg/recipe/testdata/seed-load-trino.recipe.json")
+	require.NoError(t, err)
+	r, err := recipe.Decode(raw)
+	require.NoError(t, err)
+	b := newBox(t)
+	settings := map[string]string{}
+	var env []string
+	for _, e := range r.Main().Env {
+		if e.Name == "DBT_TARGET_PATH" { // a folder of the pod, so the box's own stands in for it
+			e.Value = filepath.Join(b.copyOf(), "target")
+		}
+		settings[e.Name] = e.Value
+		env = append(env, e.Name+"="+e.Value)
+	}
+	for _, name := range []string{"DBT_ENGINE_LOG_PATH", "DBT_ENGINE_LOG_FORMAT_FILE", "DBT_ENGINE_LOG_LEVEL_FILE", "DBT_ENGINE_LOG_FILE_MAX_BYTES"} {
+		require.NotEmpty(t, settings[name], name)
+	}
+	loads := `mkdir -p "$DBT_TARGET_PATH" && echo '{"results": [{"unique_id": "seed.finance.seed_fx_rates_eur", "status": "success", ` +
+		`"adapter_response": {"_message": "INSERT 1 (continuo seed load)"}}]}' > "$DBT_TARGET_PATH/run_results.json"`
+
+	code, msg, out := b.run(t, []string{"--seed-load=trino"}, seedCommand,
+		append(env, `FAKE_SCRIPT=env > "$FAKE_OUT/env"; `+loads)...)
+
+	require.Equal(t, 0, code, out)
+	assert.Empty(t, msg)
+	got := map[string]string{}
+	for _, line := range strings.Split(readFile(t, filepath.Join(b.out, "env")), "\n") {
+		name, value, _ := strings.Cut(line, "=")
+		got[name] = value
+	}
+	for name, value := range settings {
+		assert.Equal(t, value, got[name], name)
+	}
 }
 
 func TestRun_AFailedCommandKeepsItsExitStatusAndNamesNoReason(t *testing.T) {
@@ -298,6 +343,42 @@ func TestRun_ARefusalQuotingASecretThatChangedWhileDbtRanIsMasked(t *testing.T) 
 	assert.Equal(t, "seed_load_refused: the row 3 holds [MASKED], then [MASKED]", msg)
 }
 
+// The code of the node can read the pod token, and dbt can print it. A refusal
+// that quotes it is masked, with the token the pod started with and with the
+// one Kubernetes has written since.
+func TestRun_ARefusalQuotingThePodTokenIsMasked(t *testing.T) {
+	b := newBox(t)
+	writeFiles(t, b.root, map[string]string{"pod-token/token": "eyJhbGciOi.first.token"}) //nolint:gosec // G101: a made-up token
+	file := filepath.Join(b.root, "pod-token", "token")
+	refresh := `printf eyJhbGciOi.second.token > "` + file + `" && `
+
+	code, msg, out := b.run(t, []string{"--seed-load=trino"}, seedCommand,
+		"FAKE_SCRIPT="+refresh+fakeDbtRefusingTheLoad("the row 3 holds eyJhbGciOi.first.token, then eyJhbGciOi.second.token"), "FAKE_EXIT=1",
+		"DBT_TARGET_PATH="+filepath.Join(b.copyOf(), "target"),
+		secretsRootForTest+"="+filepath.Join(b.root, "absent"), podTokenForTest+"="+file)
+
+	assert.Equal(t, 3, code, out)
+	assert.Equal(t, "seed_load_refused: the row 3 holds [MASKED], then [MASKED]", msg)
+}
+
+// A dbt command that runs for hours can read a pod token that comes and goes
+// while it runs, and quote it at the end.
+func TestRun_ARefusalQuotingAPodTokenThatCameAndWentIsMasked(t *testing.T) {
+	b := newBox(t)
+	writeFiles(t, b.root, map[string]string{"pod-token/token": "eyJhbGciOi.first.token"}) //nolint:gosec // G101: a made-up token
+	file := filepath.Join(b.root, "pod-token", "token")
+	// Kubernetes leaves a token in the file for minutes at least.
+	refresh := `printf eyJhbGciOi.second.token > "` + file + `" && sleep 3 && printf eyJhbGciOi.third.token > "` + file + `" && `
+
+	code, msg, out := b.run(t, []string{"--seed-load=trino"}, seedCommand,
+		"FAKE_SCRIPT="+refresh+fakeDbtRefusingTheLoad("the row 3 holds eyJhbGciOi.second.token"), "FAKE_EXIT=1",
+		"DBT_TARGET_PATH="+filepath.Join(b.copyOf(), "target"),
+		secretsRootForTest+"="+filepath.Join(b.root, "absent"), podTokenForTest+"="+file)
+
+	assert.Equal(t, 3, code, out)
+	assert.Equal(t, "seed_load_refused: the row 3 holds [MASKED]", msg)
+}
+
 // With no Secrets folder there is no value to mask, and the refusal is
 // written with only the extra patterns masked.
 func TestRun_ARefusalWithoutASecretsFolderIsMaskedWithThePatterns(t *testing.T) {
@@ -315,16 +396,26 @@ func TestRun_ARefusalWithoutASecretsFolderIsMaskedWithThePatterns(t *testing.T) 
 // refusal leaves the pod: the termination message keeps its reason, with
 // [MASKED] for the whole message.
 func TestRun_ARefusalThatCannotBeMaskedKeepsOnlyItsReason(t *testing.T) {
-	for name, env := range map[string]func(b box) string{
+	for name, c := range map[string]struct {
+		env    func(b box) string
+		script string // What dbt does before the load.
+	}{
 		// A file where the folder should be cannot be read as one.
-		"secrets that cannot be read":  func(b box) string { return secretsRootForTest + "=" + filepath.Join(b.project, "dbt_project.yml") },
-		"patterns that cannot be read": func(box) string { return recipe.MaskPatternsEnv + "=not json" },
+		"secrets that cannot be read": {env: func(b box) string { return secretsRootForTest + "=" + filepath.Join(b.project, "dbt_project.yml") }},
+		// A folder where the file should be cannot be read as one.
+		"a pod token that cannot be read": {env: func(b box) string { return podTokenForTest + "=" + b.project }},
+		"a pod token that is gone at the end": {
+			env:    func(b box) string { return podTokenForTest + "=" + filepath.Join(b.root, "pod-token") },
+			script: `rm "$` + podTokenForTest + `" && `,
+		},
+		"patterns that cannot be read": {env: func(box) string { return recipe.MaskPatternsEnv + "=not json" }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBox(t)
+			writeFiles(t, b.root, map[string]string{"pod-token": "eyJhbGciOi.first.token"}) //nolint:gosec // G101: a made-up token
 			code, msg, out := b.run(t, []string{"--seed-load=trino"}, seedCommand,
-				"FAKE_SCRIPT="+fakeDbtRefusingTheLoad("the row 3 holds S3cr3t-pa55word"), "FAKE_EXIT=1",
-				"DBT_TARGET_PATH="+filepath.Join(b.copyOf(), "target"), env(b))
+				"FAKE_SCRIPT="+c.script+fakeDbtRefusingTheLoad("the row 3 holds S3cr3t-pa55word"), "FAKE_EXIT=1",
+				"DBT_TARGET_PATH="+filepath.Join(b.copyOf(), "target"), c.env(b))
 			assert.Equal(t, 3, code, out)
 			assert.Equal(t, "seed_load_refused: [MASKED]", msg)
 		})

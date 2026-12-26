@@ -16,6 +16,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -30,6 +32,7 @@ type fakeRunClient struct {
 	getRunErr  error
 	taskPages  []*runv1.ListTasksResponse
 	attemptPgs []*runv1.ListRunAttemptsResponse
+	queryLists map[attemptOfTask]*runv1.ListAttemptQueriesResponse
 	graph      *runv1.GetRunGraphResponse
 	graphErr   error
 
@@ -132,6 +135,24 @@ func (f *fakeRunClient) ListRunAttempts(ctx context.Context, runID, taskID strin
 		return &runv1.ListRunAttemptsResponse{}, nil
 	}
 	return f.attemptPgs[idx], nil
+}
+
+// attemptOfTask names one attempt.
+type attemptOfTask struct {
+	taskID  string
+	attempt int32
+}
+
+// ListAttemptQueries answers from queryLists; an attempt it does not hold is not
+// found, as in run-controller, which cannot run in this module's tests.
+func (f *fakeRunClient) ListAttemptQueries(ctx context.Context, taskID string, attempt int32) (*runv1.ListAttemptQueriesResponse, error) {
+	_, has := ctx.Deadline()
+	f.deadlineCalls = append(f.deadlineCalls, has)
+	list, ok := f.queryLists[attemptOfTask{taskID, attempt}]
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "attempt %d of task %s not found", attempt, taskID)
+	}
+	return list, nil
 }
 
 func (f *fakeRunClient) GetRunGraph(ctx context.Context, _ string) (*runv1.GetRunGraphResponse, error) {

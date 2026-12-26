@@ -44,6 +44,19 @@ func TestIntentToProtoCarriesEachKindAsItsOwnMessage(t *testing.T) {
 	assert.Nil(t, stopRun.GetIntent().GetStop())
 }
 
+// A moment run-controller did not tell is unset on the message, never the year
+// 1: a retry has no task ready.
+func TestIntentToProtoLeavesOutAMomentNobodyTold(t *testing.T) {
+	dispatched := time.Date(2026, 12, 26, 8, 0, 3, 0, time.UTC)
+	run, err := intentToProto(domain.Intent{Number: 3, Kind: domain.IntentKindRun, Attempt: uuid.New(), StartBy: time.Now(),
+		TaskAttempt: &domain.TaskAttempt{Number: 1, DispatchedAt: &dispatched}}, 7)
+	require.NoError(t, err)
+	told := run.GetIntent().GetRun().GetTaskAttempt()
+	assert.Equal(t, int32(1), told.GetNumber())
+	assert.Nil(t, told.GetTaskReadyAt())
+	assert.Equal(t, dispatched, told.GetDispatchedAt().AsTime())
+}
+
 // A Run's recipe crosses with every part of each container, its secret roles
 // included, in order, and with its Job's project.
 func TestIntentToProtoCarriesTheRecipesRolesAndProject(t *testing.T) {

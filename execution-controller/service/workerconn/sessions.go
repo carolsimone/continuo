@@ -11,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/carolsimone/continuo/pkg/clockoffset"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 )
 
@@ -20,9 +21,11 @@ import (
 // heartbeat interval and at once on a removal signal, tells a connection
 // when its lease was lost (a newer connection took it, or the worker was
 // removed), and releases a lease when its connection closes. It keeps the
-// database's clock, as last read, for the heartbeats.
+// database's clock for the heartbeats, and reads it after each lease it took
+// and each renewal.
 type Sessions struct {
 	repo     repository.WorkerConnectionRepository
+	clock    ports.DatabaseClock
 	judge    domain.Judge
 	instance string
 	logger   *slog.Logger
@@ -46,10 +49,11 @@ type Sessions struct {
 	mu   sync.Mutex
 	held map[domain.Identity]*Connection
 	// renewals counts the renewals that have started.
-	renewals  uint64
-	dbAt      time.Time // the database's clock when last read
-	localAt   time.Time // the local clock at that moment
-	clockRead bool
+	renewals uint64
+	// started is the local clock when Sessions was built (steady), and
+	// databaseAhead how far the database's clock is ahead of steady.
+	started       time.Time
+	databaseAhead clockoffset.Estimate
 }
 
 // Connection is one control stream's hold on a worker's lease. Lost
@@ -111,8 +115,7 @@ func (c *Connection) lose(l domain.Loss) {
 // Option changes how NewSessions builds a Sessions.
 type Option func(*Sessions)
 
-// WithLocalClock replaces the local clock that moves the database's time on
-// between two reads of it.
+// WithLocalClock replaces the local clock the database's is measured against.
 func WithLocalClock(now func() time.Time) Option { return func(s *Sessions) { s.local = now } }
 
 // WithRemovalSignal makes Run renew the held leases at once whenever signal
@@ -136,13 +139,15 @@ func WithCheckRequests(requests ports.WorkerCheckRequests, signal ports.CheckReq
 }
 
 // NewSessions returns the Sessions of the execution-controller instance
-// named instance, which judges each Hello with judge.
-func NewSessions(repo repository.WorkerConnectionRepository, judge domain.Judge, instance string, logger *slog.Logger, opts ...Option) *Sessions {
-	s := &Sessions{repo: repo, judge: judge, instance: instance, logger: logger, local: time.Now,
+// named instance, which judges each Hello with judge and keeps the time clock
+// reads.
+func NewSessions(repo repository.WorkerConnectionRepository, clock ports.DatabaseClock, judge domain.Judge, instance string, logger *slog.Logger, opts ...Option) *Sessions {
+	s := &Sessions{repo: repo, clock: clock, judge: judge, instance: instance, logger: logger, local: time.Now,
 		again: make(chan struct{}, 1), checksDue: make(chan struct{}, 1), held: map[domain.Identity]*Connection{}}
 	for _, o := range opts {
 		o(s)
 	}
+	s.started = s.local()
 	return s
 }
 
@@ -163,7 +168,7 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 	s.mu.Lock()
 	renewalsBefore := s.renewals
 	s.mu.Unlock()
-	lease, dbNow, err := s.repo.Take(ctx, domain.Taking{Identity: id, Instance: s.instance, FromAddress: from,
+	lease, err := s.repo.Take(ctx, domain.Taking{Identity: id, Instance: s.instance, FromAddress: from,
 		Version: h.Version, JobCapacity: h.JobCapacity, CheckReport: h.CheckReport}, domain.LeaseDuration)
 	if errors.Is(err, domain.ErrWorkerRemoved) {
 		return nil, domain.RemovedRefusal(id), nil
@@ -185,7 +190,6 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 	} else {
 		conn.lose(domain.LossTaken)
 	}
-	s.setClockLocked(dbNow)
 	missed := s.renewals != renewalsBefore
 	s.mu.Unlock()
 	if missed {
@@ -199,6 +203,7 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 	case s.checksDue <- struct{}{}:
 	default:
 	}
+	s.readClock(ctx)
 	return conn, nil, nil
 }
 
@@ -230,8 +235,8 @@ func (s *Sessions) CountTakeover(ctx context.Context, id domain.Identity) (domai
 }
 
 // Renew makes every lease this instance holds valid for another lease
-// duration, in one statement, reads the database's clock, and tells each
-// connection whose lease was not renewed why it lost it.
+// duration, in one statement, tells each connection whose lease was not
+// renewed why it lost it, and then reads the database's clock.
 func (s *Sessions) Renew(ctx context.Context) error {
 	s.mu.Lock()
 	s.renewals++
@@ -240,12 +245,11 @@ func (s *Sessions) Renew(ctx context.Context) error {
 		held = append(held, c.Lease)
 	}
 	s.mu.Unlock()
-	dbNow, lost, err := s.repo.Renew(ctx, s.instance, held, domain.LeaseDuration)
+	lost, err := s.repo.Renew(ctx, s.instance, held, domain.LeaseDuration)
 	if err != nil {
 		return fmt.Errorf("renew the worker leases: %w", err)
 	}
 	s.mu.Lock()
-	s.setClockLocked(dbNow)
 	for _, l := range lost {
 		if cur, ok := s.held[l.Identity]; ok && cur.Lease.Epoch == l.Epoch {
 			delete(s.held, l.Identity)
@@ -253,6 +257,7 @@ func (s *Sessions) Renew(ctx context.Context) error {
 		}
 	}
 	s.mu.Unlock()
+	s.readClock(ctx)
 	return nil
 }
 
@@ -382,17 +387,50 @@ func (s *Sessions) Intents(ctx context.Context, conn *Connection, above uint64) 
 	return s.sender.NumberAndList(ctx, s.instance, conn.Lease, above)
 }
 
-// Now is the database's clock: its time when last read, moved on by the local
-// time passed since. Before the first read it is the local clock.
+// Now is the database's clock: the local clock, moved by how far the database's
+// is ahead of it (readClock). Before the first read it is the local clock.
 func (s *Sessions) Now() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.clockRead {
-		return s.local()
-	}
-	return s.dbAt.Add(s.local().Sub(s.localAt))
+	ahead, _ := s.databaseAhead.Offset()
+	return s.steady().Add(ahead)
 }
 
-func (s *Sessions) setClockLocked(dbNow time.Time) {
-	s.dbAt, s.localAt, s.clockRead = dbNow, s.local(), true
+// clockReadLimit is how long a read of the database's clock may take, a small
+// part of the heartbeat interval. A slower read would tell little, since the
+// time read is off by up to half of what the read took.
+const clockReadLimit = time.Second
+
+// readClock measures the database's clock against the local one. The read is a
+// statement of its own, after the lease was written: the time a commit takes,
+// or a wait for a lock on the worker's row, would count as a difference between
+// the two clocks. The time read is taken for the middle of the read, and the
+// surest reading holds (clockoffset.Estimate), so a read that had to wait for a
+// free connection to the database does not move the clock. A read that fails, or
+// lasts longer than clockReadLimit, is logged and leaves the clock as it was: the
+// lease is held all the same, and the next renewal reads again. The limit keeps a
+// read that waits for a free connection, or for a database that is slow to answer,
+// from holding up the renewals and the signals Run handles, and a worker's
+// Welcome. On a connection whose other end is gone the driver waits on past it, as
+// it does for the renewal itself.
+func (s *Sessions) readClock(ctx context.Context) {
+	limited, cancel := context.WithTimeout(ctx, clockReadLimit)
+	defer cancel()
+	sent := s.steady()
+	at, err := s.clock.Read(limited)
+	got := s.steady()
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.Error("Reading the database's clock failed; the last reading is kept", "instance", s.instance, "error", err)
+		}
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.databaseAhead.Note(clockoffset.Exchange{Sent: sent, Received: at, Answered: at, Got: got})
 }
+
+// steady is the local clock as it was at started, moved on by the time passed
+// since, so setting this machine's clock does not move the database's clock
+// between two reads of it.
+func (s *Sessions) steady() time.Time { return s.started.Add(s.local().Sub(s.started)) }

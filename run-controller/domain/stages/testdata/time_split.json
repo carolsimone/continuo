@@ -1,0 +1,178 @@
+{
+  "about": "Attempts and how their time splits up by system. run-controller's stages.Split and the ui's splitTime both read this file in a test, so the two add up the same way. milliseconds is null for a stage of unknown length; end_recorded is false when nobody recorded the attempt's end.",
+  "cases": [
+    {
+      "name": "every stage of an attempt counts for the system it is named after",
+      "attempts": [
+        {
+          "stages": [
+            { "stage": "continuo_lease_wait", "milliseconds": 1 },
+            { "stage": "continuo_wait", "milliseconds": 20 },
+            { "stage": "kubernetes_wait", "milliseconds": 300 },
+            { "stage": "kubernetes_start", "milliseconds": 4000 },
+            { "stage": "runtime_start", "milliseconds": 50000 },
+            { "stage": "warehouse_time", "milliseconds": 600000 },
+            { "stage": "runtime_work", "milliseconds": 7000000 },
+            { "stage": "continuo_end", "milliseconds": 80000000 }
+          ],
+          "whole_milliseconds": 87654321,
+          "end_recorded": true
+        }
+      ],
+      "split": {
+        "whole": 87654321,
+        "continuo": { "milliseconds": 80000021, "unknown": false },
+        "kubernetes": { "milliseconds": 4300, "unknown": false },
+        "runtime": { "milliseconds": 7050000, "unknown": false },
+        "warehouse": { "milliseconds": 600000, "unknown": false },
+        "no_breakdown": null,
+        "unknown": 0,
+        "whole_incomplete": false
+      }
+    },
+    {
+      "name": "a runtime with no breakdown stands apart, and the time of a retry is added",
+      "attempts": [
+        {
+          "stages": [
+            { "stage": "continuo_lease_wait", "milliseconds": 0 },
+            { "stage": "continuo_wait", "milliseconds": 100 },
+            { "stage": "kubernetes_wait", "milliseconds": 200 },
+            { "stage": "kubernetes_start", "milliseconds": 1700 },
+            { "stage": "runtime", "milliseconds": 5000 },
+            { "stage": "continuo_end", "milliseconds": 250 }
+          ],
+          "whole_milliseconds": 7250,
+          "end_recorded": true
+        },
+        {
+          "stages": [
+            { "stage": "continuo_wait", "milliseconds": 110 },
+            { "stage": "kubernetes_wait", "milliseconds": 190 },
+            { "stage": "kubernetes_start", "milliseconds": 1300 },
+            { "stage": "runtime_start", "milliseconds": 1500 },
+            { "stage": "warehouse_time", "milliseconds": 3000 },
+            { "stage": "continuo_end", "milliseconds": 300 }
+          ],
+          "whole_milliseconds": 6400,
+          "end_recorded": true
+        }
+      ],
+      "split": {
+        "whole": 13650,
+        "continuo": { "milliseconds": 760, "unknown": false },
+        "kubernetes": { "milliseconds": 3390, "unknown": false },
+        "runtime": { "milliseconds": 1500, "unknown": false },
+        "warehouse": { "milliseconds": 3000, "unknown": false },
+        "no_breakdown": 5000,
+        "unknown": 0,
+        "whole_incomplete": false
+      }
+    },
+    {
+      "name": "an unknown stage marks its system, and the time it hides is told apart",
+      "attempts": [
+        {
+          "stages": [
+            { "stage": "continuo_wait", "milliseconds": null },
+            { "stage": "kubernetes_wait", "milliseconds": null },
+            { "stage": "kubernetes_start", "milliseconds": 2000 },
+            { "stage": "runtime_start", "milliseconds": 1000 },
+            { "stage": "warehouse_time", "milliseconds": 4000 },
+            { "stage": "runtime_work", "milliseconds": 500 },
+            { "stage": "continuo_end", "milliseconds": 100 }
+          ],
+          "whole_milliseconds": 8600,
+          "end_recorded": true
+        }
+      ],
+      "split": {
+        "whole": 8600,
+        "continuo": { "milliseconds": 100, "unknown": true },
+        "kubernetes": { "milliseconds": 2000, "unknown": true },
+        "runtime": { "milliseconds": 1500, "unknown": false },
+        "warehouse": { "milliseconds": 4000, "unknown": false },
+        "no_breakdown": null,
+        "unknown": 1000,
+        "whole_incomplete": false
+      }
+    },
+    {
+      "name": "an unknown runtime can hold warehouse time, so both are unknown",
+      "attempts": [
+        {
+          "stages": [
+            { "stage": "continuo_wait", "milliseconds": 100 },
+            { "stage": "kubernetes_wait", "milliseconds": 300 },
+            { "stage": "kubernetes_start", "milliseconds": null },
+            { "stage": "runtime", "milliseconds": null },
+            { "stage": "continuo_end", "milliseconds": null }
+          ],
+          "whole_milliseconds": 9000,
+          "end_recorded": true
+        }
+      ],
+      "split": {
+        "whole": 9000,
+        "continuo": { "milliseconds": 100, "unknown": true },
+        "kubernetes": { "milliseconds": 300, "unknown": true },
+        "runtime": { "milliseconds": null, "unknown": true },
+        "warehouse": { "milliseconds": null, "unknown": true },
+        "no_breakdown": null,
+        "unknown": 8600,
+        "whole_incomplete": false
+      }
+    },
+    {
+      "name": "an unknown continuo lease wait lies before the whole time, which is not all of it",
+      "attempts": [
+        {
+          "stages": [
+            { "stage": "continuo_lease_wait", "milliseconds": null },
+            { "stage": "continuo_wait", "milliseconds": 100 },
+            { "stage": "kubernetes_wait", "milliseconds": 200 },
+            { "stage": "kubernetes_start", "milliseconds": 1700 },
+            { "stage": "runtime", "milliseconds": 5000 },
+            { "stage": "continuo_end", "milliseconds": 250 }
+          ],
+          "whole_milliseconds": 7250,
+          "end_recorded": true
+        }
+      ],
+      "split": {
+        "whole": 7250,
+        "continuo": { "milliseconds": 350, "unknown": true },
+        "kubernetes": { "milliseconds": 1900, "unknown": false },
+        "runtime": { "milliseconds": null, "unknown": false },
+        "warehouse": { "milliseconds": null, "unknown": false },
+        "no_breakdown": 5000,
+        "unknown": 0,
+        "whole_incomplete": true
+      }
+    },
+    {
+      "name": "an attempt whose end nobody recorded leaves the whole time incomplete",
+      "attempts": [
+        {
+          "stages": [
+            { "stage": "continuo_lease_wait", "milliseconds": 0 },
+            { "stage": "continuo_wait", "milliseconds": 100 },
+            { "stage": "kubernetes_wait", "milliseconds": null }
+          ],
+          "whole_milliseconds": 100,
+          "end_recorded": false
+        }
+      ],
+      "split": {
+        "whole": 100,
+        "continuo": { "milliseconds": 100, "unknown": false },
+        "kubernetes": { "milliseconds": null, "unknown": true },
+        "runtime": { "milliseconds": null, "unknown": false },
+        "warehouse": { "milliseconds": null, "unknown": false },
+        "no_breakdown": null,
+        "unknown": 0,
+        "whole_incomplete": true
+      }
+    }
+  ]
+}

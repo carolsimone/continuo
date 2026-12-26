@@ -50,7 +50,7 @@ func TestDescribe_ListsEveryRunnableCommand(t *testing.T) {
 	for _, c := range p.Commands {
 		paths[c.Path] = true
 	}
-	for _, want := range []string{"schedule list", "schedule run", "schedule cancel", "schedule graph", "schedule status", "schedule runs", "schedule set-cron", "schedule remove-cron", "schedule pause", "schedule resume", "run show", "run graph", "run attempts", "run cancel", "run rerun", "run rebase-preview", "run rebase", "dlq list", "dlq show", "dlq redrive", "release notices", "node data-contract", "node data-contract-history", "node data-contract-diff", "describe", "precedents", "erase tenant", "erase attempts", "erase precedents"} {
+	for _, want := range []string{"schedule list", "schedule run", "schedule cancel", "schedule graph", "schedule status", "schedule runs", "schedule set-cron", "schedule remove-cron", "schedule pause", "schedule resume", "run show", "run graph", "run attempts", "run queries", "run cancel", "run rerun", "run rebase-preview", "run rebase", "dlq list", "dlq show", "dlq redrive", "release notices", "node data-contract", "node data-contract-history", "node data-contract-diff", "describe", "precedents", "erase tenant", "erase attempts", "erase precedents"} {
 		assert.True(t, paths[want], "describe missing command %q", want)
 	}
 }
@@ -235,7 +235,7 @@ func TestDescribe_MutatingFlagMarksMutatingCommands(t *testing.T) {
 		assert.True(t, findCmd(t, p, path).Mutating, "%s must be marked mutating", path)
 	}
 
-	for _, path := range []string{"schedule status", "schedule runs", "schedule list", "schedule graph", "run show", "run graph", "run attempts", "run rebase-preview", "dlq list", "dlq show", "describe"} {
+	for _, path := range []string{"schedule status", "schedule runs", "schedule list", "schedule graph", "run show", "run graph", "run attempts", "run queries", "run rebase-preview", "dlq list", "dlq show", "describe"} {
 		c := findCmd(t, p, path)
 		assert.False(t, c.Mutating, "command %q must not be mutating", path)
 	}
@@ -334,11 +334,14 @@ func TestDescribe_RunReadCommandsDocumentTheirArgsAndExitCodes(t *testing.T) {
 	assert.Equal(t, []string{"<run-id>"}, findCmd(t, p, "run show").Args)
 	assert.Equal(t, []string{"<run-id>"}, findCmd(t, p, "run graph").Args)
 	assert.Equal(t, []string{"<run-id>", "[task-id]"}, findCmd(t, p, "run attempts").Args)
+	assert.Equal(t, []string{"<task-id>", "<attempt>"}, findCmd(t, p, "run queries").Args)
 	assert.Equal(t, []string{"<schedule-name>"}, findCmd(t, p, "schedule runs").Args)
 
-	var exitCodes []int
-	require.NoError(t, json.Unmarshal(findCmd(t, p, "run show").ExitCodes, &exitCodes))
-	assert.Contains(t, exitCodes, 3, "run show must document not_found")
+	for _, path := range []string{"run show", "run queries"} {
+		var exitCodes []int
+		require.NoError(t, json.Unmarshal(findCmd(t, p, path).ExitCodes, &exitCodes))
+		assert.Contains(t, exitCodes, 3, "%s must document not_found", path)
+	}
 }
 
 func TestDescribe_RunWriteCommandsDocumentTheirArgsAndExitCodes(t *testing.T) {

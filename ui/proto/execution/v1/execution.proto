@@ -28,10 +28,11 @@ service WorkerQuery {
   // WatchOutput sends the live output of one production attempt, found by its
   // task and attempt number: first every entry the live buffer holds after
   // the cursor `after` (all of them when it is empty), then each new entry as
-  // the worker sends it. Beside the entries it sends, whenever they change,
-  // whether the worker accepted the attempt's Run and whether the worker's
-  // connection is up. Once the attempt ended and the buffer holds the end of
-  // every container that started (or 20 seconds passed), it sends
+  // the worker sends it. Beside the entries it sends the live numbers of an
+  // attempt that runs, about once a second while they change, and, whenever
+  // they change, whether the worker accepted the attempt's Run and whether the
+  // worker's connection is up. Once the attempt ended and the buffer holds the
+  // end of every container that started (or 20 seconds passed), it sends
   // AttemptEnded and ends the call. It answers NOT_FOUND for an attempt it
   // holds no production attempt for, and INVALID_ARGUMENT for a task id that
   // is no id or a cursor that is no entry id.
@@ -145,7 +146,9 @@ message WatchOutputRequest {
 
 // OutputEvent is one event of a WatchOutput call. printed, container_started
 // and container_ended are the live buffer's entries, each with its cursor;
-// accepted, connection and ended say how the attempt and its worker stand.
+// numbers and queries are the attempt's live numbers, each taking the place of
+// the last one of its kind; accepted, connection and ended say how the attempt
+// and its worker stand.
 message OutputEvent {
   oneof event {
     OutputPrinted printed = 1;
@@ -154,6 +157,8 @@ message OutputEvent {
     AttemptAccepted accepted = 4;
     WorkerConnectionState connection = 5;
     AttemptEnded ended = 6;
+    LiveNumbers numbers = 7;
+    QueryList queries = 8;
   }
 }
 
@@ -196,6 +201,70 @@ message WorkerConnectionState {
   // When the last connection was seen to close; unset while it is up, and
   // unset when no instance saw it close.
   google.protobuf.Timestamp down_since = 3;
+}
+
+// LiveNumbers are the numbers of an attempt that runs, as its pod told them last.
+// A number is unset when it was not measured.
+message LiveNumbers {
+  // When execution-controller took them from the worker.
+  google.protobuf.Timestamp at = 1;
+  // The stage the attempt is in, a value of the attempt_stage vocabulary:
+  // runtime_start, warehouse_time or runtime_work while the node's runtime runs,
+  // runtime while the pod does not tell which of the three, and continuo_end once
+  // the runtime exited.
+  string stage = 2;
+  // The memory the main container uses now, and the most it used so far.
+  optional int64 memory_bytes = 3;
+  optional int64 memory_peak_bytes = 4;
+  // The CPU time the main container used so far: one second on two cores is 2000.
+  optional int64 cpu_time_milliseconds = 5;
+  // How the runtime's time splits up so far. All three are unset while the pod
+  // does not tell, and runtime_work alone until the node's code starts.
+  optional int64 runtime_start_milliseconds = 6;
+  optional int64 warehouse_time_milliseconds = 7;
+  optional int64 runtime_work_milliseconds = 8;
+  // The query that has waited longest for its answer, unset when none waits or the
+  // pod does not tell.
+  WaitingQuery waiting = 9;
+  // The queries that ended so far, added up, one entry for each kind.
+  repeated QueryTotals query_totals = 10;
+}
+
+// WaitingQuery is a query whose answer has not come yet. It never holds the query's
+// text.
+message WaitingQuery {
+  int64 position = 1;       // its place among all the queries of the attempt, from 1, in the order they were sent
+  string kind = 2;          // its first SQL keyword, such as SELECT, or OTHER
+  double milliseconds = 3;  // how long it has waited
+}
+
+// QueryTotals are all the queries of one kind, added up.
+message QueryTotals {
+  string kind = 1;          // the first SQL keyword of the queries, such as SELECT, or OTHER
+  int64 count = 2;
+  double milliseconds = 3;  // how long the node's runtime waited for their answers
+  optional int64 rows = 4;  // the rows the warehouse reported; unset when it reported none for any of them
+}
+
+// QueryList is the query list of an attempt so far: the queries that ended, in the
+// order they were sent, or the slowest of them when there are many. It is sent when
+// it changed, ahead of the numbers that came with it. It is empty beside totals that
+// count queries when a restart of the worker may have lost some of them.
+message QueryList {
+  repeated ListedQuery queries = 1;
+}
+
+// ListedQuery is one query of an attempt's query list. It never holds the query's
+// text.
+message ListedQuery {
+  int64 position = 1;                  // its place among all the queries of the attempt, from 1, in the order they were sent
+  string kind = 2;                     // its first SQL keyword, such as SELECT, or OTHER
+  string table = 3;                    // the table it is about; empty when the node's runtime does not name one
+  double sent_after_milliseconds = 4;  // how long after the start of the main container it was sent
+  double milliseconds = 5;             // how long the node's runtime waited for the answer
+  optional int64 rows = 6;             // the rows the warehouse reported; unset when it reported none
+  bool before_code_start = 7;          // it was sent before the node's code started
+  bool failed = 8;                     // it failed
 }
 
 // AttemptEnded is the last event of a WatchOutput call: the attempt's status,

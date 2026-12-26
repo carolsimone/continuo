@@ -39,7 +39,16 @@ import (
 // the machine), its moments in continuo's server time, which the worker works
 // out with a clock offset that leaves the network's delay out: each heartbeat
 // of execution-controller answers the worker's last Hello or Heartbeat with
-// the times that takes, the first of them in Welcome. It
+// the times that takes, the first of them in Welcome; and the main container of
+// each Job of kind task runs mask's telemetry process, which sends to the
+// worker's telemetry port: the moments it tells (when the main container and
+// the node's code started, and when the runtime exited) go with the ones the
+// worker saw, and an exit record carries what the attempt's node telemetry adds
+// up to (NodeTelemetry), and leaves out when the node's code started when that
+// does not say how the runtime's time splits up; and the worker sends the live
+// numbers of each attempt whose pod runs on a Numbers call (LiveNumbers); and
+// the Run of a task's attempt names the attempt, its release and the two
+// moments only run-controller stamps, for its node telemetry (TaskAttempt). It
 // refuses a worker that speaks only version 1 (which acts on no intent),
 // version 2 (which sends no snapshot), version 3 (which does not act on
 // StopRun, so a cancelled run's Jobs would keep running), version 4 (which
@@ -71,13 +80,18 @@ import (
 // or version 16 (which sends no moment of an attempt and no name of its pod
 // or machine, so no attempt report would carry them, and reads no heartbeat
 // in Welcome, so it would judge a Run's start-by time before it knows how far
-// its clock is off).
+// its clock is off) or version 17 (which starts no telemetry process in a Job
+// and keeps nothing of what one sends, so no attempt report would say what
+// happened inside the attempt's pod) or version 18 (which sends no live
+// numbers, so a running attempt's page would show none) or version 19 (which
+// reads no TaskAttempt from a Run, so an attempt's node telemetry could name
+// neither its release nor when its task was ready and when it was dispatched).
 // A change to the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 17
+const ProtocolVersion uint32 = 20
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.
@@ -169,6 +183,11 @@ const FileChunkBytes = 1 << 20
 // quiet container's line goes alone and a loud container's output goes in
 // chunks of this size.
 const OutputChunkBytes = 16 << 10
+
+// NumbersBytes is how many bytes one LiveNumbers message takes at most, more than
+// three times what one with a full query list does; execution-controller refuses
+// a larger one.
+const NumbersBytes = 64 << 10
 
 // StampChunkBytes is how many bytes of stamps, the members' names and their
 // stamps together, one FileChunk carries at most. An output's stamps cross in

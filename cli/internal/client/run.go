@@ -50,6 +50,7 @@ type RunClient interface {
 	ListRuns(ctx context.Context, scheduleName string, pageSize, pageOffset int32) (*runv1.ListRunsResponse, error)
 	ListTasks(ctx context.Context, runID, status string, pageSize, pageOffset int32) (*runv1.ListTasksResponse, error)
 	ListRunAttempts(ctx context.Context, runID, taskID string, pageSize, pageOffset int32) (*runv1.ListRunAttemptsResponse, error)
+	ListAttemptQueries(ctx context.Context, taskID string, attempt int32) (*runv1.ListAttemptQueriesResponse, error)
 	ListNodeRuns(ctx context.Context, project, schema, table, operation string, limit int32) (*runv1.ListNodeTasksResponse, error)
 	// ListNodes lists the nodes of the live release. With dormantOnly it keeps
 	// only the dormant ones, the nodes continuo builds that belong to no
@@ -290,6 +291,10 @@ func (c *runGRPCClient) ListRunAttempts(ctx context.Context, runID, taskID strin
 		PageSize:   pageSize,
 		PageOffset: pageOffset,
 	})
+}
+
+func (c *runGRPCClient) ListAttemptQueries(ctx context.Context, taskID string, attempt int32) (*runv1.ListAttemptQueriesResponse, error) {
+	return c.api.ListAttemptQueries(ctx, &runv1.ListAttemptQueriesRequest{TaskId: taskID, Attempt: attempt})
 }
 
 func (c *runGRPCClient) ListNodes(ctx context.Context, search, project, operation string, dormantOnly bool, limit, offset int32) (*runv1.ListNodesResponse, error) {

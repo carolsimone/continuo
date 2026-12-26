@@ -391,7 +391,7 @@ func waitForTaskEnded(t *testing.T, ctx context.Context, clients *testClients, t
 }
 
 // attemptReportedAt returns when run-controller recorded the last report of attempt n of
-// taskID: task_attempts.last_report_at, on the database clock. For an attempt
+// taskID: task_attempts.last_report_at, on run-controller's clock. For an attempt
 // that has ended it is when run-controller learned how it ended.
 func attemptReportedAt(t *testing.T, ctx context.Context, clients *testClients, taskID uuid.UUID, n int) time.Time {
 	t.Helper()

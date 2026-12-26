@@ -359,7 +359,12 @@ func TestLoad_ValidationErrors(t *testing.T) {
 		{
 			name:    "manifest_path sits where the worker mounts the pod token",
 			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/continuo/pod-token/manifest.json\"",
-			wantErr: `default.compile.manifest_path: its directory "/continuo/pod-token" is the root, or at or under a folder the pod of a run or seed build already mounts (/continuo-bin, /continuo/pod-token, /continuo/secrets, /dbt-logs, /shared, /tmp, /work)`,
+			wantErr: `default.compile.manifest_path: its directory "/continuo/pod-token" is the root, or at or under a folder the pod of a run or seed build already mounts (/continuo-bin, /continuo/pod-token, /continuo/secrets, /continuo/telemetry, /dbt-logs, /shared, /tmp, /work)`,
+		},
+		{
+			name:    "manifest_path sits in the telemetry folder",
+			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/continuo/telemetry/manifest.json\"",
+			wantErr: `default.compile.manifest_path: its directory "/continuo/telemetry" is the root, or at or under a folder the pod of a run or seed build already mounts`,
 		},
 		{
 			name:    "run names its own target path",
@@ -370,6 +375,26 @@ func TestLoad_ValidationErrors(t *testing.T) {
 			name:    "seed_full_refresh names its own log path",
 			yaml:    "default:\n  seed_full_refresh: [\"dbt\", \"seed\", \"--full-refresh\", \"--log-path=logs\", \"--select\", \"{{ node }}\"]",
 			wantErr: "default.seed_full_refresh: names --log-path, which sends what dbt writes outside the scratch folders of the Job's pod",
+		},
+		{
+			name:    "run names its own file log level",
+			yaml:    "default:\n  run: [\"dbt\", \"run\", \"--log-level-file\", \"info\", \"--select\", \"{{ node }}\"]",
+			wantErr: "default.run: names --log-level-file, which no node command may set, since continuo reads a task's queries from dbt's log file",
+		},
+		{
+			name:    "seed names its own file log format",
+			yaml:    "default:\n  seed: [\"dbt\", \"--log-format-file=text\", \"seed\", \"--select\", \"{{ node }}\"]",
+			wantErr: "default.seed: names --log-format-file, which no node command may set, since continuo reads a task's queries from dbt's log file",
+		},
+		{
+			name:    "test names its own file log size",
+			yaml:    "default:\n  test: [\"dbt\", \"test\", \"--log-file-max-bytes\", \"0\", \"--select\", \"{{ node }}\"]",
+			wantErr: "default.test: names --log-file-max-bytes, which no node command may set, since continuo reads a task's queries from dbt's log file",
+		},
+		{
+			name:    "seed_build names its own file log level",
+			yaml:    "default:\n  seed_build: [\"dbt\", \"seed\", \"--log-level-file=none\", \"--select\", \"{{ node }}\"]",
+			wantErr: "default.seed_build: names --log-level-file, which no node command may set, since continuo reads a task's queries from dbt's log file",
 		},
 		{
 			name:    "seed_build names its own parse cache path",

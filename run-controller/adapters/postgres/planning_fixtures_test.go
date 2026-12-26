@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -18,9 +19,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// releaseShape is a synthetic release: levels of dbt models named nKK_IIII, each reading fanIn nodes of
-// the level above. With failRoot, level 0 is the single node fail_root. With
-// tests, every node has one data test.
+// releaseShape is a synthetic release: levels of dbt models named
+// n<level>_<index>, each reading fanIn nodes of the level above. The level is
+// padded with zeros, so the names sort in level order. With failRoot, level 0 is
+// the single node fail_root. With tests, every node has one data test.
 type releaseShape struct {
 	name     string
 	nodes    int
@@ -54,6 +56,7 @@ func (s releaseShape) levelSizes() []int {
 // release builds the shape as release releaseID of tenant.
 func (s releaseShape) release(tb testing.TB, tenant, releaseID string) topology.Release {
 	tb.Helper()
+	digits := max(2, len(strconv.Itoa(s.levels-1)))
 	var names [][]string
 	for level, size := range s.levelSizes() {
 		row := make([]string, 0, size)
@@ -61,7 +64,7 @@ func (s releaseShape) release(tb testing.TB, tenant, releaseID string) topology.
 			row = append(row, "fail_root")
 		} else {
 			for index := range size {
-				row = append(row, fmt.Sprintf("n%02d_%04d", level, index))
+				row = append(row, fmt.Sprintf("n%0*d_%04d", digits, level, index))
 			}
 		}
 		names = append(names, row)
@@ -94,13 +97,14 @@ func (s releaseShape) release(tb testing.TB, tenant, releaseID string) topology.
 }
 
 // planningTenant returns a tenant id no other test uses and deletes its
-// topology rows when the test ends.
+// topology rows and the versions its tasks loaded when the test ends.
 func planningTenant(tb testing.TB, db *sqlx.DB) string {
 	tb.Helper()
 	tenant := "plan-" + uuid.NewString()
 	tb.Cleanup(func() {
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM live_release WHERE tenant_id = $1`, tenant)
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM topology_releases WHERE tenant_id = $1`, tenant)
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM node_materializations WHERE tenant_id = $1`, tenant)
 	})
 	return tenant
 }
@@ -133,11 +137,19 @@ func startScheduleRun(tb testing.TB, db *sqlx.DB, tenant, schedule string, op mo
 // clock: the run is created and started at the time clock reads.
 func startScheduleRunOn(tb testing.TB, db *sqlx.DB, clock ports.Clock, tenant, schedule string, op model.Operation) *run.Run {
 	tb.Helper()
-	ctx := context.Background()
-	now := clock.Now()
 	r, err := run.NewPendingRun(tenant, uuid.New(), schedule, run.KindCron, nil, identity.SystemUserID, op,
-		run.ReleaseStamp{ReleaseID: "rel-1", PromotionSeq: 1}, now)
+		run.ReleaseStamp{ReleaseID: "rel-1", PromotionSeq: 1}, clock.Now())
 	require.NoError(tb, err)
+	startRunOn(tb, db, clock, r, schedule)
+	return r
+}
+
+// startRunOn starts and commits the new run r of every node of schedule on
+// release rel-1 of its tenant, at the time clock reads. The run, its tasks and
+// its outbox rows are deleted when the test ends.
+func startRunOn(tb testing.TB, db *sqlx.DB, clock ports.Clock, r *run.Run, schedule string) {
+	tb.Helper()
+	ctx := context.Background()
 	tb.Cleanup(func() {
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM run_controller_outbox WHERE aggregate_id = $1`, r.RunID())
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM runs WHERE run_id = $1`, r.RunID())
@@ -146,17 +158,16 @@ func startScheduleRunOn(tb testing.TB, db *sqlx.DB, clock ports.Clock, tenant, s
 	u := newUoWOn(db, clock)
 	require.NoError(tb, u.Begin(ctx))
 	defer u.Rollback()
-	g, err := u.Topology().ScheduleGraph(ctx, tenant, "rel-1", schedule)
+	g, err := u.Topology().ScheduleGraph(ctx, r.TenantID(), "rel-1", schedule)
 	require.NoError(tb, err)
-	plan, err := runplan.WholeSchedule{Operation: op}.Select(g)
+	plan, err := runplan.WholeSchedule{Operation: r.Operation()}.Select(g)
 	require.NoError(tb, err)
 	require.NoError(tb, u.Run().SaveRun(ctx, r))
-	events, err := r.Start(ctx, u.TaskCollection(tenant), plan, g, testTaskDefaults, now)
+	events, err := r.Start(ctx, u.TaskCollection(r.TenantID()), plan, g, testTaskDefaults, clock.Now())
 	require.NoError(tb, err)
 	require.NoError(tb, u.Run().SaveRun(ctx, r))
 	require.NoError(tb, u.Outbox().Append(ctx, events, uuid.Nil))
 	require.NoError(tb, u.Commit())
-	return r
 }
 
 // setTaskStatus writes status on the task of r at nodeKey.

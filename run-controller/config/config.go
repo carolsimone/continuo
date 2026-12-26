@@ -25,6 +25,17 @@ const (
 // taskMaxRetriesKey names the retry budget stamped on each task run-controller plans.
 const taskMaxRetriesKey = "TASK_MAX_RETRIES"
 
+// How many days run-controller keeps an attempt's query list, and the range it
+// accepts: the chart's nodeTelemetry.queryListDays, 1 to 36500.
+const (
+	DefaultQueryListDays = 90
+	MinQueryListDays     = 1
+	MaxQueryListDays     = 36500
+)
+
+// queryListDaysKey names the days run-controller keeps an attempt's query list.
+const queryListDaysKey = "NODE_TELEMETRY_QUERY_LIST_DAYS"
+
 // defaultShutdownGrace bounds the graceful-shutdown sequence: the in-flight
 // drain plus the infra-close handlers. It is a safe default so no required env
 // var is introduced; override with SHUTDOWN_GRACE (e.g. "30s").
@@ -79,6 +90,11 @@ type Config struct {
 	// whose node declares no timeout may run, sent on each such dispatch.
 	TaskTimeout time.Duration
 
+	// QueryListRetention is NODE_TELEMETRY_QUERY_LIST_DAYS: how long after an
+	// attempt's end run-controller keeps its query list. The retention sweeper
+	// deletes older ones; the attempt keeps the totals of its queries.
+	QueryListRetention time.Duration
+
 	// WarehouseEngine is WAREHOUSE_ENGINE, the install's warehouse engine
 	// (postgres when unset), named in the reasons of seed loads.
 	WarehouseEngine string
@@ -116,24 +132,39 @@ func Load(v *pkgconfig.Validator) Config {
 		TaskMaxRetries: taskMaxRetries(v),
 		TaskTimeout:    pkgconfig.LoadTaskTimeout(v),
 
+		QueryListRetention: queryListRetention(v),
+
 		WarehouseEngine: engine,
 		WarehouseFamily: family,
 	}
 }
 
 // taskMaxRetries reads TASK_MAX_RETRIES, a whole number from MinTaskMaxRetries
-// to MaxTaskMaxRetries; unset selects DefaultTaskMaxRetries. Any other value
-// is recorded on v, so run-controller refuses to start.
+// to MaxTaskMaxRetries; unset selects DefaultTaskMaxRetries.
 func taskMaxRetries(v *pkgconfig.Validator) int32 {
-	raw := os.Getenv(taskMaxRetriesKey)
+	return wholeNumber(v, taskMaxRetriesKey, DefaultTaskMaxRetries, MinTaskMaxRetries, MaxTaskMaxRetries)
+}
+
+// queryListRetention reads NODE_TELEMETRY_QUERY_LIST_DAYS, a whole number of
+// days from MinQueryListDays to MaxQueryListDays; unset selects
+// DefaultQueryListDays.
+func queryListRetention(v *pkgconfig.Validator) time.Duration {
+	days := wholeNumber(v, queryListDaysKey, DefaultQueryListDays, MinQueryListDays, MaxQueryListDays)
+	return time.Duration(days) * 24 * time.Hour
+}
+
+// wholeNumber reads key, a whole number from lowest to highest; unset selects
+// byDefault. Any other value is recorded on v, so run-controller refuses to
+// start.
+func wholeNumber(v *pkgconfig.Validator, key string, byDefault, lowest, highest int32) int32 {
+	raw := os.Getenv(key)
 	if raw == "" {
-		return DefaultTaskMaxRetries
+		return byDefault
 	}
 	n, err := strconv.ParseInt(raw, 10, 32)
-	if err != nil || n < MinTaskMaxRetries || n > MaxTaskMaxRetries {
-		v.Add(fmt.Sprintf("%s (invalid value %q: expected a whole number from %d to %d)",
-			taskMaxRetriesKey, raw, MinTaskMaxRetries, MaxTaskMaxRetries))
-		return DefaultTaskMaxRetries
+	if err != nil || n < int64(lowest) || n > int64(highest) {
+		v.Add(fmt.Sprintf("%s (invalid value %q: expected a whole number from %d to %d)", key, raw, lowest, highest))
+		return byDefault
 	}
 	return int32(n)
 }

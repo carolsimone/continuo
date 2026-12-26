@@ -58,7 +58,7 @@ func benchRun(b *testing.B, golden recipe.Recipe, shape func(*recipe.Recipe), do
 	if err := o.Restore(ctx); err != nil {
 		b.Fatal(err)
 	}
-	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil, nil)
+	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil, nil, nil)
 	b.ResetTimer()
 	for i := range b.N {
 		intent := run(uint64(i+1), fmt.Sprintf("a-%d", i), "")

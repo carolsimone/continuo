@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
-import type { NodeDetailFrom } from '../../src/client/types';
+import type { AttemptTelemetry, NodeDetailFrom, TaskAttempt } from '../../src/client/types';
+import {
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, current, ended, EVERY_STAGE_KNOWN, IN_CONTINUO_END, IN_KUBERNETES_START,
+  IN_RUNTIME, LIVE_NO_BREAKDOWN, LIVE_NUMBERS, MEDIANS, NO_BREAKDOWN, telemetryOf,
+} from './fixtures/attempt-telemetry';
+import { FakeSocket } from './fixtures/fake-socket';
+import { aQuery, DBT_QUERIES } from './fixtures/query-list';
+import { cellsOf, marksOf, openStateOf } from './fixtures/table';
 
 const mockFetch = vi.fn();
 beforeEach(() => {
@@ -74,8 +81,8 @@ async function confirmFullRefresh() {
   await userEvent.click(button);
 }
 
-const mkRun = (over: Partial<{ run_id: string; task_id: string; kind: string; task_status: string; created_at: string; started_at: string | null; completed_at: string | null; error_message: string | null; failure_class: string | null; failure_reason: string | null }>) => ({
-  run_id: 'r1', schedule_name: 'daily', kind: 'cron',
+const mkRun = (over: Partial<{ run_id: string; task_id: string; kind: string; task_status: string; attempt: number; created_at: string; started_at: string | null; completed_at: string | null; error_message: string | null; failure_class: string | null; failure_reason: string | null; node_type: string; image_tag: string; attempts: TaskAttempt[] }>) => ({
+  run_id: 'r1', schedule_name: 'daily', kind: 'cron', node_type: 'dbt-model',
   run_status: 'succeeded', task_id: 't1',
   task_status: 'succeeded', attempt: 0, failure_class: null, failure_reason: null,
   image_tag: 'v1',
@@ -98,6 +105,28 @@ describe('NodeDetailPage', () => {
     renderPage();
     expect(await screen.findByRole('columnheader', { name: 'Image tag' })).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: /manifest/i })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['ghcr.io/acme/py-daily-kpis:1.14.2', '1.14.2'],
+    ['localhost:5000/py-daily-kpis:1.14.2', '1.14.2'],
+    ['python:3.14@sha256:0f1e2d', '3.14'],
+  ])('shows the tag of the image %s alone, with the whole reference as its title', async (image_tag, tag) => {
+    mockFetch.mockImplementation(() => jsonResp({ tasks: [mkRun({ image_tag })] }));
+    renderPage();
+    const shown = await screen.findByTitle(image_tag);
+    expect(shown).toHaveTextContent(tag);
+    expect(shown.closest('td')!.textContent).toBe(tag);
+  });
+
+  it.each([
+    'v1', '44c803d', 'py-daily-kpis', 'ghcr.io/acme/py-daily-kpis', 'localhost:5000/py-daily-kpis', 'ghcr.io/acme/py-daily-kpis@sha256:0f1e2d',
+  ])('shows the image %s as it is, as it is a tag or has none', async (image_tag) => {
+    mockFetch.mockImplementation(() => jsonResp({ tasks: [mkRun({ image_tag })] }));
+    renderPage();
+    const shown = await screen.findByText(image_tag);
+    expect(shown.closest('td')!.textContent).toBe(image_tag);
+    expect(shown).not.toHaveAttribute('title');
   });
 
   it('renders Run-this-node and Run-on-an-older-release buttons', async () => {
@@ -357,17 +386,25 @@ describe('NodeDetailPage — section-header alignment', () => {
     });
   });
 
-  it('shows the median of the last 10 runs, which one very slow run does not move, and p95', async () => {
-    const took = (i: number, sec: number) => mkRun({
-      run_id: `r${i}`, task_id: `t${i}`, task_status: 'succeeded',
-      created_at: `2026-05-10T10:0${i}:00Z`, started_at: `2026-05-10T10:0${i}:00Z`,
-      completed_at: new Date(Date.UTC(2026, 4, 10, 10, i, sec)).toISOString(),
+  it('shows the median of the last succeeded runs as run-controller tells it, and p95 of the whole times', async () => {
+    const took = (i: number, milliseconds: number) => mkRun({
+      run_id: `r${i}`, task_id: `t${i}`, created_at: `2026-05-10T10:0${i}:00Z`,
+      attempts: [anAttempt({ task_id: `t${i}`, telemetry: telemetryOf([ended('runtime', milliseconds)], milliseconds) })],
     });
-    mockFetch.mockImplementation(() => jsonResp({ tasks: [took(3, 100), took(2, 10), took(1, 10), took(0, 10)] }));
+    const tasks = [took(3, 100_000), took(2, 10_000), took(1, 10_000), took(0, 10_000)];
+    mockFetch.mockImplementation(() => jsonResp({ tasks, medians: MEDIANS }));
     renderPage();
     await waitFor(() => {
       expect(document.querySelector('.section-header__sub')?.textContent)
-        .toContain('median 10s (last 10 runs) · p95 1m 26s');
+        .toContain('100% succeeded · median 41.500s (last 10 succeeded runs) · p95 1m 26.500s · last ');
+    });
+  });
+
+  it('shows a dash for a median and a p95 no run has', async () => {
+    mockFetch.mockImplementation(() => jsonResp({ tasks: [mkRun({ task_status: 'failed' })] }));
+    renderPage();
+    await waitFor(() => {
+      expect(document.querySelector('.section-header__sub')?.textContent).toContain('0% succeeded · median — · p95 — · last ');
     });
   });
 
@@ -1542,12 +1579,474 @@ describe('NodeDetailPage — request id', () => {
   });
 });
 
+describe("NodeDetailPage — where the time of each attempt went", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  function serve(...tasks: ReturnType<typeof mkRun>[]) {
+    mockFetch.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/attempts/t1/0/queries') return jsonResp(DBT_QUERIES);
+      return jsonResp(url.includes('/runs?') ? { tasks } : {});
+    });
+  }
+  const rowOf = async (kind: string) => (await screen.findByText(kind)).closest('tr')!;
+  // What stays on one line of the time of a system.
+  const partsOf = (cell: Element) => Array.from(cell.querySelectorAll('.nodes-ts__part'), (part) => part.textContent);
+  const failedAttempt = anAttempt({ status: 'failed', telemetry: EVERY_STAGE_KNOWN });
+  const startingAttempt = anAttempt({ attempt: 1, status: 'queued', telemetry: IN_KUBERNETES_START });
+
+  it('has a column for the time a task took and one for the part of each system', async () => {
+    serve(mkRun({ attempts: [anAttempt({ telemetry: EVERY_STAGE_KNOWN })] }));
+    renderPage();
+    const row = await rowOf('Cron run');
+    expect(screen.getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
+      'Run created', 'Kind', 'Status', 'Attempt', 'Time', 'continuo', 'Kubernetes', 'dbt', 'warehouse',
+      'Image tag', 'Logs',
+    ]);
+    expect(cellsOf(row).slice(1))
+      .toEqual(['Cron run', 'succeeded', '1', '48.300s', '2.920s', '3.380s', '6.400s', '35.600s', 'v1', 'logs']);
+  });
+
+  it('says "no breakdown", and gives the warehouse no time, when nobody told how the runtime splits', async () => {
+    serve(mkRun({ attempts: [anAttempt({ telemetry: NO_BREAKDOWN })] }));
+    renderPage();
+    const row = await rowOf('Cron run');
+    expect(cellsOf(row).slice(4, 9))
+      .toEqual(['48.300s', '2.920s', '3.380s', '42.000s (no breakdown)', 'no breakdown']);
+    expect(partsOf(row.children[7])).toEqual(['42.000s', '(no breakdown)']);
+  });
+
+  it('names the runtime of each run after the type the node had then, and heads the column with both as "runtime"', async () => {
+    const ran = (id: string, kind: string, node_type: string) => (
+      mkRun({ run_id: id, task_id: id, kind, node_type, attempts: [anAttempt({ task_id: id, telemetry: NO_BREAKDOWN })] })
+    );
+    serve(ran('t3', 'cron', 'python-node'), ran('t2', 'manual', 'dbt-model'), ran('t1', 'rerun', ''));
+    const { container } = renderPage();
+    const runtimeOf = async (kind: string) => (
+      within(await rowOf(kind)).getByRole('img').getAttribute('aria-label')!.split('; ')[2]
+    );
+    expect(await runtimeOf('Cron run')).toBe('Python (no breakdown) 42.000s');
+    expect(await runtimeOf('Manual run')).toBe('dbt (no breakdown) 42.000s');
+    expect(await runtimeOf('Rerun')).toBe('runtime (no breakdown) 42.000s');
+    expect(screen.getByRole('columnheader', { name: 'runtime' })).toBeInTheDocument();
+    expect(Array.from(container.querySelectorAll('.section-header .system-name'), (name) => name.textContent))
+      .toEqual(['continuo', 'Kubernetes', 'runtime (no breakdown)', 'warehouse']);
+
+    fireEvent.click(await rowOf('Manual run'));
+    expect(screen.getByRole('columnheader', { name: 'dbt' })).toBeInTheDocument();
+  });
+
+  it('draws one bar per run above the table, with the median', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const tasks = [
+      mkRun({ run_id: 'r2', task_id: 't2', kind: 'manual', task_status: 'running', attempts: [anAttempt({ task_id: 't2', status: 'running', telemetry: IN_RUNTIME })] }),
+      mkRun({ attempts: [anAttempt({ telemetry: EVERY_STAGE_KNOWN })] }),
+    ];
+    mockFetch.mockImplementation((input: RequestInfo | URL) => jsonResp(String(input).includes('/runs?') ? { tasks, medians: MEDIANS } : {}));
+    renderPage();
+    const chart = await screen.findByRole('list', { name: 'Time per run, the oldest first' });
+    const [older, newer] = within(chart).getAllByRole('img');
+    expect(older).toHaveAccessibleName(expect.stringContaining('succeeded, 48.300s; '));
+    expect(newer).toHaveAccessibleName(expect.stringContaining('running, '));
+    expect(screen.getByText('median 41.500s')).toBeInTheDocument();
+    expect(chart.compareDocumentPosition(screen.getByRole('table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows the medians of the node beside the numbers of each attempt, the one it watches too', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const tasks = [
+      mkRun({ run_id: 'r2', task_id: 't2', kind: 'manual', task_status: 'running', attempts: [anAttempt({ task_id: 't2', status: 'running', telemetry: IN_RUNTIME })] }),
+      mkRun({ attempts: [anAttempt({ telemetry: EVERY_STAGE_KNOWN })] }),
+    ];
+    mockFetch.mockImplementation((input: RequestInfo | URL) => jsonResp(String(input).includes('/runs?') ? { tasks, medians: MEDIANS } : {}));
+    const { container } = renderPage();
+    fireEvent.click(await rowOf('Cron run'));
+    const linesOf = (card: Element) => Array.from(card.querySelectorAll('.stage-row'), row => cellsOf(row).slice(0, 3));
+    const [watched, inTable] = Array.from(container.querySelectorAll('.stages-card'));
+    expect(watched.closest('.live-attempt')).not.toBeNull();
+    expect(linesOf(watched)[0]).toEqual(['continuo wait', '90ms', 'median 110ms']);
+    expect(linesOf(inTable)[1]).toEqual(['continuo wait', '120ms', 'median 110ms']);
+    for (const card of [watched, inTable]) {
+      expect(card.querySelector('.stages-card__median')?.textContent).toBe('median 41.500s (last 10 succeeded runs)');
+    }
+  });
+
+  it('shows the medians of the operation the page shows, and none once that history could not be read', async () => {
+    const medians = (value: number) => ({ ...MEDIANS, whole_milliseconds: { value, runs: 10 } });
+    mockFetch.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (!url.includes('/runs?')) return jsonResp({});
+      if (url.endsWith('operation=build')) return jsonResp({ error: 'down' }, 503);
+      return jsonResp({ tasks: [mkRun({})], medians: medians(url.endsWith('operation=test') ? 2_000 : 9_000) });
+    });
+    renderPage();
+    const median = () => /median [^·]*/.exec(document.querySelector('.section-header__sub')!.textContent!)![0].trim();
+    await waitFor(() => expect(median()).toBe('median 9.000s (last 10 succeeded runs)'));
+    fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'test' } });
+    await waitFor(() => expect(median()).toBe('median 2.000s (last 10 succeeded runs)'));
+    fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'build' } });
+    await waitFor(() => expect(median()).toBe('median —'));
+  });
+
+  it('opens a retried task into every attempt, each with its stages, its pod and machine, and what it used', async () => {
+    serve(mkRun({ task_status: 'queued', attempt: 1, attempts: [failedAttempt, startingAttempt] }));
+    const { container } = renderPage();
+    const row = await rowOf('Cron run');
+    // The task's own cells add up both attempts, and say the stage it is in now.
+    expect(cellsOf(row).slice(3, 9))
+      .toEqual(['2', '57.300s so far · 2 attempts · in Kubernetes start', '3.010s', '12.290s', '6.400s', '35.600s']);
+    expect(openStateOf(row)).toBe('false');
+    expect(container.querySelector('.run-attempts')).toBeNull();
+
+    fireEvent.click(row);
+    expect(openStateOf(row)).toBe('true');
+    const [first, second] = Array.from(container.querySelectorAll('.attempt-row'));
+    expect(cellsOf(first))
+      .toEqual(['1', 'failed', '—', '48.300s', '2.920s', '3.380s', '6.400s', '35.600s', 'open log ↗']);
+    expect(cellsOf(second))
+      .toEqual(['2', 'queued', '—', '9.000s so far · in Kubernetes start', '90ms', '8.910s', '—', '—', '—']);
+
+    fireEvent.click(first);
+    expect(Array.from(container.querySelectorAll('.run-attempts .stages-card'), (card) => [
+      card.querySelector('.stages-card__what')!.textContent, card.querySelector('.stages-card__where')!.textContent,
+    ])).toEqual([
+      ['attempt 1 · 48.300s', 'pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s · memory peak 393.8 MiB'],
+      ['attempt 2 · 9.000s so far', 'pod orders-t1-r1-b9q4z · machine machine-2'],
+    ]);
+
+    fireEvent.click(row);
+    expect(container.querySelector('.run-attempts')).toBeNull();
+  });
+
+  it('stays a table row with cells, and opens from a button in its first cell', async () => {
+    const user = userEvent.setup();
+    serve(mkRun({ created_at: '2026-06-01T00:00:00Z', attempts: [failedAttempt] }));
+    const { container } = renderPage();
+    const row = await rowOf('Cron run');
+    expect(screen.getAllByRole('row')).toContain(row);
+    expect(row).not.toHaveAttribute('tabindex');
+    const button = within(row.children[0] as HTMLElement).getByRole('button', {
+      name: `Attempts in the run created ${new Date('2026-06-01T00:00:00Z').toLocaleString()}`,
+    });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelectorAll('.attempt-row')).toHaveLength(1);
+
+    await user.keyboard(' ');
+    expect(container.querySelector('.run-attempts')).toBeNull();
+  });
+
+  it('shows the output of a running attempt once, also when its task is open', async () => {
+    serve(mkRun({ task_status: 'queued', attempt: 1, attempts: [failedAttempt, startingAttempt] }));
+    renderPage();
+    fireEvent.click(await rowOf('Cron run'));
+    expect(screen.getAllByText('Live output')).toHaveLength(1);
+  });
+
+  it('draws every bar to the scale of the longest task', async () => {
+    serve(
+      mkRun({ run_id: 'r1', task_id: 't1', kind: 'cron', attempts: [failedAttempt, { ...failedAttempt, attempt: 1 }] }),
+      mkRun({ run_id: 'r2', task_id: 't2', kind: 'manual', attempts: [failedAttempt] }),
+    );
+    renderPage();
+    const widthOf = (row: Element) => row.querySelector<HTMLElement>('.stage-bar')!.style.width;
+    expect(widthOf(await rowOf('Cron run'))).toBe('100%');
+    expect(widthOf(await rowOf('Manual run'))).toBe('50%');
+  });
+
+  it('marks no task as slower than another', async () => {
+    const ran = (id: string, kind: string, milliseconds: number) => mkRun({
+      run_id: id, task_id: id, kind,
+      attempts: [anAttempt({ task_id: id, telemetry: telemetryOf([ended('runtime', milliseconds)], milliseconds) })],
+    });
+    serve(ran('slow', 'manual', 6_000_000), ran('quick', 'cron', 60_000));
+    renderPage();
+    const slow = await rowOf('Manual run');
+    expect(cellsOf(slow).slice(4, 9))
+      .toEqual(['1h 40m 0.000s', '—', '—', '1h 40m 0.000s (no breakdown)', 'no breakdown']);
+    expect(marksOf(slow)).toEqual(marksOf(await rowOf('Cron run')));
+  });
+
+  it('says that the continuo lease wait is unknown, and which colour is which', async () => {
+    serve(mkRun({ attempts: [anAttempt({ telemetry: CONTINUO_LEASE_WAIT_UNKNOWN })] }));
+    const { container } = renderPage();
+    expect(cellsOf(await rowOf('Cron run')).slice(4, 9))
+      .toEqual(['46.800s + unknown', '1.420s + unknown', '3.380s', '6.400s', '35.600s']);
+    expect(Array.from(container.querySelectorAll('.section-header .system-name'), (name) => name.textContent))
+      .toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse', 'unknown']);
+  });
+
+  it('shows no time, no legend and nothing to open for a task without attempts', async () => {
+    serve(mkRun({ task_status: 'skipped', attempts: [] }));
+    const { container } = renderPage();
+    const row = await rowOf('Cron run');
+    expect(cellsOf(row).slice(3)).toEqual(['1', '—', '—', '—', '—', '—', 'v1', '—']);
+    expect(screen.getAllByRole('row')).toContain(row);
+    expect(row).not.toHaveAttribute('tabindex');
+    expect(within(row).queryByRole('button')).toBeNull();
+    expect(container.querySelector('.systems-legend')).toBeNull();
+    fireEvent.click(row);
+    expect(container.querySelector('.run-attempts')).toBeNull();
+  });
+
+  it('opens and closes nothing when an error text or a log is clicked', async () => {
+    serve(mkRun({
+      task_status: 'failed', error_message: 'relation "raw.orders" does not exist',
+      attempts: [{ ...failedAttempt, log_s3_key: 'logs/t1-0.log' }],
+    }));
+    const { container } = renderPage();
+    const row = await rowOf('Cron run');
+    fireEvent.click(screen.getByRole('button', { name: 'more' }));
+    expect(openStateOf(row)).toBe('false');
+    fireEvent.click(screen.getByRole('link', { name: 'logs' }));
+    expect(openStateOf(row)).toBe('false');
+
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole('link', { name: 'open log ↗' }));
+    expect(openStateOf(row)).toBe('true');
+    expect(openStateOf(container.querySelector('.attempt-row')!)).toBe('true');
+  });
+
+  it('keeps the task, the cards and the queries a person opened while they look at the data contract', async () => {
+    serve(mkRun({ task_status: 'queued', attempt: 1, attempts: [failedAttempt, startingAttempt] }));
+    const { container } = renderPage();
+    fireEvent.click(await rowOf('Cron run'));
+    fireEvent.click(container.querySelector('.attempt-row')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Queries of attempt 1' }));
+    const cards = () => Array.from(container.querySelectorAll('.run-attempts .stages-card__what'), (what) => what.textContent);
+    expect(cards()).toEqual(['attempt 1 · 48.300s', 'attempt 2 · 9.000s so far']);
+    expect(await screen.findByRole('table', { name: 'Queries' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Data contract' }));
+    expect(cards()).toEqual([]);
+    fireEvent.click(screen.getByRole('tab', { name: /^History/ }));
+    expect(cards()).toEqual(['attempt 1 · 48.300s', 'attempt 2 · 9.000s so far']);
+    expect(await screen.findByRole('table', { name: 'Queries' })).toBeInTheDocument();
+  });
+
+  it('keeps a task open when a poll brings its next attempt', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    serve(mkRun({ task_status: 'running', attempts: [failedAttempt] }));
+    const { container } = renderPage();
+    fireEvent.click(await rowOf('Cron run'));
+
+    serve(mkRun({ task_status: 'queued', attempt: 1, attempts: [failedAttempt, startingAttempt] }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+
+    await waitFor(() => expect(container.querySelectorAll('.attempt-row')).toHaveLength(2));
+  });
+});
+
+describe('NodeDetailPage — live numbers of an attempt that runs', () => {
+  beforeEach(() => {
+    FakeSocket.opened = [];
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function serve(...tasks: ReturnType<typeof mkRun>[]) {
+    mockFetch.mockImplementation((input: RequestInfo | URL) => jsonResp(String(input).includes('/runs?') ? { tasks } : {}));
+  }
+  const nextPoll = () => act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  const failed = anAttempt({ status: 'failed', telemetry: EVERY_STAGE_KNOWN });
+  const running = anAttempt({ attempt: 1, status: 'running', telemetry: IN_RUNTIME });
+  const runningTask = mkRun({ task_status: 'running', attempt: 1, attempts: [failed, running] });
+
+  // What the pod tells: the queries that ended so far, and then its numbers.
+  const { queries, ...numbers } = LIVE_NUMBERS;
+  const told = (over: object = {}, list = queries) => [{ type: 'queries', queries: list }, { type: 'numbers', ...numbers, ...over }];
+
+  // The page, once it watches an attempt: the card above the attempt's live output.
+  async function watching(...tasks: ReturnType<typeof mkRun>[]) {
+    serve(...tasks);
+    const { container } = renderPage();
+    await screen.findByText('Live output');
+    const live = () => container.querySelector('.live-attempt')!;
+    return {
+      container,
+      stages: () => Array.from(live().querySelectorAll('.stage-row'), row => cellsOf(row).slice(0, 2)),
+      uses: () => Array.from(live().querySelectorAll('.stages-card__live > *'), place => place.textContent),
+      queries: () => Array.from(live().querySelectorAll('[aria-label="Queries"] tbody tr'), row => cellsOf(row).slice(0, 2)),
+      list: () => within(live() as HTMLElement).queryByRole('button', { name: /^Queries of attempt/ }),
+    };
+  }
+
+  it('shows beside the live output the stage it is in, what it uses, and its queries as they end', async () => {
+    const page = await watching(runningTask);
+    // Until the pod tells anything, the stages are the ones run-controller tells.
+    expect(page.stages().at(-1)).toEqual(['dbt (no breakdown yet)', '12.000s so far']);
+    expect(page.uses()).toEqual([]);
+
+    expect(FakeSocket.opened.map(s => s.url)).toEqual([expect.stringContaining('task=t1&attempt=1')]);
+    FakeSocket.opened[0].deliver(...told());
+    expect(page.stages().slice(-3))
+      .toEqual([['dbt start', '3.100s'], ['warehouse time · 1 query', '10.051s so far'], ['dbt work', '849ms']]);
+    expect(page.uses()).toEqual([
+      'memory now 640.0 MiB', 'memory peak so far 671.0 MiB', 'CPU so far 2.310s',
+      expect.stringMatching(/^read at .*\d:09:10/), 'query 2 (CREATE) running 9.800s',
+    ]);
+    expect(page.queries()).toEqual([['1', 'SELECT']]);
+
+    FakeSocket.opened[0].deliver(...told(
+      {
+        stage: 'runtime_work', memory_bytes: 83_886_080, runtime_work_milliseconds: 1_900, waiting: null,
+        query_totals: [...numbers.query_totals, { kind: 'CREATE', count: 1, milliseconds: 9_900, rows: 5 }],
+      },
+      [...queries, aQuery(2, 'CREATE', 9_900, { rows: 5 })],
+    ));
+    expect(page.stages().slice(-2)).toEqual([['warehouse time · 2 queries', '10.051s'], ['dbt work', '1.900s so far']]);
+    expect(page.uses()[0]).toBe('memory now 80.0 MiB');
+    expect(page.uses().at(-1)).toBe('');
+    expect(page.queries()).toEqual([['2', 'CREATE'], ['1', 'SELECT']]);
+  });
+
+  it('lists a query that took less than a millisecond', async () => {
+    const page = await watching(runningTask);
+    FakeSocket.opened[0].deliver(...told(
+      {
+        stage: 'runtime_work', warehouse_time_milliseconds: 0, runtime_work_milliseconds: 9_400, waiting: null,
+        query_totals: [{ kind: 'SELECT', count: 1, milliseconds: 0.6, rows: 14 }],
+      },
+      [aQuery(1, 'SELECT', 0.6, { rows: 14 })],
+    ));
+    expect(page.stages().slice(-2)).toEqual([['warehouse time · 1 query', '0ms'], ['dbt work', '9.400s so far']]);
+    expect(page.queries()).toEqual([['1', 'SELECT']]);
+  });
+
+  it('tells the same of the attempt in the history beneath', async () => {
+    const page = await watching(runningTask);
+    FakeSocket.opened[0].deliver(...told());
+    const row = screen.getByText('Cron run').closest('tr')!;
+    // Both attempts of the task together, of which the second runs.
+    expect(cellsOf(row).slice(4, 9))
+      .toEqual(['1m 11.300s so far · 2 attempts · in warehouse time', '3.010s', '12.290s', '10.349s', '45.651s']);
+    expect(Array.from(page.container.querySelectorAll('.section-header .system-name'), name => name.textContent))
+      .toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse']);
+    fireEvent.click(row);
+    expect(cellsOf(page.container.querySelectorAll('.attempt-row')[1]).slice(3, 8))
+      .toEqual(['23.000s so far · in warehouse time', '90ms', '8.910s', '3.949s', '10.051s']);
+  });
+
+  it('shows the stage of an attempt whose main container has not started', async () => {
+    const page = await watching(mkRun({
+      task_status: 'queued', attempt: 1, attempts: [failed, anAttempt({ attempt: 1, status: 'queued', telemetry: IN_KUBERNETES_START })],
+    }));
+    expect(page.stages().at(-1)).toEqual(['Kubernetes start', '7.000s so far']);
+  });
+
+  it('watches the task that runs while a newer one waits for its turn to write the node', async () => {
+    const waiting = mkRun({ run_id: 'r2', task_id: 't2', kind: 'manual', task_status: 'pending', attempts: [] });
+    const page = await watching(waiting, runningTask);
+    expect(FakeSocket.opened.map(s => s.url)).toEqual([expect.stringContaining('task=t1&attempt=1')]);
+    expect(page.stages().at(-1)).toEqual(['dbt (no breakdown yet)', '12.000s so far']);
+  });
+
+  it('forgets the numbers of an attempt once the next one runs', async () => {
+    const first = mkRun({ task_status: 'running', attempts: [anAttempt({ status: 'running', telemetry: IN_RUNTIME })] });
+    const page = await watching(first);
+    FakeSocket.opened[0].deliver(...told());
+    expect(page.uses()).toContain('memory now 640.0 MiB');
+
+    serve(runningTask);
+    await nextPoll();
+    await waitFor(() => expect(FakeSocket.opened).toHaveLength(2));
+    expect(FakeSocket.opened[1].url).toContain('task=t1&attempt=1');
+    expect(page.uses()).toEqual([]);
+    expect(page.stages().at(-1)).toEqual(['dbt (no breakdown yet)', '12.000s so far']);
+  });
+
+  it('shows what run-controller tells once the attempt has ended', async () => {
+    const page = await watching(runningTask);
+    FakeSocket.opened[0].deliver(...told(), { type: 'ended', status: 'succeeded' });
+    // The last numbers stay until the history tells of the end.
+    expect(page.uses()).toContain('memory now 640.0 MiB');
+
+    serve(mkRun({ attempt: 1, attempts: [failed, anAttempt({ attempt: 1, telemetry: EVERY_STAGE_KNOWN })] }));
+    await nextPoll();
+    await waitFor(() => expect(screen.queryByText('Live output')).toBeNull());
+    expect(page.container.querySelector('.stages-card')).toBeNull();
+    expect(cellsOf(screen.getByText('Cron run').closest('tr')!)[4]).toBe('1m 36.600s · 2 attempts');
+  });
+
+  it('keeps the last numbers when the attempt ends while a person looks at the data contract', async () => {
+    const page = await watching(runningTask);
+    FakeSocket.opened[0].deliver(...told());
+    fireEvent.click(screen.getByRole('tab', { name: 'Data contract' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^History/ }));
+    // Once an attempt has ended, a socket opened after that tells no numbers.
+    FakeSocket.opened[1].deliver({ type: 'ended', status: 'succeeded' });
+    expect(page.uses()).toContain('memory now 640.0 MiB');
+    expect(page.stages().slice(-2)[0]).toEqual(['warehouse time · 1 query', '10.051s so far']);
+  });
+
+  it('keeps the queries closed, and their order, while a person looks at the data contract', async () => {
+    const page = await watching(runningTask);
+    const twoQueries = [...queries, aQuery(2, 'CREATE', 9_900)];
+    FakeSocket.opened[0].deliver(...told({}, twoQueries));
+    fireEvent.change(screen.getByLabelText('Order'), { target: { value: 'sent' } });
+    expect(page.queries()).toEqual([['1', 'SELECT'], ['2', 'CREATE']]);
+    const lookAway = () => {
+      fireEvent.click(screen.getByRole('tab', { name: 'Data contract' }));
+      expect(screen.queryByText('Live output')).toBeNull();
+      fireEvent.click(screen.getByRole('tab', { name: /^History/ }));
+    };
+    lookAway();
+    expect(page.queries()).toEqual([['1', 'SELECT'], ['2', 'CREATE']]);
+    fireEvent.click(page.list()!);
+    lookAway();
+    expect(page.list()).toHaveAttribute('aria-expanded', 'false');
+    expect(page.queries()).toEqual([]);
+  });
+
+  it('keeps what a person did to the queries of an attempt for that attempt alone', async () => {
+    const twoQueries = [...queries, aQuery(2, 'CREATE', 9_900)];
+    const slowestFirst = [['2', 'CREATE'], ['1', 'SELECT']];
+    const attempts = [anAttempt({ status: 'running', telemetry: IN_RUNTIME })];
+    const runTask = mkRun({ task_status: 'running', attempts });
+    const testTask = mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running', attempts });
+
+    const page = await watching(runTask);
+    FakeSocket.opened[0].deliver(...told({}, twoQueries));
+    const watch = async (next: ReturnType<typeof mkRun>, bring: () => unknown) => {
+      const opened = FakeSocket.opened.length;
+      serve(next);
+      await act(async () => { await bring(); });
+      expect(FakeSocket.opened).toHaveLength(opened + 1);
+      FakeSocket.opened[opened].deliver(...told({}, twoQueries));
+    };
+    const choose = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+    choose('Order', 'sent');
+    fireEvent.click(page.list()!);
+    expect(page.queries()).toEqual([]);
+
+    await watch(testTask, () => choose('Operation', 'test'));
+    expect(page.queries()).toEqual(slowestFirst);
+    fireEvent.click(page.list()!);
+
+    await watch(runTask, () => choose('Operation', 'run'));
+    expect(page.queries()).toEqual([]);
+    fireEvent.click(page.list()!);
+    expect(page.queries()).toEqual([['1', 'SELECT'], ['2', 'CREATE']]);
+    fireEvent.click(page.list()!);
+
+    // The next attempt of the same task.
+    await watch(runningTask, nextPoll);
+    expect(page.queries()).toEqual(slowestFirst);
+  });
+});
+
 describe('NodeDetailPage — history of a run still in flight', () => {
   afterEach(() => { vi.useRealTimers(); });
 
   // Answers every read with the history `rows` holds at that moment, and
   // counts the history reads.
-  function serveHistory(rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean; httpStatus?: number }) {
+  type ServedHistory = { current: ReturnType<typeof mkRun>[]; fail?: boolean; httpStatus?: number };
+  function serveHistory(rows: ServedHistory) {
     let reads = 0;
     mockFetch.mockImplementation((input: RequestInfo | URL) => {
       if (String(input).includes('/runs?')) {
@@ -1596,7 +2095,7 @@ describe('NodeDetailPage — history of a run still in flight', () => {
 
   it('keeps the rows it holds when a poll fails', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const rows: { current: ReturnType<typeof mkRun>[]; fail?: boolean } = { current: [mkRun({ task_status: 'running' })] };
+    const rows: ServedHistory = { current: [mkRun({ task_status: 'running' })] };
     serveHistory(rows);
     renderPage();
     await screen.findByText('running');
@@ -1629,6 +2128,252 @@ describe('NodeDetailPage — history of a run still in flight', () => {
     expect(reads()).toBe(3);
     expect(screen.getByText('succeeded')).toBeInTheDocument();
     expect(screen.queryByText('running')).toBeNull();
+  });
+
+  it('keeps the rows it holds, and reads on, when the read after a started run fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const rows: ServedHistory = { current: [mkRun({ task_status: 'running' })] };
+    const reads = serveHistory(rows);
+    renderPage();
+    await screen.findByText('running');
+
+    rows.fail = true;
+    fireEvent.click(screen.getByRole('button', { name: /run this node/i }));
+    await waitFor(() => expect(reads()).toBe(2));
+    await flush();
+    expect(screen.getByText('running')).toBeInTheDocument();
+
+    rows.fail = false;
+    rows.current = [mkRun({ task_status: 'succeeded' })];
+    await nextPoll();
+    expect(await screen.findByText('succeeded')).toBeInTheDocument();
+  });
+
+  it('shows no rows of another operation when the history of the chosen one cannot be read, and reads it again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const rows: ServedHistory = { current: [mkRun({})] };
+    const reads = serveHistory(rows);
+    renderPage();
+    await screen.findByText('succeeded');
+
+    rows.fail = true;
+    fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'test' } });
+    expect(await screen.findByText('No runs yet on this node.')).toBeInTheDocument();
+
+    rows.fail = false;
+    await nextPoll();
+    expect(screen.getByText('succeeded')).toBeInTheDocument();
+    expect(reads()).toBe(3);
+    await nextPoll();
+    expect(reads()).toBe(3);
+  });
+
+  it('shows a run started from the page when the read after its start fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const rows: ServedHistory = { current: [mkRun({})] };
+    const reads = serveHistory(rows);
+    renderPage();
+    await screen.findByText('succeeded');
+
+    rows.fail = true;
+    fireEvent.click(screen.getByRole('button', { name: /run this node/i }));
+    await waitFor(() => expect(reads()).toBe(2));
+    await flush();
+
+    rows.fail = false;
+    rows.current = [mkRun({ run_id: 'r2', task_id: 't2', task_status: 'running' }), mkRun({})];
+    await nextPoll();
+    expect(screen.getByText('running')).toBeInTheDocument();
+  });
+
+  it('waits for a slow first answer, however long it takes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const answers: ReturnType<typeof deferred>[] = [];
+    mockFetch.mockImplementation((input: RequestInfo | URL) => {
+      if (!String(input).includes('/runs?')) return jsonResp({});
+      answers.push(deferred());
+      return answers.at(-1)!.promise;
+    });
+    renderPage();
+    for (let i = 0; i < 4; i++) await nextPoll();
+    expect(answers).toHaveLength(1);
+    answers[0].resolve(await jsonResp({ tasks: [mkRun({})] }));
+    expect(await screen.findByText('succeeded')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['the read of another one failed', () => Promise.reject(new Error('no answer'))],
+    ['another one has a running run', () => jsonResp({ tasks: [mkRun({ task_status: 'running' })] })],
+  ])('waits for a slow first answer of an operation, also when %s', async (_, answerOfTheOther) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const answers: ReturnType<typeof deferred>[] = [];
+    mockFetch.mockImplementation((input: RequestInfo | URL) => {
+      if (!String(input).includes('/runs?')) return jsonResp({});
+      if (String(input).includes('operation=run')) return answerOfTheOther();
+      answers.push(deferred());
+      return answers.at(-1)!.promise;
+    });
+    renderPage();
+    await flush();
+    fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'test' } });
+    for (let i = 0; i < 4; i++) await nextPoll();
+    expect(answers).toHaveLength(1);
+    answers[0].resolve(await jsonResp({ tasks: [mkRun({})] }));
+    expect(await screen.findByText('succeeded')).toBeInTheDocument();
+  });
+
+  // The live output comes over a socket and is told at once. The history is read.
+  describe('while the live output is ahead of it', () => {
+    beforeEach(() => {
+      FakeSocket.opened = [];
+      vi.stubGlobal('WebSocket', FakeSocket);
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    });
+
+    const seconds = (n: number) => act(async () => { await vi.advanceTimersByTimeAsync(n * 1000); });
+    const running = (telemetry: AttemptTelemetry) =>
+      mkRun({ task_status: 'running', attempts: [anAttempt({ status: 'running', telemetry })] });
+    const IN_CONTINUO_WAIT = telemetryOf([current('continuo_wait', 64)], 64);
+    const { queries: _, ...noBreakdown } = LIVE_NO_BREAKDOWN;
+    const told = { type: 'numbers', ...noBreakdown };
+
+    // The page, once it watches an attempt of which the history says what rows holds.
+    async function watching(rows: { current: ReturnType<typeof mkRun>[] }) {
+      const reads = serveHistory(rows);
+      const { container } = renderPage();
+      await screen.findByText('Live output');
+      const stage = () => container.querySelector('.live-attempt .stage-row--current .stage-row__name')?.textContent;
+      return { reads, stage, socket: FakeSocket.opened[0] };
+    }
+
+    it('reads it at once when the pod tells its first numbers, and shows the runtime', async () => {
+      const rows = { current: [running(IN_CONTINUO_WAIT)] };
+      const { reads, stage, socket } = await watching(rows);
+      expect(stage()).toBe('continuo wait');
+      expect(reads()).toBe(1);
+
+      rows.current = [running(IN_RUNTIME)];
+      socket.deliver(told);
+      await seconds(0);
+      expect(reads()).toBe(2);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+    });
+
+    it('reads it at once when it does not hold the attempt yet', async () => {
+      const rows = { current: [mkRun({ task_status: 'pending', attempts: [] })] };
+      const { reads, stage, socket } = await watching(rows);
+      rows.current = [running(IN_RUNTIME)];
+      socket.deliver(told);
+      await seconds(0);
+      expect(reads()).toBe(2);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+    });
+
+    it('reads it again every second until it has caught up, and then every 5 seconds', async () => {
+      const rows = { current: [running(IN_CONTINUO_WAIT)] };
+      const { reads, stage, socket } = await watching(rows);
+      socket.deliver(told);
+      await seconds(0);
+      expect(reads()).toBe(2);
+      expect(stage()).toBe('continuo wait');
+
+      rows.current = [running(IN_RUNTIME)];
+      await seconds(1);
+      expect(reads()).toBe(3);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+
+      socket.deliver(told);
+      await seconds(4);
+      expect(reads()).toBe(3);
+      await seconds(1);
+      expect(reads()).toBe(4);
+      await seconds(10);
+      expect(reads()).toBe(6);
+    });
+
+    it('reads it at once when the pod tells that the runtime exited', async () => {
+      const rows = { current: [running(IN_RUNTIME)] };
+      const { reads, stage, socket } = await watching(rows);
+      socket.deliver(told);
+      await seconds(0);
+      expect(reads()).toBe(1);
+
+      rows.current = [running(IN_CONTINUO_END)];
+      socket.deliver({ ...told, stage: 'continuo_end' });
+      await seconds(0);
+      expect(reads()).toBe(2);
+      expect(stage()).toBe('continuo end');
+    });
+
+    it('reads it at once when the attempt has ended, and the card goes away', async () => {
+      const rows = { current: [running(IN_RUNTIME)] };
+      const { reads, stage, socket } = await watching(rows);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+
+      rows.current = [mkRun({ attempts: [anAttempt({ telemetry: EVERY_STAGE_KNOWN })] })];
+      socket.deliver({ type: 'ended', status: 'succeeded' });
+      await seconds(0);
+      expect(reads()).toBe(2);
+      expect(screen.queryByText('Live output')).toBeNull();
+      expect(screen.getByText('succeeded')).toBeInTheDocument();
+    });
+
+    it('reads it every 5 seconds again when it has not caught up after 10 seconds, until the pod tells more', async () => {
+      const rows = { current: [running(IN_CONTINUO_WAIT)] };
+      const { reads, stage, socket } = await watching(rows);
+      socket.deliver(told);
+      await seconds(10);
+      const readsInTime = reads();
+      expect(readsInTime).toBe(12);
+      await seconds(4);
+      socket.deliver(told);
+      expect(reads()).toBe(readsInTime);
+      await seconds(6);
+      expect(reads()).toBe(readsInTime + 2);
+
+      socket.deliver({ ...told, stage: 'continuo_end' });
+      await seconds(0);
+      expect(reads()).toBe(readsInTime + 3);
+      rows.current = [running(IN_CONTINUO_END)];
+      await seconds(1);
+      expect(reads()).toBe(readsInTime + 4);
+      expect(stage()).toBe('continuo end');
+    });
+
+    it('starts no read before the one under way has its answer, and shows a slow answer', async () => {
+      const rows = { current: [running(IN_CONTINUO_WAIT)] };
+      const { stage, socket } = await watching(rows);
+      const answers: ReturnType<typeof deferred>[] = [];
+      mockFetch.mockImplementation(() => {
+        answers.push(deferred());
+        return answers.at(-1)!.promise;
+      });
+
+      socket.deliver(told);
+      await seconds(3);
+      expect(answers).toHaveLength(1);
+
+      answers[0].resolve(await jsonResp({ tasks: [running(IN_RUNTIME)] }));
+      await seconds(0);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+    });
+
+    it('gives a read up that has had no answer for 10 seconds, and reads again', async () => {
+      const rows = { current: [running(IN_CONTINUO_WAIT)] };
+      const { stage, socket } = await watching(rows);
+      const signals: AbortSignal[] = [];
+      mockFetch.mockImplementation((_: RequestInfo | URL, { signal }: RequestInit) => {
+        signals.push(signal!);
+        return signals.length === 1 ? new Promise(() => {}) : jsonResp({ tasks: [running(IN_RUNTIME)] });
+      });
+
+      socket.deliver(told);
+      await seconds(9);
+      expect(signals.map(s => s.aborted)).toEqual([false]);
+      await seconds(1);
+      expect(signals.map(s => s.aborted)).toEqual([true, false]);
+      expect(stage()).toBe('dbt (no breakdown yet)');
+    });
   });
 });
 

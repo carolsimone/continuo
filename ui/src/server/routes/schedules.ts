@@ -4,6 +4,7 @@ import * as grpc from '@grpc/grpc-js';
 import { GrpcClient, userMetadata } from '../clients/grpc-client';
 import { executionOrderEdges } from './graph-edges';
 import { grpcDetails, sendGrpcError } from './grpc-status';
+import { toMedian } from './median';
 import { parseOperation } from './operation';
 import { parseLimit, parseOffset } from './paging';
 import { requireRequestId } from './request-id';
@@ -12,6 +13,11 @@ import { toISO } from './timestamp';
 const DEFAULT_RUNS_PAGE = 10;
 // run-controller clamps ListRuns page_size to this ceiling.
 const MAX_RUNS_PAGE = 200;
+
+// How many of its last runs the performance of a schedule is of.
+const DEFAULT_PERFORMANCE_RUNS = 14;
+// run-controller clamps GetSchedulePerformance runs to this ceiling.
+const MAX_PERFORMANCE_RUNS = 30;
 
 // The code of a 409 that refuses a cron edit because another edit saved first.
 const STALE_VERSION_CODE = 'stale_version';
@@ -45,6 +51,57 @@ function toScheduleSummary(s: any) {
     last_run_at: toISO(s.last_run_at),
     last_run_status: s.last_run_status ?? '',
     last_run_id: s.last_run_id || null,
+  };
+}
+
+// toRunSummary renders a RunService RunSummary: one completed run of a schedule.
+function toRunSummary(r: any) {
+  return {
+    run_id: r.run_id,
+    schedule_name: r.schedule_name,
+    status: r.status,
+    created_at: r.created_at || null,
+    completed_at: r.completed_at || null,
+    failure_reason: r.failure_reason || null,
+    release_id: r.release_id || null,
+  };
+}
+
+// toNodeTime renders a RunService NodeTime: what every attempt of a run took, split by
+// system. A system with no stage of known length has null milliseconds, never 0. A run with
+// no dispatched attempt has no node time: null.
+function toNodeTime(t: any) {
+  if (!t) return null;
+  const system = (s: any) => ({
+    milliseconds: s?.milliseconds == null ? null : Number(s.milliseconds),
+    unknown: Boolean(s?.unknown),
+  });
+  return {
+    whole_milliseconds: Number(t.whole_milliseconds),
+    continuo: system(t.continuo),
+    kubernetes: system(t.kubernetes),
+    runtime: system(t.runtime),
+    warehouse: system(t.warehouse),
+    no_breakdown_milliseconds: t.no_breakdown_milliseconds == null ? null : Number(t.no_breakdown_milliseconds),
+    unknown_milliseconds: Number(t.unknown_milliseconds),
+    whole_incomplete: Boolean(t.whole_incomplete),
+  };
+}
+
+// toNodeSystemMedians renders a RunService NodeSystemMedians: the median times of one node.
+function toNodeSystemMedians(n: any) {
+  return {
+    project_name: n.project_name,
+    schema_name: n.schema_name,
+    table_name: n.table_name,
+    node_type: n.node_type,
+    runs: Number(n.runs),
+    whole_milliseconds: toMedian(n.whole_milliseconds),
+    continuo_milliseconds: toMedian(n.continuo_milliseconds),
+    kubernetes_milliseconds: toMedian(n.kubernetes_milliseconds),
+    runtime_milliseconds: toMedian(n.runtime_milliseconds),
+    warehouse_milliseconds: toMedian(n.warehouse_milliseconds),
+    no_breakdown_milliseconds: toMedian(n.no_breakdown_milliseconds),
   };
 }
 
@@ -157,16 +214,28 @@ export function createSchedulesRouter(client: GrpcClient) {
     };
     client.listRuns(request, (err: any, resp: any) => {
       if (err) return sendGrpcError(res, err);
-      const runs = (resp.runs || []).map((r: any) => ({
-        run_id: r.run_id,
-        schedule_name: r.schedule_name,
-        status: r.status,
-        created_at: r.created_at || null,
-        completed_at: r.completed_at || null,
-        failure_reason: r.failure_reason || null,
-        release_id: r.release_id || null,
-      }));
-      res.json({ runs, total_count: Number(resp.total_count ?? 0) });
+      res.json({ runs: (resp.runs || []).map(toRunSummary), total_count: Number(resp.total_count ?? 0) });
+    });
+  });
+
+  // GET /api/schedules/:name/performance?runs= — where the time of the schedule's last
+  // completed runs went (newest first): the node time of each run, split by system, and the
+  // median times of each node over those runs.
+  router.get('/:name/performance', (req, res) => {
+    const request = {
+      schedule_name: req.params.name,
+      runs: parseLimit(req.query.runs, { def: DEFAULT_PERFORMANCE_RUNS, max: MAX_PERFORMANCE_RUNS }),
+    };
+    client.getSchedulePerformance(request, (err: any, resp: any) => {
+      if (err) return sendGrpcError(res, err);
+      res.json({
+        runs: (resp.runs || []).map((r: any) => ({
+          ...toRunSummary(r.run),
+          kind: r.run.kind,
+          node_time: toNodeTime(r.node_time),
+        })),
+        nodes: (resp.nodes || []).map(toNodeSystemMedians),
+      });
     });
   });
 

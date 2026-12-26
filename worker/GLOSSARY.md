@@ -5,12 +5,16 @@ The worker runs each attempt's Job in its own cluster, following the recipe exec
 ## Language
 
 **Job network policy**:
-The NetworkPolicy that limits where the pod of a worker's Job, and of its check Jobs, may connect: the cluster's DNS, the worker's file port and the warehouse, never the Kubernetes API server or a cloud metadata address. It selects every pod the worker labels `continuo.dev/job-network`, so the worker's network policy check runs under it and proves the cluster enforces it.
+The NetworkPolicy that limits where the pod of a worker's Job, and of its check Jobs, may connect: the cluster's DNS, the worker's file port, its telemetry port and the warehouse, never the Kubernetes API server or a cloud metadata address. It selects every pod the worker labels `continuo.dev/job-network`, so the worker's network policy check runs under it and proves the cluster enforces it.
 _Avoid_: firewall, egress rules (alone), sandbox
 
 **Blocked connection**:
 A connection from a Job's pod that the cluster's network does not let through, whether it answers with an error or stays silent. A new pod's first connections can be blocked until the network knows the pod's address.
 _Avoid_: refused connection (a refusal is the worker's answer), rejected connection (a rejection is the end of a candidate release that failed)
+
+**Telemetry port**:
+The worker's port that takes the node telemetry of its Jobs' pods, and only that of a live pod of one of its own Jobs, which the pod proves with its pod token.
+_Avoid_: OTLP endpoint, collector, metrics port (the worker's own metrics are on that one)
 
 **Paused worker**:
 A worker its tenant has paused with its pause switch (the key `paused` of its settings ConfigMap): its running Jobs finish, it takes no new Run, and its own check Jobs keep their schedule.

@@ -26,6 +26,7 @@ var worker = workerconn.Identity{TenantID: "acme", WorkerID: "w1"}
 
 type rig struct {
 	buffer   *fakes.FakeLiveOutputBuffer
+	numbers  *fakes.FakeLiveNumbersStore
 	attempts *fakes.FakeAttemptWatchReader
 	svc      *liveoutput.Service
 	taskID   uuid.UUID
@@ -34,12 +35,12 @@ type rig struct {
 
 func newRig(t *testing.T) rig {
 	t.Helper()
-	r := rig{buffer: fakes.NewFakeLiveOutputBuffer(1 << 20), attempts: fakes.NewFakeAttemptWatchReader(), taskID: uuid.New()}
+	r := rig{buffer: fakes.NewFakeLiveOutputBuffer(1 << 20), numbers: fakes.NewFakeLiveNumbersStore(), attempts: fakes.NewFakeAttemptWatchReader(), taskID: uuid.New()}
 	r.attempt = model.WatchedAttempt{ID: uuid.New(), TenantID: worker.TenantID, WorkerID: worker.WorkerID, WorkerUp: true,
 		Status: pkgmodel.AttemptStatusQueued}
 	r.attempts.Put(t, r.taskID, 0, r.attempt)
 	r.svc = liveoutput.New(liveoutput.Config{Poll: 20 * time.Millisecond, ReadWait: 10 * time.Millisecond, Drain: 200 * time.Millisecond},
-		r.buffer, r.attempts, slog.New(slog.DiscardHandler))
+		r.buffer, r.numbers, r.attempts, slog.New(slog.DiscardHandler))
 	return r
 }
 
@@ -314,7 +315,7 @@ func TestAWatchSendsThePiecesThatLandJustBeforeItEnds(t *testing.T) {
 		_ = r.buffer.Append(ctx, r.attempt.ID, model.OutputPiece{Container: "dbt-job", Kind: model.OutputEnded})
 	}}
 	r.svc = liveoutput.New(liveoutput.Config{Poll: 20 * time.Millisecond, ReadWait: 10 * time.Millisecond, Drain: 200 * time.Millisecond},
-		late, r.attempts, slog.New(slog.DiscardHandler))
+		late, r.numbers, r.attempts, slog.New(slog.DiscardHandler))
 	w := watch(t, r, "")
 	select {
 	case err := <-w.done:
@@ -372,7 +373,7 @@ func TestAWatchWaitsForAContainerThatStartsWhileItEnds(t *testing.T) {
 		}()
 	}}
 	r.svc = liveoutput.New(liveoutput.Config{Poll: 20 * time.Millisecond, ReadWait: 10 * time.Millisecond, Drain: time.Second},
-		late, r.attempts, slog.New(slog.DiscardHandler))
+		late, r.numbers, r.attempts, slog.New(slog.DiscardHandler))
 	w := watch(t, r, "")
 	select {
 	case err := <-w.done:

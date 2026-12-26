@@ -4,9 +4,11 @@ import { GrpcClient, userMetadata } from '../clients/grpc-client';
 import { GrpcGraphClient } from '../clients/grpc-graph-client';
 import { sendGrpcError } from './grpc-status';
 import { requireRequestId } from './request-id';
+import { toMedian } from './median';
 import { parseLimit, parseOffset } from './paging';
 import { operationFromWire } from '../shared/operation';
 import { parseNodeOperation, parseNodeRunOperation } from './operation';
+import { toTaskAttempt } from './task-attempt';
 import { type NodeType } from '../generated/vocabulary.gen';
 
 const PYTHON_CSV: NodeType = 'python-csv';
@@ -48,6 +50,18 @@ function contractVersionDto(v: any) {
     same_as_version:    sameAs > 0 ? sameAs : null,
     continuo_contracts: v.continuo_contracts,
     ontology_version:   v.ontology_version,
+  };
+}
+
+// The medians of a node's last succeeded runs as the browser reads them. A run-controller
+// that sends no medians at all reads as a node with no succeeded run.
+function mediansDto(m: any) {
+  return {
+    runs: Number(m?.runs ?? 0),
+    stages: (m?.stages ?? []).map((s: any) => ({ stage: s.stage, milliseconds: toMedian(s.milliseconds) })),
+    whole_milliseconds: toMedian(m?.whole_milliseconds),
+    cpu_time_milliseconds: toMedian(m?.cpu_time_milliseconds),
+    memory_peak_bytes: toMedian(m?.memory_peak_bytes),
   };
 }
 
@@ -126,7 +140,9 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
     });
   });
 
-  // GET /api/nodes/:project/:schema/:table/runs — last 50 raw runs on this node
+  // GET /api/nodes/:project/:schema/:table/runs — the node's last 50 tasks,
+  // newest run first, each with its attempts as GET /api/runs/:id/attempts
+  // returns them, and the medians of its last succeeded runs
   router.get('/:project/:schema/:table/runs', (req, res) => {
     const operation = parseNodeOperation(req.query.operation);
     if (operation === null) return res.status(400).json({ error: 'invalid operation' });
@@ -145,6 +161,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
           schedule_name:    r.schedule_name,
           kind:             r.kind,
           run_status:       r.run_status,
+          node_type:        r.node_type || '',
           task_id:          r.task_id,
           task_status:      r.task_status,
           attempt:          Number(r.attempt ?? 0),
@@ -159,6 +176,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
           run_results_uri:  r.run_results_uri || null,
           operation:        operationFromWire(r.operation),
           blocking_objects: r.blocking_objects ?? [],
+          attempts:         (r.attempts ?? []).map(toTaskAttempt),
         }));
         const outage = response.outage
           ? {
@@ -168,7 +186,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
               run_id:       response.outage.run_id,
             }
           : null;
-        res.json({ tasks, outage });
+        res.json({ tasks, outage, medians: mediansDto(response.medians) });
       },
     );
   });

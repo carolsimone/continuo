@@ -1135,7 +1135,7 @@ Call: include "continuo.egress.allowlistAdmits" (dict "host" $h "port" $p "allow
 {{- end -}}
 
 {{/* The names of every Service the chart can render for a workload (each
-`components` entry, egress-proxy, the worker's file port, and the bundled
+`components` entry, egress-proxy, the worker, and the bundled
 Postgres, Redis, Neo4j, MinIO and Dex) in the forms a client may use: <name>, <name>.<namespace>,
 <name>.<namespace>.svc and <name>.<namespace>.svc.cluster.local, as a JSON list.
 They are pods of the release's namespace. */}}
@@ -2128,6 +2128,17 @@ value outside 1-168 fails the render.
 {{- fail (printf "runs.taskTimeoutHours=%v must be a whole number of hours from 1 to 168" $r.taskTimeoutHours) -}}
 {{- end -}}
 {{- mul $h 3600 -}}
+{{- end -}}
+
+{{/*
+NODE_TELEMETRY_QUERY_LIST_DAYS for the shared ConfigMap:
+nodeTelemetry.queryListDays. A release without a nodeTelemetry block, or without
+the key (for example after helm upgrade --reuse-values), gets 90; a value that is
+not a whole number from 1 to 36500 (100 years) fails the render.
+*/ -}}
+{{- define "continuo.nodeTelemetry.queryListDays" -}}
+{{- $n := .Values.nodeTelemetry | default dict -}}
+{{- include "continuo.wholeNumber" (dict "key" "nodeTelemetry.queryListDays" "value" (dig "queryListDays" 90 $n) "min" 1 "max" 36500 "rule" "from 1 to 36500") -}}
 {{- end -}}
 
 {{/*

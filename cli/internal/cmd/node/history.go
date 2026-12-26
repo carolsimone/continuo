@@ -38,6 +38,9 @@ type nodeRun struct {
 	// ContentHash is the node's content hash in the release the run ran on, as
 	// run-controller records it. Empty for runs that name no release.
 	ContentHash string `json:"content_hash,omitempty"`
+	// NodeType is the node's type in the same release, which can differ from the
+	// type it has now. Empty for runs that name no release.
+	NodeType string `json:"node_type,omitempty"`
 	// WaitReason, WaitingOnRunID and WaitingSince say why the run's pending
 	// task waits besides its upstreams, on which run and since when; each is
 	// omitted when run-controller leaves it empty.
@@ -91,7 +94,7 @@ Output (stdout, JSON): up to 50 runs, newest first.
    "created_at":string,"started_at":string,"completed_at":string,
    "error_message":string,"failure_class":string,"failure_reason":string,
    "log_s3_key":string,"run_results_uri":string,"operation":string,
-   "content_hash":string,
+   "content_hash":string,"node_type":string,
    "wait_reason":string,"waiting_on_run_id":string,"waiting_since":string,
    "blocking_objects":[string]}]}
   attempt is the zero-based number of the task's current attempt (0 on the
@@ -99,13 +102,16 @@ Output (stdout, JSON): up to 50 runs, newest first.
   task_status is one of: pending|dispatched|queued|running|stopping|succeeded|failed|cancelled|skipped.
   failure_class and failure_reason say why the latest attempt
   failed. run_status, started_at, completed_at, error_message,
-  failure_class, failure_reason, log_s3_key, run_results_uri, and content_hash
-  are omitted when empty. run_results_uri points at the structured result
+  failure_class, failure_reason, log_s3_key, run_results_uri, content_hash, and
+  node_type are omitted when empty. run_results_uri points at the structured result
   block the run's container printed — python-family nodes (python-node,
   python-csv, python-api) always emit one, dbt nodes never do. An unknown node returns {"runs":[]}, not an error.
 
 content_hash is the node's content hash in the release the run ran on, as
-run-controller records it; it is omitted for runs that name no release.
+run-controller records it. node_type is the node's type in that release: dbt-model,
+dbt-seed, dbt-snapshot, python-node, python-csv or python-api. A node that was a dbt
+model and is a Python node now keeps dbt-model on its older runs. Both are omitted
+for runs that name no release.
 
 wait_reason is node_lease while the task waits for another run to release its node:
 another run's task is writing this node, and this run's pending task starts
@@ -131,7 +137,7 @@ Errors:
   internal   (exit 6)  unexpected server error`,
 		Example: "  continuo node history finance analytics orders --operation test",
 		Annotations: map[string]string{
-			"output_schema": `{"runs":[{"run_id":"string","schedule_name":"string","kind":"string","run_status":"string","task_id":"string","task_status":"string","attempt":"number","image_tag":"string","created_at":"string","started_at":"string","completed_at":"string","error_message":"string","failure_class":"string","failure_reason":"string","log_s3_key":"string","run_results_uri":"string","operation":"string","content_hash":"string","wait_reason":"string","waiting_on_run_id":"string","waiting_since":"string","blocking_objects":["string"]}]}`,
+			"output_schema": `{"runs":[{"run_id":"string","schedule_name":"string","kind":"string","run_status":"string","task_id":"string","task_status":"string","attempt":"number","image_tag":"string","created_at":"string","started_at":"string","completed_at":"string","error_message":"string","failure_class":"string","failure_reason":"string","log_s3_key":"string","run_results_uri":"string","operation":"string","content_hash":"string","node_type":"string","wait_reason":"string","waiting_on_run_id":"string","waiting_since":"string","blocking_objects":["string"]}]}`,
 			"exit_codes":    `[0,2,5,6]`,
 		},
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -195,6 +201,7 @@ func toHistoryPayload(runs []*runv1.NodeTask) historyPayload {
 			RunResultsURI:  r.GetRunResultsUri(),
 			Operation:      r.GetOperation(),
 			ContentHash:    r.GetContentHash(),
+			NodeType:       r.GetNodeType(),
 			WaitReason:     r.GetWaitReason(),
 			WaitingOnRunID: r.GetWaitingOnRunId(),
 			WaitingSince:   r.GetWaitingSince(),

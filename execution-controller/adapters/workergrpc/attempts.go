@@ -19,12 +19,16 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/num"
+	"github.com/carolsimone/continuo/pkg/pgtext"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe/recipepb"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -550,6 +554,7 @@ func intentToProto(in domain.Intent, epoch uint64) (*workerv1.ToWorker, error) {
 	case domain.IntentKindRun:
 		out.Kind = &workerv1.Intent_Run{Run: &workerv1.Run{
 			Attempt: in.Attempt.String(), StartBy: timestamppb.New(in.StartBy), Recipe: recipepb.ToProto(in.Recipe),
+			TaskAttempt: taskAttemptToProto(in.TaskAttempt),
 		}}
 	case domain.IntentKindStop:
 		out.Kind = &workerv1.Intent_Stop{Stop: &workerv1.Stop{Attempt: in.Attempt.String()}}
@@ -568,6 +573,17 @@ func intentToProto(in domain.Intent, epoch uint64) (*workerv1.ToWorker, error) {
 	return &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: out}}, nil
 }
 
+// taskAttemptToProto names the attempt of a task a Run runs, nil for the Run of
+// any other Job.
+func taskAttemptToProto(a *domain.TaskAttempt) *workerv1.TaskAttempt {
+	if a == nil {
+		return nil
+	}
+	return &workerv1.TaskAttempt{Tenant: a.TenantID, Project: a.ProjectName, Schema: a.SchemaName, Table: a.TableName,
+		Schedule: a.ScheduleName, Run: a.RunID, Task: a.TaskID, Number: num.ClampInt32(a.Number), Release: a.ReleaseID,
+		TaskReadyAt: timeToProto(a.TaskReadyAt), DispatchedAt: timeToProto(a.DispatchedAt)}
+}
+
 func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
 	attempt, err := uuid.Parse(p.GetAttempt())
 	if err != nil {
@@ -581,10 +597,49 @@ func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
 	return out, nil
 }
 
-// telemetryFromProto is what the worker told of an attempt in Kubernetes.
+// telemetryFromProto is the attempt's moments the worker told, and where its pod
+// runs.
 func telemetryFromProto(t *workerv1.AttemptTelemetry) domain.Telemetry {
 	return domain.Telemetry{JobCreatedAt: timeFromProto(t.GetJobCreatedAt()), PodHasMachineAt: timeFromProto(t.GetPodHasMachineAt()),
-		PodName: t.GetPodName(), MachineName: t.GetMachineName()}
+		PodName: t.GetPodName(), MachineName: t.GetMachineName(), MainContainerStartedAt: timeFromProto(t.GetMainContainerStartedAt()),
+		CodeStartedAt: timeFromProto(t.GetCodeStartedAt()), RuntimeExitedAt: timeFromProto(t.GetRuntimeExitedAt())}
+}
+
+// nodeTelemetryFromProto is what the worker says an attempt's node telemetry adds up
+// to, nil when it tells nothing of it.
+func nodeTelemetryFromProto(t *workerv1.NodeTelemetry) *pkgmodel.NodeTelemetry {
+	if proto.Size(t) == 0 {
+		return nil
+	}
+	out := &pkgmodel.NodeTelemetry{CPUTime: lengthFromProto(t.GetCpuTime()), MemoryPeakBytes: t.MemoryPeakBytes,
+		RuntimeStart: lengthFromProto(t.GetRuntimeStart()), WarehouseTime: lengthFromProto(t.GetWarehouseTime()),
+		RuntimeWork: lengthFromProto(t.GetRuntimeWork())}
+	for _, q := range t.GetQueryTotals() {
+		out.QueryTotals = append(out.QueryTotals, pkgmodel.QueryTotals{Kind: q.GetKind(), Count: q.GetCount(), Time: q.GetTime().AsDuration(), Rows: q.Rows})
+	}
+	for _, q := range t.GetQueries() {
+		out.Queries = append(out.Queries, pkgmodel.ListedQuery{Position: q.GetPosition(), Kind: q.GetKind(), Table: q.GetTable(),
+			SentAfter: q.GetSentAfter().AsDuration(), Time: q.GetTime().AsDuration(), Rows: q.Rows,
+			BeforeCodeStart: q.GetBeforeCodeStart(), Failed: q.GetFailed()})
+	}
+	return out
+}
+
+// lengthFromProto is the length of time d carries, nil when the worker left it
+// unset.
+func lengthFromProto(d *durationpb.Duration) *time.Duration {
+	if d == nil {
+		return nil
+	}
+	return new(d.AsDuration())
+}
+
+// timeToProto is t as the protocol carries it, unset when t is nil.
+func timeToProto(t *time.Time) *timestamppb.Timestamp {
+	if t == nil {
+		return nil
+	}
+	return timestamppb.New(*t)
 }
 
 // timeFromProto is the time ts carries, nil when the worker left it unset.
@@ -596,6 +651,14 @@ func timeFromProto(ts *timestamppb.Timestamp) *time.Time {
 	return &t
 }
 
+// storableBlock is a result block with no zero byte. A block is JSON, which
+// writes one of its message as an escape that becomes a zero byte again once the
+// block is read, so both forms are replaced.
+func storableBlock(block string) string { return string(pgtext.JSON([]byte(pgtext.Text(block)))) }
+
+// exitFromProto reads an exit record. A container may print a zero byte, which
+// Postgres cannot store, so each text that comes from a container or from
+// Kubernetes has U+FFFD in place of it (pgtext).
 func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 	attempt, err := uuid.Parse(e.GetAttempt())
 	if err != nil {
@@ -603,20 +666,21 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 	}
 	rec := model.ExitRecord{
 		Ending: pkgmodel.WorkerEnding(e.GetEnding()), Refusal: pkgmodel.WorkerRefusal(e.GetRefusal()),
-		PlatformText: e.GetPlatformText(), ResultBlock: e.GetResultBlock(), LastLines: e.GetLastLines(),
+		PlatformText: pgtext.Text(e.GetPlatformText()), ResultBlock: storableBlock(e.GetResultBlock()), LastLines: pgtext.Text(e.GetLastLines()),
 		JobSucceeded: e.GetJobSucceeded(), LogLocation: e.GetLogLocation(), Digest: e.GetDigest(),
 		CustomerLog: e.GetCustomerLog(), CustomerLogComplete: e.GetCustomerLogComplete(),
 		Intent: e.GetIntent(), DoneUpTo: e.GetDoneUpTo(), Telemetry: telemetryFromProto(e.GetTelemetry()),
+		NodeTelemetry: nodeTelemetryFromProto(e.GetNodeTelemetry()),
 	}
 	for _, c := range e.GetContainers() {
 		end := model.ContainerEnd{Name: c.GetName(), Init: c.GetInit(), Terminated: c.GetTerminated(),
-			ExitCode: c.GetExitCode(), Reason: c.GetReason(), Message: c.GetMessage(), ResultBlock: c.GetResultBlock(),
+			ExitCode: c.GetExitCode(), Reason: pgtext.Text(c.GetReason()), Message: pgtext.Text(c.GetMessage()), ResultBlock: storableBlock(c.GetResultBlock()),
 			StartedAt: timeFromProto(c.GetStartedAt()), FinishedAt: timeFromProto(c.GetFinishedAt())}
 		rec.Containers = append(rec.Containers, end)
 	}
 	for _, f := range e.GetFiles() {
 		rec.Files = append(rec.Files, model.FileEnd{File: f.GetFile(), Output: f.GetOutput(),
-			State: pkgmodel.WorkerFileState(f.GetState()), Detail: f.GetDetail(), Location: f.GetLocation()})
+			State: pkgmodel.WorkerFileState(f.GetState()), Detail: pgtext.Text(f.GetDetail()), Location: f.GetLocation()})
 	}
 	return attempt, rec, nil
 }

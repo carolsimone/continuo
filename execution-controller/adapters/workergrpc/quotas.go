@@ -10,9 +10,9 @@ import (
 
 // WithQuotas holds each tenant's worker to its tenant's quota on the calls
 // that move files (Fetch and Deliver: a stream each while the call runs, and
-// the bytes of its file) and live output (Output: its bytes). A call over its
-// tenant's quota waits, so only that tenant's worker slows down. Without it
-// the port holds no tenant to a quota.
+// the bytes of its file), live output and live numbers (Output and Numbers:
+// their bytes, as one). A call over its tenant's quota waits, so only that
+// tenant's worker slows down. Without it the port holds no tenant to a quota.
 func WithQuotas(limiter *quotas.Limiter) Option {
 	return func(s *Server) { s.quotas = limiter }
 }
@@ -44,7 +44,7 @@ func (s *Server) fileBytes(ctx context.Context, tenant, direction string, n int)
 }
 
 // outputBytes waits until tenant's quota lets n more bytes of its
-// containers' live output move.
+// containers' live output, or of its attempts' live numbers, move.
 func (s *Server) outputBytes(ctx context.Context, tenant string, n int) error {
 	if s.quotas == nil || n == 0 {
 		return nil

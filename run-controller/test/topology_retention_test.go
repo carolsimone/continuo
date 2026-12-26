@@ -25,8 +25,7 @@ func TestTopologyRetention_PrunesOnlyOldUnreferencedReleases(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(nopWriter{}, nil))
 	factory := func() uow.UnitOfWork {

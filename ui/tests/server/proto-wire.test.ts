@@ -4,6 +4,8 @@ import * as grpc from '@grpc/grpc-js';
 import path from 'path';
 import express from 'express';
 import request from 'supertest';
+import { createAttemptsRouter } from '../../src/server/routes/attempts';
+import { createNodesRouter } from '../../src/server/routes/nodes';
 import { createRunsRouter } from '../../src/server/routes/runs';
 import { createSchedulesRouter } from '../../src/server/routes/schedules';
 
@@ -59,9 +61,9 @@ describe('proto wire: run.proto', () => {
     expect(svc).toBeTruthy();
     for (const rpc of [
       'StartRun', 'StartRerun', 'StartSingleNodeRun', 'PreviewSingleNodeRun', 'StartRebase', 'PreviewRebase',
-      'CancelRun', 'GetRun', 'ListRuns', 'ListTasks', 'ListRunAttempts', 'GetRunGraph',
+      'CancelRun', 'GetRun', 'ListRuns', 'ListTasks', 'ListRunAttempts', 'ListAttemptQueries', 'GetRunGraph',
       'ListNodeTasks', 'ListNodes', 'ListNodeNames', 'ListNodeProjects',
-      'ListSchedules', 'GetScheduleGraph', 'ListScheduleTopologies',
+      'ListSchedules', 'GetScheduleGraph', 'GetSchedulePerformance', 'ListScheduleTopologies',
       'UpsertSchedule', 'DeleteSchedule', 'PreviewSchedule',
     ]) {
       expect(svc[rpc], `missing rpc method: ${rpc}`).toBeTruthy();
@@ -333,6 +335,344 @@ describe('proto wire: run.proto', () => {
     expect(graph.body.promotion_seq).toBe(4);
   });
 
+  it("a run's attempts and a node's history read each attempt, and where its time went, as the proto declares it", async () => {
+    // Both fake RPCs answer through the real serializers, so a misspelled field
+    // is dropped, an int64 reaches the route as the string the wire gives,
+    // an unknown stage has the 0 run-controller sends for it, and a number that
+    // was not measured is not on the wire at all.
+    const attempts = [
+      {
+        task_id: 't1', attempt: 0, job_name: 'orders-t1', status: 'failed', failure_class: 'resource', failure_reason: 'oom_killed',
+        dispatched_at: { seconds: 1798178400, nanos: 0 }, started_at: { seconds: 1798178403, nanos: 0 },
+        finished_at: { seconds: 1798178413, nanos: 0 }, execution_seconds: 10,
+        telemetry: {
+          stages: [
+            { stage: 'continuo_lease_wait', state: 'unknown', milliseconds: 0 },
+            { stage: 'continuo_wait', state: 'ended', milliseconds: 120 },
+            { stage: 'kubernetes_wait', state: 'ended', milliseconds: 0 },
+            { stage: 'kubernetes_start', state: 'ended', milliseconds: 2880 },
+            { stage: 'runtime', state: 'ended', milliseconds: 3_000_000_000 },
+            { stage: 'continuo_end', state: 'ended', milliseconds: 500 },
+          ],
+          whole_milliseconds: 3_000_003_500, end_recorded_at: { seconds: 1798178414, nanos: 500_000_000 },
+          pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+          cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800,
+        },
+      },
+      {
+        task_id: 't1', attempt: 1, job_name: 'orders-t1-r1', status: 'dispatched', dispatched_at: { seconds: 1798178414, nanos: 0 },
+        telemetry: { stages: [{ stage: 'continuo_wait', state: 'current', milliseconds: 90 }], whole_milliseconds: 90 },
+      },
+      { task_id: 't1', attempt: 2, job_name: 'orders-t1-r2', status: 'failed', dispatched_at: { seconds: 1798178415, nanos: 0 } },
+      {
+        task_id: 't1', attempt: 3, job_name: 'orders-t1-r3', status: 'succeeded', dispatched_at: { seconds: 1798178416, nanos: 0 },
+        telemetry: {
+          stages: [
+            { stage: 'runtime_start', state: 'ended', milliseconds: 3100 },
+            { stage: 'warehouse_time', state: 'ended', milliseconds: 35600 },
+            { stage: 'runtime_work', state: 'ended', milliseconds: 3300 },
+          ],
+          whole_milliseconds: 42000, cpu_time_milliseconds: 0,
+          query_totals: [{ kind: 'SELECT', count: 311, milliseconds: 19600.5 }, { kind: 'CREATE', count: 1, milliseconds: 16000, rows: 0 }],
+        },
+      },
+    ];
+    const wanted = [
+      {
+        task_id: 't1', attempt: 0, job_name: 'orders-t1', status: 'failed', failure_class: 'resource', failure_reason: 'oom_killed',
+        dispatched_at: '2026-12-25T06:00:00.000Z', queued_at: null, started_at: '2026-12-25T06:00:03.000Z',
+        finished_at: '2026-12-25T06:00:13.000Z', execution_seconds: 10,
+        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
+        telemetry: {
+          stages: [
+            { stage: 'continuo_lease_wait', state: 'unknown', milliseconds: null },
+            { stage: 'continuo_wait', state: 'ended', milliseconds: 120 },
+            { stage: 'kubernetes_wait', state: 'ended', milliseconds: 0 },
+            { stage: 'kubernetes_start', state: 'ended', milliseconds: 2880 },
+            { stage: 'runtime', state: 'ended', milliseconds: 3_000_000_000 },
+            { stage: 'continuo_end', state: 'ended', milliseconds: 500 },
+          ],
+          whole_milliseconds: 3_000_003_500, end_recorded_at: '2026-12-25T06:00:14.500Z',
+          pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+          // Nobody told how the runtime splits, so nothing is known of its queries.
+          cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800, query_count: null,
+        },
+      },
+      {
+        task_id: 't1', attempt: 1, job_name: 'orders-t1-r1', status: 'dispatched', failure_class: null, failure_reason: null,
+        dispatched_at: '2026-12-25T06:00:14.000Z', queued_at: null, started_at: null, finished_at: null, execution_seconds: null,
+        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
+        telemetry: {
+          stages: [{ stage: 'continuo_wait', state: 'current', milliseconds: 90 }],
+          whole_milliseconds: 90, end_recorded_at: null, pod_name: null, machine_name: null,
+          cpu_time_milliseconds: null, memory_peak_bytes: null, query_count: null,
+        },
+      },
+      {
+        task_id: 't1', attempt: 2, job_name: 'orders-t1-r2', status: 'failed', failure_class: null, failure_reason: null,
+        dispatched_at: '2026-12-25T06:00:15.000Z', queued_at: null, started_at: null, finished_at: null, execution_seconds: null,
+        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
+        telemetry: null,
+      },
+      {
+        task_id: 't1', attempt: 3, job_name: 'orders-t1-r3', status: 'succeeded', failure_class: null, failure_reason: null,
+        dispatched_at: '2026-12-25T06:00:16.000Z', queued_at: null, started_at: null, finished_at: null, execution_seconds: null,
+        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
+        telemetry: {
+          stages: [
+            { stage: 'runtime_start', state: 'ended', milliseconds: 3100 },
+            { stage: 'warehouse_time', state: 'ended', milliseconds: 35600 },
+            { stage: 'runtime_work', state: 'ended', milliseconds: 3300 },
+          ],
+          whole_milliseconds: 42000, end_recorded_at: null, pod_name: null, machine_name: null,
+          cpu_time_milliseconds: 0, memory_peak_bytes: null, query_count: 312,
+        },
+      },
+    ];
+    const through = (rpc: string, res: Record<string, unknown>) => {
+      const m = runMethod(rpc);
+      return m.responseDeserialize(m.responseSerialize(res));
+    };
+    const client = {
+      listRunAttempts: (_req: any, cb: any) => cb(null, through('ListRunAttempts', { attempts, total_count: 4 })),
+      listNodeTasks: (_req: any, cb: any) => cb(null, through('ListNodeTasks', {
+        tasks: [{ run_id: 'run-1', task_id: 't1', node_type: 'dbt-model', attempts }, { run_id: 'run-0', task_id: 't0' }],
+      })),
+    };
+    const app = express();
+    app.use('/api/runs', createRunsRouter(client as any));
+    app.use('/api/nodes', createNodesRouter(client as any, {} as any));
+
+    const ofRun = await request(app).get('/api/runs/run-1/attempts');
+    const ofNode = await request(app).get('/api/nodes/svc/sch/orders/runs');
+
+    expect(ofRun.body.attempts).toEqual(wanted);
+    expect(ofNode.body.tasks[0].attempts).toEqual(wanted);
+    expect(ofNode.body.tasks[1].attempts).toEqual([]);
+    // The node's type in the release of each run; none for a run that names no release.
+    expect(ofNode.body.tasks.map((t: any) => t.node_type)).toEqual(['dbt-model', '']);
+  });
+
+  it("a node's history reads the medians of its last succeeded runs as the proto declares them", async () => {
+    // Through the real serializers a 0 is not on the wire, and neither is a median no
+    // run has a number for: the first must read 0 and the second null.
+    const m = runMethod('ListNodeTasks');
+    const answer = (medians?: Record<string, unknown>) => {
+      const client = {
+        listNodeTasks: (_req: any, cb: any) => cb(null, m.responseDeserialize(m.responseSerialize({ tasks: [], medians }))),
+      };
+      const app = express();
+      app.use('/api/nodes', createNodesRouter(client as any, {} as any));
+      return request(app).get('/api/nodes/svc/sch/orders/runs');
+    };
+
+    const told = await answer({
+      runs: 10,
+      stages: [
+        { stage: 'continuo_lease_wait', milliseconds: { value: 0, runs: 9 } },
+        { stage: 'warehouse_time', milliseconds: { value: 35600, runs: 10 } },
+      ],
+      whole_milliseconds: { value: 48300, runs: 9 },
+      memory_peak_bytes: { value: '5368709120', runs: 1 },
+    });
+    expect(told.body.medians).toEqual({
+      runs: 10,
+      stages: [
+        { stage: 'continuo_lease_wait', milliseconds: { value: 0, runs: 9 } },
+        { stage: 'warehouse_time', milliseconds: { value: 35600, runs: 10 } },
+      ],
+      whole_milliseconds: { value: 48300, runs: 9 },
+      cpu_time_milliseconds: null,
+      memory_peak_bytes: { value: 5368709120, runs: 1 },
+    });
+
+    const none = {
+      runs: 0, stages: [], whole_milliseconds: null, cpu_time_milliseconds: null, memory_peak_bytes: null,
+    };
+    expect((await answer({})).body.medians).toEqual(none);
+    // A run-controller of the version before, which sends no medians.
+    expect((await answer()).body.medians).toEqual(none);
+  });
+
+  it("the queries route sends and reads an attempt's query list as the proto declares it", async () => {
+    // The fake RPC passes its request and its response through the real
+    // serializers: rows the warehouse did not report are not on the wire, and a 0 is.
+    const sent: unknown[] = [];
+    const m = runMethod('ListAttemptQueries');
+    const client = {
+      listAttemptQueries: (req: any, cb: any) => {
+        sent.push(m.requestDeserialize(m.requestSerialize(req)));
+        cb(null, m.responseDeserialize(m.responseSerialize({
+          state: 'listed',
+          queries: [
+            { position: 1, kind: 'SELECT', sent_after_milliseconds: 2100.5, milliseconds: 0.42, rows: 14, before_code_start: true },
+            { position: 9, kind: 'INSERT', table: 'analytics.orders', sent_after_milliseconds: 5200, milliseconds: 15400.25, rows: 0, failed: true },
+            { position: 10, kind: 'COMMIT', sent_after_milliseconds: 20700, milliseconds: 3 },
+          ],
+          total_count: 312,
+          totals: [{ kind: 'SELECT', count: 311, milliseconds: 19600.5, rows: 1204 }, { kind: 'COMMIT', count: 1, milliseconds: 3 }],
+        })));
+      },
+    };
+    const app = express();
+    app.use('/api/attempts', createAttemptsRouter(client as any));
+
+    const res = await request(app).get(`/api/attempts/${REQUEST_ID}/1/queries`);
+
+    expect(res.status).toBe(200);
+    expect(sent).toEqual([{ task_id: REQUEST_ID, attempt: 1 }]);
+    expect(res.body).toEqual({
+      state: 'listed',
+      queries: [
+        {
+          position: 1, kind: 'SELECT', table: null, sent_after_milliseconds: 2100.5, milliseconds: 0.42, rows: 14,
+          before_code_start: true, failed: false,
+        },
+        {
+          position: 9, kind: 'INSERT', table: 'analytics.orders', sent_after_milliseconds: 5200, milliseconds: 15400.25, rows: 0,
+          before_code_start: false, failed: true,
+        },
+        {
+          position: 10, kind: 'COMMIT', table: null, sent_after_milliseconds: 20700, milliseconds: 3, rows: null,
+          before_code_start: false, failed: false,
+        },
+      ],
+      total_count: 312,
+      totals: [
+        { kind: 'SELECT', count: 311, milliseconds: 19600.5, rows: 1204 },
+        { kind: 'COMMIT', count: 1, milliseconds: 3, rows: null },
+      ],
+    });
+  });
+
+  describe("the performance route of a schedule", () => {
+    // The fake RPC passes its request and its response through the real serializers: a time
+    // nobody knows is not on the wire, and a 0 is.
+    function performanceApp(answer: Record<string, unknown> | grpc.ServiceError) {
+      const sent: unknown[] = [];
+      const m = runMethod('GetSchedulePerformance');
+      const client = {
+        getSchedulePerformance: (req: any, cb: any) => {
+          sent.push(m.requestDeserialize(m.requestSerialize(req)));
+          if (answer instanceof Error) return cb(answer);
+          cb(null, m.responseDeserialize(m.responseSerialize(answer)));
+        },
+      };
+      const app = express();
+      app.use('/api/schedules', createSchedulesRouter(client as any));
+      return { app, sent };
+    }
+
+    it('reads the node time of each run and the medians of each node as the proto declares them', async () => {
+      const { app } = performanceApp({
+        runs: [
+          {
+            run: {
+              run_id: 'run-2', schedule_name: 'daily', status: 'succeeded', kind: 'cron', release_id: 'rel-1',
+              created_at: '2026-12-26T01:00:00.000Z', completed_at: '2026-12-26T01:01:30.000Z',
+            },
+            node_time: {
+              whole_milliseconds: 130_000,
+              continuo: { milliseconds: 2_000 },
+              kubernetes: { milliseconds: 0 },
+              runtime: { unknown: true },
+              warehouse: { milliseconds: 80_000, unknown: true },
+              no_breakdown_milliseconds: 9_000,
+              unknown_milliseconds: 39_000,
+              whole_incomplete: true,
+            },
+          },
+          {
+            run: {
+              run_id: 'run-1', schedule_name: 'daily', status: 'failed', kind: 'manual', failure_reason: 'empty_selection',
+              created_at: '2026-12-25T01:00:00.000Z', completed_at: '2026-12-25T01:00:01.000Z',
+            },
+          },
+        ],
+        nodes: [
+          {
+            project_name: 'shop', schema_name: 'analytics', table_name: 'orders', node_type: 'dbt-model', runs: 5,
+            whole_milliseconds: { value: 3_000_000_000, runs: 5 },
+            continuo_milliseconds: { value: 0, runs: 5 },
+            warehouse_milliseconds: { value: 21_000, runs: 3 },
+          },
+          { project_name: 'shop', schema_name: 'analytics', table_name: 'broken', node_type: 'python-node' },
+        ],
+      });
+
+      const res = await request(app).get('/api/schedules/daily/performance');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        runs: [
+          {
+            run_id: 'run-2', schedule_name: 'daily', kind: 'cron', status: 'succeeded', failure_reason: null, release_id: 'rel-1',
+            created_at: '2026-12-26T01:00:00.000Z', completed_at: '2026-12-26T01:01:30.000Z',
+            node_time: {
+              whole_milliseconds: 130_000,
+              continuo: { milliseconds: 2_000, unknown: false },
+              kubernetes: { milliseconds: 0, unknown: false },
+              runtime: { milliseconds: null, unknown: true },
+              warehouse: { milliseconds: 80_000, unknown: true },
+              no_breakdown_milliseconds: 9_000,
+              unknown_milliseconds: 39_000,
+              whole_incomplete: true,
+            },
+          },
+          {
+            run_id: 'run-1', schedule_name: 'daily', kind: 'manual', status: 'failed', failure_reason: 'empty_selection', release_id: null,
+            created_at: '2026-12-25T01:00:00.000Z', completed_at: '2026-12-25T01:00:01.000Z',
+            node_time: null,
+          },
+        ],
+        nodes: [
+          {
+            project_name: 'shop', schema_name: 'analytics', table_name: 'orders', node_type: 'dbt-model', runs: 5,
+            whole_milliseconds: { value: 3_000_000_000, runs: 5 },
+            continuo_milliseconds: { value: 0, runs: 5 },
+            kubernetes_milliseconds: null,
+            runtime_milliseconds: null,
+            warehouse_milliseconds: { value: 21_000, runs: 3 },
+            no_breakdown_milliseconds: null,
+          },
+          {
+            project_name: 'shop', schema_name: 'analytics', table_name: 'broken', node_type: 'python-node', runs: 0,
+            whole_milliseconds: null, continuo_milliseconds: null, kubernetes_milliseconds: null,
+            runtime_milliseconds: null, warehouse_milliseconds: null, no_breakdown_milliseconds: null,
+          },
+        ],
+      });
+    });
+
+    it.each([
+      ['', 14],
+      ['?runs=7', 7],
+      ['?runs=30', 30],
+      ['?runs=500', 30],
+      ['?runs=0', 14],
+      ['?runs=many', 14],
+    ])('asks for the last runs the query "%s" names: %i', async (query, runs) => {
+      const { app, sent } = performanceApp({});
+
+      const res = await request(app).get(`/api/schedules/daily%20load/performance${query}`);
+
+      expect(res.body).toEqual({ runs: [], nodes: [] });
+      expect(sent).toEqual([{ schedule_name: 'daily load', runs }]);
+    });
+
+    it("answers a refused read with the status and the words of run-controller", async () => {
+      const refused = Object.assign(new Error('3 INVALID_ARGUMENT: schedule_name is required'), {
+        code: grpc.status.INVALID_ARGUMENT, details: 'schedule_name is required', metadata: new grpc.Metadata(),
+      });
+      const { app } = performanceApp(refused);
+
+      const res = await request(app).get('/api/schedules/daily/performance');
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'schedule_name is required' });
+    });
+  });
+
   it('UpsertSchedule request carries expected_version as an int64 at field 6, above 2^31 and at 0', () => {
     const method = runMethod('UpsertSchedule');
     const sent = {
@@ -468,8 +808,58 @@ describe('proto wire: run.proto', () => {
         dependents: [{ schema: 'bi', name: 'fx_rates_report', kind: 'view', owner: 'bi_owner', depth: 2, allowed: false }],
         drops: [{ schema: 'bi', name: 'fx_rates_report', kind: 'view', outcome: 'failed', error: 'Access Denied' }],
       },
+      telemetry: {
+        stages: [
+          { stage: 'continuo_wait', state: 'ended', milliseconds: '400' },
+          { stage: 'kubernetes_wait', state: 'ended', milliseconds: '600' },
+          { stage: 'kubernetes_start', state: 'ended', milliseconds: '4000' },
+          { stage: 'runtime_start', state: 'ended', milliseconds: '3200' },
+          { stage: 'warehouse_time', state: 'ended', milliseconds: '15800' },
+          { stage: 'runtime_work', state: 'ended', milliseconds: '1000' },
+          { stage: 'continuo_end', state: 'ended', milliseconds: '300' },
+        ],
+        whole_milliseconds: '25300',
+        task_ready_at: null,
+        job_created_at: { seconds: '100', nanos: 400_000_000 },
+        pod_has_machine_at: { seconds: '101', nanos: 0 },
+        end_recorded_at: { seconds: '125', nanos: 300_000_000 },
+        pod_name: 'core-sales-orders-2-x7k2p',
+        machine_name: 'machine-a',
+        main_container_started_at: { seconds: '105', nanos: 0 },
+        code_started_at: { seconds: '108', nanos: 700_000_000 },
+        runtime_exited_at: { seconds: '125', nanos: 0 },
+        // A number that was measured, a 0 included, stands on the wire: the loader
+        // names it in a field of its own too. One that was not measured has neither.
+        cpu_time_milliseconds: '0',
+        _cpu_time_milliseconds: 'cpu_time_milliseconds',
+        memory_peak_bytes: '412876800',
+        _memory_peak_bytes: 'memory_peak_bytes',
+        query_totals: [
+          { kind: 'SELECT', count: '311', milliseconds: 15_500.5, rows: '1204', _rows: 'rows' },
+          { kind: 'CREATE', count: '1', milliseconds: 299.5 },
+        ],
+      },
     };
-    const second = { ...attempt, task_id: 'task-2', attempt: 0, status: 'succeeded', dependents_check: null };
+    const second = {
+      ...attempt, task_id: 'task-2', attempt: 0, status: 'running', dependents_check: null,
+      telemetry: {
+        stages: [
+          { stage: 'continuo_lease_wait', state: 'ended', milliseconds: '3000' },
+          { stage: 'continuo_wait', state: 'current', milliseconds: '2000' },
+        ],
+        whole_milliseconds: '5000',
+        task_ready_at: { seconds: '97', nanos: 0 },
+        job_created_at: null,
+        pod_has_machine_at: null,
+        end_recorded_at: null,
+        pod_name: '',
+        machine_name: '',
+        main_container_started_at: null,
+        code_started_at: null,
+        runtime_exited_at: null,
+        query_totals: [],
+      },
+    };
     const resp = method.responseDeserialize(method.responseSerialize({
       attempts: [attempt, second], total_count: 2,
     }));

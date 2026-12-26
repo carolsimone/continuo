@@ -14,6 +14,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/projection"
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
+	"github.com/carolsimone/continuo/run-controller/domain/repository/repositorytest"
 	"github.com/carolsimone/continuo/run-controller/domain/schedule"
 	"github.com/carolsimone/continuo/run-controller/domain/seeds"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
@@ -44,6 +45,10 @@ type fakeStore struct {
 	drifts    map[string][]projection.ActiveRunDrift
 	latest    map[string]int64
 	completed map[string][]projection.RunSummary
+	// queryLists are the attempts of tenantA with their query lists.
+	queryLists *repositorytest.FakeAttempts
+	// timedRuns are the runs of schedules with the moments of their attempts.
+	timedRuns *repositorytest.FakeTimedRuns
 	// releaseRuns are the runs of every release, by tenant.
 	releaseRuns map[string][]projection.RunSummary
 	// outages are the open view outages by tenant and node key.
@@ -75,6 +80,9 @@ type fakeStore struct {
 
 	failWith error
 
+	// now is the time on run-controller's clock.
+	now time.Time
+
 	// Arguments of the last read.
 	taskFilter            *run.TaskStatus
 	taskLimit, taskOffset int
@@ -83,7 +91,6 @@ type fakeStore struct {
 	attemptOffset         int
 	runsLimit, runsOffset int
 	releaseRunsKind       string
-	nodeTasksLimit        int
 	nodeTasksOperation    model.Operation
 	nodesOperation        model.Operation
 	nodesSearch           string
@@ -104,6 +111,8 @@ func newStore() *fakeStore {
 		latest:    map[string]int64{},
 		completed: map[string][]projection.RunSummary{},
 
+		queryLists:  &repositorytest.FakeAttempts{TenantID: tenantA},
+		timedRuns:   &repositorytest.FakeTimedRuns{},
 		releaseRuns: map[string][]projection.RunSummary{},
 		outages:     map[string]map[topology.NodeKey]seeds.ViewOutage{},
 
@@ -207,6 +216,30 @@ func (f fakeAttempts) ListRunAttempts(_ context.Context, tenantID string, runID 
 	return matching, len(matching), nil
 }
 
+// fakeQueryLists reads the query lists of the store.
+type fakeQueryLists struct{ *fakeStore }
+
+var _ repository.QueryListReader = fakeQueryLists{}
+
+func (f fakeQueryLists) GetAttemptQueries(ctx context.Context, tenantID string, taskID uuid.UUID, attempt int32) (projection.AttemptQueries, error) {
+	if f.failWith != nil {
+		return projection.AttemptQueries{}, f.failWith
+	}
+	return f.queryLists.GetAttemptQueries(ctx, tenantID, taskID, attempt)
+}
+
+// fakeTimedRuns reads the timed runs of the store.
+type fakeTimedRuns struct{ *fakeStore }
+
+var _ repository.TimedRunReader = fakeTimedRuns{}
+
+func (f fakeTimedRuns) ListTimedRuns(ctx context.Context, tenantID, scheduleName string, limit int) ([]projection.TimedRun, error) {
+	if f.failWith != nil {
+		return nil, f.failWith
+	}
+	return f.timedRuns.ListTimedRuns(ctx, tenantID, scheduleName, limit)
+}
+
 type fakeRunReads struct{ *fakeStore }
 
 var _ repository.RunReadRepository = fakeRunReads{}
@@ -278,14 +311,17 @@ type fakeNodes struct{ *fakeStore }
 var _ repository.NodeReader = fakeNodes{}
 
 func (f fakeNodes) ListNodeTasks(_ context.Context, tenantID, _, _, _ string, operation model.Operation, limit int) ([]*projection.NodeRun, error) {
-	f.nodeTasksOperation, f.nodeTasksLimit = operation, limit
+	f.nodeTasksOperation = operation
 	if f.failWith != nil {
 		return nil, f.failWith
 	}
 	if tenantID != tenantA {
 		return nil, nil
 	}
-	return f.nodeTasks, nil
+	if limit <= 0 || limit > 50 {
+		limit = 50
+	}
+	return f.nodeTasks[:min(limit, len(f.nodeTasks))], nil
 }
 
 func (f fakeNodes) ListNodes(_ context.Context, tenantID, search, projectName string, operation model.Operation, dormantOnly bool, limit, offset int) ([]*projection.NodeSummary, int, error) {
@@ -395,13 +431,20 @@ func newCommandServer(store *fakeStore, cmds *fakeCommands) *runservice.Server {
 	return runservice.NewServer(reads, cmds, fakeSchedules{store}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
+// storeClock is a run-controller clock that reads the store's now.
+type storeClock struct{ *fakeStore }
+
+func (c storeClock) Now() time.Time { return c.now }
+
 // readsOf is the read services over the fakes of store.
 func readsOf(store *fakeStore) runservice.Reads {
 	return runservice.Reads{
 		Runs:     runreads.NewRunDetails(fakeRunDetails{store}, fakeTaskDetails{store}),
-		Attempts: runreads.NewAttempts(fakeAttempts{store}),
-		Nodes:    runreads.NewNodes(fakeNodes{store}, fakeOutages{store}, 30*time.Minute),
+		Attempts: runreads.NewAttempts(fakeAttempts{store}, storeClock{store}),
+		Queries:  runreads.NewQueryLists(fakeQueryLists{store}),
+		Nodes:    runreads.NewNodes(fakeNodes{store}, fakeOutages{store}, 30*time.Minute, storeClock{store}),
 		Graphs:   runreads.New(fakeRunReads{store}),
+		Times:    runreads.NewScheduleTimes(fakeTimedRuns{store}, storeClock{store}),
 
 		ScheduleGraphs: runreads.NewScheduleGraphs(fakeScheduleGraphs{store}),
 	}

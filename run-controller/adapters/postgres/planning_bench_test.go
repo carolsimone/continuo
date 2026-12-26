@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -73,23 +74,29 @@ func BenchmarkTaskSucceeded(b *testing.B) {
 // execution-controller writes of one attempt that succeeds, in the order it
 // writes them: one transaction a report, one attempt an iteration. The
 // consumer of task.status.updated:v1 applies one report at a time, so this is
-// the time one attempt takes of it.
+// the time one attempt takes of it. The last report tells what the attempt's node
+// telemetry adds up to: once with 10 queries, about as many as dbt sends to build
+// a table, and once with the most a report lists.
 func BenchmarkReportsOfOneAttempt(b *testing.B) {
-	b.Run(dag2000.name, func(b *testing.B) {
-		benchmarkReports(b, dag2000, func(keys []string, i int) (string, []run.AttemptReport) {
-			return keys[i%len(keys)], reportsOfOneAttempt()
+	for _, queries := range []int{10, 300} {
+		measured := measuredWith(queries)
+		b.Run(fmt.Sprintf("%s/%d-queries", dag2000.name, queries), func(b *testing.B) {
+			benchmarkReports(b, dag2000, func(keys []string, i int) (string, []run.AttemptReport) {
+				return keys[i%len(keys)], reportsOfOneAttempt(measured)
+			})
 		})
-	})
+	}
 }
 
 // reportsOfOneAttempt is every report execution-controller writes of an
 // attempt that succeeds, in order: it took the dispatch, the Job was created,
-// the pod got its machine, the main container started, the attempt succeeded.
-// Each carries what the ones before it carried.
-func reportsOfOneAttempt() []run.AttemptReport {
+// the pod got its machine, the main container started, the node's code started,
+// the attempt succeeded. Each carries what the ones before it carried, and the
+// last one measured.
+func reportsOfOneAttempt(measured *model.NodeTelemetry) []run.AttemptReport {
 	queuedAt := time.Now().Add(-time.Minute)
 	createdAt, placedAt := queuedAt.Add(time.Second), queuedAt.Add(2*time.Second)
-	startedAt, finishedAt := queuedAt.Add(10*time.Second), queuedAt.Add(time.Minute)
+	startedAt, codeStartedAt, finishedAt := queuedAt.Add(10*time.Second), queuedAt.Add(15*time.Second), queuedAt.Add(time.Minute)
 	pod, machine := "bench-attempt-x7k2m", "machine-1"
 
 	queued := run.AttemptReport{Status: run.AttemptQueued, QueuedAt: &queuedAt}
@@ -99,9 +106,35 @@ func reportsOfOneAttempt() []run.AttemptReport {
 	placed.PodHasMachineAt, placed.PodName, placed.MachineName = &placedAt, &pod, &machine
 	running := placed
 	running.Status, running.StartedAt = run.AttemptRunning, &startedAt
-	succeeded := running
-	succeeded.Status, succeeded.FinishedAt = run.AttemptSucceeded, &finishedAt
-	return []run.AttemptReport{queued, created, placed, running, succeeded}
+	coding := running
+	coding.MainContainerStartedAt, coding.CodeStartedAt = &startedAt, &codeStartedAt
+	succeeded := coding
+	succeeded.Status, succeeded.FinishedAt, succeeded.RuntimeExitedAt = run.AttemptSucceeded, &finishedAt, &finishedAt
+	succeeded.NodeTelemetry = measured
+	return []run.AttemptReport{queued, created, placed, running, coding, succeeded}
+}
+
+// measuredWith is what the node telemetry of an attempt adds up to that sent that
+// many queries, all of them in its query list: a third of them before the node's
+// code started, and every other one with the table it names and its rows.
+func measuredWith(queries int) *model.NodeTelemetry {
+	cpu, start, warehouseTime, work := 6*time.Second, 5*time.Second, 40*time.Second, 5*time.Second
+	peak, rows := int64(400<<20), int64(1200)
+	kinds := []string{"SELECT", "CREATE", "INSERT", "ALTER"}
+	out := &model.NodeTelemetry{CPUTime: &cpu, MemoryPeakBytes: &peak, RuntimeStart: &start, WarehouseTime: &warehouseTime, RuntimeWork: &work}
+	for _, kind := range kinds {
+		out.QueryTotals = append(out.QueryTotals, model.QueryTotals{Kind: kind, Count: int64(queries / len(kinds)), Time: 10 * time.Second, Rows: &rows})
+	}
+	each := warehouseTime / time.Duration(queries)
+	for i := range queries {
+		q := model.ListedQuery{Position: int64(i + 1), Kind: kinds[i%len(kinds)], SentAfter: time.Duration(i) * each, Time: each,
+			BeforeCodeStart: i < queries/3}
+		if i%2 == 0 {
+			q.Table, q.Rows = "analytics.orders_by_customer", &rows
+		}
+		out.Queries = append(out.Queries, q)
+	}
+	return out
 }
 
 // BenchmarkTaskFailedRetry measures the same transaction for a retryable
@@ -142,10 +175,11 @@ func benchmarkReports(b *testing.B, shape releaseShape, next func(keys []string,
 	var keys []string
 	require.NoError(b, db.Select(&keys,
 		`SELECT node_key FROM tasks WHERE run_id = $1 ORDER BY node_key COLLATE "C"`, r.RunID()))
-	_, err := db.Exec(`ANALYZE runs, tasks, task_attempts`)
+	_, err := db.Exec(`ANALYZE runs, tasks, task_attempts, attempt_telemetry, attempt_queries`)
 	require.NoError(b, err)
 	handler := handlers.NewAttemptReportHandler(testTaskDefaults, noRunMetrics{}, noRunMetrics{}, warehouse.SchemaBound, discardLogger())
 	u := newPlanningUoW(db)
+	defer u.Rollback() // a report that failed left its transaction open, and deleting the run would wait for it
 	reported := map[string]bool{}
 
 	b.ResetTimer()
@@ -184,6 +218,10 @@ func BenchmarkReconcileDue(b *testing.B) {
 	require.NoError(b, err)
 	_, err = db.Exec(`UPDATE tasks SET status = 'dispatched', dispatched_at = coalesce(dispatched_at, now())
 		WHERE run_id = $1`, r.RunID())
+	require.NoError(b, err)
+	// Without fresh statistics Postgres can believe the tables just filled are
+	// empty and read the due attempts with a plan that never ends.
+	_, err = db.Exec(`ANALYZE runs, tasks, task_attempts, attempt_telemetry`)
 	require.NoError(b, err)
 	loop := attemptreconcile.New(scopedUoW(db, tenant), testTaskDefaults, noRunMetrics{}, nil, discardLogger())
 
@@ -227,8 +265,9 @@ func (noRunMetrics) ViewRebuilt(time.Duration)      {}
 
 // restoreRun returns a started run to how Start stored it: the tasks it
 // dispatched at creation (their dispatched_at equals their created_at)
-// dispatched at attempt 0 with only their attempt 0, dispatched; every other
-// task pending with no attempt; and the run running with no terminal task.
+// dispatched at attempt 0 with only their attempt 0, dispatched, which keeps of
+// its node telemetry only when its task was ready; every other task pending with
+// no attempt; and the run running with no terminal task.
 // The run's outbox rows are deleted; no relay publishes them here.
 func restoreRun(tb testing.TB, db *sqlx.DB, runID uuid.UUID) {
 	tb.Helper()
@@ -241,6 +280,13 @@ func restoreRun(tb testing.TB, db *sqlx.DB, runID uuid.UUID) {
 		UPDATE task_attempts a SET status = 'dispatched', finished_at = NULL, failure_class = NULL, failure_reason = NULL,
 		       next_check_at = $2::timestamptz + interval '5 minutes', last_report_at = NULL
 		FROM tasks t WHERE a.task_id = t.task_id AND t.run_id = $1`, runID, time.Now())
+	require.NoError(tb, err)
+	_, err = db.Exec(`
+		WITH kept AS (
+			DELETE FROM attempt_telemetry k USING tasks t WHERE k.task_id = t.task_id AND t.run_id = $1
+			RETURNING k.tenant_id, k.task_id, k.attempt, k.task_ready_at
+		)
+		INSERT INTO attempt_telemetry (tenant_id, task_id, attempt, task_ready_at) SELECT * FROM kept`, runID)
 	require.NoError(tb, err)
 	_, err = db.Exec(`
 		UPDATE tasks

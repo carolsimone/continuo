@@ -757,7 +757,7 @@ func (v WorkerRefusal) IsValid() bool {
 	return false
 }
 
-// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file and clock keep the worker from taking work whenever they fail. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason.
+// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file and clock keep the worker from taking work whenever they fail. node_telemetry never keeps the worker from taking work. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason.
 // Values come from the vocabulary "worker_check" in contract.yaml, in
 // declaration order.
 type WorkerCheck string
@@ -783,6 +783,8 @@ const (
 	WorkerCheckPolicyFile WorkerCheck = "policy_file"
 	// WorkerCheckClock — the worker's clock is within 10 seconds of continuo's database clock, which execution-controller's heartbeat carries.
 	WorkerCheckClock WorkerCheck = "clock"
+	// WorkerCheckNodeTelemetry — the worker can take node telemetry from the pods of its Jobs - it can read the keys the cluster signs pod tokens with, and, while the network policy check runs, that check's Job, or a newer pod that sent something, reached the worker's telemetry port. While it fails, continuo shows less of what a node does, and the worker takes work as before.
+	WorkerCheckNodeTelemetry WorkerCheck = "node_telemetry"
 )
 
 // WorkerChecks returns every value in contract.yaml declaration order.
@@ -798,6 +800,7 @@ func WorkerChecks() []WorkerCheck {
 		WorkerCheckFileFolder,
 		WorkerCheckPolicyFile,
 		WorkerCheckClock,
+		WorkerCheckNodeTelemetry,
 	}
 }
 
@@ -823,6 +826,8 @@ func (v WorkerCheck) IsValid() bool {
 	case WorkerCheckPolicyFile:
 		return true
 	case WorkerCheckClock:
+		return true
+	case WorkerCheckNodeTelemetry:
 		return true
 	}
 	return false
@@ -1376,6 +1381,154 @@ func (v AttemptStatus) IsValid() bool {
 	case AttemptStatusFailed:
 		return true
 	case AttemptStatusStopped:
+		return true
+	}
+	return false
+}
+
+// AttemptStage — The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments and the split of its runtime, and RunService returns them in this order. The time of the node's runtime is either split into runtime_start, warehouse_time and runtime_work, or one stage, runtime. The live numbers of an attempt that runs name the one it is in.
+// Values come from the vocabulary "attempt_stage" in contract.yaml, in
+// declaration order.
+type AttemptStage string
+
+const (
+	// AttemptStageContinuoLeaseWait — the task was ready but waited for its node's write lease, until its first attempt was dispatched. A later attempt never has it, nor has a task that takes no lease, such as a test.
+	AttemptStageContinuoLeaseWait AttemptStage = "continuo_lease_wait"
+	// AttemptStageContinuoWait — from the attempt's dispatch until the worker has created its Job, any wait for Job capacity included.
+	AttemptStageContinuoWait AttemptStage = "continuo_wait"
+	// AttemptStageKubernetesWait — from the creation of the attempt's Job until Kubernetes has given its pod a machine.
+	AttemptStageKubernetesWait AttemptStage = "kubernetes_wait"
+	// AttemptStageKubernetesStart — from the moment the attempt's pod has a machine until its main container starts, the image downloads and the init steps included.
+	AttemptStageKubernetesStart AttemptStage = "kubernetes_start"
+	// AttemptStageRuntimeStart — from the start of the main container until the node's code starts, outside the queries the runtime sends before that, which are warehouse time.
+	AttemptStageRuntimeStart AttemptStage = "runtime_start"
+	// AttemptStageWarehouseTime — the time the node's runtime waited for the warehouse, from sending each query until its answer was back. The runtime's own queries count too, and time that several share counts once.
+	AttemptStageWarehouseTime AttemptStage = "warehouse_time"
+	// AttemptStageRuntimeWork — from the start of the node's code until the runtime exits, outside its queries. An attempt whose code never started has no such stage.
+	AttemptStageRuntimeWork AttemptStage = "runtime_work"
+	// AttemptStageRuntime — from the start of the main container until the runtime exits, as one part with no breakdown. It stands in place of the three stages before it in what RunService returns of an attempt that goes on, and wherever nobody told how the time splits up.
+	AttemptStageRuntime AttemptStage = "runtime"
+	// AttemptStageContinuoEnd — from the moment the node's runtime exits until run-controller has recorded the attempt's end.
+	AttemptStageContinuoEnd AttemptStage = "continuo_end"
+)
+
+// AttemptStages returns every value in contract.yaml declaration order.
+func AttemptStages() []AttemptStage {
+	return []AttemptStage{
+		AttemptStageContinuoLeaseWait,
+		AttemptStageContinuoWait,
+		AttemptStageKubernetesWait,
+		AttemptStageKubernetesStart,
+		AttemptStageRuntimeStart,
+		AttemptStageWarehouseTime,
+		AttemptStageRuntimeWork,
+		AttemptStageRuntime,
+		AttemptStageContinuoEnd,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v AttemptStage) IsValid() bool {
+	switch v {
+	case AttemptStageContinuoLeaseWait:
+		return true
+	case AttemptStageContinuoWait:
+		return true
+	case AttemptStageKubernetesWait:
+		return true
+	case AttemptStageKubernetesStart:
+		return true
+	case AttemptStageRuntimeStart:
+		return true
+	case AttemptStageWarehouseTime:
+		return true
+	case AttemptStageRuntimeWork:
+		return true
+	case AttemptStageRuntime:
+		return true
+	case AttemptStageContinuoEnd:
+		return true
+	}
+	return false
+}
+
+// AttemptStageState — What is known of the length of one stage of an attempt.
+// Values come from the vocabulary "attempt_stage_state" in contract.yaml, in
+// declaration order.
+type AttemptStageState string
+
+const (
+	// AttemptStageStateEnded — the stage is over and its length is known. It is 0 when the stage took no time.
+	AttemptStageStateEnded AttemptStageState = "ended"
+	// AttemptStageStateCurrent — the attempt is in this stage now, and its length is the time spent in it so far.
+	AttemptStageStateCurrent AttemptStageState = "current"
+	// AttemptStageStateUnknown — the stage has no length, because continuo was not told when it started, when it ended or whether the attempt got to it.
+	AttemptStageStateUnknown AttemptStageState = "unknown"
+)
+
+// AttemptStageStates returns every value in contract.yaml declaration order.
+func AttemptStageStates() []AttemptStageState {
+	return []AttemptStageState{
+		AttemptStageStateEnded,
+		AttemptStageStateCurrent,
+		AttemptStageStateUnknown,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v AttemptStageState) IsValid() bool {
+	switch v {
+	case AttemptStageStateEnded:
+		return true
+	case AttemptStageStateCurrent:
+		return true
+	case AttemptStageStateUnknown:
+		return true
+	}
+	return false
+}
+
+// QueryListState — What became of the query list of an attempt: the queries its node's runtime sent, the slowest ones when they are many. RunService returns it with the list.
+// Values come from the vocabulary "query_list_state" in contract.yaml, in
+// declaration order.
+type QueryListState string
+
+const (
+	// QueryListStateNotEnded — the attempt goes on, and its queries are told with its end.
+	QueryListStateNotEnded QueryListState = "not_ended"
+	// QueryListStateNoBreakdown — the attempt ended and nobody told how the time of its runtime splits up, so nothing is known of its queries. An attempt that never got to its runtime is one too.
+	QueryListStateNoBreakdown QueryListState = "no_breakdown"
+	// QueryListStateListed — the list is there. It is empty when the attempt sent no query, or ended before it told of one.
+	QueryListStateListed QueryListState = "listed"
+	// QueryListStateLost — the attempt sent queries, but no report brought their list, because a restart of the worker may have lost some of them or because the end was told a second time, which leaves the list out. Only the totals are known.
+	QueryListStateLost QueryListState = "lost"
+	// QueryListStateDeleted — the list was older than the install keeps query lists and was deleted. The totals of the queries stay.
+	QueryListStateDeleted QueryListState = "deleted"
+)
+
+// QueryListStates returns every value in contract.yaml declaration order.
+func QueryListStates() []QueryListState {
+	return []QueryListState{
+		QueryListStateNotEnded,
+		QueryListStateNoBreakdown,
+		QueryListStateListed,
+		QueryListStateLost,
+		QueryListStateDeleted,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v QueryListState) IsValid() bool {
+	switch v {
+	case QueryListStateNotEnded:
+		return true
+	case QueryListStateNoBreakdown:
+		return true
+	case QueryListStateListed:
+		return true
+	case QueryListStateLost:
+		return true
+	case QueryListStateDeleted:
 		return true
 	}
 	return false

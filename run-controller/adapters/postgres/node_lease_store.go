@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
@@ -123,18 +124,18 @@ func grantableWaitsOf(ctx context.Context, tx *sqlx.Tx, tenantID string, runID u
 }
 
 // waitForLeases makes each of the tenant's pending tasks of taskIDs wait for
-// its node's write lease: wait_reason node_lease and lease_wait_since the
-// database clock. A task already waiting keeps the time it began to wait, and
-// with it its place among the node's waiters.
-func waitForLeases(ctx context.Context, tx *sqlx.Tx, tenantID string, taskIDs []uuid.UUID) error {
+// its node's write lease since since, on run-controller's clock: wait_reason
+// node_lease and lease_wait_since since. A task already waiting keeps the time
+// it began to wait, and with it its place among the node's waiters.
+func waitForLeases(ctx context.Context, tx *sqlx.Tx, tenantID string, taskIDs []uuid.UUID, since time.Time) error {
 	if len(taskIDs) == 0 {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE tasks
-		SET wait_reason = 'node_lease', lease_wait_since = COALESCE(lease_wait_since, now())
+		SET wait_reason = 'node_lease', lease_wait_since = COALESCE(lease_wait_since, $3)
 		WHERE tenant_id = $2 AND task_id = ANY($1) AND status = 'pending'`,
-		pq.Array(taskIDs), tenantID); err != nil {
+		pq.Array(taskIDs), tenantID, since); err != nil {
 		return fmt.Errorf("make %d tasks wait for their node leases: %w", len(taskIDs), err)
 	}
 	return nil

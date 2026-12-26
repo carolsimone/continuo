@@ -25,7 +25,7 @@ import (
 // up (REDIS_ADDR), logged in as execution-controller's own login of
 // compose/redis-users.acl, which pkg/streams/contract.yaml generates: the
 // tests then also prove the login may do all the buffer does.
-func executionControllerRedis(t *testing.T) *goredis.Client {
+func executionControllerRedis(t testing.TB) *goredis.Client {
 	t.Helper()
 	addr := os.Getenv("REDIS_ADDR")
 	if addr == "" {

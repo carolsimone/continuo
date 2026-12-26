@@ -5,6 +5,7 @@
 package retention
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"time"
@@ -17,11 +18,13 @@ import (
 type PruneFunc func(ctx context.Context, retention time.Duration, limit int) (int64, error)
 
 // Target names one table-and-prune pair the sweeper keeps bounded. Name is
-// used only in log lines. MinRetention, when longer than the
-// sweeper's retention, is the retention used for this target.
+// used only in log lines. Retention, when set, is the retention used for this
+// target in place of the sweeper's; MinRetention, when longer than the
+// sweeper's retention, is the one used for a target without its own.
 type Target struct {
 	Name         string
 	Prune        PruneFunc
+	Retention    time.Duration
 	MinRetention time.Duration
 	// AfterSweep, when set, runs once when the target's sweep ends: after a pass
 	// that removed fewer rows than the batch limit, after a failed pass, and
@@ -34,7 +37,8 @@ type Target struct {
 // operator configuration is required.
 type Config struct {
 	// Retention is how long a row is kept before it is eligible for
-	// deletion; a target's MinRetention can raise it. Default 7 days.
+	// deletion; a target's Retention replaces it, and its MinRetention can raise
+	// it. Default 7 days.
 	Retention time.Duration
 	// Interval is how often the sweep runs. Default 1 hour.
 	Interval time.Duration
@@ -131,7 +135,7 @@ func (s *Sweeper) pruneTarget(ctx context.Context, target Target) (int64, error)
 	if target.AfterSweep != nil {
 		defer target.AfterSweep()
 	}
-	retention := max(s.cfg.Retention, target.MinRetention)
+	retention := cmp.Or(target.Retention, max(s.cfg.Retention, target.MinRetention))
 	var total int64
 	for i := 0; i < s.cfg.MaxBatchesPerSweep; i++ {
 		if ctx.Err() != nil {

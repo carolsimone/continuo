@@ -10,6 +10,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
 	"github.com/carolsimone/continuo/run-controller/domain/seeds"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
 )
 
 // NodeCatalogEntry is one row of the node list with the task timeout the
@@ -23,19 +24,39 @@ type NodeCatalogEntry struct {
 	TimeoutDeclared bool
 }
 
+// NodeTask is one task of a node's history, and its attempts in attempt order, each
+// with where its time went when the history was read.
+type NodeTask struct {
+	Task     *projection.NodeRun
+	Attempts []Attempt
+}
+
+// NodeHistory is the most recent tasks of a node, newest run first, and the
+// medians of its last succeeded runs.
+type NodeHistory struct {
+	Tasks   []NodeTask
+	Medians Medians
+}
+
+// nodeHistoryTasks is how many tasks a node's history holds at most: the newest
+// ones of its operation. Its medians are taken over them.
+const nodeHistoryTasks = 50
+
 // Nodes reads the history and node list of the nodes of the tenant each read is
 // given.
 type Nodes struct {
 	nodes          repository.NodeReader
 	outages        repository.ViewOutageReader
 	defaultTimeout time.Duration
+	clock          ports.Clock
 }
 
-// NewNodes returns a Nodes over nodes and the view outages in outages;
+// NewNodes returns a Nodes over nodes and the view outages in outages, which
+// measures how long the attempts still going on have lasted on clock;
 // defaultTimeout is the task timeout of a node whose live release declares
 // none.
-func NewNodes(nodes repository.NodeReader, outages repository.ViewOutageReader, defaultTimeout time.Duration) *Nodes {
-	return &Nodes{nodes: nodes, outages: outages, defaultTimeout: defaultTimeout}
+func NewNodes(nodes repository.NodeReader, outages repository.ViewOutageReader, defaultTimeout time.Duration, clock ports.Clock) *Nodes {
+	return &Nodes{nodes: nodes, outages: outages, defaultTimeout: defaultTimeout, clock: clock}
 }
 
 // ViewOutage returns the open outage of tenantID's node that builds
@@ -46,9 +67,25 @@ func (n *Nodes) ViewOutage(ctx context.Context, tenantID, schemaName, tableName 
 }
 
 // ListNodeTasks returns the most recent tasks of a node of tenantID applying
-// operation, newest run first. The repository caps limit at 50.
-func (n *Nodes) ListNodeTasks(ctx context.Context, tenantID, projectName, schemaName, tableName string, operation model.Operation, limit int) ([]*projection.NodeRun, error) {
-	return n.nodes.ListNodeTasks(ctx, tenantID, projectName, schemaName, tableName, operation, limit)
+// operation, newest run first, each with every attempt of it and where the time
+// of each went, and the node's medians. limit cuts the tasks and not the medians,
+// which are always over the whole history; a limit below 1 or above
+// nodeHistoryTasks becomes nodeHistoryTasks.
+func (n *Nodes) ListNodeTasks(ctx context.Context, tenantID, projectName, schemaName, tableName string, operation model.Operation, limit int) (NodeHistory, error) {
+	stored, err := n.nodes.ListNodeTasks(ctx, tenantID, projectName, schemaName, tableName, operation, nodeHistoryTasks)
+	if err != nil {
+		return NodeHistory{}, err
+	}
+	now := n.clock.Now()
+	tasks := make([]NodeTask, len(stored))
+	for i, task := range stored {
+		tasks[i] = NodeTask{Task: task, Attempts: withStages(task.Attempts, now)}
+	}
+	medians := mediansOf(tasks)
+	if limit >= 1 && limit < len(tasks) {
+		tasks = tasks[:limit]
+	}
+	return NodeHistory{Tasks: tasks, Medians: medians}, nil
 }
 
 // ListNodes returns one page of tenantID's node list, the nodes of its live

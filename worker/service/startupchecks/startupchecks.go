@@ -100,6 +100,8 @@ type Service struct {
 	// runs are the start-up checks the service runs, in vocabulary order:
 	// every one its settings do not switch off.
 	runs []model.WorkerCheck
+	// telemetryPort hears what a Job pod found of the worker's telemetry port.
+	telemetryPort func(problem string)
 
 	mu      sync.Mutex
 	board   checks.Board
@@ -110,10 +112,21 @@ type Service struct {
 
 var _ ports.StartUpChecks = (*Service)(nil)
 
+// Option configures a Service.
+type Option func(*Service)
+
+// WithTelemetryPort makes the network policy check tell f, each time its Job
+// tried the worker's telemetry port, why the Job's pod could not reach it, and
+// the empty text when it could. A telemetry port no Job pod reaches fails no
+// start-up check, because the worker's Jobs run without it.
+func WithTelemetryPort(f func(problem string)) Option {
+	return func(s *Service) { s.telemetryPort = f }
+}
+
 // New returns a Service whose checks run their check Jobs through jobs, ask
 // Kubernetes through access and read the worker's tenant from the certificate
 // identities holds.
-func New(cfg Config, jobs ports.CheckJobs, access ports.KubernetesAccess, identities ports.IdentityStore, logger *slog.Logger) *Service {
+func New(cfg Config, jobs ports.CheckJobs, access ports.KubernetesAccess, identities ports.IdentityStore, logger *slog.Logger, opts ...Option) *Service {
 	cfg = cfg.withDefaults()
 	off := switchedOff(cfg)
 	var runs []model.WorkerCheck
@@ -122,9 +135,13 @@ func New(cfg Config, jobs ports.CheckJobs, access ports.KubernetesAccess, identi
 			runs = append(runs, c)
 		}
 	}
-	return &Service{cfg: cfg, jobs: jobs, access: access, identities: identities, logger: logger, now: time.Now,
-		slots: make(chan struct{}, cfg.JobsAtOnce), board: checks.NewBoard(off...), runs: runs,
+	s := &Service{cfg: cfg, jobs: jobs, access: access, identities: identities, logger: logger, now: time.Now,
+		slots: make(chan struct{}, cfg.JobsAtOnce), board: checks.NewBoard(off...), runs: runs, telemetryPort: func(string) {},
 		changed: make(chan struct{}, 1), again: make(chan struct{}, 1), first: make(chan struct{})}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // switchedOff are the results of the start-up checks cfg switches off: the
@@ -261,9 +278,19 @@ func (s *Service) run(ctx context.Context, c model.WorkerCheck) string {
 	case model.WorkerCheckQuota:
 		return s.quota(ctx)
 	case model.WorkerCheckNetworkPolicy:
-		return checks.NetworkProblem(s.runJob(ctx, checks.NetworkJob(s.cfg.Network)))
+		return s.network(ctx)
 	}
 	return "the worker knows no such start-up check"
+}
+
+// network runs the network policy check's Job, and tells what it found of the
+// worker's telemetry port.
+func (s *Service) network(ctx context.Context) string {
+	outcome := s.runJob(ctx, checks.NetworkJob(s.cfg.Network))
+	if problem, tried := checks.TelemetryPortProblem(outcome); tried {
+		s.telemetryPort(problem)
+	}
+	return checks.NetworkProblem(outcome)
 }
 
 // permissions asks Kubernetes whether the worker may do what it does in its

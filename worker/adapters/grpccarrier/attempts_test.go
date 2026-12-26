@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -82,6 +83,7 @@ func (f *fakeEC) Fetch(req *workerv1.FetchRequest, s workerv1.WorkerConnection_F
 func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	f := startFakeEC(t)
 	startBy := time.Date(2026, 12, 6, 10, 17, 1, 0, time.UTC)
+	ready, dispatched := startBy.Add(-15*time.Minute), startBy.Add(-14*time.Minute)
 	r := recipe.Recipe{Version: 2, Scratch: []string{"parse-cache"}, Job: recipe.Job{Name: "job-1", Kind: "task", Project: "sales",
 		Labels: map[string]string{"app": "dbt-job"}, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},
 		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Command: []string{"dbt", "run"},
@@ -96,6 +98,8 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 					Env:    []*workerv1.EnvVar{{Name: "TASK_ID", Value: "t"}},
 					Roles:  []*workerv1.RecipeRole{{Name: "api_secret", Secret: "continuo-api-fx"}, {Name: "warehouse"}},
 					Mounts: []*workerv1.Mount{{Scratch: "parse-cache", Path: "/project/target", ReadOnly: true}}, Profile: "base"}}},
+			TaskAttempt: &workerv1.TaskAttempt{Tenant: "acme", Project: "sales", Schema: "analytics", Table: "fct_orders", Schedule: "daily",
+				Run: "r-1", Task: "t-1", Number: 2, Release: "rel-9", TaskReadyAt: timestamppb.New(ready), DispatchedAt: timestamppb.New(dispatched)},
 		}}}}},
 		{Protocol: 1, Body: &workerv1.ToWorker_ExitStored{ExitStored: &workerv1.ExitStored{Attempt: "a-6", Digest: "sha256:6"}}},
 		{Protocol: 1, Body: &workerv1.ToWorker_ReadLog{ReadLog: &workerv1.ReadLog{Request: "r-1", Attempt: "a-5",
@@ -109,7 +113,9 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	in, err := stream.Recv()
 	require.NoError(t, err)
 	require.NotNil(t, in.Intent)
-	assert.Equal(t, &protocol.Intent{Number: 7, Epoch: 3, Run: &protocol.Run{Attempt: "a-7", StartBy: startBy, Recipe: r}}, in.Intent)
+	assert.Equal(t, &protocol.Intent{Number: 7, Epoch: 3, Run: &protocol.Run{Attempt: "a-7", StartBy: startBy, Recipe: r,
+		TaskAttempt: &protocol.TaskAttempt{Tenant: "acme", Project: "sales", Schema: "analytics", Table: "fct_orders", Schedule: "daily",
+			Run: "r-1", Task: "t-1", Number: 2, Release: "rel-9", TaskReadyAt: ready, DispatchedAt: dispatched}}}, in.Intent)
 	stored, err := stream.Recv()
 	require.NoError(t, err)
 	assert.Equal(t, &protocol.ExitStored{Attempt: "a-6", Digest: "sha256:6"}, stored.ExitStored)
@@ -127,10 +133,17 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 			ResultBlock: `{"op": "dependents_check"}`}},
 		Output: []attempt.OutputTotal{{Container: "dbt-job", Bytes: 9, Complete: true}}}
 	createdAt, machineAt := at.Add(123*time.Millisecond), at.Add(456*time.Millisecond)
-	seen := attempt.Telemetry{JobCreatedAt: createdAt, PodHasMachineAt: machineAt, PodName: "job-1-x7k2p", MachineName: "machine-3"}
+	startedAt, codeAt, exitedAt := at.Add(1789*time.Millisecond), at.Add(2*time.Second), at.Add(9*time.Second)
+	rec.Telemetry = attempt.Telemetry{JobCreatedAt: createdAt, PodHasMachineAt: machineAt, PodName: "job-1-x7k2p", MachineName: "machine-3",
+		MainContainerStartedAt: startedAt, CodeStartedAt: codeAt, RuntimeExitedAt: exitedAt}
+	rec.NodeTelemetry = pkgmodel.NodeTelemetry{CPUTime: new(4 * time.Second), MemoryPeakBytes: new(int64(900)),
+		RuntimeStart: new(1250 * time.Millisecond), WarehouseTime: new(6 * time.Second), RuntimeWork: new(1750 * time.Microsecond),
+		QueryTotals: []pkgmodel.QueryTotals{{Kind: "INSERT", Count: 1, Time: 5 * time.Second, Rows: new(int64(0))}, {Kind: "SHOW", Count: 2, Time: time.Second}},
+		Queries: []pkgmodel.ListedQuery{{Position: 2, Kind: "SHOW", SentAfter: time.Second, Time: 750 * time.Millisecond, BeforeCodeStart: true},
+			{Position: 3, Kind: "INSERT", Table: "analytics.orders", SentAfter: 2 * time.Second, Time: 5 * time.Second, Rows: new(int64(1200)), Failed: true}}}
 	require.NoError(t, stream.Send(protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-7", AcceptedIntent: 7, DoneUpTo: 7,
-		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at}, Telemetry: seen}}))
-	require.NoError(t, stream.Send(protocol.Outgoing{Exit: &protocol.Exit{Record: rec, Telemetry: seen}}))
+		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at}, Telemetry: rec.Telemetry}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Exit: &protocol.Exit{Record: rec}}))
 	require.Eventually(t, func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -148,7 +161,18 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 		assert.Equal(t, createdAt, told.GetJobCreatedAt().AsTime())
 		assert.Equal(t, machineAt, told.GetPodHasMachineAt().AsTime())
 		assert.Equal(t, []string{"job-1-x7k2p", "machine-3"}, []string{told.GetPodName(), told.GetMachineName()})
+		assert.Equal(t, []time.Time{startedAt, codeAt, exitedAt},
+			[]time.Time{told.GetMainContainerStartedAt().AsTime(), told.GetCodeStartedAt().AsTime(), told.GetRuntimeExitedAt().AsTime()})
 	}
+	numbers := &workerv1.NodeTelemetry{CpuTime: durationpb.New(4 * time.Second), MemoryPeakBytes: new(int64(900)),
+		RuntimeStart: durationpb.New(1250 * time.Millisecond), WarehouseTime: durationpb.New(6 * time.Second), RuntimeWork: durationpb.New(1750 * time.Microsecond),
+		QueryTotals: []*workerv1.QueryTotals{{Kind: "INSERT", Count: 1, Time: durationpb.New(5 * time.Second), Rows: new(int64(0))},
+			{Kind: "SHOW", Count: 2, Time: durationpb.New(time.Second)}},
+		Queries: []*workerv1.ListedQuery{
+			{Position: 2, Kind: "SHOW", SentAfter: durationpb.New(time.Second), Time: durationpb.New(750 * time.Millisecond), BeforeCodeStart: true},
+			{Position: 3, Kind: "INSERT", Table: "analytics.orders", SentAfter: durationpb.New(2 * time.Second), Time: durationpb.New(5 * time.Second),
+				Rows: new(int64(1200)), Failed: true}}}
+	assert.True(t, proto.Equal(numbers, e.GetNodeTelemetry()), "%v", e.GetNodeTelemetry())
 	assert.Equal(t, workerprotocol.ExitVersion, e.GetVersion())
 	assert.Equal(t, []string{"a-7", "sha256:d", "refused", "recipe_unsupported", "text", "logs/x", "{}", "last"},
 		[]string{e.GetAttempt(), e.GetDigest(), e.GetEnding(), e.GetRefusal(), e.GetPlatformText(), e.GetLogLocation(), e.GetResultBlock(), e.GetLastLines()})
@@ -382,6 +406,7 @@ func TestARunsFilesCrossTheCarrier(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, in.Intent)
 	require.NotNil(t, in.Intent.Run)
+	assert.Nil(t, in.Intent.Run.TaskAttempt, "a Run that names no attempt of a task, such as a schema Job's")
 	r := in.Intent.Run.Recipe
 	assert.Equal(t, []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true, CacheKey: "parse-cache/sales/v1"}}, r.Inputs)
 	assert.Equal(t, []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}, r.Outputs)

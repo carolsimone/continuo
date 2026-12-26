@@ -486,7 +486,7 @@
         "tenantQuotas": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Each tenant's quota on execution-controller's worker port: file streams at once, file bytes a second and live output bytes a second. A tenant over its quota waits. tenants gives a tenant its own quota, each field it leaves out taken from the defaults. Reaches execution-controller as TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND, TENANT_OUTPUT_BYTES_PER_SECOND and TENANT_QUOTAS.",
+          "description": "Each tenant's quota on execution-controller's worker port: file streams at once, file bytes a second, and bytes of live output and live numbers together a second. A tenant over its quota waits. tenants gives a tenant its own quota, each field it leaves out taken from the defaults. Reaches execution-controller as TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND, TENANT_OUTPUT_BYTES_PER_SECOND and TENANT_QUOTAS.",
           "properties": {
             "fileStreams": {
               "type": "integer",
@@ -504,7 +504,7 @@
               "type": "integer",
               "minimum": 16384,
               "maximum": 2147483647,
-              "description": "Bytes of live output a second a tenant's containers may send, at least one output chunk."
+              "description": "Bytes a second of its containers' live output and its attempts' live numbers together a tenant's worker may send, at least one output chunk."
             },
             "tenants": {
               "type": "object",
@@ -799,6 +799,19 @@
       }
     },
 
+    "nodeTelemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "queryListDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 36500,
+          "description": "How many days after an attempt's end run-controller keeps its query list, from 1 to 36500 (100 years). Its retention sweeper deletes an older list; the attempt keeps its other numbers and the totals of its queries per kind. The message that brought a list stays in run-controller's database for at least 30 days, also with a lower value here."
+        }
+      }
+    },
+
     "catalog": {
       "type": "object",
       "additionalProperties": false,
@@ -961,7 +974,7 @@
         "jobs": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The Job network policy: where the pods of the worker's Jobs and check Jobs may connect besides DNS, the worker's file port and the bundled Postgres (deploy/JOB-NETWORK.md).",
+          "description": "The Job network policy: where the pods of the worker's Jobs and check Jobs may connect besides DNS, the worker's file and telemetry ports and the bundled Postgres (deploy/JOB-NETWORK.md).",
           "properties": {
             "destinations": {
               "type": "array",

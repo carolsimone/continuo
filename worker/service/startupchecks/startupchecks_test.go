@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,11 +43,31 @@ type rig struct {
 	jobs   *checkjobstest.Fake
 	access *accesstest.Fake
 	ids    *identitytest.Memory
-	s      *startupchecks.Service
+	// port keeps what the network policy check told of the telemetry port.
+	port *told
+	s    *startupchecks.Service
+}
+
+type told struct {
+	mu       sync.Mutex
+	problems []string
+}
+
+func (p *told) add(problem string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.problems = append(p.problems, problem)
+}
+
+func (p *told) all() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.problems)
 }
 
 // network is what the network policy check of the rig's worker tries.
-var network = checks.Network{Image: "worker@sha256:1", FileAddress: "worker.analytics.svc:8099", StatusAddress: "10.244.0.5:8097"}
+var network = checks.Network{Image: "worker@sha256:1", FileAddress: "worker.analytics.svc:8099", TelemetryAddress: "worker.analytics.svc:8101",
+	StatusAddress: "10.244.0.5:8097"}
 
 // newRig returns the checks of a worker whose install puts the Job network
 // policy in its namespace, over fakes whose check Jobs all succeed.
@@ -65,8 +87,8 @@ func rigConfig(engine string, projects ...string) startupchecks.Config {
 
 func newRigOf(t *testing.T, cfg startupchecks.Config) rig {
 	t.Helper()
-	r := rig{jobs: checkjobstest.NewFake(), access: accesstest.NewFake(objects), ids: identitytest.NewRegistered(t, "acme")}
-	r.s = startupchecks.New(cfg, r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler))
+	r := rig{jobs: checkjobstest.NewFake(), access: accesstest.NewFake(objects), ids: identitytest.NewRegistered(t, "acme"), port: &told{}}
+	r.s = startupchecks.New(cfg, r.jobs, r.access, r.ids, slog.New(slog.DiscardHandler), startupchecks.WithTelemetryPort(r.port.add))
 	return r
 }
 
@@ -330,7 +352,7 @@ func TestTheNetworkPolicyCheckRunsItsJobWithTheWorkersAddresses(t *testing.T) {
 			commands = append(commands, ran.Main().Command)
 		}
 	}
-	assert.Equal(t, [][]string{{"worker", "check-network", "worker.analytics.svc:8099", "10.244.0.5:8097"}}, commands)
+	assert.Equal(t, [][]string{{"worker", "check-network", "worker.analytics.svc:8099", "worker.analytics.svc:8101", "10.244.0.5:8097"}}, commands)
 }
 
 // A Job pod that reaches the API server keeps the worker from work, naming
@@ -355,6 +377,44 @@ func TestAJobPodThatReachesTheAPIServerKeepsTheWorkerFromWork(t *testing.T) {
 	assert.Equal(t, model.WorkerCheckNetworkPolicy, blocker.Check)
 	require.Eventually(t, func() bool { return r.s.Board().Proven() }, wait, 5*time.Millisecond, "the check never ran again")
 	assert.True(t, r.result(model.WorkerCheckNetworkPolicy).Passed)
+}
+
+// A Job runs without the worker's telemetry port, so a pod that cannot reach it
+// fails no start-up check. The node telemetry check hears of it.
+func TestAJobPodThatCannotReachTheTelemetryPortKeepsNoWorkBack(t *testing.T) {
+	r := newRig(t, "duckdb")
+	const unreached = "a Job pod cannot reach the worker's telemetry port at worker.analytics.svc:8101 (i/o timeout)"
+	var runs atomic.Int32
+	r.jobs.Answer(func(rec recipe.Recipe) checkjobstest.Behaviour {
+		if rec.Job.Kind == "network-policy" && runs.Add(1) == 1 {
+			return checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"network": {Exit: 3, Message: unreached + "\n"}}}
+		}
+		return checkjobstest.Behaviour{}
+	})
+	r.run(t)
+	r.firstRun(t)
+
+	assert.True(t, r.s.Board().Proven())
+	assert.True(t, r.result(model.WorkerCheckNetworkPolicy).Passed, r.result(model.WorkerCheckNetworkPolicy).Problem)
+	assert.Equal(t, unreached, r.port.all()[0])
+	require.Eventually(t, func() bool { return len(r.port.all()) > 1 }, wait, 5*time.Millisecond, "the check never ran again")
+	assert.Empty(t, r.port.all()[1], "the port was reached this time")
+}
+
+// A check Job that did not run tried nothing, so it says nothing of the port.
+func TestACheckJobThatDidNotRunSaysNothingOfTheTelemetryPort(t *testing.T) {
+	r := newRig(t, "duckdb")
+	r.jobs.Answer(func(rec recipe.Recipe) checkjobstest.Behaviour {
+		if rec.Job.Kind == "network-policy" {
+			return checkjobstest.Behaviour{Containers: map[string]checkjobstest.Ending{"network": {Exit: 2, Message: "wrong arguments"}}}
+		}
+		return checkjobstest.Behaviour{}
+	})
+	r.run(t)
+	r.firstRun(t)
+
+	assert.False(t, r.result(model.WorkerCheckNetworkPolicy).Passed)
+	assert.Empty(t, r.port.all())
 }
 
 // With the Job network policy off, the network policy check never runs,

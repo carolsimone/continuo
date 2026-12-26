@@ -360,23 +360,24 @@ type taskStateRow struct {
 	TableName    string     `db:"table_name"`
 	DispatchedAt *time.Time `db:"dispatched_at"`
 	WaitReason   string     `db:"wait_reason"`
+	WaitSince    *time.Time `db:"lease_wait_since"`
 	dispatchSpecColumns
 }
 
 // LoadAttemptState reads the run_id, status, attempt, max_retries,
 // node_key (empty when NULL), job_name, project_name, schema_name, table_name,
-// dispatched_at, wait_reason (empty when NULL), operation, plan_reason,
-// dependents_check and overrides_full_refresh_setting of the tenant's task row of
-// taskID with FOR UPDATE through the bound transaction, so concurrent writers
-// of the same task (attempt reports, the cancel) serialize. attempt is what the
-// Run aggregate compares a report's attempt with. A row the tenant does not
-// have yields found == false and no error.
+// dispatched_at, wait_reason (empty when NULL), lease_wait_since, operation,
+// plan_reason, dependents_check and overrides_full_refresh_setting of the
+// tenant's task row of taskID with FOR UPDATE through the bound transaction, so
+// concurrent writers of the same task (attempt reports, the cancel) serialize.
+// attempt is what the Run aggregate compares a report's attempt with. A row the
+// tenant does not have yields found == false and no error.
 func (r *TaskCollection) LoadAttemptState(ctx context.Context, taskID uuid.UUID) (run.TaskAttemptState, bool, error) {
 	var row taskStateRow
 	err := r.tx.GetContext(ctx, &row,
 		`SELECT run_id, status, attempt, max_retries, COALESCE(node_key, '') AS node_key,
 		        job_name, project_name, schema_name, table_name, dispatched_at,
-		        COALESCE(wait_reason, '') AS wait_reason, operation, plan_reason, dependents_check,
+		        COALESCE(wait_reason, '') AS wait_reason, lease_wait_since, operation, plan_reason, dependents_check,
 		        overrides_full_refresh_setting
 		 FROM tasks WHERE tenant_id = $1 AND task_id = $2 FOR UPDATE`,
 		r.tenantID, taskID,
@@ -396,18 +397,19 @@ func (r *TaskCollection) LoadAttemptState(ctx context.Context, taskID uuid.UUID)
 		return run.TaskAttemptState{}, true, fmt.Errorf("task %s: %w", taskID, err)
 	}
 	return run.TaskAttemptState{
-		RunID:        row.RunID,
-		Status:       status,
-		Attempt:      row.Attempt,
-		MaxRetries:   row.MaxRetries,
-		NodeKey:      topology.NodeKey(row.NodeKey),
-		JobName:      row.JobName,
-		ProjectName:  row.ProjectName,
-		SchemaName:   row.SchemaName,
-		TableName:    row.TableName,
-		DispatchedAt: row.DispatchedAt,
-		WaitReason:   run.WaitReason(row.WaitReason),
-		Spec:         spec,
+		RunID:          row.RunID,
+		Status:         status,
+		Attempt:        row.Attempt,
+		MaxRetries:     row.MaxRetries,
+		NodeKey:        topology.NodeKey(row.NodeKey),
+		JobName:        row.JobName,
+		ProjectName:    row.ProjectName,
+		SchemaName:     row.SchemaName,
+		TableName:      row.TableName,
+		DispatchedAt:   row.DispatchedAt,
+		WaitReason:     run.WaitReason(row.WaitReason),
+		LeaseWaitSince: row.WaitSince,
+		Spec:           spec,
 	}, true, nil
 }
 
@@ -742,8 +744,8 @@ func (r *TaskCollection) TakeLeases(ctx context.Context, claims []run.LeaseClaim
 	return takeLeases(ctx, r.tx, r.tenantID, claims)
 }
 
-func (r *TaskCollection) WaitForLeases(ctx context.Context, taskIDs []uuid.UUID) error {
-	return waitForLeases(ctx, r.tx, r.tenantID, taskIDs)
+func (r *TaskCollection) WaitForLeases(ctx context.Context, taskIDs []uuid.UUID, since time.Time) error {
+	return waitForLeases(ctx, r.tx, r.tenantID, taskIDs, since)
 }
 
 func (r *TaskCollection) ReleaseLease(ctx context.Context, taskID uuid.UUID) error {

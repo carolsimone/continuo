@@ -80,7 +80,8 @@ const earlierAttemptsInterval = 30 * time.Second
 const workerCertificateLifetime = 24 * time.Hour
 
 // The live buffer keeps the latest 2 MiB of a running attempt's printed
-// output, for an hour after the attempt's last piece.
+// output, for an hour after the attempt's last piece. The attempt's live
+// numbers stay for an hour after the last ones.
 const (
 	liveOutputMaxBytes = 2 << 20
 	liveOutputTTL      = time.Hour
@@ -521,7 +522,7 @@ func main() {
 	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return checkRequestWaker.CloseContext(ctx) })
 	workerCheckRequests := postgres.NewWorkerCheckRequests(pgDB)
 	workerConnections := postgres.NewWorkerConnectionRepository(pgDB)
-	workerSessions := workerconn.NewSessions(workerConnections,
+	workerSessions := workerconn.NewSessions(workerConnections, postgres.NewDatabaseClock(pgDB),
 		domainworkerconn.NewJudge(cfg.Version, workerprotocol.ProtocolVersion), instance, logger,
 		workerconn.WithRemovalSignal(removalWaker),
 		workerconn.WithIntents(postgres.NewWorkerIntentSender(pgDB), intentWaker),
@@ -546,8 +547,8 @@ func main() {
 	// the stream consumers and the outbox need.
 	liveRedis := pkgredis.NewClient(cfg.Redis)
 	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return liveRedis.Close() })
-	liveOutput := liveoutput.New(liveoutput.Config{},
-		redis.NewLiveOutputBuffer(liveRedis, liveOutputMaxBytes, liveOutputTTL), postgres.NewAttemptWatchReader(pgDB), logger)
+	liveOutput := liveoutput.New(liveoutput.Config{}, redis.NewLiveOutputBuffer(liveRedis, liveOutputMaxBytes, liveOutputTTL),
+		redis.NewLiveNumbersStore(liveRedis, liveOutputTTL), postgres.NewAttemptWatchReader(pgDB), logger)
 	// A person who opens the log of an attempt continuo keeps no copy of
 	// reads it through the worker, from the customer's bucket: every instance
 	// reads the requests of the log read relay, the one that holds the

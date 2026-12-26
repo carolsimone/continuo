@@ -1,13 +1,17 @@
-// Package liveoutput passes what the containers of a running attempt print
-// from the worker to the people who watch the attempt.
+// Package liveoutput passes what the containers of a running attempt print, and
+// the attempt's live numbers, from the worker to the people who watch the
+// attempt.
 //
 // The worker sends each container's output on an Output call of its
 // connection (adapters/workergrpc): Open checks the attempt is the worker's
 // own and answers what the live buffer holds of the container, and Take puts
-// each piece into the buffer, which takes each byte once. Watch serves a
-// watch of a production attempt (adapters/internalgrpc): the entries the
-// buffer holds after a cursor, then each new one, beside the attempt's
-// acceptance, its worker's connection, and its end.
+// each piece into the buffer, which takes each byte once. It sends the
+// attempt's live numbers on a Numbers call: OpenNumbers makes the same check,
+// and TakeNumbers puts the newest numbers in the place of the ones before.
+// Watch serves a watch of a production attempt (adapters/internalgrpc): the
+// entries the buffer holds after a cursor, then each new one, beside the
+// attempt's newest live numbers, its acceptance, its worker's connection, and
+// its end.
 package liveoutput
 
 import (
@@ -15,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +27,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 )
 
@@ -34,7 +40,7 @@ var ErrAttemptNotFound = errors.New("no production attempt of that task and numb
 
 // ErrMalformed is the error of a piece or a request no worker or viewer
 // sends: a chunk over workerprotocol.OutputChunkBytes, a piece of no known
-// kind, or a cursor of no entry's form.
+// kind, live numbers of no known stage, or a cursor of no entry's form.
 var ErrMalformed = errors.New("malformed live output")
 
 // Config is how a watch waits.
@@ -43,6 +49,9 @@ type Config struct {
 	Poll time.Duration
 	// ReadWait is how long one read of the buffer waits for a new entry.
 	ReadWait time.Duration
+	// NumbersEvery is how often a watch reads the live numbers of an attempt that
+	// runs.
+	NumbersEvery time.Duration
 	// Drain is how long a watch of an attempt that ended waits for the ends
 	// of the containers that started before it sends the attempt's end:
 	// longer than the worker waits before it opens a broken Output call
@@ -57,23 +66,41 @@ func (c Config) withDefaults() Config {
 	if c.ReadWait <= 0 {
 		c.ReadWait = time.Second
 	}
+	if c.NumbersEvery <= 0 {
+		c.NumbersEvery = time.Second
+	}
 	if c.Drain <= 0 {
 		c.Drain = 20 * time.Second
 	}
 	return c
 }
 
-// Service passes live output from the workers to the watches.
+// Service passes live output and live numbers from the workers to the watches.
 type Service struct {
 	cfg      Config
 	buffer   ports.LiveOutputBuffer
+	numbers  ports.LiveNumbersStore
 	attempts ports.AttemptWatchReader
 	logger   *slog.Logger
 }
 
-// New returns a Service over the buffer and the attempt reader.
-func New(cfg Config, buffer ports.LiveOutputBuffer, attempts ports.AttemptWatchReader, logger *slog.Logger) *Service {
-	return &Service{cfg: cfg.withDefaults(), buffer: buffer, attempts: attempts, logger: logger}
+// New returns a Service over the buffer, the live numbers store and the attempt
+// reader.
+func New(cfg Config, buffer ports.LiveOutputBuffer, numbers ports.LiveNumbersStore, attempts ports.AttemptWatchReader, logger *slog.Logger) *Service {
+	return &Service{cfg: cfg.withDefaults(), buffer: buffer, numbers: numbers, attempts: attempts, logger: logger}
+}
+
+// notItsAttempt says, for a person, that the attempt is not the worker's. It is
+// empty when it is.
+func (s *Service) notItsAttempt(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID) (string, error) {
+	a, found, err := s.attempts.Attempt(ctx, attempt)
+	if err != nil {
+		return "", err
+	}
+	if !found || a.TenantID != worker.TenantID || a.WorkerID != worker.WorkerID {
+		return fmt.Sprintf("attempt %s is not an attempt of worker %s", attempt, worker.WorkerID), nil
+	}
+	return "", nil
 }
 
 // Open opens the output of container of the attempt for the worker: it
@@ -85,12 +112,8 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 	if container == "" || len(container) > maxContainerName {
 		return model.OutputHeld{}, fmt.Sprintf("the container name %q is empty or longer than %d bytes", container, maxContainerName), nil
 	}
-	a, found, err := s.attempts.Attempt(ctx, attempt)
-	if err != nil {
-		return model.OutputHeld{}, "", err
-	}
-	if !found || a.TenantID != worker.TenantID || a.WorkerID != worker.WorkerID {
-		return model.OutputHeld{}, fmt.Sprintf("attempt %s is not an attempt of worker %s", attempt, worker.WorkerID), nil
+	if refused, err := s.notItsAttempt(ctx, worker, attempt); refused != "" || err != nil {
+		return model.OutputHeld{}, refused, err
 	}
 	if err := s.buffer.Append(ctx, attempt, model.OutputPiece{Container: container, Kind: model.OutputStarted, At: startedAt}); err != nil {
 		return model.OutputHeld{}, "", err
@@ -117,9 +140,25 @@ func (s *Service) Take(ctx context.Context, attempt uuid.UUID, piece model.Outpu
 	return s.buffer.Append(ctx, attempt, piece)
 }
 
+// OpenNumbers says why the worker may not send live numbers of the attempt, for a
+// person: it is not the worker's. It is empty when the worker may.
+func (s *Service) OpenNumbers(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID) (refused string, err error) {
+	return s.notItsAttempt(ctx, worker, attempt)
+}
+
+// TakeNumbers puts the newest live numbers of an attempt, of a call OpenNumbers
+// opened, in the place of the ones before.
+func (s *Service) TakeNumbers(ctx context.Context, attempt uuid.UUID, numbers pkgmodel.LiveNumbers) error {
+	if !numbers.Stage.IsValid() {
+		return fmt.Errorf("%w: numbers of the stage %q", ErrMalformed, numbers.Stage)
+	}
+	return s.numbers.Keep(ctx, attempt, model.KeptNumbers{At: time.Now().UTC(), LiveNumbers: numbers})
+}
+
 // Watch sends the live output of the production attempt number attempt of
 // the task to send: every entry the buffer holds after the cursor after (from
 // the first, when it is empty), then each new entry as it comes; the
+// attempt's live numbers every NumbersEvery, when there are newer ones; the
 // worker's acceptance once, and the worker's connection whenever it changes,
 // from a read of the attempt every Poll. Once the attempt ended, it sends
 // what is left of its output, waiting until the buffer holds the end of
@@ -138,7 +177,11 @@ func (s *Service) Watch(ctx context.Context, taskID uuid.UUID, attempt int, afte
 	w := watch{cursor: after}
 	polled := time.Now()
 	for first := true; ; first = false {
-		entries, err := s.buffer.Read(ctx, a.ID, w.cursor, s.cfg.ReadWait)
+		wait := s.cfg.ReadWait
+		if !a.Ended() {
+			wait = min(wait, max(0, time.Until(w.numbersDue)))
+		}
+		entries, err := s.buffer.Read(ctx, a.ID, w.cursor, wait)
 		if errors.Is(err, ports.ErrInvalidCursor) {
 			return fmt.Errorf("%w: the cursor %q: %w", ErrMalformed, w.cursor, err)
 		}
@@ -172,6 +215,12 @@ func (s *Service) Watch(ctx context.Context, taskID uuid.UUID, attempt int, afte
 			}
 		}
 		if !a.Ended() {
+			if time.Until(w.numbersDue) <= 0 {
+				if err := s.sendNumbers(ctx, a.ID, &w, send); err != nil {
+					return err
+				}
+				w.numbersDue = time.Now().Add(s.cfg.NumbersEvery)
+			}
 			continue
 		}
 		if w.endedSeen.IsZero() {
@@ -215,13 +264,38 @@ func (s *Service) Watch(ctx context.Context, taskID uuid.UUID, attempt int, afte
 }
 
 // watch is where one watch stands: the cursor of the last entry it sent,
-// whether it sent the acceptance, the connection state it sent last, and when
-// it first read the attempt ended.
+// whether it sent the acceptance, the connection state and the live numbers it
+// sent last, when it reads those numbers again, and when it first read the
+// attempt ended.
 type watch struct {
-	cursor    string
-	accepted  bool
-	sentConn  *model.WorkerConnectionState
-	endedSeen time.Time
+	cursor      string
+	accepted    bool
+	sentConn    *model.WorkerConnectionState
+	sentNumbers *model.KeptNumbers
+	numbersDue  time.Time
+	endedSeen   time.Time
+}
+
+// sendNumbers sends the attempt's live numbers, unless w sent them already. The
+// query list goes ahead of them, with the first ones and whenever it changed.
+func (s *Service) sendNumbers(ctx context.Context, attempt uuid.UUID, w *watch, send func(model.WatchEvent) error) error {
+	numbers, found, err := s.numbers.Read(ctx, attempt)
+	if err != nil {
+		return err
+	}
+	if !found || w.sentNumbers != nil && reflect.DeepEqual(numbers, *w.sentNumbers) {
+		return nil
+	}
+	queries := numbers.SoFar.Queries
+	if w.sentNumbers == nil || !reflect.DeepEqual(queries, w.sentNumbers.SoFar.Queries) {
+		if err := send(model.WatchEvent{Queries: &queries}); err != nil {
+			return err
+		}
+	}
+	w.sentNumbers = &numbers
+	alone := numbers
+	alone.SoFar.Queries = nil
+	return send(model.WatchEvent{Numbers: &alone})
 }
 
 // state sends the acceptance of a, once, and the state of its worker's

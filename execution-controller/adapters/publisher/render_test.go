@@ -93,7 +93,7 @@ func TestPublish_XAddsExactlyRenderPlusOutboxEntryID(t *testing.T) {
 // A report row renders as the golden task.status.updated:v1 entry: the row's
 // id is the event id, its creation the event's time.
 func TestRender_ATaskStatusReportIsTheGoldenEntry(t *testing.T) {
-	for _, name := range []string{"queued", "running", "succeeded", "failed"} {
+	for _, name := range []string{"queued", "running", "succeeded", "failed", "node_telemetry"} {
 		t.Run(name, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join("..", "..", "..", "pkg", "events", "testdata", "task_status_updated_v1_"+name+".json")) //nolint:gosec // G304: a fixed fixture path
 			require.NoError(t, err)

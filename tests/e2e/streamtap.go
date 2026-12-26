@@ -10,6 +10,7 @@ import (
 
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
+	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 )
@@ -94,6 +95,22 @@ func (s *streamTap) Dispatches(t *testing.T) []tappedDispatch {
 		_, d, err := pkgevents.DecodeTaskDispatch(fields)
 		require.NoError(t, err, "entry %s is not a task.dispatch:v1 entry", msg.ID)
 		out = append(out, tappedDispatch{TaskDispatch: d, OutboxEntryID: fields["outbox_entry_id"]})
+	}
+	return out
+}
+
+// ReportsOf decodes the task.status.updated:v1 entries recorded so far and
+// returns those of run runID, in stream order. An entry that does not decode
+// fails the test.
+func (s *streamTap) ReportsOf(t *testing.T, runID uuid.UUID) []pkgevents.TaskStatusReport {
+	t.Helper()
+	var out []pkgevents.TaskStatusReport
+	for _, msg := range s.Entries() {
+		_, r, err := pkgevents.DecodeTaskStatusReport(entryFields(msg))
+		require.NoError(t, err, "entry %s is not a task.status.updated:v1 entry", msg.ID)
+		if r.RunID == runID.String() {
+			out = append(out, r)
+		}
 	}
 	return out
 }

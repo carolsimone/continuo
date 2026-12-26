@@ -114,29 +114,37 @@ func NextStopCheckAfter(checksSent int) time.Duration {
 // task: its status and every fact known of it so far. Status is queued,
 // running, succeeded, failed or stopped; a failed report carries its
 // FailureReason. JobCreatedAt and PodHasMachineAt are when the attempt's Job
-// was created and when its pod got its machine, in continuo's server time, and
-// PodName and MachineName name the two; the attempt keeps none of the four
-// (Apply). A nil fact is one the report does not carry.
+// was created and when its pod got its machine, and PodName and MachineName name
+// the two. MainContainerStartedAt, CodeStartedAt and RuntimeExitedAt are when the
+// node's main container started, when its runtime handed over to the node's code
+// and when the runtime exited, as the pod told them. These five moments are in
+// continuo's server time. NodeTelemetry is what the rest of the attempt's node
+// telemetry adds up to, carried by the report of how the attempt ended. A nil fact
+// is one the report does not carry.
 type AttemptReport struct {
-	TaskID           uuid.UUID
-	Attempt          int32
-	JobName          string
-	Status           AttemptStatus
-	QueuedAt         *time.Time
-	JobCreatedAt     *time.Time
-	PodHasMachineAt  *time.Time
-	PodName          *string
-	MachineName      *string
-	StartedAt        *time.Time
-	FinishedAt       *time.Time
-	ExecutionSeconds *float64
-	ExitCode         *int32
-	FailureReason    model.FailureReason
-	ErrorMessage     *string
-	LogS3Key         *string
-	RunResultsURI    *string
-	ParseCache       *string
-	ParseCacheReason *string
+	TaskID                 uuid.UUID
+	Attempt                int32
+	JobName                string
+	Status                 AttemptStatus
+	QueuedAt               *time.Time
+	JobCreatedAt           *time.Time
+	PodHasMachineAt        *time.Time
+	PodName                *string
+	MachineName            *string
+	MainContainerStartedAt *time.Time
+	CodeStartedAt          *time.Time
+	RuntimeExitedAt        *time.Time
+	NodeTelemetry          *model.NodeTelemetry
+	StartedAt              *time.Time
+	FinishedAt             *time.Time
+	ExecutionSeconds       *float64
+	ExitCode               *int32
+	FailureReason          model.FailureReason
+	ErrorMessage           *string
+	LogS3Key               *string
+	RunResultsURI          *string
+	ParseCache             *string
+	ParseCacheReason       *string
 	// DependentsCheck is what the dependents check of a seed's load found in the
 	// warehouse; nil when no dependents check ran.
 	DependentsCheck *seedreload.Findings
@@ -146,10 +154,13 @@ type AttemptReport struct {
 // the attempt's status moves the status; one of equal rank on an attempt that
 // has not ended (the usual answer to a question about a long attempt) moves
 // nothing but its facts and its next check. A report of lower rank, and any
-// report for an attempt that has ended, changes nothing. applied reports
-// whether the attempt took the report, changed whether its status moved. An
-// applied report copies every fact it carries that the attempt keeps; a fact it
-// omits keeps its stored value.
+// report for an attempt that has ended, changes nothing: a report carries
+// everything known of the attempt when it was written, so a late one tells
+// nothing the attempt does not hold. applied reports whether the attempt took
+// the report, changed whether its status moved. An applied report copies every
+// fact it carries; a fact it omits keeps its stored value. Its node telemetry
+// adds to what the attempt keeps (AttemptTelemetry), and is dropped on an
+// attempt that keeps none.
 func (a *Attempt) Apply(rep AttemptReport) (applied, changed bool) {
 	if a.Status.IsFinal() || rep.Status.Rank() < a.Status.Rank() {
 		return false, false
@@ -169,6 +180,10 @@ func (a *Attempt) copyFacts(rep AttemptReport) {
 	}
 	if rep.FinishedAt != nil {
 		a.FinishedAt = rep.FinishedAt
+	}
+	if a.Telemetry != nil {
+		telemetry := a.Telemetry.with(rep)
+		a.Telemetry = &telemetry
 	}
 	if rep.ExecutionSeconds != nil {
 		a.ExecutionSeconds = rep.ExecutionSeconds

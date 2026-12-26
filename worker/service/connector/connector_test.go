@@ -54,7 +54,10 @@ func (staticRegistration) Load(context.Context) (ports.Registration, error) {
 }
 
 // fakeStream plays one control stream from execution-controller's side: it
-// answers Hello with welcome, then delivers what the test pushes.
+// answers Hello with welcome, then delivers what the test pushes. Its real
+// counterpart, grpccarrier's stream, is covered by grpccarrier's tests against a fake
+// execution-controller and by execution-controller's workergrpc tests; a worker test
+// cannot run execution-controller itself.
 type fakeStream struct {
 	// stuck makes every heartbeat's Send block until the stream closes, as
 	// when execution-controller stops reading.
@@ -154,6 +157,18 @@ func (c *fakeOutputCall) Send(_ uint64, data []byte) error {
 func (c *fakeOutputCall) End(protocol.OutputEnd) error { return nil }
 func (c *fakeOutputCall) Close()                       {}
 
+// Numbers opens a call that keeps the stages it is told as the numbers of the
+// attempt.
+func (s *fakeStream) Numbers(_ context.Context, attempt string) (ports.NumbersCall, string, error) {
+	return &fakeNumbersCall{fakeOutputCall{s: s, key: attempt + "/numbers"}}, "", nil
+}
+
+type fakeNumbersCall struct{ fakeOutputCall }
+
+func (c *fakeNumbersCall) Send(numbers pkgmodel.LiveNumbers) error {
+	return c.fakeOutputCall.Send(0, []byte(numbers.Stage))
+}
+
 func (s *fakeStream) delivered(attempt string) string {
 	s.filesMu.Lock()
 	defer s.filesMu.Unlock()
@@ -184,11 +199,8 @@ func (s *fakeStream) Send(m protocol.Outgoing) error {
 			return io.EOF
 		}
 	}
-	select {
-	case s.sent <- m:
-	case <-s.closed:
-		return io.EOF
-	}
+	// The answer to Hello is on its way before the test sees the Hello, so
+	// what a test sends once it has seen it always comes after Welcome.
 	if m.Hello != nil {
 		for _, early := range s.beforeWelcome {
 			s.incoming <- early
@@ -196,7 +208,12 @@ func (s *fakeStream) Send(m protocol.Outgoing) error {
 		w := s.welcome
 		s.incoming <- protocol.Incoming{Welcome: &w}
 	}
-	return nil
+	select {
+	case s.sent <- m:
+		return nil
+	case <-s.closed:
+		return io.EOF
+	}
 }
 
 func (s *fakeStream) Recv() (protocol.Incoming, error) {
@@ -295,8 +312,13 @@ func newHarness(t *testing.T, store *memoryStore, needs func(identity.Identity) 
 
 func newHarnessLogging(t *testing.T, store *memoryStore, needs func(identity.Identity) (bool, string), logger *slog.Logger, opts ...connector.Option) *harness {
 	t.Helper()
-	return newHarnessWaiting(t, 200*time.Millisecond, store, needs, logger, opts...)
+	return newHarnessWaiting(t, 10*time.Second, store, needs, logger, opts...)
 }
+
+// shortSilence is the silence limit of a test that waits until the worker
+// reaches it. Every other test has a limit longer than it waits for anything,
+// so a machine that holds the test up never makes the worker close the stream.
+const shortSilence = 200 * time.Millisecond
 
 // newHarnessWaiting is newHarnessLogging with silence as the time the worker
 // waits for any message before it closes the stream.
@@ -411,7 +433,8 @@ func TestAFirstStartRegistersOnceAndSaysHello(t *testing.T) {
 	assert.Equal(t, protocol.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion},
 		RecipeVersions: []uint32{workerprotocol.RecipeVersion}, JobCapacity: 8, CheckResults: protocol.CheckResults{Ready: true, Results: []checks.Result{
 			checks.Pass(pkgmodel.WorkerCheckPause, time.Time{}), checks.Pass(pkgmodel.WorkerCheckLogBucket, time.Time{}), checks.Pass(pkgmodel.WorkerCheckFileFolder, time.Time{}),
-			checks.Pass(pkgmodel.WorkerCheckPolicyFile, time.Time{}), checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})}}}, hello)
+			checks.Pass(pkgmodel.WorkerCheckPolicyFile, time.Time{}), checks.Pass(pkgmodel.WorkerCheckClock, time.Time{}),
+			checks.Pass(pkgmodel.WorkerCheckNodeTelemetry, time.Time{})}}}, hello)
 	assert.Equal(t, 1, h.carrier.registerCount())
 	stored, _ := h.store.Load(context.Background())
 	assert.NotEmpty(t, stored.Key)
@@ -443,7 +466,7 @@ func TestARegistrationWithNoAnswerIsGivenUp(t *testing.T) {
 	// race the count.
 	registered := make(chan int, 1)
 	var h *harness
-	h = newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	h = newHarnessWaiting(t, shortSilence, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		connector.WithSleep(func(ctx context.Context, _ time.Duration) error {
 			registered <- h.carrier.registerCount()
 			<-ctx.Done()
@@ -520,7 +543,7 @@ func TestARefusedCertificateRegistersAgain(t *testing.T) {
 // A worker that sends Hello sends a heartbeat every interval after Welcome,
 // and closes a stream on which execution-controller stays silent.
 func TestHeartbeatsAndSilence(t *testing.T) {
-	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	h := newHarnessWaiting(t, shortSilence, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	h.carrier.streams <- s
 	run(t, h)
@@ -589,7 +612,7 @@ func (s *syncBuffer) String() string {
 // An execution-controller that stops reading blocks the worker's heartbeat
 // Send; the silence limit still closes the stream.
 func TestSilenceClosesAStreamWhoseSendIsStuck(t *testing.T) {
-	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	h := newHarnessWaiting(t, shortSilence, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	s.stuck = true
 	h.carrier.streams <- s
@@ -709,7 +732,7 @@ func TestTheConnectorNotesEachHeartbeatOnTheSharedClock(t *testing.T) {
 // Here the Send of the worker's snapshot takes 100 ms, in which its heartbeats
 // queue up behind it.
 func TestHelloAndHeartbeatsSayWhenTheyLeftTheWorker(t *testing.T) {
-	h := newHarnessWaiting(t, 10*time.Second, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	s.holdSnapshotEnd = make(chan struct{})
 	h.carrier.streams <- s
@@ -763,7 +786,7 @@ func TestAHeartbeatThatWaitsForTheWorkerDoesNotMoveItsOffset(t *testing.T) {
 		taking <- struct{}{}
 		time.Sleep(400 * time.Millisecond)
 	}}
-	h := newHarnessWaiting(t, 10*time.Second, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		connector.WithClock(&gauge), connector.WithAttempts(att))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	h.carrier.streams <- s
@@ -912,7 +935,7 @@ func TestAChangedWorkerAuthorityIsLoggedAndShown(t *testing.T) {
 func TestSilenceClosesAStreamWhoseSnapshotSendIsStuck(t *testing.T) {
 	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4),
 		snap: []protocol.Outgoing{{Progress: &protocol.Progress{Attempt: "a-1", Snapshot: true}}, {SnapshotDone: &protocol.SnapshotDone{}}}}
-	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithAttempts(att))
+	h := newHarnessWaiting(t, shortSilence, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithAttempts(att))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	s.stuckOnSnapshot = true
 	h.carrier.streams <- s

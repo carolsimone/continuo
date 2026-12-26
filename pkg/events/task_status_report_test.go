@@ -20,6 +20,7 @@ var taskStatusReportFixtures = []string{
 	"testdata/task_status_updated_v1_failed.json",
 	"testdata/task_status_updated_v1_dependents_check.json",
 	"testdata/task_status_updated_v1_dependents_drop.json",
+	"testdata/task_status_updated_v1_node_telemetry.json",
 }
 
 type taskStatusReportFixture struct {
@@ -71,10 +72,12 @@ func TestTaskStatusReportFields_WritesTimesInUTC(t *testing.T) {
 	at := time.Date(2026, 10, 21, 1, 1, 20, 0, cest)
 	got, err := events.TaskStatusReportFields("e", "default", "execution-controller", at, events.TaskStatusReport{
 		RunID: "7f3e1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", TaskID: "3e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a",
-		Status: model.AttemptStatusFailed, QueuedAt: &at, JobCreatedAt: &at, PodHasMachineAt: &at, StartedAt: &at, FinishedAt: &at,
+		Status: model.AttemptStatusFailed, QueuedAt: &at, JobCreatedAt: &at, PodHasMachineAt: &at,
+		MainContainerStartedAt: &at, CodeStartedAt: &at, RuntimeExitedAt: &at, StartedAt: &at, FinishedAt: &at,
 	})
 	require.NoError(t, err)
-	for _, field := range []string{"queued_at", "job_created_at", "pod_has_machine_at", "started_at", "finished_at"} {
+	for _, field := range []string{"queued_at", "job_created_at", "pod_has_machine_at", "main_container_started_at", "code_started_at",
+		"runtime_exited_at", "started_at", "finished_at"} {
 		assert.Contains(t, got["payload"], `"`+field+`":"2026-10-20T23:01:20Z"`)
 	}
 }

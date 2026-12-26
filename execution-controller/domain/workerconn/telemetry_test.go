@@ -41,6 +41,22 @@ func TestTelemetry_TheFirstPodThatWaitsIsNamed(t *testing.T) {
 	assert.Equal(t, first, later)
 }
 
+// Each moment the pod itself tells is new once. The one told first stands, since
+// the worker measures a pod's clock again with everything the pod sends.
+func TestTelemetry_AMomentThePodToldIsToldOnce(t *testing.T) {
+	started, changed := workerconn.Telemetry{PodName: "job-1-a"}.Merge(workerconn.Telemetry{PodName: "job-1-a", MainContainerStartedAt: second(4)})
+	assert.True(t, changed)
+	coding, changed := started.Merge(workerconn.Telemetry{PodName: "job-1-a", MainContainerStartedAt: second(5), CodeStartedAt: second(9)})
+	assert.True(t, changed)
+	exited, changed := coding.Merge(workerconn.Telemetry{PodName: "job-1-a", CodeStartedAt: second(8), RuntimeExitedAt: second(30)})
+	assert.True(t, changed)
+	assert.Equal(t, workerconn.Telemetry{PodName: "job-1-a", MainContainerStartedAt: second(4), CodeStartedAt: second(9), RuntimeExitedAt: second(30)}, exited)
+
+	again, changed := exited.Merge(workerconn.Telemetry{PodName: "job-1-a", MainContainerStartedAt: second(1), CodeStartedAt: second(2), RuntimeExitedAt: second(3)})
+	assert.False(t, changed)
+	assert.Equal(t, exited, again)
+}
+
 // A worker that has not measured its clock tells the machine without since
 // when the pod has it. The moment it tells later is added when it is the same
 // pod's, and left out when it is another's.

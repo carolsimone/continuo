@@ -46,7 +46,7 @@ const body = { release_id: 'rel-1', project: 'core', image_tag: 'abc' };
 // Runs fn against one listening server, so a test that sends hundreds of
 // requests opens one listener rather than one per request.
 async function withServer(app: express.Express, fn: (server: Server) => Promise<void>): Promise<void> {
-  const server = app.listen(0);
+  const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
     await fn(server);

@@ -147,19 +147,20 @@ func TestNodeRunRepository_List(t *testing.T) {
 	assert.Equal(t, sched2ID, rows[0].ScheduleID)
 	assert.Equal(t, "rerun", rows[0].Kind)
 	assert.Equal(t, "v2", rows[0].ImageTag)
-	assert.NotNil(t, rows[0].StartedAt)
-	assert.NotNil(t, rows[0].CompletedAt)
-	require.NotNil(t, rows[0].ErrorMessage)
-	assert.Equal(t, "boom", *rows[0].ErrorMessage)
+	latest := rows[0].LatestAttempt()
+	require.NotNil(t, latest)
+	assert.NotNil(t, latest.StartedAt)
+	assert.NotNil(t, latest.FinishedAt)
+	require.NotNil(t, latest.ErrorMessage)
+	assert.Equal(t, "boom", *latest.ErrorMessage)
 	assert.Equal(t, 1, rows[0].Attempt)
 
 	assert.Equal(t, sched1ID, rows[1].ScheduleID)
 	assert.Equal(t, "cron", rows[1].Kind)
 }
 
-// TestNodeRunRepository_List_TaskWithoutExecution verifies that a task with no
-// corresponding task_attempts row produces a NodeRun with nil StartedAt and
-// nil CompletedAt (LEFT JOIN semantics).
+// A task with no task_attempts row is a row of the node's history with no
+// latest attempt.
 func TestNodeRunRepository_List_TaskWithoutExecution(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -207,8 +208,7 @@ func TestNodeRunRepository_List_TaskWithoutExecution(t *testing.T) {
 	rows, err := nodeRunRepo.List(ctx, svc, sch, tbl, "run", 50)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	assert.Nil(t, rows[0].StartedAt)
-	assert.Nil(t, rows[0].CompletedAt)
+	assert.Nil(t, rows[0].LatestAttempt())
 }
 
 // TestNodeRunRepository_List_NoMatch verifies that querying for a node identity
@@ -278,9 +278,9 @@ func nodeRunTask(t *testing.T, db *sqlx.DB, svc, sch, tbl string, status run.Tas
 	return tid
 }
 
-// A task's run shows its latest attempt: the attempt number, that attempt's
-// facts and, for a failed attempt, its failure class and reason; an earlier
-// attempt's facts never show.
+// A task's latest attempt is its attempt of the highest number, with that
+// attempt's facts and, for a failed attempt, its failure class and reason; an
+// earlier attempt's facts are never read as the latest's.
 func TestNodeRunRepository_List_CarriesTheLatestAttemptsFacts(t *testing.T) {
 	db := newTestDB(t)
 	svc, sch := "svc-la-"+uuid.NewString()[:8], "sch"
@@ -308,28 +308,33 @@ func TestNodeRunRepository_List_CarriesTheLatestAttemptsFacts(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, gotX, 1)
 	assert.Equal(t, 1, gotX[0].Attempt)
-	require.NotNil(t, gotX[0].LogS3Key)
-	assert.Equal(t, logB, *gotX[0].LogS3Key)
-	require.NotNil(t, gotX[0].RunResultsURI)
-	assert.Equal(t, results, *gotX[0].RunResultsURI)
-	require.NotNil(t, gotX[0].StartedAt)
-	assert.True(t, now.Add(-6*time.Minute).Equal(*gotX[0].StartedAt), "started at attempt 1's start: %v", gotX[0].StartedAt)
-	require.NotNil(t, gotX[0].CompletedAt)
-	assert.True(t, now.Add(-5*time.Minute).Equal(*gotX[0].CompletedAt), "completed at attempt 1's finish: %v", gotX[0].CompletedAt)
-	assert.Nil(t, gotX[0].ErrorMessage)
-	assert.Nil(t, gotX[0].FailureClass)
-	assert.Nil(t, gotX[0].FailureReason)
+	latestX := gotX[0].LatestAttempt()
+	require.NotNil(t, latestX)
+	assert.Equal(t, 1, latestX.Attempt)
+	require.NotNil(t, latestX.LogS3Key)
+	assert.Equal(t, logB, *latestX.LogS3Key)
+	require.NotNil(t, latestX.RunResultsURI)
+	assert.Equal(t, results, *latestX.RunResultsURI)
+	require.NotNil(t, latestX.StartedAt)
+	assert.True(t, now.Add(-6*time.Minute).Equal(*latestX.StartedAt), "started at attempt 1's start: %v", latestX.StartedAt)
+	require.NotNil(t, latestX.FinishedAt)
+	assert.True(t, now.Add(-5*time.Minute).Equal(*latestX.FinishedAt), "finished at attempt 1's finish: %v", latestX.FinishedAt)
+	assert.Nil(t, latestX.ErrorMessage)
+	assert.Nil(t, latestX.FailureClass)
+	assert.Nil(t, latestX.FailureReason)
 
 	gotY, err := repo.List(context.Background(), svc, sch, "y", "run", 50)
 	require.NoError(t, err)
 	require.Len(t, gotY, 1)
 	assert.Equal(t, 0, gotY[0].Attempt)
-	require.NotNil(t, gotY[0].FailureClass)
-	assert.Equal(t, class, *gotY[0].FailureClass)
-	require.NotNil(t, gotY[0].FailureReason)
-	assert.Equal(t, reason, *gotY[0].FailureReason)
-	require.NotNil(t, gotY[0].ErrorMessage)
-	assert.Equal(t, boom, *gotY[0].ErrorMessage)
+	latestY := gotY[0].LatestAttempt()
+	require.NotNil(t, latestY)
+	require.NotNil(t, latestY.FailureClass)
+	assert.Equal(t, class, *latestY.FailureClass)
+	require.NotNil(t, latestY.FailureReason)
+	assert.Equal(t, reason, *latestY.FailureReason)
+	require.NotNil(t, latestY.ErrorMessage)
+	assert.Equal(t, boom, *latestY.ErrorMessage)
 }
 
 // A node's median and 95th percentile read each task's succeeded attempt only:
@@ -843,9 +848,10 @@ func TestNodeRunRepository_ListNodes_EmptyPageKeepsTotal(t *testing.T) {
 	assert.Equal(t, 3, total, "total_count must survive an empty page")
 }
 
-// A node run reports the node's content hash in the run's own release, not in
-// the live release, and none when the run names no release.
-func TestNodeRunRepository_ContentHashComesFromTheRunsRelease(t *testing.T) {
+// A node run reports the node's content hash and type in the run's own release,
+// not in the live release, and neither when the run names no release: the runs
+// from before a dbt model became a Python node keep dbt-model.
+func TestNodeRunRepository_ContentHashAndNodeTypeComeFromTheRunsRelease(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
 	tenant := "default"
@@ -856,19 +862,19 @@ func TestNodeRunRepository_ContentHashComesFromTheRunsRelease(t *testing.T) {
 	base := time.Now().UnixMicro()
 
 	// insertRelease stores a release holding the node under a given content
-	// hash and removes it (with its nodes) when the test ends.
-	insertRelease := func(release string, promotionSeq int64, contentHash string) {
+	// hash and type, and removes it (with its nodes) when the test ends.
+	insertRelease := func(release string, promotionSeq int64, contentHash, nodeType string) {
 		_, err := db.Exec(`INSERT INTO topology_releases (tenant_id, release_id, promotion_seq, topology_uri, topology_sha256) VALUES ($1, $2, $3, 's3://b/k', 'x')`, tenant, release, promotionSeq)
 		require.NoError(t, err)
 		t.Cleanup(func() {
 			_, _ = db.Exec(`DELETE FROM topology_releases WHERE tenant_id = $1 AND release_id = $2`, tenant, release)
 		})
 		_, err = db.Exec(`INSERT INTO topology_nodes (tenant_id, release_id, node_key, unique_id, project_name, schema_name, table_name, node_type, content_hash)
-			VALUES ($1, $2, $3, $3, 'svc', 'raw', $4, 'dbt-model', $5)`, tenant, release, key, table, contentHash)
+			VALUES ($1, $2, $3, $3, 'svc', 'raw', $4, $5, $6)`, tenant, release, key, table, nodeType, contentHash)
 		require.NoError(t, err)
 	}
-	insertRelease(oldRelease, base, "sha256:h1")
-	insertRelease(liveRelease, base+1, "sha256:h2")
+	insertRelease(oldRelease, base, "sha256:h1", "dbt-model")
+	insertRelease(liveRelease, base+1, "sha256:h2", "python-node")
 
 	// The newer release is the live one; whatever live row the tenant had is
 	// put back when the test ends.
@@ -891,17 +897,20 @@ func TestNodeRunRepository_ContentHashComesFromTheRunsRelease(t *testing.T) {
 	})
 
 	stamped := readRun(t, db, tenant, "hash-"+uuid.NewString()[:8], &oldRelease, nil, "succeeded", true)
+	newest := readRun(t, db, tenant, "hash-"+uuid.NewString()[:8], &liveRelease, nil, "succeeded", true)
 	legacy := readRun(t, db, tenant, "hash-"+uuid.NewString()[:8], nil, nil, "succeeded", true)
 	readTask(t, db, stamped, table, "succeeded")
+	readTask(t, db, newest, table, "succeeded")
 	readTask(t, db, legacy, table, "succeeded")
 
 	rows, err := postgres.NewNodeRunRepository(db, pkgevents.DefaultTenantID, discardLogger()).List(ctx, "svc", "raw", table, "run", 50)
 	require.NoError(t, err)
-	hashes := map[uuid.UUID]string{}
+	hashes, types := map[uuid.UUID]string{}, map[uuid.UUID]string{}
 	for _, r := range rows {
-		hashes[r.ScheduleID] = r.ContentHash
+		hashes[r.ScheduleID], types[r.ScheduleID] = r.ContentHash, r.NodeType
 	}
-	assert.Equal(t, map[uuid.UUID]string{stamped: "sha256:h1", legacy: ""}, hashes)
+	assert.Equal(t, map[uuid.UUID]string{stamped: "sha256:h1", newest: "sha256:h2", legacy: ""}, hashes)
+	assert.Equal(t, map[uuid.UUID]string{stamped: "dbt-model", newest: "python-node", legacy: ""}, types)
 }
 
 // declaredNode is one node a stored release declares: its project, schema and

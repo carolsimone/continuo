@@ -12,7 +12,12 @@ import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import path from 'node:path';
 import type { GraphEdge } from '../src/client/types';
-import { allNodes, MOCK_RELEASE_ID, type MockRun, type MockSchedule, type MockState, type MockTask } from './mock-scenarios';
+import { ATTEMPT_STAGES, type AttemptStage } from '../src/server/generated/vocabulary.gen';
+import {
+  allNodes, imageTagOf, jobName, MOCK_RELEASE_ID, type MockAttempt, type MockRun, type MockSchedule, type MockState, type MockTask,
+} from './mock-scenarios';
+import { liveNumbersAt } from './mock-live-numbers';
+import { slowest, totalsOf } from './mock-queries';
 import { startMockReleaseController } from './mock-release-controller';
 
 type Handler = grpc.handleUnaryCall<any, any>;
@@ -37,10 +42,11 @@ function loadService(protoFile: string, ...name: string[]): grpc.ServiceDefiniti
 // A protobuf Timestamp; null leaves the field unset.
 function timestamp(date: Date | null | undefined): { seconds: string; nanos: number } | null {
   if (!date) return null;
-  return { seconds: String(Math.floor(date.getTime() / 1000)), nanos: 0 };
+  return { seconds: String(Math.floor(date.getTime() / 1000)), nanos: date.getUTCMilliseconds() * 1_000_000 };
 }
 
-// An RFC3339 string, or "" for none, for the fields the proto keeps as text.
+// A time of a node as run-controller writes it: RFC3339 in UTC, to the second, or "" for
+// none.
 function rfc3339(date: Date | null | undefined): string {
   return date ? date.toISOString().replace(/\.\d{3}Z$/, 'Z') : '';
 }
@@ -68,19 +74,132 @@ function tasksOfNode(state: MockState, nodeId: string): { run: MockRun; task: Mo
     .flatMap((run) => run.tasks.filter((t) => t.node_id === nodeId).map((task) => ({ run, task })));
 }
 
+// The median of what is told of some attempts, null when nothing is. A number nobody told of
+// an attempt takes no place in it.
+function medianOf(told: (number | null | undefined)[]): { value: number; runs: number } | null {
+  const values = told.filter((v) => typeof v === 'number').sort((a, b) => a - b);
+  if (values.length === 0) return null;
+  const middle = values.length / 2;
+  return { value: Math.round((values[Math.ceil(middle) - 1] + values[Math.floor(middle)]) / 2), runs: values.length };
+}
+
+// The attempt of a task that succeeded, which is its last one.
+const succeededAttemptOf = (t: MockTask) => t.attempts[t.attempts.length - 1].telemetry;
+
+// The medians of a node's last 10 tasks that succeeded, given all its tasks, the newest
+// first.
+function mediansOf(tasks: MockTask[]) {
+  const attempts = tasks.filter((t) => t.status === 'succeeded').slice(0, 10).map(succeededAttemptOf);
+  const endedIn = (t: MockAttempt['telemetry'], stage: AttemptStage) =>
+    t.stages.find((s) => s.stage === stage && s.state === 'ended')?.milliseconds;
+  return {
+    runs: attempts.length,
+    stages: ATTEMPT_STAGES.flatMap((stage) => {
+      const milliseconds = medianOf(attempts.map((t) => endedIn(t, stage)));
+      return milliseconds ? [{ stage, milliseconds }] : [];
+    }),
+    whole_milliseconds: medianOf(attempts.map((t) => (endedIn(t, 'continuo_lease_wait') === undefined ? null : t.whole_milliseconds))),
+    cpu_time_milliseconds: medianOf(attempts.map((t) => t.cpu_time_milliseconds)),
+    memory_peak_bytes: medianOf(attempts.map((t) => t.memory_peak_bytes)),
+  };
+}
+
+// What each system spent of the given attempts, added up: a run-controller NodeTime. It is
+// null when there is no attempt.
+function nodeTimeOf(attempts: MockAttempt['telemetry'][]) {
+  if (attempts.length === 0) return null;
+  const stages = attempts.flatMap((t) => t.stages);
+  const sumOf = (of: MockAttempt['telemetry']['stages']) => {
+    const known = of.filter((s) => s.state !== 'unknown');
+    return known.length === 0 ? null : known.reduce((sum, s) => sum + s.milliseconds, 0);
+  };
+  const isUnknown = (named: (stage: AttemptStage) => boolean) => stages.some((s) => s.state === 'unknown' && named(s.stage));
+  const system = (prefix: string) => ({
+    milliseconds: sumOf(stages.filter((s) => s.stage.startsWith(prefix))),
+    // An unknown runtime can hold warehouse time too.
+    unknown: isUnknown((stage) => stage.startsWith(prefix) || (prefix === 'warehouse_' && stage === 'runtime')),
+  });
+  const whole = attempts.reduce((sum, t) => sum + t.whole_milliseconds, 0);
+  return {
+    whole_milliseconds: whole,
+    continuo: system('continuo_'),
+    kubernetes: system('kubernetes_'),
+    runtime: { ...system('runtime_'), unknown: isUnknown((stage) => stage.startsWith('runtime')) },
+    warehouse: system('warehouse_'),
+    no_breakdown_milliseconds: sumOf(stages.filter((s) => s.stage === 'runtime')),
+    unknown_milliseconds: whole - (sumOf(stages) ?? 0),
+    whole_incomplete: isUnknown((stage) => stage === 'continuo_lease_wait') || attempts.some((t) => t.end_recorded_at === null),
+  };
+}
+
+// The medians of one node over some runs, given its tasks in them, the newest first: a
+// run-controller NodeSystemMedians.
+function nodeSystemMediansOf(tasks: MockTask[]) {
+  const times = tasks.filter((t) => t.status === 'succeeded').map((t) => nodeTimeOf([succeededAttemptOf(t)])!);
+  const medianOfSystem = (system: 'continuo' | 'kubernetes' | 'runtime' | 'warehouse') =>
+    medianOf(times.map((t) => (t[system].unknown ? null : t[system].milliseconds)));
+  return {
+    ...splitNodeId(tasks[0].node_id),
+    node_type: tasks[0].node_type,
+    runs: times.length,
+    whole_milliseconds: medianOf(times.map((t) => (t.whole_incomplete ? null : t.whole_milliseconds))),
+    continuo_milliseconds: medianOfSystem('continuo'),
+    kubernetes_milliseconds: medianOfSystem('kubernetes'),
+    runtime_milliseconds: medianOfSystem('runtime'),
+    warehouse_milliseconds: medianOfSystem('warehouse'),
+    no_breakdown_milliseconds: medianOf(times.map((t) => t.no_breakdown_milliseconds)),
+  };
+}
+
+// One attempt of a task, as both a run's attempts and a node's history send it.
+function taskAttempt(task: MockTask, a: MockAttempt) {
+  return {
+    task_id: task.task_id,
+    attempt: a.attempt,
+    job_name: jobName(task.node_id),
+    status: a.status,
+    failure_class: a.failure_class,
+    failure_reason: a.failure_reason,
+    exit_code: a.failure_reason === 'exit_code' ? 1 : 0,
+    dispatched_at: timestamp(a.dispatched_at),
+    queued_at: timestamp(a.dispatched_at),
+    started_at: timestamp(a.started_at),
+    finished_at: timestamp(a.finished_at),
+    execution_seconds: a.started_at && a.finished_at ? (a.finished_at.getTime() - a.started_at.getTime()) / 1000 : 0,
+    error_message: a.error_message,
+    log_s3_key: '',
+    run_results_uri: '',
+    dependents_check: null,
+    telemetry: {
+      ...a.telemetry,
+      end_recorded_at: timestamp(a.telemetry.end_recorded_at),
+      query_totals: totalsOf(a.queries),
+    },
+  };
+}
+
 const builtNodes = (s: MockSchedule) => s.graph.nodes.filter((n) => n.node_type !== 'unknown-external' && !n.dormant);
 const isActive = (run: MockRun) => run.completed_at === null;
-const jobName = (nodeId: string) => nodeId.replace(/[._]/g, '-').toLowerCase();
+
+function attemptOf(state: MockState, taskId: string, attempt: number): MockAttempt | undefined {
+  const tasks = [...state.runs.values()].flatMap((run) => run.tasks);
+  return tasks.find((t) => t.task_id === taskId)?.attempts[attempt];
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// Answers an id run-controller would refuse, which is no UUID, with the error it sends;
+// returns true when it answered.
+function refuseNoUuid(field: string, id: string, callback: grpc.sendUnaryData<any>): boolean {
+  if (UUID.test(id)) return false;
+  callback({ code: grpc.status.INVALID_ARGUMENT, details: `${field} must be a UUID` });
+  return true;
+}
 
 // Answers a run id run-controller would refuse, or one of no run, with the
 // error run-controller sends; returns true when it answered.
 function refuseRunId(runId: string, callback: grpc.sendUnaryData<any>, notFound: boolean, state: MockState): boolean {
-  if (!UUID.test(runId)) {
-    callback({ code: grpc.status.INVALID_ARGUMENT, details: 'run_id must be a UUID' });
-    return true;
-  }
+  if (refuseNoUuid('run_id', runId, callback)) return true;
   if (notFound && !state.runs.has(runId)) {
     callback({ code: grpc.status.NOT_FOUND, details: 'run not found' });
     return true;
@@ -106,6 +225,17 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
     cancelled_at: run.status === 'cancelled' ? timestamp(run.completed_at) : null,
     cancelled_by: run.status === 'cancelled' ? 'dev@localhost' : '',
     cancellation_reason: run.status === 'cancelled' ? 'Stopped from the mock' : '',
+  });
+
+  const toRunSummary = (run: MockRun) => ({
+    run_id: run.run_id,
+    schedule_name: run.schedule_name,
+    status: run.status,
+    created_at: run.created_at.toISOString(),
+    completed_at: run.completed_at?.toISOString() ?? '',
+    failure_reason: '',
+    kind: 'cron',
+    release_id: MOCK_RELEASE_ID,
   });
 
   return {
@@ -160,17 +290,26 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
       const schedule = state.schedules.find((s) => s.schedule_name === schedule_name);
       const completed = schedule ? schedule.runs.filter((r) => !isActive(r)) : [];
       callback(null, {
-        runs: page(completed, page_size, page_offset, 50).map((r) => ({
-          run_id: r.run_id,
-          schedule_name: r.schedule_name,
-          status: r.status,
-          created_at: rfc3339(r.created_at),
-          completed_at: rfc3339(r.completed_at),
-          failure_reason: '',
-          kind: 'cron',
-          release_id: MOCK_RELEASE_ID,
-        })),
+        runs: page(completed, page_size, page_offset, 50).map(toRunSummary),
         total_count: completed.length,
+      });
+    },
+
+    GetSchedulePerformance: (call, callback) => {
+      const { schedule_name, runs } = call.request;
+      const schedule = state.schedules.find((s) => s.schedule_name === schedule_name);
+      const last = (schedule?.runs ?? []).filter((r) => !isActive(r)).slice(0, runs || 14);
+      const tasksByNode = new Map<string, MockTask[]>();
+      for (const task of last.flatMap((r) => r.tasks)) {
+        tasksByNode.set(task.node_id, [...(tasksByNode.get(task.node_id) ?? []), task]);
+      }
+      callback(null, {
+        runs: last.map((r) => ({
+          run: toRunSummary(r),
+          node_time: nodeTimeOf(r.tasks.flatMap((t) => t.attempts.map((a) => a.telemetry))),
+        })),
+        nodes: [...tasksByNode.values()].map(nodeSystemMediansOf)
+          .sort((a, b) => (b.whole_milliseconds?.value ?? -1) - (a.whole_milliseconds?.value ?? -1)),
       });
     },
 
@@ -236,25 +375,24 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
         .filter((t) => !call.request.task_id || t.task_id === call.request.task_id)
         .flatMap((t) => t.attempts.map((a) => ({ task: t, attempt: a })));
       callback(null, {
-        attempts: page(attempts, call.request.page_size, call.request.page_offset, 200).map(({ task, attempt }) => ({
-          task_id: task.task_id,
-          attempt: attempt.attempt,
-          job_name: jobName(task.node_id),
-          status: attempt.status,
-          failure_class: attempt.failure_class,
-          failure_reason: attempt.failure_reason,
-          exit_code: attempt.failure_reason === 'exit_code' ? 1 : 0,
-          dispatched_at: timestamp(attempt.started_at),
-          queued_at: timestamp(attempt.started_at),
-          started_at: timestamp(attempt.started_at),
-          finished_at: timestamp(attempt.finished_at),
-          execution_seconds: attempt.finished_at ? (attempt.finished_at.getTime() - attempt.started_at.getTime()) / 1000 : 0,
-          error_message: attempt.error_message,
-          log_s3_key: '',
-          run_results_uri: '',
-          dependents_check: null,
-        })),
+        attempts: page(attempts, call.request.page_size, call.request.page_offset, 200)
+          .map(({ task, attempt }) => taskAttempt(task, attempt)),
         total_count: attempts.length,
+      });
+    },
+
+    // The queries of one attempt: the slowest of them while its list is there, and what
+    // the queries of each kind took together.
+    ListAttemptQueries: (call, callback) => {
+      const { task_id, attempt } = call.request;
+      if (refuseNoUuid('task_id', task_id, callback)) return;
+      const found = attemptOf(state, task_id, attempt);
+      if (!found) return callback({ code: grpc.status.NOT_FOUND, details: `attempt ${attempt} of task ${task_id} not found` });
+      callback(null, {
+        state: found.query_list,
+        queries: found.query_list === 'listed' ? slowest(found.queries) : [],
+        total_count: found.queries.length,
+        totals: totalsOf(found.queries),
       });
     },
 
@@ -336,9 +474,10 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
             kind: 'cron',
             run_status: run.status,
             task_id: task.task_id,
+            node_type: task.node_type,
             task_status: task.status,
             attempt: Math.max(0, task.attempts.length - 1),
-            image_tag: 'mock-1',
+            image_tag: imageTagOf(nodeId),
             created_at: rfc3339(run.created_at),
             started_at: rfc3339(task.attempts[0]?.started_at),
             completed_at: rfc3339(last?.finished_at),
@@ -353,9 +492,11 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
             waiting_on_run_id: '',
             waiting_since: '',
             blocking_objects: [],
+            attempts: task.attempts.map((a) => taskAttempt(task, a)),
           };
         }),
         outage: null,
+        medians: mediansOf(tasks.map(({ task }) => task)),
       });
     },
   };
@@ -389,12 +530,34 @@ const MOCK_OUTPUT_LINES = [
   'Finished running 1 table model in 0 hours 0 minutes and 1.92 seconds (1.92s).',
 ];
 const MOCK_OUTPUT_EVERY_MS = 700;
+const MOCK_NUMBERS_EVERY_MS = 1000;
+
+// tellNumbers sends the live numbers of an attempt that runs at once and then every
+// MOCK_NUMBERS_EVERY_MS, and ahead of them its query list when another query ended. They go
+// on from how long the runtime ran when the state was built, startedAt being the moment the
+// mock started. It gives back what stops it.
+function tellNumbers(call: grpc.ServerWritableStream<any, any>, attempt: MockAttempt, startedAt: number): () => void {
+  if (!attempt.live) return () => {};
+  const how = attempt.live;
+  const ranBefore = attempt.telemetry.stages.find((s) => s.stage === 'runtime')!.milliseconds;
+  let listed = -1;
+  const tell = () => {
+    const { ended, queries, numbers } = liveNumbersAt(how, ranBefore + (Date.now() - startedAt));
+    if (ended !== listed) call.write({ queries: { queries } });
+    listed = ended;
+    call.write({ numbers: { at: timestamp(new Date()), ...numbers } });
+  };
+  tell();
+  const timer = setInterval(tell, MOCK_NUMBERS_EVERY_MS);
+  return () => clearInterval(timer);
+}
 
 // watchOutput serves a WatchOutput call: the attempt's acceptance, its
 // worker's connection, its container's start, then one printed line every
 // MOCK_OUTPUT_EVERY_MS until the caller leaves, each entry with the cursor
-// 0-<n>, and from after the cursor the call names.
-function watchOutput(call: grpc.ServerWritableStream<any, any>) {
+// 0-<n>, and from after the cursor the call names. An attempt that runs tells its
+// live numbers beside it.
+const watchOutput = (state: MockState, startedAt: number) => (call: grpc.ServerWritableStream<any, any>) => {
   const accepted = timestamp(new Date());
   call.write({ accepted: { at: accepted } });
   call.write({ connection: { worker_id: 'analytics', up: true } });
@@ -413,15 +576,21 @@ function watchOutput(call: grpc.ServerWritableStream<any, any>) {
     call.write({ printed: { cursor: `0-${n}`, container: 'dbt-job', offset: String(offset), data: line } });
     offset += line.length;
   }, MOCK_OUTPUT_EVERY_MS);
-  call.on('cancelled', () => clearInterval(timer));
-}
+  const attempt = attemptOf(state, call.request.task_id, call.request.attempt);
+  const stopNumbers = attempt ? tellNumbers(call, attempt, startedAt) : () => {};
+  call.on('cancelled', () => {
+    clearInterval(timer);
+    stopNumbers();
+  });
+};
 
 // WorkerQuery answers the workers of the mock state, read at the moment the
 // state was built, runs a worker's checks again (each check it ran ends now,
-// with its last result), and serves every attempt's live output.
+// with its last result), and serves every attempt's live output, with the live
+// numbers of the attempts that run.
 function workerQueryHandlers(state: MockState): Record<string, Handler> {
   return {
-    WatchOutput: watchOutput as unknown as Handler,
+    WatchOutput: watchOutput(state, Date.now()) as unknown as Handler,
     RunWorkerChecks: (call, callback) => {
       const w = state.workers.find((x) => x.tenantId === call.request.tenant_id && x.workerId === call.request.worker_id);
       if (!w) {

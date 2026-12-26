@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { attemptPillClass, formatDate } from '../detail-page-helpers';
 import { useAttemptOutput } from './useAttemptOutput';
-import type { ContainerOutput } from './live-output';
+import type { ContainerOutput, LiveNews } from './live-output';
 
 function endPill(c: ContainerOutput) {
   if (!c.ended) return <span className="pill-sm pill-sm--running">running</span>;
@@ -49,10 +49,20 @@ function ContainerBlock({ c, version }: { c: ContainerOutput; version: number })
 // LiveOutputPanel shows a running attempt's output as its containers print
 // it, with the attempt's progress: when the worker accepted it, each
 // container's start and end, whether the worker's connection is down, and
-// how the attempt ended.
-export default function LiveOutputPanel({ taskId, attempt }: { taskId: string; attempt: number }) {
+// how the attempt ended. It gives that end and the attempt's live numbers, which
+// come with the output, to onNews.
+export default function LiveOutputPanel({ taskId, attempt, onNews }: {
+  taskId: string;
+  attempt: number;
+  onNews?: (news: LiveNews) => void;
+}) {
   const { output, state, version } = useAttemptOutput(taskId, attempt);
   const conn = output.connection;
+  const { numbers } = output;
+  const hasEnded = output.ended !== null;
+  useEffect(() => {
+    if (numbers || hasEnded) onNews?.({ taskId, attempt, numbers, hasEnded });
+  }, [taskId, attempt, numbers, hasEnded, onNews]);
   return (
     <div className="live-output" aria-label="Live output">
       <div className="live-output__head">

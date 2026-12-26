@@ -7,14 +7,12 @@ import (
 	"testing"
 	"time"
 
-	pkgconfig "github.com/carolsimone/continuo/pkg/config"
-	pkgdb "github.com/carolsimone/continuo/pkg/db"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
+	rctest "github.com/carolsimone/continuo/run-controller/test"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
-	_ "github.com/lib/pq"
 )
 
 // newTestDB opens a connection to the test Postgres instance. Package-local
@@ -23,12 +21,7 @@ import (
 // unexported hydrateRun/dehydrateRun), so it cannot import that one.
 func newTestDB(t *testing.T) *sqlx.DB {
 	t.Helper()
-	db, err := pkgdb.Open(context.Background(), pkgconfig.LoadPostgres(&pkgconfig.Validator{}), pkgconfig.PoolConfig{MaxOpenConns: 10, MaxIdleConns: 2})
-	if err != nil {
-		t.Fatalf("connect to test db: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-	return db
+	return rctest.OpenPostgres(t)
 }
 
 // discardLogger returns a logger that drops all output. Package-local

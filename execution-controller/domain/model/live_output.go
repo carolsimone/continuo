@@ -110,8 +110,7 @@ func (s WorkerConnectionState) Equal(o WorkerConnectionState) bool {
 	return s.DownSince == nil || s.DownSince.Equal(*o.DownSince)
 }
 
-// WatchEvent is one event of a watch of an attempt's live output: exactly
-// one field is set.
+// WatchEvent is one event of a watch of an attempt: exactly one field is set.
 type WatchEvent struct {
 	// Entry is an entry of the live buffer.
 	Entry *OutputEntry
@@ -120,6 +119,11 @@ type WatchEvent struct {
 	// Connection is the state of the worker's connection, sent when it
 	// changes.
 	Connection *WorkerConnectionState
+	// Numbers are the attempt's newest live numbers, without its query list.
+	Numbers *KeptNumbers
+	// Queries is the attempt's query list so far, which can be empty. It is sent
+	// when it changed, ahead of the numbers that came with it.
+	Queries *[]pkgmodel.ListedQuery
 	// Ended is the attempt's status once it ended: the watch's last event.
 	Ended pkgmodel.AttemptStatus
 }

@@ -11,79 +11,13 @@ import (
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/google/uuid"
-	"github.com/jmoiron/sqlx"
-	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 )
-
-// setupPostgres starts a PostgreSQL testcontainer, which is terminated when the
-// test ends, and runs migrations. The returned function closes the connection.
-func setupPostgres(t *testing.T) (*sqlx.DB, func()) {
-	ctx := context.Background()
-
-	// Start PostgreSQL container
-	req := testcontainers.ContainerRequest{
-		Image:        "postgres:16-alpine",
-		ExposedPorts: []string{"5432/tcp"},
-		Env: map[string]string{
-			"POSTGRES_USER":     "testuser",
-			"POSTGRES_PASSWORD": "testpass",
-			"POSTGRES_DB":       "testdb",
-		},
-		WaitingFor: wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).
-			WithStartupTimeout(60 * time.Second),
-	}
-
-	postgresContainer, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
-	})
-	testcontainers.CleanupContainer(t, postgresContainer)
-	require.NoError(t, err, "Failed to start PostgreSQL container")
-
-	// Get container host and port
-	host, err := postgresContainer.Host(ctx)
-	require.NoError(t, err, "Failed to get container host")
-
-	port, err := postgresContainer.MappedPort(ctx, "5432")
-	require.NoError(t, err, "Failed to get container port")
-
-	// Force IPv4 for macOS compatibility
-	if host == "localhost" {
-		host = "127.0.0.1"
-	}
-
-	// Create connection string
-	connStr := "host=" + host + " port=" + port.Port() + " user=testuser password=testpass dbname=testdb sslmode=disable"
-
-	// Retry connection to database (port mapping may take a moment)
-	var db *sqlx.DB
-	maxRetries := 10
-	for i := 0; i < maxRetries; i++ {
-		db, err = sqlx.Connect("postgres", connStr)
-		if err == nil {
-			break
-		}
-		t.Logf("Connection attempt %d/%d failed, retrying...", i+1, maxRetries)
-		time.Sleep(500 * time.Millisecond)
-	}
-	require.NoError(t, err, "Failed to connect to database after retries")
-
-	// Apply migrations from db/migration/run_controller/V*.sql so the test schema
-	// stays in lock-step with production. See run-controller/test/migrations.go.
-	require.NoError(t, ApplyMigrations(db.DB), "Failed to apply migrations")
-
-	return db, func() { db.Close() }
-}
 
 // TestRunRepository_Create tests creating a run record
 func TestRunRepository_Create(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := postgres.NewRunRepository(db, logger)
@@ -113,8 +47,7 @@ func TestRunRepository_Create(t *testing.T) {
 
 // TestRunRepository_Create_DuplicateKey tests duplicate key handling
 func TestRunRepository_Create_DuplicateKey(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := postgres.NewRunRepository(db, logger)
@@ -142,8 +75,7 @@ func TestRunRepository_Create_DuplicateKey(t *testing.T) {
 
 // TestRunRepository_GetByID tests retrieving a run by ID
 func TestRunRepository_GetByID(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := postgres.NewRunRepository(db, logger)
@@ -178,8 +110,7 @@ func TestRunRepository_GetByID(t *testing.T) {
 
 // TestRunRepository_GetByID_NotFound tests error handling for non-existent record
 func TestRunRepository_GetByID_NotFound(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := postgres.NewRunRepository(db, logger)
@@ -195,8 +126,7 @@ func TestRunRepository_GetByID_NotFound(t *testing.T) {
 
 // TestRunRepository_Create_WithNullableFields tests creating with nullable fields
 func TestRunRepository_Create_WithNullableFields(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := postgres.NewRunRepository(db, logger)
@@ -234,8 +164,7 @@ func TestRunRepository_Create_WithNullableFields(t *testing.T) {
 // ---- GetLastRunPerSchedule Tests ----
 
 func TestSchedulerRepository_GetLastRunPerSchedule(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 
 	repo := postgres.NewRunRepository(db, slog.Default())
 	ctx := context.Background()
@@ -279,8 +208,7 @@ func TestSchedulerRepository_GetLastRunPerSchedule(t *testing.T) {
 }
 
 func TestRunRepository_GetActiveRun(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	repo := postgres.NewRunRepository(db, logger)

@@ -74,8 +74,7 @@ func TestRunCreation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	h := newBuiltHarness(db)
 	ctx := context.Background()
 	alice := identity.FromUserID("okta|alice")
@@ -187,8 +186,7 @@ func TestRunCreation_DerivedRunsNeedOneConnection(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	h := newBuiltHarness(db)
 	alice := identity.FromUserID("okta|alice")
 
@@ -258,8 +256,7 @@ func TestRunCommands_NeedOneConnection(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	h := newBuiltHarness(db)
 	alice := identity.FromUserID("okta|alice")
 

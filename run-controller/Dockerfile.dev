@@ -44,11 +44,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 COPY pkg/ ./pkg/
 COPY run-controller/ ./run-controller/
 
-# run-controller/test/migrations.go loads db/migration/run_controller/V*.sql at test runtime
-# so the in-container integration tests apply the same Flyway DDL as
-# production.
-COPY db/migration/run_controller/ ./db/migration/run_controller/
-
 WORKDIR /app/run-controller
 
 EXPOSE 8082

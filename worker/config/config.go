@@ -158,6 +158,11 @@ type Config struct {
 	// http://host:port).
 	FilePort string
 	FileURL  string
+	// TelemetryPort takes what the telemetry processes of the worker's Jobs
+	// send (WORKER_TELEMETRY_PORT), and TelemetryURL is the address the Jobs'
+	// pods reach it at (WORKER_TELEMETRY_URL, http://host:port).
+	TelemetryPort string
+	TelemetryURL  string
 	// FileDir is the worker's file folder (WORKER_FILE_DIR), which holds the
 	// copies of the inputs that never change, the inputs it buffers, the
 	// outputs it holds, the failed-log copies and the log backups;
@@ -260,8 +265,10 @@ func Load(v *pkgconfig.Validator) Config {
 		MetricsPort:                   pkgconfig.LoadMetricsPort(v),
 		ShutdownGrace:                 pkgconfig.EnvDurationOrDefault("SHUTDOWN_GRACE", 15*time.Second),
 		Image:                         v.Require("WORKER_IMAGE"),
-		FilePort:                      filePort(v),
-		FileURL:                       fileURL(v),
+		FilePort:                      port(v, "WORKER_FILE_PORT", "8099"),
+		FileURL:                       jobURL(v, "WORKER_FILE_URL"),
+		TelemetryPort:                 port(v, "WORKER_TELEMETRY_PORT", "8101"),
+		TelemetryURL:                  jobURL(v, "WORKER_TELEMETRY_URL"),
 		FileDir:                       pkgconfig.EnvOrDefault("WORKER_FILE_DIR", "/worker-files"),
 		FileDirLimitBytes:             fileDirLimit(v),
 		FileCacheBytes:                int64(wholeNumber(v, "WORKER_FILE_CACHE_BYTES", defaultFileCacheBytes, MinFileCacheBytes, MaxFileCacheBytes)),
@@ -465,39 +472,41 @@ func continuoImages(v *pkgconfig.Validator) []string {
 	return images
 }
 
-// filePort reads WORKER_FILE_PORT, 8099 when unset.
-func filePort(v *pkgconfig.Validator) string {
-	port := pkgconfig.EnvOrDefault("WORKER_FILE_PORT", "8099")
+// port reads the environment variable name, a TCP port; unset selects def.
+func port(v *pkgconfig.Validator, name, def string) string {
+	port := pkgconfig.EnvOrDefault(name, def)
 	if !validPort(port) {
-		v.Add(fmt.Sprintf("WORKER_FILE_PORT (invalid value %q: expected a whole number from 1 to 65535)", port))
+		v.Add(fmt.Sprintf("%s (invalid value %q: expected a whole number from 1 to 65535)", name, port))
 	}
 	return port
 }
 
 // FileAddress is the host:port of FileURL, at which the pods of the worker's
 // Jobs reach its file port.
-func (c Config) FileAddress() string {
-	return strings.TrimPrefix(c.FileURL, fileScheme)
-}
+func (c Config) FileAddress() string { return strings.TrimPrefix(c.FileURL, jobScheme) }
 
-// fileScheme is the scheme of the worker's file URL, which fileURL writes.
-const fileScheme = "http://"
+// TelemetryAddress is the host:port of TelemetryURL, at which the pods of the
+// worker's Jobs reach its telemetry port.
+func (c Config) TelemetryAddress() string { return strings.TrimPrefix(c.TelemetryURL, jobScheme) }
 
-// fileURL reads WORKER_FILE_URL, required: the http:// address, with its
-// port and no path, at which the pods of the worker's Jobs reach its file
-// port.
-func fileURL(v *pkgconfig.Validator) string {
-	raw := v.Require("WORKER_FILE_URL")
+// jobScheme is the scheme of the URLs jobURL reads.
+const jobScheme = "http://"
+
+// jobURL reads the environment variable name, required: the http:// address,
+// with its port and no path, at which the pods of the worker's Jobs reach one of
+// its ports.
+func jobURL(v *pkgconfig.Validator, name string) string {
+	raw := v.Require(name)
 	if raw == "" {
 		return ""
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "http" || u.Hostname() == "" || !validPort(u.Port()) ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		v.Add(fmt.Sprintf("WORKER_FILE_URL (invalid value %q: expected http://host:port, with no path)", raw))
+		v.Add(fmt.Sprintf("%s (invalid value %q: expected http://host:port, with no path)", name, raw))
 		return ""
 	}
-	return fileScheme + u.Host
+	return jobScheme + u.Host
 }
 
 // wholeNumber reads the environment variable name, a whole number from lo

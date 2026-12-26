@@ -137,6 +137,12 @@ func TestAttemptRepository_LockQuestionCarriesTheAttemptsDispatch(t *testing.T) 
 	f.report(t, "e2e_schema.ftable_a", 0, run.AttemptQueued, "")
 	f.makeDue(t)
 	jobName, _, _ := f.task(t, "e2e_schema.ftable_a")
+	var first pkgevents.TaskDispatch
+	for _, d := range f.dispatches(t) {
+		if d.TaskID == f.taskID("ftable_a").String() {
+			first = d
+		}
+	}
 	_, err := db.Exec(`UPDATE topology_nodes n SET timeout_seconds = 5400 FROM runs s
 		WHERE s.run_id = $1 AND n.tenant_id = s.tenant_id AND n.release_id = s.release_id AND n.node_key = 'e2e_schema.ftable_a'`, f.r.RunID())
 	require.NoError(t, err)
@@ -146,14 +152,39 @@ func TestAttemptRepository_LockQuestionCarriesTheAttemptsDispatch(t *testing.T) 
 		q, found, err := u.Attempts().LockQuestion(ctx, f.keyOf("e2e_schema.ftable_a", 0), u.Clock().Now())
 		require.NoError(t, err)
 		require.True(t, found)
+		require.NotNil(t, first.TaskReadyAt)
+		require.NotNil(t, first.DispatchedAt)
+		assertTime(t, *first.TaskReadyAt, q.TaskReadyAt, "the first dispatch's task ready")
+		assertTime(t, *first.DispatchedAt, &q.DispatchedAt, "the first dispatch's time")
+		q.TaskReadyAt, q.DispatchedAt = nil, time.Time{}
 		assert.Equal(t, run.Question{
 			RunID: f.r.RunID(), TenantID: tenant, ScheduleName: "e2e-schedule-failure", TaskID: f.keyOf("e2e_schema.ftable_a", 0).TaskID,
 			Attempt: 0, Status: run.AttemptQueued, JobName: jobName, Spec: run.DispatchSpec{Operation: model.OperationRun},
 			Node: topology.Node{Key: "e2e_schema.ftable_a", UniqueID: "e2e_schema.ftable_a", ProjectName: "service-1",
 				SchemaName: "e2e_schema", TableName: "ftable_a", NodeType: "dbt-model", ContentHash: "h-ftable_a",
 				ImageTag: "service-1:5", ScheduleName: "e2e-schedule-failure", TimeoutSeconds: &declared},
-			Timeout: testTaskDefaults.Timeout,
+			Timeout: testTaskDefaults.Timeout, ReleaseID: f.r.ReleaseID(),
 		}, q)
+	})
+}
+
+// A question about an attempt that keeps no node telemetry, dispatched before
+// run-controller kept any, tells when it was dispatched and no task ready.
+func TestAttemptRepository_LockQuestionOfAnAttemptThatKeepsNoNodeTelemetry(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	tenant := storeFailureSchedule(t, db)
+	f := statusFlow{db: db, tenant: tenant, r: startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)}
+	f.makeDue(t)
+	_, err := db.Exec(`DELETE FROM attempt_telemetry WHERE task_id = $1`, f.taskID("ftable_a"))
+	require.NoError(t, err)
+
+	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
+		q, found, err := u.Attempts().LockQuestion(ctx, f.keyOf("e2e_schema.ftable_a", 0), u.Clock().Now())
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Nil(t, q.TaskReadyAt)
+		assert.False(t, q.DispatchedAt.IsZero())
 	})
 }
 

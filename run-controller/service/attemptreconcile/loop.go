@@ -227,8 +227,9 @@ func (l *Loop) failStalled(ctx context.Context, ref repository.RunRef) error {
 		return err
 	}
 	for _, w := range c.check.Granted {
-		// The wait began on the database clock; a clock behind it reads as no
-		// wait rather than a negative one.
+		// Another replica of run-controller, on its own clock, can have begun the
+		// wait; a clock behind that one reads as no wait rather than a negative
+		// one.
 		waited := max(c.now.Sub(w.WaitingSince), 0)
 		l.metrics.LeaseGranted(waited)
 		l.logger.Info("Granted a node lease to the task next in line for it, under the lock of a run idle for five minutes",

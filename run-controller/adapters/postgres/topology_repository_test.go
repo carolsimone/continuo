@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/carolsimone/continuo/run-controller/service/ports"
+	rctest "github.com/carolsimone/continuo/run-controller/test"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
@@ -584,20 +584,6 @@ func TestTopologyRepository_SaveReleaseRefreshesThePlannerStatistics(t *testing.
 		"estimated %v of the release's %d edges", plans[0].Plan.Rows, len(rel.Edges))
 }
 
-// runtimeLoginDB opens the run-controller database as the component's own login,
-// which owns no table, as every deployment runs it. The password is the local
-// one db/init-databases.sh gives it, or RUN_CONTROLLER_LOGIN_TEST_PASSWORD.
-func runtimeLoginDB(t *testing.T) *sqlx.DB {
-	t.Helper()
-	password := os.Getenv("RUN_CONTROLLER_LOGIN_TEST_PASSWORD")
-	if password == "" {
-		password = "local-" + "continuo_run_controller"
-	}
-	t.Setenv("POSTGRES_USER", "continuo_run_controller")
-	t.Setenv("POSTGRES_PASSWORD", password)
-	return newTestDB(t)
-}
-
 // analyzeCount is how many times Postgres has analysed topology_nodes.
 func analyzeCount(t *testing.T, db *sqlx.DB) int64 {
 	t.Helper()
@@ -616,7 +602,7 @@ func TestTopologyRepository_SaveReleaseAnalyzesAsTheComponentLogin(t *testing.T)
 	tenant := newTopoTenant(t, owner)
 	before := analyzeCount(t, owner)
 
-	login := runtimeLoginDB(t)
+	login := rctest.OpenPostgresAsRunController(t)
 	loaded, err := saveTopoRelease(t, login, topoRelease(t, tenant, "rel-analyze", 1, "an",
 		topoSpec("raw", "orders", "dbt-seed", "h1")))
 	require.NoError(t, err)

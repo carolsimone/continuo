@@ -14,6 +14,7 @@ import (
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/identity"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
+	"github.com/carolsimone/continuo/run-controller/domain/repository/repositorytest"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -231,7 +232,7 @@ type fakeTaskCollection struct {
 	stopRequests []uuid.UUID
 	// stopRequested holds the attempts RequestStops asked to stop;
 	// unansweredStops makes RequestStops ask none.
-	stopRequested   map[attemptKey]bool
+	stopRequested   map[repositorytest.AttemptKey]bool
 	unansweredStops bool
 	statuses        map[uuid.UUID]run.TaskStatus
 	attempts        map[uuid.UUID]int32
@@ -242,10 +243,10 @@ type fakeTaskCollection struct {
 	loadErr         error
 	maxRetries      map[uuid.UUID]int32
 	keys            map[uuid.UUID]topology.NodeKey
-	// attemptRows holds the stored attempts; lockOrder the LoadAttemptState
+	// FakeAttempts holds the stored attempts; lockOrder the LoadAttemptState
 	// ("task <id>") and LoadAttempt ("attempt <id>/<n>") calls in call order.
-	attemptRows map[attemptKey]run.Attempt
-	lockOrder   []string
+	repositorytest.FakeAttempts
+	lockOrder []string
 	// saves holds every attempt SaveAttempt was given, in call order; added
 	// every attempt AddAttempts inserted.
 	saves []run.Attempt
@@ -284,14 +285,13 @@ type fakeTaskCollection struct {
 func newFakeTaskCollection() *fakeTaskCollection {
 	return &fakeTaskCollection{
 		cancelledBy:   map[uuid.UUID]string{},
-		stopRequested: map[attemptKey]bool{},
+		stopRequested: map[repositorytest.AttemptKey]bool{},
 		statuses:      map[uuid.UUID]run.TaskStatus{},
 		attempts:      map[uuid.UUID]int32{},
 		byNode:        map[run.NodeID]run.Task{},
 		updateApplied: map[uuid.UUID]int{},
 		maxRetries:    map[uuid.UUID]int32{},
 		keys:          map[uuid.UUID]topology.NodeKey{},
-		attemptRows:   map[attemptKey]run.Attempt{},
 		created:       map[uuid.UUID]run.Task{},
 		leases:        map[topology.NodeKey]uuid.UUID{},
 		waits:         map[uuid.UUID]run.WaitReason{},
@@ -356,9 +356,13 @@ func (f *fakeTaskCollection) othersWaitFor(key topology.NodeKey, self uuid.UUID)
 	return false
 }
 
-// WaitForLeases marks each task waiting for its node's lease.
-func (f *fakeTaskCollection) WaitForLeases(_ context.Context, ids []uuid.UUID) error {
+// WaitForLeases marks each task waiting for its node's lease since since; a
+// task already waiting keeps the time it began to wait.
+func (f *fakeTaskCollection) WaitForLeases(_ context.Context, ids []uuid.UUID, since time.Time) error {
 	for _, id := range ids {
+		if _, waits := f.waits[id]; !waits {
+			f.waitSince[id] = since
+		}
 		f.waits[id] = run.WaitReasonNodeLease
 	}
 	return nil
@@ -388,56 +392,21 @@ func (f *fakeTaskCollection) TakeLeaseForWaiter(_ context.Context, c run.LeaseCl
 	return true, nil
 }
 
-// attemptKey identifies one stored attempt.
-type attemptKey struct {
-	task    uuid.UUID
-	attempt int32
-}
-
-func (f *fakeTaskCollection) LoadAttempt(_ context.Context, id uuid.UUID, attempt int32) (run.Attempt, bool, error) {
+func (f *fakeTaskCollection) LoadAttempt(ctx context.Context, id uuid.UUID, attempt int32) (run.Attempt, bool, error) {
 	f.lockOrder = append(f.lockOrder, fmt.Sprintf("attempt %s/%d", id, attempt))
-	a, ok := f.attemptRows[attemptKey{id, attempt}]
-	return a, ok, nil
+	return f.FakeAttempts.LoadAttempt(ctx, id, attempt)
 }
 
-// FailureReasons returns the reason of each stored failed attempt of the
-// task, in attempt order.
-func (f *fakeTaskCollection) FailureReasons(_ context.Context, id uuid.UUID) ([]model.FailureReason, error) {
-	keys := []attemptKey{}
-	for k, a := range f.attemptRows {
-		if k.task == id && a.Status == run.AttemptFailed {
-			keys = append(keys, k)
-		}
-	}
-	slices.SortFunc(keys, func(a, b attemptKey) int { return int(a.attempt - b.attempt) })
-	out := make([]model.FailureReason, 0, len(keys))
-	for _, k := range keys {
-		reason := model.FailureReason("")
-		if r := f.attemptRows[k].FailureReason; r != nil {
-			reason = model.FailureReason(*r)
-		}
-		out = append(out, reason)
-	}
-	return out, nil
-}
-
-func (f *fakeTaskCollection) SaveAttempt(_ context.Context, a run.Attempt, _ time.Time) error {
-	f.attemptRows[attemptKey{a.TaskID, a.Number}] = a
+func (f *fakeTaskCollection) SaveAttempt(ctx context.Context, a run.Attempt, savedAt time.Time) error {
 	f.saves = append(f.saves, a)
-	return nil
+	return f.FakeAttempts.SaveAttempt(ctx, a, savedAt)
 }
 
-// AddAttempts stores the attempts as the real adapter inserts them; a second
-// attempt of one number is an error, as the primary key makes it.
-func (f *fakeTaskCollection) AddAttempts(_ context.Context, attempts []run.Attempt) error {
-	for _, a := range attempts {
-		k := attemptKey{a.TaskID, a.Number}
-		if _, ok := f.attemptRows[k]; ok {
-			return fmt.Errorf("attempt %d of task %s already stored", a.Number, a.TaskID)
-		}
-		f.attemptRows[k] = a
-		f.added = append(f.added, a)
+func (f *fakeTaskCollection) AddAttempts(ctx context.Context, attempts []run.Attempt) error {
+	if err := f.FakeAttempts.AddAttempts(ctx, attempts); err != nil {
+		return err
 	}
+	f.added = append(f.added, attempts...)
 	return nil
 }
 
@@ -473,7 +442,7 @@ func (f *fakeTaskCollection) BeginStop(_ context.Context, runID uuid.UUID, by st
 	for id, s := range f.statuses {
 		switch s {
 		case run.TaskStatusPending, run.TaskStatusDispatched, run.TaskStatusQueued, run.TaskStatusRunning:
-			if a, ok := f.attemptRows[attemptKey{id, f.attempts[id]}]; s != run.TaskStatusPending && ok && !a.Status.IsFinal() {
+			if a, ok := f.Attempt(id, f.attempts[id]); s != run.TaskStatusPending && ok && !a.Status.IsFinal() {
 				f.statuses[id] = run.TaskStatusStopping
 				counts.Stopping++
 				continue
@@ -504,13 +473,12 @@ func (f *fakeTaskCollection) RequestStops(_ context.Context, runID uuid.UUID, _ 
 		if s != run.TaskStatusStopping {
 			continue
 		}
-		k := attemptKey{id, f.attempts[id]}
-		a, ok := f.attemptRows[k]
+		a, ok := f.Attempt(id, f.attempts[id])
 		if !ok || a.Status.IsFinal() {
 			continue
 		}
-		f.stopRequested[k] = true
-		targets = append(targets, run.StopTarget{TaskID: id, Attempt: k.attempt, JobName: a.JobName})
+		f.stopRequested[repositorytest.AttemptKey{TaskID: id, Number: a.Number}] = true
+		targets = append(targets, run.StopTarget{TaskID: id, Attempt: a.Number, JobName: a.JobName})
 	}
 	return targets, nil
 }
@@ -526,11 +494,16 @@ func (f *fakeTaskCollection) LoadAttemptState(_ context.Context, id uuid.UUID) (
 	}
 	s, ok := f.statuses[id]
 	c := f.created[id]
+	var waitingSince *time.Time
+	if _, waits := f.waits[id]; waits {
+		since := f.waitSince[id]
+		waitingSince = &since
+	}
 	return run.TaskAttemptState{
 		RunID:  c.ScheduleID,
 		Status: s, Attempt: f.attempts[id], MaxRetries: f.maxRetries[id], NodeKey: f.keys[id],
 		JobName: c.JobName, ProjectName: c.ProjectName, SchemaName: c.SchemaName, TableName: c.TableName,
-		DispatchedAt: c.DispatchedAt, WaitReason: f.waits[id], Spec: c.Spec(),
+		DispatchedAt: c.DispatchedAt, WaitReason: f.waits[id], LeaseWaitSince: waitingSince, Spec: c.Spec(),
 	}, ok, nil
 }
 func (f *fakeTaskCollection) HasFailed(_ context.Context, _ uuid.UUID) (bool, error) {
@@ -889,7 +862,7 @@ func TestCancel_MovesTasksInFlightToStoppingAndTheRunToCancelling(t *testing.T) 
 		assert.Equal(t, run.TaskStatusCancelled, tc.statuses[taskOf(r, table)], table)
 		assert.Equal(t, "alice", tc.cancelledBy[taskOf(r, table)], table)
 	}
-	assert.Equal(t, map[attemptKey]bool{{taskOf(r, "ftable_a"), 0}: true}, tc.stopRequested)
+	assert.Equal(t, map[repositorytest.AttemptKey]bool{{TaskID: taskOf(r, "ftable_a")}: true}, tc.stopRequested)
 	assert.Equal(t, int32(7), r.TerminalTaskCount(), "ftable_b and the six cancelled tasks")
 }
 
@@ -926,7 +899,7 @@ func TestCancel_ATaskInFlightWithNoOpenAttemptIsCancelled(t *testing.T) {
 	r, tc, g := startedFailureRun(t)
 	report(t, r, tc, g, "ftable_a", 0, run.AttemptRunning, "")
 	report(t, r, tc, g, "ftable_b", 0, run.AttemptRunning, "")
-	delete(tc.attemptRows, attemptKey{taskOf(r, "ftable_b"), 0})
+	tc.Remove(taskOf(r, "ftable_b"), 0)
 	cancelAt := reportAt.Add(time.Minute)
 
 	_, err := r.Cancel(context.Background(), tc, "alice", "bad data", cancelAt)
@@ -935,7 +908,7 @@ func TestCancel_ATaskInFlightWithNoOpenAttemptIsCancelled(t *testing.T) {
 	assert.Equal(t, run.RunStatusCancelling, r.Status(), "ftable_a's attempt is open")
 	assert.Equal(t, run.TaskStatusStopping, tc.statuses[taskOf(r, "ftable_a")])
 	assert.Equal(t, run.TaskStatusCancelled, tc.statuses[taskOf(r, "ftable_b")], "no attempt of it is open")
-	assert.Equal(t, map[attemptKey]bool{{taskOf(r, "ftable_a"), 0}: true}, tc.stopRequested)
+	assert.Equal(t, map[repositorytest.AttemptKey]bool{{TaskID: taskOf(r, "ftable_a")}: true}, tc.stopRequested)
 	assert.Equal(t, int32(7), r.TerminalTaskCount(), "ftable_b and the six pending tasks")
 }
 

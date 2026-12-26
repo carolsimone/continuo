@@ -1,0 +1,17 @@
+dbt
+code start at 1.56961s
+runtime start 1.23152s
+warehouse time 1.18388s
+runtime work 141.67ms
+CREATE: 5 queries, 566.02ms, 6 rows
+INSERT: 1 queries, 310.19ms, 3 rows
+SELECT: 3 queries, 430.98ms
+1 SELECT at 1.20971s for 60.48ms, before the code start
+2 CREATE at 1.27545s for 17.44ms, before the code start
+3 SELECT at 1.30226s for 260.18ms, before the code start
+4 CREATE at 1.58962s for 20.02ms
+5 INSERT at 1.62365s for 310.19ms, 3 rows
+6 CREATE at 1.97916s for 124.67ms, 3 rows
+7 CREATE at 1.98052s for 151.15ms, 3 rows
+8 SELECT at 2.15502s for 110.32ms
+9 CREATE at 2.27331s for 252.75ms, failed

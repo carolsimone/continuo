@@ -20,7 +20,7 @@ func VocabularyValuesForTest() map[string][]string {
 		"WorkerLeaveReason": {"shutdown", "connection_max_age"},
 		"WorkerEnding": {"none", "killed_by_signal", "out_of_memory", "evicted", "node_lost", "vanished", "launch_failed", "image_pull_failed", "invalid_image", "missing_config", "image_user", "create_failed", "start_timeout", "deadline_exceeded", "name_taken", "refused", "stopped", "unknown_attempt"},
 		"WorkerRefusal": {"recipe_unsupported", "run_fenced", "start_by_passed", "clock_off", "stamp_mismatch", "image_without_digest", "image_not_allowed", "deadline_over_cap", "folder_refused", "stamp_refused", "unknown_secret_role", "mask_missing", "policy_refused", "not_ready"},
-		"WorkerCheck": {"pause", "kubernetes_permissions", "images", "warehouse", "quota", "network_policy", "log_bucket", "file_folder", "policy_file", "clock"},
+		"WorkerCheck": {"pause", "kubernetes_permissions", "images", "warehouse", "quota", "network_policy", "log_bucket", "file_folder", "policy_file", "clock", "node_telemetry"},
 		"SecretRole": {"warehouse", "warehouse_verify", "csv_source", "api_secret"},
 		"IntentWithdrawalReason": {"run_cancelled", "worker_offline", "control_plane_unavailable", "drop_overdue"},
 		"DependentsDropOutcome": {"dropped", "skipped", "failed"},
@@ -31,6 +31,9 @@ func VocabularyValuesForTest() map[string][]string {
 		"TaskStatus": {"pending", "dispatched", "queued", "running", "stopping", "succeeded", "failed", "cancelled", "skipped"},
 		"Operation": {"run", "test", "build", "full_refresh"},
 		"AttemptStatus": {"dispatched", "queued", "running", "succeeded", "failed", "stopped"},
+		"AttemptStage": {"continuo_lease_wait", "continuo_wait", "kubernetes_wait", "kubernetes_start", "runtime_start", "warehouse_time", "runtime_work", "runtime", "continuo_end"},
+		"AttemptStageState": {"ended", "current", "unknown"},
+		"QueryListState": {"not_ended", "no_breakdown", "listed", "lost", "deleted"},
 		"FailureClass": {"task", "resource", "infra", "start", "timeout", "invalid"},
 		"FailureReason": {"exit_code", "oom_killed", "evicted", "node_lost", "job_missing", "worker_offline", "worker_not_ready", "control_plane_unavailable", "attempt_lost", "create_failed", "image_pull", "invalid_image", "missing_config", "create_container", "image_user", "start_timeout", "deadline_exceeded", "dbt_nothing_to_do", "invalid_node_type", "malformed_dispatch", "job_name_collision", "recipe_refused", "image_contract_mismatch", "seed_full_refresh_disabled", "seed_full_refresh_macro_conflict", "seed_full_refresh_kept_table", "seed_load_macro_conflict", "seed_table_replace_unsupported", "seed_load_macro_unused", "seed_load_refused", "unowned_dependents", "engine_mismatch", "seed_full_refresh_undefined", "full_refresh_undefined", "warehouse_unreachable", "compiled_code_unwritten"},
 	}

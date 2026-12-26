@@ -79,7 +79,7 @@ func TestRecordAttemptReport_ASuccessDispatchesAttemptZeroOfTheTasksItMakesReady
 	assert.Equal(t, run.TaskDispatched{
 		ID: r.RunID(), TenantID: r.TenantID(), ScheduleName: "e2e-schedule-failure", TaskID: created.TaskID, Attempt: 0,
 		KnownStatus: run.AttemptDispatched, Node: node, JobName: created.JobName, Operation: model.OperationRun,
-		Timeout: 24 * time.Hour,
+		Timeout: 24 * time.Hour, ReleaseID: "R5", TaskReadyAt: &reportAt, DispatchedAt: reportAt,
 	}, events[0])
 	a, ok := attemptOf(t, tc, r, "ftable_g", 0)
 	require.True(t, ok)
@@ -137,8 +137,8 @@ func TestRecordAttemptReport_ARetryableFailureDispatchesTheNextAttempt(t *testin
 	assert.Equal(t, []run.DomainEvent{run.TaskDispatched{
 		ID: r.RunID(), TenantID: r.TenantID(), ScheduleName: "e2e-schedule-failure", TaskID: id, Attempt: 1,
 		KnownStatus: run.AttemptDispatched, Node: node, JobName: jobName, Operation: model.OperationRun,
-		Timeout: 24 * time.Hour,
-	}}, events)
+		Timeout: 24 * time.Hour, ReleaseID: "R5", DispatchedAt: reportAt,
+	}}, events, "a retry waits for no lease, so its dispatch tells no task ready")
 	first, _ := attemptOf(t, tc, r, "ftable_a", 0)
 	assert.Equal(t, run.AttemptFailed, first.Status)
 	assert.Equal(t, "resource", *first.FailureClass)
@@ -146,7 +146,8 @@ func TestRecordAttemptReport_ARetryableFailureDispatchesTheNextAttempt(t *testin
 	next, ok := attemptOf(t, tc, r, "ftable_a", 1)
 	require.True(t, ok)
 	assert.Equal(t, run.Attempt{TaskID: id, Number: 1, JobName: jobName, Status: run.AttemptDispatched,
-		DispatchedAt: &reportAt, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour}, next,
+		DispatchedAt: &reportAt, NextCheckIn: 5 * time.Minute, Timeout: 24 * time.Hour,
+		Telemetry: &run.AttemptTelemetry{}}, next,
 		"the retry is stored dispatched when the report was recorded, with the timeout its dispatch carries")
 	assert.Equal(t, run.TaskStatusDispatched, tc.statuses[id])
 	assert.Equal(t, int32(1), tc.attempts[id])

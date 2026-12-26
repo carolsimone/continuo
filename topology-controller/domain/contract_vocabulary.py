@@ -158,7 +158,7 @@ class WorkerRefusal(StrEnum):
 
 
 class WorkerCheck(StrEnum):
-    """One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file and clock keep the worker from taking work whenever they fail. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason."""
+    """One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file and clock keep the worker from taking work whenever they fail. node_telemetry never keeps the worker from taking work. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason."""
     PAUSE = "pause"
     KUBERNETES_PERMISSIONS = "kubernetes_permissions"
     IMAGES = "images"
@@ -169,6 +169,7 @@ class WorkerCheck(StrEnum):
     FILE_FOLDER = "file_folder"
     POLICY_FILE = "policy_file"
     CLOCK = "clock"
+    NODE_TELEMETRY = "node_telemetry"
 
 
 class SecretRole(StrEnum):
@@ -275,6 +276,35 @@ class AttemptStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     STOPPED = "stopped"
+
+
+class AttemptStage(StrEnum):
+    """The stages of an attempt: where its time went, each named after the system that spent it. run-controller works them out from the attempt's moments and the split of its runtime, and RunService returns them in this order. The time of the node's runtime is either split into runtime_start, warehouse_time and runtime_work, or one stage, runtime. The live numbers of an attempt that runs name the one it is in."""
+    CONTINUO_LEASE_WAIT = "continuo_lease_wait"
+    CONTINUO_WAIT = "continuo_wait"
+    KUBERNETES_WAIT = "kubernetes_wait"
+    KUBERNETES_START = "kubernetes_start"
+    RUNTIME_START = "runtime_start"
+    WAREHOUSE_TIME = "warehouse_time"
+    RUNTIME_WORK = "runtime_work"
+    RUNTIME = "runtime"
+    CONTINUO_END = "continuo_end"
+
+
+class AttemptStageState(StrEnum):
+    """What is known of the length of one stage of an attempt."""
+    ENDED = "ended"
+    CURRENT = "current"
+    UNKNOWN = "unknown"
+
+
+class QueryListState(StrEnum):
+    """What became of the query list of an attempt: the queries its node's runtime sent, the slowest ones when they are many. RunService returns it with the list."""
+    NOT_ENDED = "not_ended"
+    NO_BREAKDOWN = "no_breakdown"
+    LISTED = "listed"
+    LOST = "lost"
+    DELETED = "deleted"
 
 
 class FailureClass(StrEnum):

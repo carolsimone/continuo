@@ -1,5 +1,7 @@
 import type { WireOperation } from '../server/shared/operation';
-import type { ApproverSource, AttemptStatus, DependentsDropOutcome, HandoverReason, RunStatus, TaskStatus, WorkerCheck } from '../server/generated/vocabulary.gen';
+import type { ListedQuery, QueryTotals } from '../server/shared/queries';
+import type { LiveNumbers } from '../server/ws/output-frame';
+import type { ApproverSource, AttemptStage, AttemptStageState, AttemptStatus, DependentsDropOutcome, HandoverReason, QueryListState, RunStatus, TaskStatus, WorkerCheck } from '../server/generated/vocabulary.gen';
 
 // ScheduleSummary is one schedule name: its cron when it has one, how many
 // models of the live release carry its tag, and its last run.
@@ -170,7 +172,63 @@ export interface TaskAttempt {
   // What a seed's dependents check found before its load; null on an attempt that ran
   // none.
   dependents_check?: DependentsCheck | null;
+  // Where the attempt's time went, and where its pod ran; null on an attempt that was
+  // refused, so never dispatched.
+  telemetry: AttemptTelemetry | null;
 }
+
+// Where an attempt's time went: its stages, in the order they happened, which add up to
+// whole_milliseconds when none is unknown. run-controller works them out.
+// whole_milliseconds runs from the first moment known of the attempt to its end, or to now
+// while it goes on. The page that watches an attempt while it runs puts what the attempt's
+// pod tells in the place of what run-controller does not know yet (withLiveNumbers).
+export interface AttemptTelemetry {
+  stages: StageTime[];
+  whole_milliseconds: number;
+  // When run-controller recorded the attempt's end; null while the attempt goes on, and when
+  // nobody recorded it: then whole_milliseconds stops at the last moment known.
+  end_recorded_at: string | null;
+  pod_name: string | null;
+  machine_name: string | null;
+  // What the attempt's main container used: the CPU time of all its cores together, and
+  // the most memory at once. run-controller knows them once the attempt has ended; null when
+  // nobody measured them.
+  cpu_time_milliseconds: number | null;
+  memory_peak_bytes: number | null;
+  // How many queries of the attempt ended, as its pod told; null when nothing is known of
+  // its queries.
+  query_count: number | null;
+  // What the attempt's pod tells while it runs, on the page that watches the attempt. The
+  // server's answer never has it.
+  live?: LiveTelemetry;
+}
+
+// What the pod of an attempt told last while it runs: its live numbers, and the queries
+// that ended so far, in the order they were sent (the slowest ones when there are many).
+export interface LiveTelemetry extends LiveNumbers {
+  queries: ListedQuery[];
+}
+
+// One stage of an attempt. milliseconds is the time spent in it so far while it is
+// current, and null when it is unknown.
+export interface StageTime {
+  stage: AttemptStage;
+  state: AttemptStageState;
+  milliseconds: number | null;
+}
+
+// The query list of an attempt: what became of it, the queries it holds in the order they
+// were sent (the slowest ones when the attempt sent more), how many the attempt sent, and
+// those added up per kind. Nothing here holds the text of a query, which continuo never
+// keeps.
+export interface AttemptQueries {
+  state: QueryListState;
+  queries: ListedQuery[];
+  total_count: number;
+  totals: QueryTotals[];
+}
+
+export type { ListedQuery, QueryTotals };
 
 // A dependents check's findings: the objects that depend on the seed (allowed
 // marks the ones the load may drop) and, on a late-binding warehouse, what the
@@ -206,6 +264,9 @@ export interface NodeRun {
   run_id: string;
   schedule_name: string;
   kind: string;             // cron | manual | rerun | rebase | single_node_run | promote_seed
+  // The type the node has in the run's release, a NodeType from
+  // src/server/generated/vocabulary.gen.ts; '' when the run names no release.
+  node_type: string;
   run_status: RunStatus;    // the status of the run the task belongs to
   task_id: string;
   task_status: TaskStatus;
@@ -223,6 +284,9 @@ export interface NodeRun {
   // The objects (lowercased schema.name) a seed load stopped on because they
   // read the seed and no run rebuilds them; empty on every other task.
   blocking_objects?: string[];
+  // Every attempt of the task, in attempt order; absent in the answer of a server
+  // that does not send them.
+  attempts?: TaskAttempt[];
 }
 
 // A view the load of a seed took out of production: missing (dropped) or stale
@@ -235,11 +299,81 @@ export interface NodeOutage {
   run_id: string;
 }
 
-// A node's history: one row per task that ran the node, with its run, and the
-// outage of the node's production object when it has one.
+// A node's history: one row per task that ran the node, with its run, the outage of the
+// node's production object when it has one, and the medians of its last succeeded runs.
 export interface NodeRunsResponse {
   tasks: NodeRun[];
   outage?: NodeOutage | null;
+  medians?: NodeMedians;
+}
+
+// The median of one number, and how many runs have that number.
+export interface Median {
+  value: number;
+  runs: number;
+}
+
+// The medians of a node's last succeeded runs, at most 10: runs says how many there are,
+// each with the numbers of the attempt that succeeded. A median is null, and a stage is not
+// there, when none of them has the number.
+export interface NodeMedians {
+  runs: number;
+  stages: { stage: AttemptStage; milliseconds: Median }[];
+  whole_milliseconds: Median | null;
+  cpu_time_milliseconds: Median | null;
+  memory_peak_bytes: Median | null;
+}
+
+// What one system spent in a run: the stages of known length added up, null when it has none,
+// and whether a stage of its is unknown.
+export interface RunSystemTime {
+  milliseconds: number | null;
+  unknown: boolean;
+}
+
+// The time of every attempt of every node of a run, added up and split by system.
+export interface RunNodeTime {
+  whole_milliseconds: number;
+  continuo: RunSystemTime;
+  kubernetes: RunSystemTime;
+  runtime: RunSystemTime;
+  warehouse: RunSystemTime;
+  // The runtime and the warehouse together, of the attempts of which nobody told how the time
+  // splits between the two; null when there are none.
+  no_breakdown_milliseconds: number | null;
+  // The part of the whole that went to stages of unknown length.
+  unknown_milliseconds: number;
+  // Whether the whole leaves a time out that nobody recorded.
+  whole_incomplete: boolean;
+}
+
+// A completed run of a schedule with its node time, null when no node of it started.
+export interface TimedRun extends RunSummary {
+  kind: string;
+  node_time: RunNodeTime | null;
+}
+
+// The medians of a node's times over the runs of a SchedulePerformance in which its latest
+// attempt succeeded: runs says in how many. A median is null when none of them has the number.
+export interface NodeSystemMedians {
+  project_name: string;
+  schema_name: string;
+  table_name: string;
+  node_type: string;
+  runs: number;
+  whole_milliseconds: Median | null;
+  continuo_milliseconds: Median | null;
+  kubernetes_milliseconds: Median | null;
+  runtime_milliseconds: Median | null;
+  warehouse_milliseconds: Median | null;
+  no_breakdown_milliseconds: Median | null;
+}
+
+// Where the time of a schedule's last completed runs went: the runs, the newest first, and
+// the medians of each node over them, the slowest node first.
+export interface SchedulePerformance {
+  runs: TimedRun[];
+  nodes: NodeSystemMedians[];
 }
 
 // One version of a node's data contract. catalog numbers a node's versions 1, 2, 3
@@ -470,9 +604,10 @@ export interface ProjectsResponse {
   projects: string[];
 }
 
-// Where the user arrived at /node/:fqn from — drives the back link.
+// Where the user arrived at /node/:fqn from — drives the back link. search is the query
+// string of the schedule's page, which names its open tab.
 export type NodeDetailFrom =
-  | { type: 'schedule'; name: string; mode: 'run' | 'latest' }
+  | { type: 'schedule'; name: string; mode: 'run' | 'latest'; search?: string }
   | { type: 'nodes' };
 
 // One file a fix changes. content_uri and diff_uri address S3 objects

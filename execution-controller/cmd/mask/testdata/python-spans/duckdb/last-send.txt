@@ -1,0 +1,33 @@
+python
+code start at 260.99ms
+runtime start 2.18ms
+warehouse time 308.04ms
+runtime work 24.46ms
+ATTACH: 1 queries, 88.68ms
+BEGIN: 2 queries, 300µs
+COMMIT: 2 queries, 4.81ms
+CREATE: 2 queries, 2.74ms
+DELETE: 1 queries, 22.11ms, 0 rows
+INSERT: 1 queries, 1.79ms, 3 rows
+LOAD: 3 queries, 144.02ms
+SELECT: 3 queries, 17.47ms, 3 rows
+SET: 2 queries, 700µs
+USE: 1 queries, 25.41ms
+1 SET at 0s for 570µs, before the code start
+2 SET at 820µs for 130µs, before the code start
+3 LOAD at 1.06ms for 69.26ms, before the code start
+4 LOAD at 70.54ms for 48.01ms, before the code start
+5 LOAD at 118.81ms for 26.74ms, before the code start
+6 ATTACH at 145.82ms for 88.68ms, before the code start
+7 USE at 234.79ms for 25.41ms, before the code start
+8 SELECT at 261.08ms for 1.36ms, failed
+9 SELECT at 283.58ms for 1.02ms, 3 rows
+10 CREATE at 285.41ms for 2.43ms
+11 BEGIN at 288.05ms for 150µs
+12 SELECT at 288.29ms for 15.1ms, 0 rows
+13 CREATE analytics.orders at 303.82ms for 320µs
+14 COMMIT at 304.25ms for 2.18ms
+15 BEGIN at 306.65ms for 150µs
+16 DELETE analytics.orders at 306.89ms for 22.11ms, 0 rows
+17 INSERT analytics.orders at 329.9ms for 1.79ms, 3 rows
+18 COMMIT at 332.04ms for 2.64ms

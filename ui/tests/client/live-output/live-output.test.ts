@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { LiveOutput, type OutputFrame } from '../../../src/client/live-output/live-output';
+import { aQuery } from '../fixtures/query-list';
 
 function printed(cursor: string, offset: number, bytes: Uint8Array | string, container = 'dbt-job'): OutputFrame {
   const raw = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes;
@@ -178,5 +179,44 @@ describe('LiveOutput', () => {
     expect(out.connection?.up).toBe(true);
     out.apply({ type: 'ended', status: 'failed' });
     expect(out.ended).toBe('failed');
+  });
+});
+
+const NUMBERS = {
+  type: 'numbers', at: '2026-12-15T10:01:00.000Z', stage: 'warehouse_time',
+  memory_bytes: 671_088_640, memory_peak_bytes: 703_594_496, cpu_time_milliseconds: 70_000,
+  runtime_start_milliseconds: 41_000, warehouse_time_milliseconds: 82_000, runtime_work_milliseconds: 0,
+  waiting: { position: 2, kind: 'CREATE', milliseconds: 10_000 },
+  query_totals: [{ kind: 'SELECT', count: 1, milliseconds: 251, rows: 14 }],
+} as const satisfies OutputFrame;
+
+describe('LiveOutput — live numbers', () => {
+  it('keeps the newest numbers of the attempt with the queries that ended so far, apart from its output', () => {
+    const out = new LiveOutput();
+    expect(out.numbers).toBeNull();
+    out.apply(printed('1-2', 0, 'Running with dbt\n'));
+    out.apply({ type: 'queries', queries: [aQuery(1, 'SELECT', 251, { rows: 14 })] });
+    out.apply(NUMBERS);
+    const { type: _, ...told } = NUMBERS;
+    expect(out.numbers).toEqual({ ...told, queries: [aQuery(1, 'SELECT', 251, { rows: 14 })] });
+
+    // The query list comes only when it changed, ahead of the numbers it came with.
+    out.apply({ ...NUMBERS, at: '2026-12-15T10:01:01.000Z' });
+    expect(out.numbers).toMatchObject({ at: '2026-12-15T10:01:01.000Z', queries: [aQuery(1, 'SELECT', 251, { rows: 14 })] });
+
+    // No frame of theirs moves the cursor, from which a viewer that connects again reads on.
+    expect(out.cursor).toBe('1-2');
+    expect(out.containers).toHaveLength(1);
+  });
+
+  it('tells new queries only with the numbers they came with', () => {
+    const out = new LiveOutput();
+    out.apply({ type: 'queries', queries: [] });
+    out.apply({ ...NUMBERS, query_totals: [] });
+    const before = out.numbers;
+    out.apply({ type: 'queries', queries: [aQuery(1, 'SELECT', 251)] });
+    expect(out.numbers).toBe(before);
+    out.apply(NUMBERS);
+    expect(out.numbers?.queries).toEqual([aQuery(1, 'SELECT', 251)]);
   });
 });

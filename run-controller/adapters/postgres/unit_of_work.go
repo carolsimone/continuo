@@ -194,5 +194,11 @@ func (u *PostgresUnitOfWork) FailureTexts() repository.FailureTextRepository {
 	return NewFailureTextRepository(u.db, u.tx)
 }
 
+// QueryLists returns the query lists' repository, bound to the current
+// transaction.
+func (u *PostgresUnitOfWork) QueryLists() repository.QueryListRepository {
+	return NewQueryListRepository(u.db, u.tx)
+}
+
 // Compile-time interface assertion.
 var _ uow.UnitOfWork = (*PostgresUnitOfWork)(nil)

@@ -230,12 +230,13 @@ func TestAClaimOfAnAttemptWithASealedRecordReportsBoth(t *testing.T) {
 
 // A Claim of an attempt whose record execution-controller stored, on a Job
 // the worker keeps for debugging, reports the attempt, and the record sealed on
-// the Job with the telemetry Kubernetes still shows of the attempt.
+// the Job with its telemetry.
 func TestAClaimOfAStoredAttemptReadsItsJob(t *testing.T) {
 	jobs := newFakeJobs()
-	sealed := attempt.Record{Attempt: "a-1", Intent: 4, Ending: pkgmodel.WorkerEndingNone}.Sealed()
+	sealed := attempt.Record{Attempt: "a-1", Intent: 4, Ending: pkgmodel.WorkerEndingNone,
+		Telemetry: attempt.Telemetry{JobCreatedAt: workerCreated, PodHasMachineAt: workerPlaced, PodName: "job-1-0", MachineName: "machine-1"}}.Sealed()
 	at := time.Now()
-	jobs.jobs["job-1"] = heldJob("job-1", "a-1", onMachine(ended(0), "machine-1", workerPlaced))
+	jobs.jobs["job-1"] = heldJob("job-1", "a-1", ended(0))
 	jobs.jobs["job-1"].held.Intent, jobs.jobs["job-1"].sealed, jobs.jobs["job-1"].storedAt = 4, &sealed, &at
 	r := startWith(t, jobs, attempts.Config{JobTTL: time.Hour}, attempts.WithClock(threeSecondsAhead()))
 
@@ -244,8 +245,9 @@ func TestAClaimOfAStoredAttemptReadsItsJob(t *testing.T) {
 	p := r.next(t).Progress
 	require.NotNil(t, p)
 	assert.Equal(t, uint64(4), p.AcceptedIntent)
-	assert.Equal(t, protocol.Exit{Record: sealed, Telemetry: attempt.Telemetry{JobCreatedAt: createdOnTheDB, PodHasMachineAt: placedOnTheDB,
-		PodName: "job-1-0", MachineName: "machine-1"}}, r.nextExit(t))
+	sent := sealed
+	sent.Telemetry = attempt.Telemetry{JobCreatedAt: createdOnTheDB, PodHasMachineAt: placedOnTheDB, PodName: "job-1-0", MachineName: "machine-1"}
+	assert.Equal(t, protocol.Exit{Record: sent}, r.nextExit(t))
 
 	// The answer waits to be stored like any sealed record: a snapshot lists
 	// it, so an answer lost with its connection is sent again.

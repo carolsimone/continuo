@@ -1,0 +1,8 @@
+# The dbt project record.sh builds on each engine. Its table broken fails.
+name: shop
+version: "1.0.0"
+config-version: 2
+profile: shop
+models:
+  shop:
+    +materialized: table

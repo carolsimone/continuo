@@ -2,46 +2,50 @@ import { useState, type ComponentProps } from 'react';
 import { useActiveTab } from '../Tabs';
 import Tabs from '../Tabs';
 import PastRunsPanel from '../PastRunsPanel';
+import PerformanceView from '../performance/PerformanceView';
 import RunNodeTable from '../RunNodeTable';
 import RunProgressHeader from '../RunProgressHeader';
 import RunSwimlane from '../RunSwimlane';
 import type { runTabState } from '../detail-page-helpers';
-import type { ScheduleGraph, Task, TaskAttempt } from '../types';
+import { useOpenAttempts } from '../attempt-stages/useOpenAttempts';
+import { toggled } from '../toggled';
+import type { RunGraph, ScheduleGraph, Task, TaskAttempt } from '../types';
 
-// Adds or removes a key from a Set without mutating the original — used for the
-// swimlane's per-lane collapse state, which is toggled by lane label clicks.
-function toggleSet(set: Set<string>, key: string): Set<string> {
-  const next = new Set(set);
-  if (next.has(key)) next.delete(key);
-  else next.add(key);
-  return next;
-}
-
-// The run layout: full-width tabs, status first (Run) then history (Past
-// runs). The Run tab summarises the shown run's task set as a list or a
+// The run layout: full-width tabs, status first (Run), then history (Past
+// runs) and where its time went (Performance). The Run tab summarises the shown run's task set as a list or a
 // swimlane, or says why there is none to summarise: no run yet, the run still
 // loading, its reads failing, or a run with no tasks. The Past runs tab lists
 // the schedule's runs.
 export default function RunView({
-  state, selectedRunId, releaseId, tasks, attemptsByTask, activeGraph, projects, expandedProjects, onProjectToggle, pastRuns,
+  state, selectedRunId, releaseId, run, tasks, attemptsByTask, activeGraph, runGraph, projects, expandedProjects, onProjectToggle,
+  pastRuns, performance,
 }: {
   state: ReturnType<typeof runTabState>;
   selectedRunId: string | null;
   // The release the shown run executes on, null when unknown.
   releaseId?: string | null;
+  // The shown run's status and times, null when unknown.
+  run: ComponentProps<typeof RunProgressHeader>['run'];
   tasks: Task[];
   attemptsByTask: Map<string, TaskAttempt[]>;
+  // The graph to draw: the shown run's, or the schedule's while the latest run's is not known.
   activeGraph: ScheduleGraph | null;
+  // The shown run's own graph, null while it is not known. It tells the types its nodes had
+  // when it ran, which the live release can have changed since.
+  runGraph: RunGraph | null;
   projects: string[];
   expandedProjects: Set<string>;
   onProjectToggle: (project: string) => void;
   pastRuns: ComponentProps<typeof PastRunsPanel>;
+  performance: ComponentProps<typeof PerformanceView>;
 }) {
   const [runView, setRunView] = useState<'list' | 'graph'>('list');
   const [laneCollapsed, setLaneCollapsed] = useState<Set<string>>(new Set());
+  const openAttempts = useOpenAttempts();
   const pageTabSpecs = [
     { slug: 'run', label: 'Run' },
     { slug: 'runs', label: 'Past runs', count: pastRuns.total },
+    { slug: 'performance', label: 'Performance' },
   ];
   const activePage = useActiveTab('panel', 'run', pageTabSpecs.map(t => t.slug));
 
@@ -78,14 +82,21 @@ export default function RunView({
                 <button className={runView === 'list' ? 'on' : ''} onClick={() => setRunView('list')}>List</button>
                 <button className={runView === 'graph' ? 'on' : ''} onClick={() => setRunView('graph')}>Graph</button>
               </div>
-              <RunProgressHeader tasks={tasks} releaseId={releaseId} />
+              <RunProgressHeader
+                tasks={tasks}
+                releaseId={releaseId}
+                run={run}
+                attempts={[...attemptsByTask.values()].flat()}
+              />
               {runView === 'list' ? (
                 <RunNodeTable
                   tasks={tasks}
                   attemptsByTask={attemptsByTask}
                   edges={activeGraph?.edges ?? []}
+                  nodeTypes={new Map(runGraph?.nodes.map(n => [n.node_id, n.node_type]))}
                   expandedProjects={expandedProjects}
                   onProjectToggle={onProjectToggle}
+                  openAttempts={openAttempts}
                 />
               ) : (
                 <RunSwimlane
@@ -93,7 +104,7 @@ export default function RunView({
                   tasks={tasks}
                   projectOrder={projects}
                   collapsed={laneCollapsed}
-                  onLaneToggle={(s) => setLaneCollapsed((prev) => toggleSet(prev, s))}
+                  onLaneToggle={(s) => setLaneCollapsed((prev) => toggled(prev, s))}
                 />
               )}
             </>
@@ -101,6 +112,7 @@ export default function RunView({
         </div>
       )}
       {activePage === 'runs' && <PastRunsPanel {...pastRuns} />}
+      {activePage === 'performance' && <PerformanceView {...performance} />}
     </div>
   );
 }

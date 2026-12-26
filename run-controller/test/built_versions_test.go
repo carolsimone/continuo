@@ -224,8 +224,7 @@ func TestBuiltVersions(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
+	db := setupPostgres(t)
 	h := newBuiltHarness(db)
 
 	t.Run("a succeeded task of a planned run records the release's content hash", func(t *testing.T) {

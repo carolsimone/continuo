@@ -3,8 +3,9 @@
 // masks every line of a command's output with a Writer, and continuo-dbt
 // (cmd/continuo-dbt) masks its termination message with Mask, so the two mask
 // alike. A Masker holds the values of the Secrets the worker mounts
-// (ReadSecretValues) and the extra patterns of CONTINUO_MASK_PATTERNS, which
-// each program reads with recipe.ParseMaskPatterns.
+// (ReadSecretValues), the pod token, which a List reads again while a command
+// runs, and the extra patterns of CONTINUO_MASK_PATTERNS, which each program
+// reads with recipe.ParseMaskPatterns.
 package masking
 
 import (
@@ -122,8 +123,8 @@ type span struct{ start, end int }
 
 // spans are the parts of s that are secret: every place each needle occurs,
 // overlapping places included, every match of each extra pattern in s as
-// printed, and the first lead bytes, which the caller knows to be secret,
-// joined where they overlap or touch, in order.
+// printed, and the first lead bytes, which count as secret, joined where they
+// overlap or touch, in order.
 func (m *Masker) spans(s string, lead int) []span {
 	var found []span
 	if lead > 0 {
@@ -166,8 +167,8 @@ func (m *Masker) spans(s string, lead int) []span {
 func (m *Masker) Mask(s string) string { return m.mask(s, 0) }
 
 // mask returns s with every secret part (spans) replaced, a run of parts
-// that overlap or touch as one. The first lead bytes of s are known to be
-// secret: the rest of a secret whose start an earlier piece held.
+// that overlap or touch as one. The first lead bytes of s count as secret
+// whatever they hold.
 func (m *Masker) mask(s string, lead int) string {
 	sp := m.spans(s, lead)
 	if len(sp) == 0 {
@@ -210,29 +211,36 @@ func (m *Masker) covering(text string, lead, cut int) (span, bool) {
 // a covered part runs from the start of what it holds past the cut, it writes
 // that part up to the cut as [MASKED] and keeps the rest as known to be
 // secret (lead), so no byte of a secret leaves unmasked whichever bytes come
-// next. An extra pattern is matched within each piece. Flush writes what is
-// left.
+// next. An extra pattern is matched within each piece. What arrives while its
+// list cannot read the pod token counts as secret, its line breaks apart. Flush
+// writes what is left.
 type Writer struct {
-	out    io.Writer
+	out   io.Writer
+	list  *List
+	limit int
+	buf   []byte
+	// masker is the list's since the last text arrived.
 	masker *Masker
-	limit  int
-	buf    []byte
-	// lead is how many bytes at the start of buf are known to be secret.
+	// lead is how many bytes at the start of buf count as secret.
 	lead int
+	// podTokenErr is why the pod token could not be read, or nil.
+	podTokenErr error
 }
 
-// NewWriter returns a Writer that writes to out masked by m, holding back at
-// most limit bytes of a line, or twice the longest secret form when that is
-// more.
-func NewWriter(out io.Writer, m *Masker, limit int) *Writer {
-	// A piece must hold the longest needle whole, beside a cut kept back.
-	return &Writer{out: out, masker: m, limit: max(limit, 2*m.longestNeedle())}
+// NewWriter returns a Writer that writes to out what list leaves unmasked,
+// holding back at most limit bytes of a line, or twice the longest secret form
+// when that is more.
+func NewWriter(out io.Writer, list *List, limit int) *Writer {
+	return &Writer{out: out, list: list, limit: limit}
 }
 
 // Write masks and writes every whole line of what it holds, and the pieces
 // of a line past the limit.
 func (w *Writer) Write(p []byte) (int, error) {
 	w.buf = append(w.buf, p...)
+	readable := w.refresh()
+	// A piece must hold the longest needle whole, beside a cut kept back.
+	limit := max(w.limit, 2*w.masker.longestNeedle())
 	for {
 		if i := bytes.IndexByte(w.buf, '\n'); i >= 0 {
 			if err := w.emit(i + 1); err != nil {
@@ -240,12 +248,16 @@ func (w *Writer) Write(p []byte) (int, error) {
 			}
 			continue
 		}
-		if len(w.buf) <= w.limit {
+		if len(w.buf) <= limit {
 			return len(p), nil
 		}
 		// Every needle that crosses cut starts before it and is at most
 		// keep+1 bytes long, so it lies whole in buf, where covering sees it.
 		keep := max(w.masker.longestNeedle()-1, 0)
+		if !readable {
+			// A pod token that is no needle yet can be longer than all of them.
+			keep = limit / 2
+		}
 		cut := len(w.buf) - keep
 		sp, covered := w.masker.covering(string(w.buf), w.lead, cut)
 		var err error
@@ -271,9 +283,27 @@ func (w *Writer) Flush() error {
 	return w.emit(len(w.buf))
 }
 
-// emit masks and writes the first n bytes it holds.
+// PodTokenErr returns why the pod token could not be read for some of what w
+// wrote, which it wrote as [MASKED] whole, or nil.
+func (w *Writer) PodTokenErr() error { return w.podTokenErr }
+
+// refresh refreshes the list now that a text has arrived, so a pod token in
+// the text is one the list knows. When the pod token cannot be read, the list
+// cannot tell, so all w holds counts as secret, unless it holds line breaks
+// alone, and refresh returns false.
+func (w *Writer) refresh() (readable bool) {
+	var err error
+	if w.masker, err = w.list.Refresh(); err != nil && len(bytes.Trim(w.buf, "\r\n")) > 0 {
+		w.lead, w.podTokenErr = len(w.buf), err
+	}
+	return err == nil
+}
+
+// emit writes the first n bytes it holds, masked. A line that counts as secret
+// whole keeps the break at its end.
 func (w *Writer) emit(n int) error {
-	_, err := io.WriteString(w.out, w.masker.mask(string(w.buf[:n]), min(w.lead, n)))
+	text := string(w.buf[:n])
+	_, err := io.WriteString(w.out, w.masker.mask(text, min(w.lead, len(strings.TrimRight(text, "\r\n")))))
 	w.drop(n)
 	return err
 }

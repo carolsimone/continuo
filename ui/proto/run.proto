@@ -10,8 +10,11 @@ import "google/protobuf/timestamp.proto";
 // schedules that start them and the topology of the live release.
 //
 // Statuses travel as the lowercase strings of the run_status and task_status
-// vocabularies and an operation as a string of the operation vocabulary, all
-// declared in pkg/streams/contract.yaml.
+// vocabularies, an operation as a string of the operation vocabulary, a stage of
+// an attempt and what is known of it as strings of the attempt_stage and
+// attempt_stage_state vocabularies, and what became of an attempt's query list as
+// a string of the query_list_state vocabulary, all declared in
+// pkg/streams/contract.yaml.
 //
 // The tenant of a call is the one the caller's identity carries; no request
 // names it. Every error below is a gRPC status code. A call whose request
@@ -249,6 +252,18 @@ service RunService {
   // and is not a UUID).
   rpc ListRunAttempts(ListRunAttemptsRequest) returns (ListRunAttemptsResponse);
 
+  // ListAttemptQueries returns the query list of one attempt: its queries that
+  // ended, as its pod told them, never their text, or the slowest of them when
+  // they are more than a list holds, with how many they are in all and their
+  // totals per kind. A query that still waited for its answer when dbt exited is
+  // one of them, as a failed one. run-controller deletes a list after the days the
+  // install keeps query lists (the chart's nodeTelemetry.queryListDays); state
+  // says when there is no list, and why.
+  // Errors:
+  //   INVALID_ARGUMENT - task_id is empty or not a UUID, or attempt is negative.
+  //   NOT_FOUND        - the tenant has no such attempt.
+  rpc ListAttemptQueries(ListAttemptQueriesRequest) returns (ListAttemptQueriesResponse);
+
   // GetRunGraph returns a run's tasks as nodes and the dependencies among them
   // in the run's own release, with the promotion seq that release was live
   // under and the live one. Edges point from the dependent node to its
@@ -265,9 +280,10 @@ service RunService {
 
   // ListNodeTasks returns the most recent tasks of a node applying operation,
   // newest run first; the tasks of run (the empty default) include the node's
-  // full refreshes. The identity fields are required; limit is capped
-  // server-side at 50 (0 uses the default of 50). A node with no task returns
-  // no tasks.
+  // full refreshes. Each task comes with every attempt of it and where the time
+  // of each went. The identity fields are required; limit counts tasks and is
+  // capped server-side at 50 (0 uses the default of 50). A node with no task
+  // returns no tasks.
   // Errors: INVALID_ARGUMENT (project_name, schema_name or table_name is
   // empty, or operation is not an operation value).
   rpc ListNodeTasks(ListNodeTasksRequest) returns (ListNodeTasksResponse);
@@ -395,6 +411,17 @@ service RunService {
   // Errors: none beyond the service-wide ones.
   rpc ListScheduleTopologies(ListScheduleTopologiesRequest)
       returns (ListScheduleTopologiesResponse);
+
+  // GetSchedulePerformance tells where the time of a schedule's last runs went:
+  // the node time of each run, split by system, and the medians of each node over
+  // those runs. The runs are the newest completed ones of the schedule, whatever
+  // their status and however they started, as many as the request asks for. A run
+  // that only tests, or that builds, does other work with the same nodes and is
+  // left out. All of it is read at once, so the medians are of the runs returned.
+  // A schedule with no such run returns no run and no node.
+  // Errors: INVALID_ARGUMENT (empty schedule_name).
+  rpc GetSchedulePerformance(GetSchedulePerformanceRequest)
+      returns (GetSchedulePerformanceResponse);
 }
 
 // ============================================================================
@@ -475,6 +502,84 @@ message TaskAttempt {
   // dependents_check is what the attempt's dependents check found in the warehouse;
   // unset when the attempt ran no dependents check.
   DependentsCheckFindings dependents_check = 16;
+  // telemetry is what the attempt's node telemetry tells; unset on an attempt
+  // run-controller refused, which was never dispatched.
+  AttemptTelemetry telemetry = 17;
+}
+
+// AttemptTelemetry is what the node telemetry of one attempt tells: its stages,
+// the moments they are worked out from that the attempt itself does not carry,
+// where its pod ran, what its main container used and its queries added up. The
+// stages are worked out each time they are read.
+message AttemptTelemetry {
+  // stages are the parts of the attempt's time, in the order they happened, each
+  // starting when the one before it ends. The last one is the stage the attempt
+  // is in now, or the one it ended in: a stage it did not reach is not listed.
+  // When it is not known how far the attempt got, as when nobody saw its end,
+  // every stage it can have been in since the last moment known is listed as
+  // unknown. The first attempt of a task that takes its node's write lease starts
+  // with continuo_lease_wait, which is 0 when the lease was free; no other attempt
+  // has that stage.
+  repeated AttemptStage stages = 1;
+  // whole_milliseconds is the time from the first moment known of the attempt to
+  // the moment run-controller recorded its end, or to now while it goes on. The
+  // stages add up to it when none of them is unknown.
+  int64 whole_milliseconds = 2;
+  google.protobuf.Timestamp task_ready_at = 3;       // when the attempt's task was ready to be dispatched; unset when its lease wait is unknown or it has none
+  google.protobuf.Timestamp job_created_at = 4;      // when the attempt's Job was created; unset until reported
+  google.protobuf.Timestamp pod_has_machine_at = 5;  // when the attempt's pod got its machine; unset until reported
+  google.protobuf.Timestamp end_recorded_at = 6;     // when run-controller recorded the attempt's end; unset until it ended
+  string pod_name = 7;                               // the attempt's pod; empty until reported
+  string machine_name = 8;                           // the machine the pod runs on; empty until reported
+  // The next three are moments the attempt's pod told; each is unset until
+  // reported, and stays unset when the pod did not tell it.
+  google.protobuf.Timestamp main_container_started_at = 9;  // when the pod's main container started; the attempt's started_at is the same moment in whole seconds, as Kubernetes tells it
+  google.protobuf.Timestamp code_started_at = 10;           // when the node's runtime handed over to the node's code
+  google.protobuf.Timestamp runtime_exited_at = 11;         // when the node's runtime exited
+  // cpu_time_milliseconds is the CPU time the main container used: one second on
+  // two cores is 2000. It is unset when it was not measured, and until the
+  // attempt's end is reported.
+  optional int64 cpu_time_milliseconds = 12;
+  // memory_peak_bytes is the most memory the main container used at once. It is
+  // unset when it was not measured, and until the attempt's end is reported.
+  optional int64 memory_peak_bytes = 13;
+  // query_totals are the attempt's queries that ended, as its pod told them, added
+  // up, one entry for each kind. ListAttemptQueries returns the queries.
+  repeated QueryTotals query_totals = 14;
+}
+
+// QueryTotals are all the queries of one kind, added up.
+message QueryTotals {
+  string kind = 1;          // the first SQL keyword of the queries, such as SELECT, or OTHER
+  int64 count = 2;
+  double milliseconds = 3;  // how long the node's runtime waited for their answers
+  optional int64 rows = 4;  // the rows the warehouse reported; unset when it reported none for any of them
+}
+
+// ListedQuery is one query of an attempt's query list. It never holds the
+// query's text.
+message ListedQuery {
+  int64 position = 1;                  // its place among all the queries of the attempt, from 1, in the order they were sent
+  string kind = 2;                     // its first SQL keyword, such as SELECT, or OTHER
+  string table = 3;                    // the table it is about; empty when the node's runtime does not name one
+  double sent_after_milliseconds = 4;  // how long after the start of the main container it was sent
+  double milliseconds = 5;             // how long the node's runtime waited for the answer
+  optional int64 rows = 6;             // the rows the warehouse reported; unset when it reported none
+  bool before_code_start = 7;          // it was sent before the node's code started
+  bool failed = 8;                     // it failed, or still waited for its answer when dbt exited
+}
+
+// AttemptStage is one part of an attempt's time, named after the system that
+// spent it.
+message AttemptStage {
+  // stage is continuo_lease_wait | continuo_wait | kubernetes_wait |
+  // kubernetes_start | runtime_start | warehouse_time | runtime_work | runtime |
+  // continuo_end. runtime stands in place of the three before it while the
+  // attempt goes on, and when nobody told how the time of its runtime splits up.
+  // runtime_work is left out when the node's code never started.
+  string stage = 1;
+  string state = 2;        // ended | current (the attempt is in it now) | unknown (continuo was not told when it started, when it ended or whether the attempt got to it)
+  int64 milliseconds = 3;  // how long it lasted, or has lasted so far while it is current; 0 when unknown
 }
 
 // DependentsCheckFindings is what a seed's dependents check found in the warehouse before
@@ -741,8 +846,8 @@ message RunSummary {
   string run_id = 1;
   string schedule_name = 2;
   string status = 3;          // a run_status value; a schedule's list holds only completed runs
-  string created_at = 4;      // RFC3339, UTC, seconds
-  string completed_at = 5;    // RFC3339, UTC, seconds; empty while the run is active
+  string created_at = 4;      // RFC3339, UTC, milliseconds
+  string completed_at = 5;    // RFC3339, UTC, milliseconds; empty while the run is active
   string failure_reason = 6;  // stalled | empty_selection | invalid_node_type when the run failed without a failed task; empty otherwise
   string kind = 7;            // cron | manual | rerun | rebase | single_node_run | promote_seed
   string release_id = 8;      // the release the run executes on; empty when it names none
@@ -788,6 +893,20 @@ message ListRunAttemptsRequest {
 message ListRunAttemptsResponse {
   repeated TaskAttempt attempts = 1;
   int32 total_count = 2;   // attempts matching the filter, ignoring paging
+}
+
+message ListAttemptQueriesRequest {
+  string task_id = 1;      // Required
+  int32 attempt = 2;       // the 0-based attempt number
+}
+
+message ListAttemptQueriesResponse {
+  // state is what became of the query list: not_ended | no_breakdown | listed |
+  // lost | deleted. queries is empty in every state but listed.
+  string state = 1;
+  repeated ListedQuery queries = 2;  // in the order they were sent
+  int64 total_count = 3;             // how many queries totals counts: when they are more than the queries listed, those are the slowest
+  repeated QueryTotals totals = 4;   // the attempt's queries that ended, as its pod told them, listed or not, added up per kind
 }
 
 message RunGraphNode {
@@ -838,6 +957,36 @@ message ListNodeTasksResponse {
   // outage is the open outage of the node, a view a seed load left missing or
   // stale; unset when the node has none.
   ViewOutage outage = 2;
+  // medians are what the node's last succeeded runs took and used. They are the
+  // same whatever limit asks for.
+  NodeMedians medians = 3;
+}
+
+// NodeMedians are the medians of a node's numbers over its last succeeded runs:
+// the newest 10 of its last 50 tasks of the request's operation whose latest
+// attempt succeeded, each with the numbers of that attempt. A number the attempt
+// does not have, such as a stage that is unknown, takes no place in its median, so
+// each median says how many runs it is of. A median is unset when no run has the
+// number.
+message NodeMedians {
+  int32 runs = 1;                    // how many succeeded runs the medians are taken over, at most 10; 0 when none succeeded, and then no median is set
+  repeated StageMedian stages = 2;   // one for each stage a run has a time for, in the order the stages happen
+  Median whole_milliseconds = 3;     // of the whole times; the whole time of an attempt whose continuo lease wait or end is unknown takes no place
+  Median cpu_time_milliseconds = 4;  // of the CPU times of the main container
+  Median memory_peak_bytes = 5;      // of the memory peaks of the main container
+}
+
+// StageMedian is the median of how long one stage lasted.
+message StageMedian {
+  string stage = 1;  // a stage of AttemptStage
+  Median milliseconds = 2;
+}
+
+// Median is the median of one number. For an even count of runs it is the mean of
+// the middle two, rounded to a whole number, half up.
+message Median {
+  int64 value = 1;
+  int32 runs = 2;  // how many runs have the number: at least 1, at most the runs of the message the median stands in
 }
 
 // ViewOutage is a view a seed load left missing or stale, until a task of the
@@ -849,7 +998,7 @@ message ViewOutage {
   string run_id = 4;        // the run of that load
 }
 
-// NodeTask is one task of a node, with the run it belongs to.
+// NodeTask is one task of a node, with the run it belongs to and its attempts.
 message NodeTask {
   string run_id = 1;
   string schedule_name = 2;
@@ -876,6 +1025,12 @@ message NodeTask {
   // dependents check did not allow, on a seed task whose latest attempt failed
   // unowned_dependents; empty otherwise.
   repeated string blocking_objects = 22;
+  // attempts are every attempt of the task, in attempt order, each as
+  // ListRunAttempts returns it; empty while the task has none. started_at,
+  // completed_at, error_message, log_s3_key, run_results_uri, failure_class and
+  // failure_reason above are those of the last one.
+  repeated TaskAttempt attempts = 23;
+  string node_type = 24;          // the type of the node in the release of the run, such as dbt-model; empty when the run names no release
 }
 
 message ListNodesRequest {
@@ -1012,6 +1167,68 @@ message GetScheduleGraphResponse {
   // promotion_seq is the live promotion seq at query time. It is 0 when no
   // release is live; consumers treat 0 as unknown, not as a seq.
   int64 promotion_seq = 3;
+}
+
+message GetSchedulePerformanceRequest {
+  string schedule_name = 1;  // Required
+  int32 runs = 2;            // how many runs at most; 0 or less means 14, and more than 30 means 30
+}
+
+message GetSchedulePerformanceResponse {
+  repeated TimedRun runs = 1;  // newest first
+  // nodes are the nodes that have a task in one of the runs, the longest median
+  // whole time first. The nodes with no such median come last, by name.
+  repeated NodeSystemMedians nodes = 2;
+}
+
+// TimedRun is a run and where the time of its nodes went.
+message TimedRun {
+  RunSummary run = 1;
+  NodeTime node_time = 2;  // unset when no attempt of the run was dispatched
+}
+
+// NodeTime is the time of every attempt of every node of a run, added up and split
+// by the system that spent it: each stage of AttemptStage counts for the system it
+// is named after. Nodes run in parallel, so it can be longer than the run.
+message NodeTime {
+  int64 whole_milliseconds = 1;
+  SystemTime continuo = 2;
+  SystemTime kubernetes = 3;
+  SystemTime runtime = 4;
+  SystemTime warehouse = 5;
+  // no_breakdown_milliseconds is the time of the runtime and the warehouse together,
+  // of the attempts of which nobody told how it splits between the two; unset when
+  // there are none.
+  optional int64 no_breakdown_milliseconds = 6;
+  int64 unknown_milliseconds = 7;  // the part of whole_milliseconds that went to stages of unknown length
+  // whole_incomplete is true when whole_milliseconds leaves a time out that nobody
+  // recorded: the continuo lease wait or the end of an attempt.
+  bool whole_incomplete = 8;
+}
+
+// SystemTime is what one system spent.
+message SystemTime {
+  optional int64 milliseconds = 1;  // its stages of known length, added up; unset when it has none
+  bool unknown = 2;                 // whether it has a stage of unknown length too
+}
+
+// NodeSystemMedians are the medians of a node's times over the runs of a
+// GetSchedulePerformanceResponse in which the latest attempt of its task succeeded,
+// each with the times of that attempt. A time the attempt does not have, such as the
+// one of a system with a stage of unknown length, takes no place in its median, so
+// each median says how many runs it is of. A median is unset when no run has the time.
+message NodeSystemMedians {
+  string project_name = 1;
+  string schema_name = 2;
+  string table_name = 3;
+  string node_type = 4;                // the type of the node in the newest of the runs that has a task of it, such as dbt-model; empty when that run's release is not stored
+  int32 runs = 5;                      // in how many of the runs the latest attempt of the node's task succeeded; 0 when in none, and then no median is set
+  Median whole_milliseconds = 6;       // of the whole times; the whole time of an attempt whose continuo lease wait or end is unknown takes no place
+  Median continuo_milliseconds = 7;
+  Median kubernetes_milliseconds = 8;
+  Median runtime_milliseconds = 9;     // of the runs that tell how the runtime splits up
+  Median warehouse_milliseconds = 10;  // of the runs that tell how the runtime splits up
+  Median no_breakdown_milliseconds = 11;  // of the runtime and the warehouse together, of the runs that do not tell how it splits up
 }
 
 message ListScheduleTopologiesRequest {}

@@ -32,6 +32,7 @@ const (
 	RunService_ListActiveRunDrifts_FullMethodName    = "/run.v1.RunService/ListActiveRunDrifts"
 	RunService_ListTasks_FullMethodName              = "/run.v1.RunService/ListTasks"
 	RunService_ListRunAttempts_FullMethodName        = "/run.v1.RunService/ListRunAttempts"
+	RunService_ListAttemptQueries_FullMethodName     = "/run.v1.RunService/ListAttemptQueries"
 	RunService_GetRunGraph_FullMethodName            = "/run.v1.RunService/GetRunGraph"
 	RunService_ListNodeTasks_FullMethodName          = "/run.v1.RunService/ListNodeTasks"
 	RunService_ListNodes_FullMethodName              = "/run.v1.RunService/ListNodes"
@@ -43,6 +44,7 @@ const (
 	RunService_ListSchedules_FullMethodName          = "/run.v1.RunService/ListSchedules"
 	RunService_GetScheduleGraph_FullMethodName       = "/run.v1.RunService/GetScheduleGraph"
 	RunService_ListScheduleTopologies_FullMethodName = "/run.v1.RunService/ListScheduleTopologies"
+	RunService_GetSchedulePerformance_FullMethodName = "/run.v1.RunService/GetSchedulePerformance"
 )
 
 // RunServiceClient is the client API for RunService service.
@@ -53,8 +55,11 @@ const (
 // schedules that start them and the topology of the live release.
 //
 // Statuses travel as the lowercase strings of the run_status and task_status
-// vocabularies and an operation as a string of the operation vocabulary, all
-// declared in pkg/streams/contract.yaml.
+// vocabularies, an operation as a string of the operation vocabulary, a stage of
+// an attempt and what is known of it as strings of the attempt_stage and
+// attempt_stage_state vocabularies, and what became of an attempt's query list as
+// a string of the query_list_state vocabulary, all declared in
+// pkg/streams/contract.yaml.
 //
 // The tenant of a call is the one the caller's identity carries; no request
 // names it. Every error below is a gRPC status code. A call whose request
@@ -280,6 +285,18 @@ type RunServiceClient interface {
 	// Errors: INVALID_ARGUMENT (run_id is empty or not a UUID, or task_id is set
 	// and is not a UUID).
 	ListRunAttempts(ctx context.Context, in *ListRunAttemptsRequest, opts ...grpc.CallOption) (*ListRunAttemptsResponse, error)
+	// ListAttemptQueries returns the query list of one attempt: its queries that
+	// ended, as its pod told them, never their text, or the slowest of them when
+	// they are more than a list holds, with how many they are in all and their
+	// totals per kind. A query that still waited for its answer when dbt exited is
+	// one of them, as a failed one. run-controller deletes a list after the days the
+	// install keeps query lists (the chart's nodeTelemetry.queryListDays); state
+	// says when there is no list, and why.
+	// Errors:
+	//
+	//	INVALID_ARGUMENT - task_id is empty or not a UUID, or attempt is negative.
+	//	NOT_FOUND        - the tenant has no such attempt.
+	ListAttemptQueries(ctx context.Context, in *ListAttemptQueriesRequest, opts ...grpc.CallOption) (*ListAttemptQueriesResponse, error)
 	// GetRunGraph returns a run's tasks as nodes and the dependencies among them
 	// in the run's own release, with the promotion seq that release was live
 	// under and the live one. Edges point from the dependent node to its
@@ -291,9 +308,10 @@ type RunServiceClient interface {
 	GetRunGraph(ctx context.Context, in *GetRunGraphRequest, opts ...grpc.CallOption) (*GetRunGraphResponse, error)
 	// ListNodeTasks returns the most recent tasks of a node applying operation,
 	// newest run first; the tasks of run (the empty default) include the node's
-	// full refreshes. The identity fields are required; limit is capped
-	// server-side at 50 (0 uses the default of 50). A node with no task returns
-	// no tasks.
+	// full refreshes. Each task comes with every attempt of it and where the time
+	// of each went. The identity fields are required; limit counts tasks and is
+	// capped server-side at 50 (0 uses the default of 50). A node with no task
+	// returns no tasks.
 	// Errors: INVALID_ARGUMENT (project_name, schema_name or table_name is
 	// empty, or operation is not an operation value).
 	ListNodeTasks(ctx context.Context, in *ListNodeTasksRequest, opts ...grpc.CallOption) (*ListNodeTasksResponse, error)
@@ -396,6 +414,15 @@ type RunServiceClient interface {
 	// release is live.
 	// Errors: none beyond the service-wide ones.
 	ListScheduleTopologies(ctx context.Context, in *ListScheduleTopologiesRequest, opts ...grpc.CallOption) (*ListScheduleTopologiesResponse, error)
+	// GetSchedulePerformance tells where the time of a schedule's last runs went:
+	// the node time of each run, split by system, and the medians of each node over
+	// those runs. The runs are the newest completed ones of the schedule, whatever
+	// their status and however they started, as many as the request asks for. A run
+	// that only tests, or that builds, does other work with the same nodes and is
+	// left out. All of it is read at once, so the medians are of the runs returned.
+	// A schedule with no such run returns no run and no node.
+	// Errors: INVALID_ARGUMENT (empty schedule_name).
+	GetSchedulePerformance(ctx context.Context, in *GetSchedulePerformanceRequest, opts ...grpc.CallOption) (*GetSchedulePerformanceResponse, error)
 }
 
 type runServiceClient struct {
@@ -536,6 +563,16 @@ func (c *runServiceClient) ListRunAttempts(ctx context.Context, in *ListRunAttem
 	return out, nil
 }
 
+func (c *runServiceClient) ListAttemptQueries(ctx context.Context, in *ListAttemptQueriesRequest, opts ...grpc.CallOption) (*ListAttemptQueriesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAttemptQueriesResponse)
+	err := c.cc.Invoke(ctx, RunService_ListAttemptQueries_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runServiceClient) GetRunGraph(ctx context.Context, in *GetRunGraphRequest, opts ...grpc.CallOption) (*GetRunGraphResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetRunGraphResponse)
@@ -646,6 +683,16 @@ func (c *runServiceClient) ListScheduleTopologies(ctx context.Context, in *ListS
 	return out, nil
 }
 
+func (c *runServiceClient) GetSchedulePerformance(ctx context.Context, in *GetSchedulePerformanceRequest, opts ...grpc.CallOption) (*GetSchedulePerformanceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSchedulePerformanceResponse)
+	err := c.cc.Invoke(ctx, RunService_GetSchedulePerformance_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RunServiceServer is the server API for RunService service.
 // All implementations must embed UnimplementedRunServiceServer
 // for forward compatibility.
@@ -654,8 +701,11 @@ func (c *runServiceClient) ListScheduleTopologies(ctx context.Context, in *ListS
 // schedules that start them and the topology of the live release.
 //
 // Statuses travel as the lowercase strings of the run_status and task_status
-// vocabularies and an operation as a string of the operation vocabulary, all
-// declared in pkg/streams/contract.yaml.
+// vocabularies, an operation as a string of the operation vocabulary, a stage of
+// an attempt and what is known of it as strings of the attempt_stage and
+// attempt_stage_state vocabularies, and what became of an attempt's query list as
+// a string of the query_list_state vocabulary, all declared in
+// pkg/streams/contract.yaml.
 //
 // The tenant of a call is the one the caller's identity carries; no request
 // names it. Every error below is a gRPC status code. A call whose request
@@ -881,6 +931,18 @@ type RunServiceServer interface {
 	// Errors: INVALID_ARGUMENT (run_id is empty or not a UUID, or task_id is set
 	// and is not a UUID).
 	ListRunAttempts(context.Context, *ListRunAttemptsRequest) (*ListRunAttemptsResponse, error)
+	// ListAttemptQueries returns the query list of one attempt: its queries that
+	// ended, as its pod told them, never their text, or the slowest of them when
+	// they are more than a list holds, with how many they are in all and their
+	// totals per kind. A query that still waited for its answer when dbt exited is
+	// one of them, as a failed one. run-controller deletes a list after the days the
+	// install keeps query lists (the chart's nodeTelemetry.queryListDays); state
+	// says when there is no list, and why.
+	// Errors:
+	//
+	//	INVALID_ARGUMENT - task_id is empty or not a UUID, or attempt is negative.
+	//	NOT_FOUND        - the tenant has no such attempt.
+	ListAttemptQueries(context.Context, *ListAttemptQueriesRequest) (*ListAttemptQueriesResponse, error)
 	// GetRunGraph returns a run's tasks as nodes and the dependencies among them
 	// in the run's own release, with the promotion seq that release was live
 	// under and the live one. Edges point from the dependent node to its
@@ -892,9 +954,10 @@ type RunServiceServer interface {
 	GetRunGraph(context.Context, *GetRunGraphRequest) (*GetRunGraphResponse, error)
 	// ListNodeTasks returns the most recent tasks of a node applying operation,
 	// newest run first; the tasks of run (the empty default) include the node's
-	// full refreshes. The identity fields are required; limit is capped
-	// server-side at 50 (0 uses the default of 50). A node with no task returns
-	// no tasks.
+	// full refreshes. Each task comes with every attempt of it and where the time
+	// of each went. The identity fields are required; limit counts tasks and is
+	// capped server-side at 50 (0 uses the default of 50). A node with no task
+	// returns no tasks.
 	// Errors: INVALID_ARGUMENT (project_name, schema_name or table_name is
 	// empty, or operation is not an operation value).
 	ListNodeTasks(context.Context, *ListNodeTasksRequest) (*ListNodeTasksResponse, error)
@@ -997,6 +1060,15 @@ type RunServiceServer interface {
 	// release is live.
 	// Errors: none beyond the service-wide ones.
 	ListScheduleTopologies(context.Context, *ListScheduleTopologiesRequest) (*ListScheduleTopologiesResponse, error)
+	// GetSchedulePerformance tells where the time of a schedule's last runs went:
+	// the node time of each run, split by system, and the medians of each node over
+	// those runs. The runs are the newest completed ones of the schedule, whatever
+	// their status and however they started, as many as the request asks for. A run
+	// that only tests, or that builds, does other work with the same nodes and is
+	// left out. All of it is read at once, so the medians are of the runs returned.
+	// A schedule with no such run returns no run and no node.
+	// Errors: INVALID_ARGUMENT (empty schedule_name).
+	GetSchedulePerformance(context.Context, *GetSchedulePerformanceRequest) (*GetSchedulePerformanceResponse, error)
 	mustEmbedUnimplementedRunServiceServer()
 }
 
@@ -1046,6 +1118,9 @@ func (UnimplementedRunServiceServer) ListTasks(context.Context, *ListTasksReques
 func (UnimplementedRunServiceServer) ListRunAttempts(context.Context, *ListRunAttemptsRequest) (*ListRunAttemptsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRunAttempts not implemented")
 }
+func (UnimplementedRunServiceServer) ListAttemptQueries(context.Context, *ListAttemptQueriesRequest) (*ListAttemptQueriesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAttemptQueries not implemented")
+}
 func (UnimplementedRunServiceServer) GetRunGraph(context.Context, *GetRunGraphRequest) (*GetRunGraphResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRunGraph not implemented")
 }
@@ -1078,6 +1153,9 @@ func (UnimplementedRunServiceServer) GetScheduleGraph(context.Context, *GetSched
 }
 func (UnimplementedRunServiceServer) ListScheduleTopologies(context.Context, *ListScheduleTopologiesRequest) (*ListScheduleTopologiesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListScheduleTopologies not implemented")
+}
+func (UnimplementedRunServiceServer) GetSchedulePerformance(context.Context, *GetSchedulePerformanceRequest) (*GetSchedulePerformanceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSchedulePerformance not implemented")
 }
 func (UnimplementedRunServiceServer) mustEmbedUnimplementedRunServiceServer() {}
 func (UnimplementedRunServiceServer) testEmbeddedByValue()                    {}
@@ -1334,6 +1412,24 @@ func _RunService_ListRunAttempts_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RunService_ListAttemptQueries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAttemptQueriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RunServiceServer).ListAttemptQueries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RunService_ListAttemptQueries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RunServiceServer).ListAttemptQueries(ctx, req.(*ListAttemptQueriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RunService_GetRunGraph_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetRunGraphRequest)
 	if err := dec(in); err != nil {
@@ -1532,6 +1628,24 @@ func _RunService_ListScheduleTopologies_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RunService_GetSchedulePerformance_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSchedulePerformanceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RunServiceServer).GetSchedulePerformance(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RunService_GetSchedulePerformance_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RunServiceServer).GetSchedulePerformance(ctx, req.(*GetSchedulePerformanceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // RunService_ServiceDesc is the grpc.ServiceDesc for RunService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1592,6 +1706,10 @@ var RunService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RunService_ListRunAttempts_Handler,
 		},
 		{
+			MethodName: "ListAttemptQueries",
+			Handler:    _RunService_ListAttemptQueries_Handler,
+		},
+		{
 			MethodName: "GetRunGraph",
 			Handler:    _RunService_GetRunGraph_Handler,
 		},
@@ -1634,6 +1752,10 @@ var RunService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListScheduleTopologies",
 			Handler:    _RunService_ListScheduleTopologies_Handler,
+		},
+		{
+			MethodName: "GetSchedulePerformance",
+			Handler:    _RunService_GetSchedulePerformance_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

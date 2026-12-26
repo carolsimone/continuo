@@ -31,7 +31,7 @@ func (m *FakeQuotaMetrics) FileBytes(tenant, direction string, n int) {
 	m.files[tenant+"\x00"+direction] += float64(n)
 }
 
-// OutputBytes counts n bytes of tenant's live output.
+// OutputBytes counts n bytes of tenant's live output or live numbers.
 func (m *FakeQuotaMetrics) OutputBytes(tenant string, n int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -52,7 +52,7 @@ func (m *FakeQuotaMetrics) FileBytesOf(tenant, direction string) float64 {
 	return m.files[tenant+"\x00"+direction]
 }
 
-// OutputBytesOf is the bytes of live output counted for tenant.
+// OutputBytesOf is the bytes of live output and live numbers counted for tenant.
 func (m *FakeQuotaMetrics) OutputBytesOf(tenant string) float64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
