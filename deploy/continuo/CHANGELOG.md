@@ -32,6 +32,8 @@ shipped in those.
 
 ### Fixed
 
+- When the value of a Secret ended in a line break, as that of one made from a file often does, a log line that ended in the value lost its own line break, and the next line followed on the same line. The line break now stays after the `[MASKED]`, in the logs, the live output and the failure message. The same holds for a match of `worker.maskPatterns` that takes the line break with it; everything that was masked before still is. PATCH.
+- A schema Job of a release check, or the drop of a seed's dependents, that failed with a message longer than 4096 bytes could never end when the cut fell inside a character of more than one byte: the worker sent its result again and again, and execution-controller could not store it. The message is now cut before that character. PATCH.
 - A node that printed a zero byte near the end of its log, or whose result told of one in its message, left its attempt running for ever: the task never ended, and it kept its place in the Job capacity. The attempt now ends, and its message shows `�` in place of the zero byte. PATCH.
 - The clock offset of a worker no longer counts the time the database takes to commit. It showed a few milliseconds where the clocks were equal, more on a slow disk, and the moments of an attempt were told that much too early. PATCH.
 
