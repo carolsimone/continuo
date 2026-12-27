@@ -341,7 +341,7 @@ continuo's worker, while the node runs and once more when it has ended:
 The stages of the runtime, the CPU time, the memory and the queries come from
 these numbers.
 
-You can notice five things:
+You can notice six things:
 
 - **dbt's log file belongs to continuo.** The telemetry process reads the queries
   of a dbt node from dbt's own log file. So continuo sets where dbt writes it (the
@@ -357,10 +357,14 @@ You can notice five things:
 - **The end can take up to 2 seconds longer.** When your node has ended, `mask`
   waits until the worker has the last numbers, but never longer than 2 seconds.
   Usually it takes only milliseconds.
-- **The memory includes continuo's own processes.** `mask` and the telemetry
-  process run in your node's container. They take about 15 MB of its memory. So
-  that is part of the memory continuo measures, and it counts when your cluster
-  limits the memory of the container.
+- **The memory and the CPU time include continuo's own processes.** `mask` and the
+  telemetry process run in your node's container. So what they use is part of what
+  continuo measures, and their memory counts when your cluster limits the memory
+  of the container. The table below says how much it is.
+- **A dbt node that prints a lot takes a little longer.** dbt writes what it
+  prints into its log file too, and writing it as JSON takes more time: about
+  0.7 seconds for a node that prints 10 MB. For a node that prints a few lines,
+  no added time could be measured.
 - **One line in the log** says `the worker did not take the last node telemetry`,
   with the reason, when the last numbers did not reach the worker.
 
@@ -370,6 +374,25 @@ result stay the same, and only the numbers are missing. They are missing too whe
 the node ends while the worker restarts. In rare cases only the list of its
 queries is missing, for example when a node is killed after such a restart
 because it took too much memory. The page and `continuo run queries` then say so.
+
+This is the most we saw continuo's two processes use in the container of one
+node:
+
+| | A node that prints a few lines | A dbt node that prints 10 MB |
+|---|---|---|
+| Telemetry process: memory | 11 MiB | 18 MiB |
+| Telemetry process: CPU time | 50ms | 410ms |
+| `mask` and the telemetry process together: memory | 13 MiB | 25 MiB |
+| `mask` and the telemetry process together: CPU time | 150ms | 2.300s |
+
+- **Memory:** the two processes run the same program and share its memory. So
+  together they take less than the two numbers added up.
+- **CPU time:** it depends on the machine. We measured on two machines with 8 CPUs,
+  and the faster one needed less than half of these times.
+- **Longer nodes:** the numbers come from 236 attempts that ran for 1 to 22 seconds.
+  Both processes also work once a second while your node prints nothing. So a node
+  that runs for ten minutes takes more of the CPU time: about 1.5 seconds on the
+  faster machine, as an estimate.
 
 ## `unknown`
 
