@@ -6,7 +6,6 @@ import SystemsLegend from './attempt-stages/SystemsLegend';
 import { splitTime } from './attempt-stages/stages';
 import type { OpenAttempts } from './attempt-stages/useOpenAttempts';
 import { useAddressParam } from './useAddressParam';
-import { useAddressText } from './useAddressText';
 
 interface Props {
   schedule: string; // the schedule whose run page shows the table
@@ -45,7 +44,8 @@ export default function RunNodeTable({
 }: Props) {
   const [status, setStatus] = useAddressParam('status', 'replace');
   const filter: Filter = status === 'running' || status === 'failed' ? status : 'all';
-  const [query, setQuery] = useAddressText('search');
+  const [search, setSearch] = useAddressParam('search', 'replace');
+  const query = search ?? '';
 
   const startedAt: Record<string, string | null | undefined> = {};
   for (const t of tasks) {
@@ -93,7 +93,7 @@ export default function RunNodeTable({
           className="run-search"
           placeholder="Filter nodes…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => setSearch(e.target.value)}
         />
       </div>
       <div className="run-table-wrap">

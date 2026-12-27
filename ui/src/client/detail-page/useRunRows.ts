@@ -104,6 +104,7 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
         .catch((error: unknown) => {
           if (!finished && error instanceof ResponseError && NO_SUCH_RUN.has(error.status)) {
             setUnknownRunId(runId);
+            setReadFailed(false);
             finish();
           }
           return false;

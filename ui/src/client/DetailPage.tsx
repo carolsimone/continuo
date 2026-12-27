@@ -40,12 +40,13 @@ interface DetailPageProps {
 // A schedule's page. Its address says what it shows: the run (run), the open
 // tab (panel), and the view and the filter of the run's nodes (view, status,
 // search). Each schedule gets its own ScheduleDetail, so arriving at another
-// schedule starts from empty page state, while a navigation to another tab, view
-// or filter keeps it. Another run in the address has its own tasks and attempts,
-// no selected node and every project closed. The Start run button's request id is held here, above that boundary: a press that got no
-// answer and is repeated after the page left the schedule and came back
-// still sends the same id. So is each dormant node's run request id, by node
-// id, which the latest graph's ▶ sends.
+// schedule starts from empty page state, while a navigation to another tab,
+// view or filter keeps it. Another run in the address has its own tasks and
+// attempts, no selected node and every project closed. The Start run button's
+// request id is held here, above that boundary: a press that got no answer and
+// is repeated after the page left the schedule and came back still sends the
+// same id. So is each dormant node's run request id, by node id, which the
+// latest graph's ▶ sends.
 export default function DetailPage({ mode = 'run' }: DetailPageProps) {
   const { name } = useParams<{ name: string }>();
   const requestId = useActionRequestId();

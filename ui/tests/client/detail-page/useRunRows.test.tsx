@@ -472,6 +472,18 @@ describe('useRunRows when a read fails', () => {
     expect(result.current.isUnknown).toBe(false);
   });
 
+  it('tells of no failing read once run-controller has said that it has no such run', async () => {
+    const answers = [500, 404];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (
+      String(input) === '/api/runs/gone' ? new Response('{}', { status: answers.shift() }) : ok({})
+    )));
+    const { result } = renderHook(() => useRunRows({ runId: 'gone', hasEnded: false, statusOnly: false, onRun: vi.fn() }));
+    await advance(0);
+    expect(result.current.readFailed).toBe(true);
+    await advance(5000);
+    expect(result.current).toMatchObject({ isUnknown: true, readFailed: false });
+  });
+
   it('stops retrying the previous run when another is chosen', async () => {
     const fetchMock = stubBackend({
       '/api/runs/r3/tasks': () => tasksOf('third', 'failed'),

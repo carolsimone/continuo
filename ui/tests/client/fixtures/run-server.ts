@@ -12,12 +12,21 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 // space or a slash in it is no id of a run.
 const RUN_ID = /^[\w-]+$/;
 
+const NO_HISTORY = {
+  tasks: [], outage: null,
+  medians: { runs: 0, stages: [], whole_milliseconds: null, cpu_time_milliseconds: null, memory_peak_bytes: null },
+};
+
 // RunServer answers the ui's reads of runs from the runs it holds, as run-controller and the
 // ui server do: a run it does not hold is 404 with no tasks and an empty graph, an id that is
 // no run id is 400, Past runs are a page of the runs of a schedule that ended, newest first,
-// and the schedule list has the newest run of each of the schedules in listed. A test changes
-// runs and listed between two reads, and finds in reads the path of every read the page made.
-// run-server.contract.test.ts holds these answers to those of the ui server.
+// and the schedule list has the newest run of each of the schedules in listed. Each task that
+// started has one attempt. It knows no history of a node, so every node's is the empty one of
+// a node with no runs, and what it does not serve is 404. A test changes runs and listed
+// between two reads, and finds in reads the path of every read the page made.
+// run-server.contract.test.ts holds these answers to those of the ui server, behind which
+// stand the fake services of `npm run dev:mock`: run-controller is a Go process, which cannot
+// run in a test of the ui.
 export class RunServer {
   readonly runs = new Map<string, RunOfServer>();
   readonly listed = new Set(['daily']);
@@ -42,8 +51,8 @@ export class RunServer {
     if (kind === 'schedules' && part === 'runs') return json(this.pastRuns(name, new URLSearchParams(query)));
     if (kind === 'schedules' && part === 'graph') return json(this.scheduleGraph(name));
     if (kind === 'runs') return this.run(name, part);
-    if (kind === 'nodes' && part) return json({ tasks: [] });
-    return json({ nodes: [], edges: [] });
+    if (kind === 'nodes' && path.endsWith('/runs')) return json(NO_HISTORY);
+    return json({ error: 'not found' }, 404);
   };
 
   private scheduleRow(schedule: string) {
@@ -79,12 +88,20 @@ export class RunServer {
     if (!RUN_ID.test(id)) return json({ error: 'run_id must be a UUID' }, 400);
     const run = this.runs.get(id);
     if (!part) return run ? json(this.summary(id, run)) : json({ error: 'run not found' }, 404);
-    if (part === 'attempts') return json({ attempts: [], total_count: 0 });
     const tasks = (run?.tasks ?? []).map(({ node, status, project = 'shop', operation = 'run' }) => ({
       task_id: `${id}-${node}`, project_name: project, schema_name: 'marts', table_name: node, job_name: node,
       status, attempt: 0, max_retries: 0, created_at: null, operation,
     }));
     if (part === 'tasks') return json({ tasks, total_count: tasks.length });
+    if (part === 'attempts') {
+      const attempts = tasks.filter(({ status }) => !['pending', 'skipped'].includes(status)).map(task => ({
+        task_id: task.task_id, attempt: 0, job_name: task.job_name, status: task.status, failure_class: null, failure_reason: null,
+        dispatched_at: '2026-09-01T10:00:01Z', queued_at: '2026-09-01T10:00:01Z', started_at: '2026-09-01T10:00:02Z',
+        finished_at: task.status === 'running' ? null : '2026-09-01T10:04:00Z', execution_seconds: null,
+        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null, telemetry: null,
+      }));
+      return json({ attempts, total_count: attempts.length });
+    }
     return json({
       nodes: tasks.map(task => ({
         node_id: `${task.project_name}.marts.${task.table_name}`, node_type: 'dbt-model', schedule_name: run!.schedule, status: task.status,

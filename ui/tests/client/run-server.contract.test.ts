@@ -35,6 +35,7 @@ async function realServer(): Promise<Subject> {
 function inMemoryServer(): Subject {
   const server = new RunServer();
   server.listed.add('hourly');
+  server.listed.add('ad-hoc');
   server.add('daily-1', 'failed');
   server.add('daily-2', 'succeeded');
   server.add('daily-3', 'succeeded', { release: 'rel-1' });
@@ -65,6 +66,11 @@ describe.each([
     expect(run).toMatchObject({ schedule_name: 'daily', status: 'succeeded' });
   });
 
+  it('has no run and no past runs of a schedule that never ran', async () => {
+    expect(await newestRunOf('ad-hoc')).toBeNull();
+    expect(await read('/api/schedules/ad-hoc/runs?limit=10&offset=0')).toMatchObject({ runs: [], total_count: 0 });
+  });
+
   it('tells the status, the times and the release of a run that has ended', async () => {
     const id = await newestRunOf('daily');
     expect(await read(`/api/runs/${id}`)).toMatchObject({
@@ -92,6 +98,18 @@ describe.each([
     expect(graph).toMatchObject({ edges: expect.any(Array), run_promotion_seq: expect.any(Number), latest_promotion_seq: expect.any(Number) });
   });
 
+  it('has the attempts of the tasks of a run that has ended', async () => {
+    const id = await newestRunOf('daily');
+    const { tasks } = await read(`/api/runs/${id}/tasks`);
+    const { attempts, total_count: attemptCount } = await read(`/api/runs/${id}/attempts`);
+    expect(attemptCount).toBe(attempts.length);
+    expect(attempts.map((attempt: any) => attempt.task_id).sort()).toEqual(tasks.map((task: any) => task.task_id).sort());
+    expect(attempts[0]).toMatchObject({
+      attempt: 0, job_name: expect.any(String), status: 'succeeded', failure_class: null, failure_reason: null,
+      dispatched_at: expect.any(String), queued_at: expect.any(String), started_at: expect.any(String), finished_at: expect.any(String),
+    });
+  });
+
   it('has the graph of a schedule', async () => {
     const graph = await read('/api/schedules/daily/graph');
     expect(graph).toMatchObject({ edges: expect.any(Array), promotion_seq: expect.any(Number) });
@@ -109,6 +127,14 @@ describe.each([
     for (const part of ['', '/tasks', '/attempts', '/graph']) {
       expect((await subject.get(`/api/runs/${encodeURIComponent('not/a run')}${part}`)).status, part).toBe(400);
     }
+  });
+
+  it('has an empty history of a node with no runs, whose type it does not know', async () => {
+    expect(await read('/api/nodes/none/none/none/runs')).toEqual({
+      tasks: [], outage: null,
+      medians: { runs: 0, stages: [], whole_milliseconds: null, cpu_time_milliseconds: null, memory_peak_bytes: null },
+    });
+    expect((await subject.get('/api/nodes/none/none/none/meta')).status).toBe(404);
   });
 
   it('pages the past runs of a schedule, the newest first', async () => {

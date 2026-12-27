@@ -928,13 +928,13 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     `view=graph` is the Graph; `status=failed` and `status=running` are the List's filter, and `search=<text>` is the text of its search box.
     A default (the newest run, the List, `All`, an empty search) writes nothing, and a tab, view or filter the page does not know counts as the default.
     Choosing a run keeps the tab, the view and the filter, and adds an entry to the browser's history; a view, a filter or a search replaces the entry, and a press that changes nothing adds none (`useAddressParam`).
-    The search box keeps its own text and copies it to the address (`useAddressText`), because the router applies an address later than a key press and an input drawn from the address alone would lose letters typed in between.
+    The router draws a new address at once (`useTransitions={false}` in `App.tsx`) instead of when React has the time, so a key press or a click meets what the one just before it changed.
     Projects and attempts opened by hand and graph lanes closed by hand are not in the address, so a way back from another page finds the projects and attempts closed and the lanes open.
   - **The run on screen** (`useShownRun`) is the run the address names, else the newest one.
     A named run stays on screen whichever run is the newest, is read every 5 s until it has ended as the newest one is, and has its status, its times and its release from its own `GET /api/runs/:id`.
     It counts as the newest run itself while the schedule list names no run for the schedule, which is always so for a single-node run.
     While the list names none, a press on `Current run` or on the row of the run on screen leaves the run in the address, because the page has no other run to go to.
-    When the list names another run, the strip `PastRunStrip` says that a past run is on screen, with a way back to the latest, and the page reads the status of that newest run every 5 s until it has ended too, for the Start run button, the `Current run` row and Past runs.
+    When the list names another run and continuo has the named one, the strip `PastRunStrip` says that a past run is on screen, with a way back to the latest, and the page reads the status of that newest run every 5 s until it has ended too, for the Start run button, the `Current run` row and Past runs.
     The status, the times and the graph read of a run are kept by the run's id, so the page has them at once when it comes back to the run, and an answer sent before a run's end does not overwrite the end.
     The tasks and attempts are those of the run on screen alone.
     When `GET /api/runs/:id` answers 404 or 400, the page stops reading that run, its status reads `not found`, the Run tab says `No run to show.`, and an error strip (`UnknownRunStrip`) says that continuo has no such run, with `Back to latest run`.
@@ -953,7 +953,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   The Run List's expanded projects (`useProjectTree`) belong to the run view alone: the latest view's graph keeps its own open boxes and shares only the selected node.
 - **Failed reads**: every read of `DetailPage` goes through `readJson` or `fetchAllPages`, both of which reject a non-2xx answer, so an error body is never taken for a run, a graph or a list, and abort a read left unanswered for 10 s, so a backend that has stopped answering counts as a failure.
   Reads can outlast the 5 s poll, so an answer that lands after a newer read settled is dropped.
-  A read that fails leaves what the page already holds on screen (the status, the rows, the graph, the run list) and is made again every 5 s until one lands: the one-shot reads through `useRetriedRead`, the shown run's rows and status through its own poll, which starts even when the first read fails.
+  A read that fails leaves what the page already holds on screen (the status, the rows, the graph, the run list) and is made again every 5 s until one lands: the one-shot reads through `useRetriedRead`, the shown run's rows and status, and the newest run's status beside it, through the poll of `useRunRows`, which starts even when the first read fails.
   While any read is failing the page shows a warning strip, "Can't read the latest data from the server.
   Retrying every 5 seconds.", and a status pill with no status to show reads `unavailable`.
   While the schedule list cannot be read the last run stays unresolved, which is not a schedule that never ran.

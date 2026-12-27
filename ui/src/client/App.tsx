@@ -41,7 +41,10 @@ export default function App() {
 
   return (
     <AuthContext.Provider value={auth.user}>
-      <BrowserRouter>
+      {/* A page draws its new address at once, not when React has the time: the address holds
+          the text of an input and the view on screen, and the next key press or click has to
+          meet what the one before it changed. */}
+      <BrowserRouter useTransitions={false}>
         <div className="app-shell">
           <div className="app-shell__main">
             {maintenance && <MaintenanceBanner />}
