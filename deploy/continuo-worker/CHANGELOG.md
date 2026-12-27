@@ -10,6 +10,24 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-27
+
+**TL;DR**
+
+- The worker measures where the time of each node goes, with its CPU time, its memory and its queries, but never their SQL, and tells its control plane. The ui and the CLI of the control plane show it.
+- The worker can send the same numbers to your own monitoring tool. This is off until you set it.
+- A node's log is no longer lost on a machine that runs many pods.
+- You must upgrade the worker together with its control plane: a control plane of 0.28.0 refuses an older worker.
+- You must act if you have network rules or pod rules of your own (see the upgrade steps).
+- New values, both optional: `worker.nodeTelemetryExport.endpoint` and `worker.nodeTelemetryExport.headersSecret`.
+
+### Upgrade steps
+
+1. **Upgrade the worker together with its control plane.** Until both run 0.28.0, the control plane refuses the worker and none of its Jobs start.
+2. **If you have a NetworkPolicy of your own** for the pods of the worker or of its Jobs, let the Jobs' pods reach the worker on port 8101 (8102 when `metrics.port` is 8101). Without it the nodes run as before, but continuo cannot show their queries, their CPU time and their memory. The policies of this chart allow it already.
+3. **If your cluster has a rule against projected volumes,** allow the pod token (see Changed) in the namespace of the release. Without it Kubernetes refuses the pods of every task.
+4. **Upgrade with your own values file, or with `--reset-then-reuse-values`** (Helm 3.14 or later). From 0.26.0, `--reuse-values` fails: it keeps the old default `validation.imageTag: v0.21.0`, which the published chart refuses without a digest.
+
 ### Added
 
 - The worker has a telemetry port, on which the pods of its Jobs can send it node telemetry: when a node's runtime starts and ends, when the node's code starts, the kind, the time, the rows and the table of each of its queries but never the SQL, its CPU time and its memory. It is 8101, or 8102 when `metrics.port` is 8101, a second port on the Service `worker`, and the worker gets it as `WORKER_TELEMETRY_PORT` and `WORKER_TELEMETRY_URL`. The worker takes a request only with the pod token of a live pod of one of its own Jobs, which it checks against its cluster's public keys; every ServiceAccount may read those, so its Role gains no rule. It counts what it takes (`continuo_worker_node_telemetry_requests_total`) and what it refuses, by reason (`continuo_worker_node_telemetry_refusals_total`), and keeps what it takes in memory until the attempt ends. With `networkPolicy.enabled` the two NetworkPolicies of the file port, `<release>-allow-worker-files` and `<release>-job-egress`, admit the telemetry port too; a NetworkPolicy of your own that limits the Jobs' pods or the worker's should admit it. The worker's new check `node_telemetry`, on the worker page and in `continuo_worker_check`, fails while the worker cannot read the keys or a Job's pod cannot reach the port, so the example alert `WorkerCheckFailed` fires on it; it never keeps the worker from work. No value changes. Same as the chart `continuo`. PATCH.

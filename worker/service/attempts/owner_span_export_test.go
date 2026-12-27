@@ -117,6 +117,9 @@ func TestAReceiverThatNeverAnswersHoldsUpNoAttempt(t *testing.T) {
 		r.jobs.set(name, ended(0), "")
 		r.owner.Stored(protocol.ExitStored{Attempt: r.nextExit(t).Attempt})
 		require.Eventually(t, func() bool { return notedStored(r.jobs, name) }, 5*time.Second, time.Millisecond)
+		// The export sends on a goroutine of its own: the next attempt starts once the
+		// first request waits for its answer.
+		require.Eventually(t, func() bool { return receiver.Asked() > 0 }, 5*time.Second, time.Millisecond)
 	}
 	assert.Less(t, time.Since(began), 5*time.Second, "one request may take 10 seconds")
 	assert.Equal(t, 1, receiver.Asked(), "the first request still waits for its answer")
