@@ -1850,8 +1850,8 @@ a.release-author:hover { text-decoration: underline; }
    button, before the cell's own words. A row with nothing to open, or one that
    is always open, keeps a chevron-wide space, so the words of the column start
    at the same x — on a task's and a release's row, the 34px indent of the block
-   beneath. The chevron darkens while the pointer is on its own row, not on a row
-   that holds a table with the row in it. */
+   beneath. The chevron darkens while the pointer is on its own table row, not on
+   a row that holds a table with that row in it. */
 .row-toggle { display: flex; align-items: flex-start; gap: 8px; }
 .row-toggle__button, .row-toggle__space { flex: none; width: 12px; }
 .row-toggle__button { display: flex; justify-content: center; padding: 0; border: 0; background: none; cursor: pointer; }

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { useEffect } from 'react';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Routes, Route, useNavigate } from 'react-router';
+import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
 import type { AttemptTelemetry, NodeDetailFrom, TaskAttempt } from '../../src/client/types';
 import {
@@ -33,7 +34,7 @@ function renderPage(from?: NodeDetailFrom, operation?: string) {
         <Route path="/" element={<div>NODES TAB</div>} />
         <Route path="/schedule/:name" element={<div>RUN MODE</div>} />
         <Route path="/schedule/:name/latest" element={<div>LATEST MODE</div>} />
-        <Route path="/node/:fqn" element={<NodeDetailPage />} />
+        <Route path="/node/:fqn" element={<><NodeDetailPage /><RecordAddress /></>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -45,6 +46,14 @@ function deferred() {
   let reject!: (e: unknown) => void;
   const promise = new Promise<Response>((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
+}
+
+// The address the router is at, for a test that reads what the page wrote there.
+let address = '';
+function RecordAddress() {
+  const { pathname, search } = useLocation();
+  useEffect(() => { address = pathname + search; }, [pathname, search]);
+  return null;
 }
 
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)); });
@@ -1056,6 +1065,38 @@ describe('NodeDetailPage — operation the address names', () => {
     expect(await screen.findByRole('button', { name: /back to daily/i })).toBeInTheDocument();
     const select = await screen.findByLabelText(/operation/i) as HTMLSelectElement;
     expect(select.value).toBe('build');
+  });
+
+  it('writes the operation a person picks into the address, and none for Run', async () => {
+    mockFetch.mockImplementation((input: RequestInfo | URL) =>
+      jsonResp(String(input).endsWith('/meta') ? {} : { tasks: [] }));
+    renderPage({ type: 'schedule', name: 'daily', mode: 'run' }, 'test');
+    const select = await screen.findByLabelText(/operation/i);
+
+    await userEvent.selectOptions(select, 'build');
+    expect(select).toHaveValue('build');
+    expect(address).toBe('/node/svc.schema.tbl?operation=build');
+
+    await userEvent.selectOptions(select, 'run');
+    expect(select).toHaveValue('run');
+    expect(address).toBe('/node/svc.schema.tbl');
+
+    // The page still knows the place it was opened from.
+    await userEvent.click(screen.getByRole('button', { name: /back to daily/i }));
+    expect(screen.getByText('RUN MODE')).toBeInTheDocument();
+  });
+
+  it('keeps the operation when another tab of the page opens', async () => {
+    mockFetch.mockImplementation((input: RequestInfo | URL) =>
+      jsonResp(String(input).endsWith('/meta') ? {} : { tasks: [] }));
+    renderPage();
+    const select = await screen.findByLabelText(/operation/i);
+    await userEvent.selectOptions(select, 'test');
+
+    await userEvent.click(screen.getByRole('tab', { name: /data contract/i }));
+
+    expect(select).toHaveValue('test');
+    expect(address).toBe('/node/svc.schema.tbl?operation=test&tab=data-contract');
   });
 });
 

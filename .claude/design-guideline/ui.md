@@ -552,7 +552,7 @@ Rules:
   second sub-line. A count that is zero is left out of the breakdown.
 - Each row: the service accent dot (`.nodes-group-dot`, colour from the
   page's own `buildProjectColors` map so a service is painted as
-  everywhere else on the page, slate `#94a3b8` for a service the page
+  everywhere else on the page, slate `#94a3b8` for a project the page
   does not show — the sanctioned style exception, see Project accent
   colors), then the monospace identifier (`.preview-row__id`, ellipsised,
   with the full id in `title`). A muted `.preview-facts` line follows,
@@ -562,9 +562,9 @@ Rules:
 - A fact that is not known (the duration of a node that never succeeded)
   is absent, never an empty label or a dash; a row with no known fact
   has no facts line.
-- Past twelve rows, rows group under collapsible per-service headers,
-  sorted by service name and collapsed by default. The header is the
-  Grouped table rows header (`.nodes-group-header`: accent dot, service
+- Past twelve rows, rows group under collapsible per-project headers,
+  sorted by project name and collapsed by default. The header is the
+  Grouped table rows header (`.nodes-group-header`: accent dot, project
   name, `.nodes-group-count`) with a chevron of its own before the dot
   (`.nodes-group-chevron`). It is no table row and holds only text, so the
   whole header is the button (`role="button"`, `tabIndex={0}`, Enter/Space,
