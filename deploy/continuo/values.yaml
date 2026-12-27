@@ -686,7 +686,7 @@ worker:
   # metrics port.
   port: 50057
   # Empty: requests 50m / 64Mi, limits 500m / 256Mi. The worker reads each
-  # container's log as it prints, and once more after the container ended,
+  # container's log as it prints, and again after the container ended,
   # holding some tens of KiB per container (about 4.5 MiB at most, for lines
   # over 1 MiB), and uploads it in parts: a container that prints more than
   # 8 MiB holds one 8 MiB part in the worker's memory while it prints, one that

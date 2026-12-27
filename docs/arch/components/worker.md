@@ -415,8 +415,8 @@ The worker sends what each container of an attempt prints while it prints it, so
    Once a read shows the container ended and the follower read the log to its end, it sends the end (exit code, Kubernetes's reason and when, the zero time when Kubernetes gives no end time), closes its side and waits until `execution-controller` stored every message.
    A follow can end before its log does, for example when the API server's connection to the kubelet breaks, and then looks like one that read the whole log.
    So a followed log that ends, or whose follow the kubelet cut (see "Logs"), is always opened again past the bytes read, after 5 seconds (`liveoutput.Config.EndWait`) or as soon as a read shows the container ended.
-   Once a read shows the container ended, the follower opens the log without following it (`ports.LogFollower.ReadPodLog`), sends what it holds past the bytes read, and only then the end: one more read for each log followed.
-   Such a read can end early too, so one that brought something new is followed by another, at once, until a read brings nothing new.
+   Once a read shows the container ended, the follower opens the log without following it (`ports.LogFollower.ReadPodLog`), sends what it holds past the bytes read, and only then the end.
+   Such a read can end early too, so one that brought something new is followed by another, at once, until a read brings nothing new: one more read for each log when the follow read all of it.
    When that log is shorter than what was read, or its bytes up to there do not end as the ones read (`service/logtail`), Kubernetes rotated it and serves only its newest file: nothing in it can be placed, and the end is sent.
    A read that ended early looks the same, so the follower opens the log once more, at once, before it takes it for a rotated one.
    The bytes are compared only when the follower reads on from where it stands: a log read from another position, or followed again while its container runs, is taken for the same log.
@@ -468,8 +468,8 @@ continuo keeps only a failed attempt's failed-log copy, its row dumps cut, and a
    The same bytes go through the pass (`attempt.Pass`), which finds what the exit record carries of the log, its result block, its last lines and its byte total, and writes its failed-log copy into the worker's file folder (`<WORKER_FILE_DIR>/failed-logs/<key>`, `adapters/diskspool`), so no whole copy of a log is ever held in memory.
    The same bytes go into the log's log backup in the worker's file folder too (`ports.LogSpool`, `adapters/diskspool`: `<WORKER_FILE_DIR>/logs/<key>`, written as `<key>.partial` and renamed once complete), which the worker deletes once the bucket landed the log.
    A follow can end before its log does and then looks like one that read the whole log (see "Live output", "Ending"), so a followed log that ends is always opened again, after 5 seconds or as soon as a read shows the container ended, past the bytes written, once the last 4 KiB written read the same there.
-   Only a read without a follow, opened once a read showed the container ended, gives the log's end: one more read for each log, which discards what the copy holds already.
-   Such a read can end early too, so the copy is complete only once one of them brought nothing new, and one that brought something is followed by another, at once.
+   Only a read without a follow, opened once a read showed the container ended, gives the log's end, and it discards what the copy holds already.
+   Such a read can end early too, so the copy is complete only once one of them brought nothing new, and one that brought something is followed by another, at once: one more read for each log when the follow read all of it.
    A log that passes the kubelet's rotation size (10 MiB by default) is moved to an older file, and Kubernetes serves only the newest one, so a log opened again after a rotation is shorter than the copy, or its bytes differ.
    A read that ended early looks the same, so the copy takes the log for a rotated one only when two reads in a row find it rotated in the same way: the second one comes at once, and after two that disagree the next one waits as after a read that fails.
    While no read showed the container's end, a copy that goes to the end of a rotated log waits and opens the log again.

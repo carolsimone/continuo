@@ -243,9 +243,9 @@ var errNothingToAdd = errors.New("the ended container's log does not go on from 
 
 // position is where a follower stands in its container's log: the open log
 // stream, whether it follows the log (its end then says nothing of the log's
-// end), the position it was opened at, how many bytes of the log it has read and the last of them, the chunk
-// it read and has not sent yet, at its position, and how many chunks it has
-// sent in all.
+// end), the position it was opened at, how many bytes of the log it has read
+// and the last of them, the chunk it read and has not sent yet, at its
+// position, and how many chunks it has sent in all.
 type position struct {
 	log       io.ReadCloser
 	follows   bool

@@ -12,11 +12,11 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ### Changed
 
-- One attempt sends the cluster's API server about 15 requests instead of about 12: the worker reads each log once more after its container ended. With short Jobs, keep `worker.kubeClientQPS` at least 2 times `worker.jobCapacity`, as the defaults do (100 and 50); it was 1.5 times. No value changes. PATCH.
+- One attempt sends the cluster's API server about 15 requests instead of about 12: the worker reads each log again after its container ended, most often once. With short Jobs, keep `worker.kubeClientQPS` at least 2 times `worker.jobCapacity`, as the defaults do (100 and 50); it was 1.5 times. No value changes. PATCH.
 
 ### Fixed
 
-- The last lines of a node's log are no longer lost when Kubernetes ends the worker's read of the log early, shortly before the container ends. The live output then showed the node's end without those lines, and the log in your bucket could miss them too and still count as complete, with the node's result missing. The worker now reads each log once more after its container ended, before it calls the log complete. A long log that Kubernetes rotated, and that the worker had read whole, could also be reported as not complete; it now counts as complete, unless the newest log file holds less than 4 KiB, which is too little to tell. When that last read goes on failing for 30 seconds, the worker logs a warning, keeps what it read, reports the log as not complete, and the live output shows the node's end. PATCH.
+- The last lines of a node's log are no longer lost when Kubernetes ends the worker's read of the log early, shortly before the container ends. The live output then showed the node's end without those lines, and the log in your bucket could miss them too and still count as complete, with the node's result missing. The worker now reads each log again after its container ended, until a read brings nothing new, before it calls the log complete. A long log that Kubernetes rotated, and that the worker had read whole, could also be reported as not complete; it now counts as complete, unless the newest log file holds less than 4 KiB, which is too little to tell. When that last read goes on failing for 30 seconds, the worker logs a warning, keeps what it read, reports the log as not complete, and the live output shows the node's end. PATCH.
 
 ## [0.28.0] - 2026-12-27
 

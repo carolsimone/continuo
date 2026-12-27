@@ -13,9 +13,9 @@
 // bytes go through an attempt.Pass, which finds the log's result block, last
 // lines and byte total for the exit record and writes the failed-log copy
 // into the worker's file folder (the failed folder), so no whole copy of it is
-// held in memory. Once the container ended, the service reads the log once
-// more past what the follow read, since a follow can end early. The failed-log
-// copies are deleted once the attempt is released, and the ones a worker that
+// held in memory. Once the container ended, the service reads the log again,
+// past what it read, until a read brings nothing new, since a follow or a read
+// can end early. The failed-log copies are deleted once the attempt is released, and the ones a worker that
 // stopped left when it starts again.
 //
 // The same bytes go into the log's log backup in the worker's file folder
@@ -817,22 +817,22 @@ const copyBytes = 32 << 10
 // written, and the log of a container a read showed ended is read without a
 // follow, which Kubernetes can serve when it can follow no log: only such a
 // read that brings nothing new tells the log's end, since one that brought
-// something can have ended early too. The last bytes written must read the same in the
-// reopened log, else the log is no longer the one the copy holds (Kubernetes
-// rotated it, and serves only its newest file), and the copy ends there: whole
-// when the container ended and the newest file ends as the copy does
-// (logtail.EndsTheSame), else not whole. A read that ended early looks the
-// same, so the copy ends on it only when two reads in a row say the same. A
-// last read that goes on failing for LastReadWait ends the copy too, not whole,
-// so the pass still gives the facts of what was read.
+// something can have ended early too. The last bytes written must read the
+// same in the reopened log, else the log is no longer the one the copy holds
+// (Kubernetes rotated it, and serves only its newest file), and the copy ends
+// there: whole when the container ended and the newest file ends as the copy
+// does (logtail.EndsTheSame), else not whole. A read that ended early looks
+// the same, so the copy ends on it only when two reads in a row say the same.
+// A last read that goes on failing for LastReadWait ends the copy too, not
+// whole, so the pass still gives the facts of what was read.
 func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole bool) {
 	var written int64
 	var tail logtail.Tail
 	buf := make([]byte, copyBytes)
 	warned := false
-	// found is how the last read that could tell found the log to stand to the
-	// copy: GoesOn until one found it rotated.
-	found := logtail.GoesOn
+	// standing is how the last read that could tell found the log to stand to
+	// the copy: GoesOn until one found it rotated.
+	standing := logtail.GoesOn
 	// failing is when a read of the ended container's log first failed since
 	// the last one that read something new, zero while none did.
 	var failing time.Time
@@ -865,9 +865,9 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			if err != nil || at != logtail.GoesOn {
 				_ = log.Close()
 			}
-			before := found
+			before := standing
 			if err == nil {
-				found = at
+				standing = at
 			}
 			switch {
 			case err != nil || at == logtail.GoesOn:
