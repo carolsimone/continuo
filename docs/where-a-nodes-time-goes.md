@@ -341,7 +341,7 @@ continuo's worker, while the node runs and once more when it has ended:
 The stages of the runtime, the CPU time, the memory and the queries come from
 these numbers.
 
-You can notice five things:
+You can notice six things:
 
 - **dbt's log file belongs to continuo.** The telemetry process reads the queries
   of a dbt node from dbt's own log file. So continuo sets where dbt writes it (the
@@ -357,12 +357,31 @@ You can notice five things:
 - **The end can take up to 2 seconds longer.** When your node has ended, `mask`
   waits until the worker has the last numbers, but never longer than 2 seconds.
   Usually it takes only milliseconds.
-- **The memory includes continuo's own processes.** `mask` and the telemetry
-  process run in your node's container. They take about 15 MB of its memory. So
-  that is part of the memory continuo measures, and it counts when your cluster
-  limits the memory of the container.
+- **The memory and the CPU time include continuo's own processes.** `mask` and the
+  telemetry process run in your node's container. So what they use is part of what
+  continuo measures, and their memory counts when your cluster limits the memory
+  of the container. The table below says how much it is.
+- **A dbt node that prints a lot takes a little longer.** dbt writes what it
+  prints into its log file too, and the JSON format takes it more time: about
+  0.7 seconds for a node that prints 10 MB. For a node that prints a few lines,
+  no added time could be measured.
 - **One line in the log** says `the worker did not take the last node telemetry`,
   with the reason, when the last numbers did not reach the worker.
+
+What continuo's two processes use in the container of one node, at most:
+
+| | A node that prints a few lines | A node that prints 10 MB |
+|---|---|---|
+| Telemetry process, highest memory | 10 MiB | 17 MiB |
+| Telemetry process, CPU time | 0.02 s | 0.2 s |
+| `mask` and the telemetry process together, highest memory | 13 MiB | 25 MiB |
+| `mask` and the telemetry process together, CPU time | 0.06 s | 1 s |
+
+The two share the memory of the program they both run, so together they take less
+than the sum of each. The numbers come from 118 attempts of dbt and Python nodes
+that ran for 1 to 10 seconds, on a machine with 8 CPUs. Both processes work once a
+second. So they use a little more CPU time when a node runs for longer: about
+0.002 seconds for each second, as an estimate from the same attempts.
 
 None of this changes what your node does. When the telemetry process fails, or
 cannot reach the worker, the node runs on. Its output, its exit code and its
