@@ -558,7 +558,7 @@ func TestALastReadThatEndsBeforeWhatWasSentIsReadAgain(t *testing.T) {
 	logs, sender := logfollowertest.New(), newFakeSender()
 	s := liveoutput.New(liveoutput.Config{RetryWait: time.Millisecond, RetryMaxWait: 5 * time.Millisecond, EndWait: time.Hour}, logs, sender,
 		slog.New(slog.DiscardHandler))
-	logs.CutReads("job-1-a", "dbt-job", len("on"), 1)
+	logs.CutReads("job-1-a", "dbt-job", len("on"))
 	logs.Write("job-1-a", "dbt-job", "one\n")
 	logs.Cut("job-1-a", "dbt-job", len("one\n"))
 	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
@@ -602,6 +602,24 @@ func TestALastReadThatGoesFurtherIsNotGivenUp(t *testing.T) {
 	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
 	require.Eventually(t, func() bool { return logs.Opens("job-1-a", "dbt-job") == 2 }, wait, time.Millisecond, "the first last read broke")
 	logs.BreakReads("job-1-a", "dbt-job", len("one\ntwo\n"), 1)
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, "one\ntwo\nthree\n", sender.output("a-1", "dbt-job"))
+}
+
+// A last read that brought something new can have ended early too, so the log
+// is read on until a read brings nothing new, and only then the end is sent.
+func TestALastReadThatEndsEarlyPastWhatWasSentIsReadOn(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := liveoutput.New(liveoutput.Config{RetryWait: time.Millisecond, RetryMaxWait: 5 * time.Millisecond, EndWait: time.Hour}, logs, sender,
+		slog.New(slog.DiscardHandler))
+	logs.CutReads("job-1-a", "dbt-job", len("one\ntwo\n"))
+	logs.Write("job-1-a", "dbt-job", "one\n")
+	logs.Cut("job-1-a", "dbt-job", len("one\n"))
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	logs.Write("job-1-a", "dbt-job", "two\nthree\n")
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
 	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
 	assert.Equal(t, "one\ntwo\nthree\n", sender.output("a-1", "dbt-job"))
 }

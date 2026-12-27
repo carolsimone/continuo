@@ -698,7 +698,7 @@ func TestALogRotatedAfterItsFollowWasCutEndsTheCopyIncomplete(t *testing.T) {
 }
 
 // A follow that ends early once a read already showed its container ended
-// says nothing of the log's end either: the log is read once more, and the
+// says nothing of the log's end either: the log is read again, and the
 // bucket holds the whole log, complete.
 func TestAFollowThatEndsEarlyAfterItsContainerEndedLeavesTheLogWhole(t *testing.T) {
 	r := newRig(t)
@@ -852,7 +852,7 @@ func TestAShortNewestFileThatReadsAsTheCopysEndIsNotComplete(t *testing.T) {
 // the log is read once more before the copy takes it for one.
 func TestALastReadThatEndsBeforeWhatWasReadIsReadAgain(t *testing.T) {
 	r := newRig(t)
-	r.logs.CutReads(pod, "dbt-job", len("on"), 1)
+	r.logs.CutReads(pod, "dbt-job", len("on"))
 	r.logs.Write(pod, "dbt-job", printed)
 	r.logs.Cut(pod, "dbt-job", len("one\ntwo\n"))
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
@@ -912,5 +912,39 @@ func TestALastReadThatGoesFurtherIsNotGivenUp(t *testing.T) {
 	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
 	require.Eventually(t, func() bool { return r.logs.Opens(pod, "dbt-job") == 2 }, wait, time.Millisecond, "the first last read broke")
 	r.logs.BreakReads(pod, "dbt-job", len("one\ntwo\n"), 1)
+	r.landsPrintedWhole(t)
+}
+
+// Two reads that find a log rotated in different ways prove nothing: here the
+// follow missed a line, and one of the last reads ends right before it, where
+// the copy ends.
+func TestLastReadsThatDisagreeAreNoProofOfAWholeCopy(t *testing.T) {
+	r := newRig(t)
+	r.logs.CutReads(pod, "dbt-job", len("on"), len(manyLines))
+	r.logs.Write(pod, "dbt-job", "first line\n")
+	r.logs.Cut(pod, "dbt-job", len("first line\n"+manyLines))
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("first line\n") }, wait, time.Millisecond)
+	r.logs.Rotate(pod, "dbt-job")
+	r.logs.Write(pod, "dbt-job", manyLines+"missed\n")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+	full := r.copied(t, "dbt-job")
+	assert.Equal(t, uint64(len("first line\n"+manyLines)), full.Printed.Bytes)
+	assert.False(t, full.Complete)
+	assert.False(t, full.ReadToEnd)
+}
+
+// A last read that brought something new can have ended early too, so the log
+// is read on until a read brings nothing new.
+func TestALastReadThatEndsEarlyPastWhatWasReadIsReadOn(t *testing.T) {
+	r := newRig(t)
+	r.logs.CutReads(pod, "dbt-job", len("one\ntwo\n"))
+	r.logs.Write(pod, "dbt-job", printed)
+	r.logs.Cut(pod, "dbt-job", len("one\n"))
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("one\n") }, wait, time.Millisecond)
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
 	r.landsPrintedWhole(t)
 }

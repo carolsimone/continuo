@@ -229,7 +229,7 @@ func (s *Service) Seen(ctx context.Context, attemptID, job string, obs attempt.O
 			}
 			if first {
 				// The copy starts with the end already told, so the log of a
-				// container that ended is read once and never followed.
+				// container that ended is read and never followed.
 				go s.follow(ctx, cp)
 			}
 		}
@@ -801,6 +801,10 @@ func (s *Service) endPass(cp *copyOf, p *passFile, readToEnd bool) {
 	cp.failedCopy = true
 }
 
+// errReadsDisagree is the error of two reads in a row that found a log rotated
+// in different ways: one of them ended before the log did.
+var errReadsDisagree = errors.New("two reads of the container's log disagree on where it ends")
+
 // copyBytes is how much of a log one read takes at most.
 const copyBytes = 32 << 10
 
@@ -811,13 +815,14 @@ const copyBytes = 32 << 10
 // that ended, broke, or whose follow Kubernetes cut, is opened again after
 // EndWait, or as soon as a read shows the container ended, past the bytes
 // written, and the log of a container a read showed ended is read without a
-// follow, which Kubernetes can serve when it can follow no log: only that
-// read's end is the log's. The last bytes written must read the same in the
+// follow, which Kubernetes can serve when it can follow no log: only such a
+// read that brings nothing new tells the log's end, since one that brought
+// something can have ended early too. The last bytes written must read the same in the
 // reopened log, else the log is no longer the one the copy holds (Kubernetes
 // rotated it, and serves only its newest file), and the copy ends there: whole
 // when the container ended and the newest file ends as the copy does
 // (logtail.EndsTheSame), else not whole. A read that ended early looks the
-// same, so the log is opened once more, at once, before the copy ends on it. A
+// same, so the copy ends on it only when two reads in a row say the same. A
 // last read that goes on failing for LastReadWait ends the copy too, not whole,
 // so the pass still gives the facts of what was read.
 func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole bool) {
@@ -825,9 +830,9 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 	var tail logtail.Tail
 	buf := make([]byte, copyBytes)
 	warned := false
-	// doubted is whether the last read that told how the log stands to the
-	// copy found it rotated.
-	doubted := false
+	// found is how the last read that could tell found the log to stand to the
+	// copy: GoesOn until one found it rotated.
+	found := logtail.GoesOn
 	// failing is when a read of the ended container's log first failed since
 	// the last one that read something new, zero while none did.
 	var failing time.Time
@@ -860,21 +865,23 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			if err != nil || at != logtail.GoesOn {
 				_ = log.Close()
 			}
+			before := found
+			if err == nil {
+				found = at
+			}
 			switch {
-			case err != nil:
-			case at == logtail.GoesOn:
-				doubted = false
+			case err != nil || at == logtail.GoesOn:
 			case at == logtail.EndsTheSame && follows:
 				// The copy goes to the log's end so far; only a read of the
 				// ended container's log tells that nothing came after it.
-				doubted = true
 				if !s.pause(ctx, cp, follows) {
 					return false
 				}
 				continue
-			case !doubted:
-				doubted = true
+			case before == logtail.GoesOn:
 				continue
+			case at != before:
+				err = errReadsDisagree
 			case at == logtail.EndsTheSame:
 				return true
 			default:
@@ -889,6 +896,7 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			}
 			continue
 		}
+		start := written
 		for {
 			n, rerr := log.Read(buf)
 			if n > 0 {
@@ -902,7 +910,10 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			}
 			_ = log.Close()
 			if errors.Is(rerr, io.EOF) && !follows {
-				return true
+				if written == start {
+					return true
+				}
+				break
 			}
 			if errors.Is(rerr, ports.ErrFollowCut) && !warned {
 				warned = true

@@ -167,7 +167,7 @@ func (s *Service) Seen(ctx context.Context, attemptID string, obs attempt.Observ
 			}
 			if first {
 				// The follower starts with the end already told, so the log of
-				// a container that ended is read once and never followed.
+				// a container that ended is read and never followed.
 				f.running.Add(1)
 				go func() {
 					defer f.running.Done()
@@ -243,12 +243,13 @@ var errNothingToAdd = errors.New("the ended container's log does not go on from 
 
 // position is where a follower stands in its container's log: the open log
 // stream, whether it follows the log (its end then says nothing of the log's
-// end), how many bytes of the log it has read and the last of them, the chunk
+// end), the position it was opened at, how many bytes of the log it has read and the last of them, the chunk
 // it read and has not sent yet, at its position, and how many chunks it has
 // sent in all.
 type position struct {
 	log       io.ReadCloser
 	follows   bool
+	from      uint64
 	read      uint64
 	tail      logtail.Tail
 	pending   []byte
@@ -320,7 +321,9 @@ func (s *Service) follow(ctx context.Context, fl *follower) {
 // read, and a log that breaks ends the call, so the next one opens it again: a
 // follow can end before the log does, whatever ended it, so the container's
 // end is sent only once a read showed the container ended and the log, opened
-// after that, was read to its end, or endOrGiveUp gave up on it.
+// after that without a follow, brought nothing new, or endOrGiveUp gave up on
+// it. Such a read that brought something can have ended early too, so the log
+// is opened again at once.
 func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall, storedUpTo uint64, pos *position) error {
 	pending := pos.pending
 	pos.pending = nil
@@ -368,7 +371,7 @@ func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall,
 			continue
 		}
 		atEnd := errors.Is(readErr, io.EOF)
-		if atEnd && !pos.follows {
+		if atEnd && !pos.follows && pos.read == pos.from {
 			return call.End(fl.end)
 		}
 		_ = pos.log.Close()
@@ -462,7 +465,7 @@ func (s *Service) openOnce(ctx context.Context, fl *follower, pos *position, at 
 		_ = log.Close()
 		return err
 	}
-	pos.log, pos.follows, pos.read, pos.tail = opened.log, opened.follows, opened.read, opened.tail
+	pos.log, pos.follows, pos.from, pos.read, pos.tail = opened.log, opened.follows, at, opened.read, opened.tail
 	return nil
 }
 

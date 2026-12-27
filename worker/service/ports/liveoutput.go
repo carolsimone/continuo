@@ -42,7 +42,7 @@ type LogFollower interface {
 	// ReadPodLog reads the log without following it: the reader ends
 	// (io.EOF) where the log ends at that moment. A connection between the
 	// API server and the kubelet that breaks can end it so earlier, which
-	// only a second read can tell. Kubernetes can serve it when it cannot
+	// only another read can tell. Kubernetes can serve it when it cannot
 	// follow the log, so it is the read for a container that has ended.
 	ReadPodLog(ctx context.Context, pod, container string) (io.ReadCloser, error)
 }
