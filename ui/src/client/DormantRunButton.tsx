@@ -51,7 +51,6 @@ export default function DormantRunButton({
           if (message !== null) onRunError(nodeId, message);
         });
       }}
-      onKeyDown={(e) => e.stopPropagation()}
     >
       ▶
     </button>

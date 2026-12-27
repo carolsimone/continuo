@@ -31,10 +31,6 @@ describe('RunNodeTable', () => {
         expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
     );
     expect(screen.getByText('ok_node')).toBeInTheDocument();
-    // Anchored regex: a project group header is also `role="button"` and its
-    // accessible name can contain the word "failed" (its rolled-up status
-    // pill) — anchoring to the start matches only the filter button's own
-    // label ("Failed 1"), not the group header.
     fireEvent.click(screen.getByRole('button', { name: /^failed/i }));
     expect(screen.queryByText('ok_node')).not.toBeInTheDocument();
     expect(screen.getByText('bad_node')).toBeInTheDocument();

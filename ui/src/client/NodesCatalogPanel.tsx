@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import type { NodeSummary, NodesResponse } from './types';
 import { dormantTitle, formatDuration, formatRelative } from './node-helpers';
 import { taskPillClass } from './detail-page-helpers';
@@ -185,16 +185,17 @@ export default function NodesCatalogPanel() {
               </thead>
               <tbody>
                 {nodes.map(n => {
-                  const go = () => navigate(`/node/${encodeURIComponent(fqnOf(n))}`,
-                                            { state: { from: { type: 'nodes' }, operation } });
+                  const page = `/node/${encodeURIComponent(fqnOf(n))}`;
+                  const state = { from: { type: 'nodes' }, operation };
                   // A node that never ran has no last run and no stats.
                   const neverRan = !n.last_run_at;
                   return (
-                    <tr key={fqnOf(n)} onClick={go} tabIndex={0} role="button"
-                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }}>
+                    // A click anywhere on the row opens the node's page. The link on
+                    // the node's name does the same and keeps its click to itself.
+                    <tr key={fqnOf(n)} onClick={() => navigate(page, { state })}>
                       <td>
                         <div className="nodes-node-name">
-                          {n.table_name}
+                          <Link to={page} state={state} onClick={e => e.stopPropagation()}>{n.table_name}</Link>
                           {n.dormant && (
                             <span className="pill-sm pill-sm--muted" title={dormantTitle(n.last_run_at)}>dormant</span>
                           )}

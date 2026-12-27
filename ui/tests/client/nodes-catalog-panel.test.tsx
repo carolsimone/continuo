@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { useEffect } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
-import { MemoryRouter, Routes, Route, useLocation } from 'react-router';
+import { render, screen, fireEvent, act, within } from '@testing-library/react';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
+import { MemoryRouter, Routes, Route, useLocation, useParams } from 'react-router';
 import NodesCatalogPanel from '../../src/client/NodesCatalogPanel';
 
 const page = {
@@ -83,17 +85,56 @@ describe('NodesCatalogPanel', () => {
     expect(options()).toEqual(['', 'service-1', 'service-2', 'service-3']);
   });
 
-  it('navigates to /node/:fqn on row click', async () => {
+  // Draws the panel at / and a probe at the node's page, which shows the node
+  // it was opened for and the state it was opened with. Returns the path of each
+  // page opened, in order.
+  function renderWithNodePage() {
+    function NodePageProbe() {
+      const { fqn } = useParams();
+      const { state } = useLocation();
+      return <div data-testid="node-page">{JSON.stringify({ fqn, state })}</div>;
+    }
+    const pushed: string[] = [];
+    function HistoryProbe() {
+      const { key, pathname } = useLocation();
+      useEffect(() => { pushed.push(pathname); }, [key, pathname]);
+      return null;
+    }
     render(
       <MemoryRouter initialEntries={['/']}>
+        <HistoryProbe />
         <Routes>
           <Route path="/" element={<NodesCatalogPanel />} />
-          <Route path="/node/:fqn" element={<div>NODE DETAIL</div>} />
+          <Route path="/node/:fqn" element={<NodePageProbe />} />
         </Routes>
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByText('fct_orders'));
-    expect(await screen.findByText('NODE DETAIL')).toBeInTheDocument();
+    return pushed;
+  }
+  const FCT_ORDERS_PAGE = JSON.stringify({
+    fqn: 'service-1.an.fct_orders', state: { from: { type: 'nodes' }, operation: 'run' },
+  });
+
+  it("opens the node's page with a click on any cell of its row, which stays a table row", async () => {
+    const pushed = renderWithNodePage();
+    const row = (await screen.findByText('fct_orders')).closest('tr')!;
+    expect(screen.getAllByRole('row')).toContain(row);
+    expect(row).not.toHaveAttribute('tabindex');
+    await userEvent.setup().click(within(row).getByText('82%'));
+    expect(screen.getByTestId('node-page')).toHaveTextContent(FCT_ORDERS_PAGE);
+    expect(pushed).toEqual(['/', '/node/service-1.an.fct_orders']);
+  });
+
+  it.each([
+    ['Enter', (user: UserEvent, link: HTMLElement) => { link.focus(); return user.keyboard('{Enter}'); }],
+    ['a click', (user: UserEvent, link: HTMLElement) => user.click(link)],
+  ])("opens the node's page once with %s on the link that names it, in the row's first cell", async (_, press) => {
+    const pushed = renderWithNodePage();
+    const row = (await screen.findByText('fct_orders')).closest('tr')!;
+    const link = within(row.children[0] as HTMLElement).getByRole('link', { name: 'fct_orders' });
+    await press(userEvent.setup(), link);
+    expect(screen.getByTestId('node-page')).toHaveTextContent(FCT_ORDERS_PAGE);
+    expect(pushed).toEqual(['/', '/node/service-1.an.fct_orders']);
   });
 
   it('shows empty state when there are no nodes', async () => {

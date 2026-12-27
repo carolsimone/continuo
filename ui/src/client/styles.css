@@ -578,9 +578,13 @@ button.rows-open__header { cursor: pointer; }
 .rows-chip--dim { background: #fff; border-color: #e5e7eb; border-width: 1px; opacity: 0.2; }
 .rows-chip > svg,
 .rows-chip > .node-type-csv { flex-shrink: 0; }
-.rows-chip__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The button that selects the node reads as the chip's own text, and its focus
+   ring goes round the whole chip. */
+.rows-chip__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                   padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.rows-chip__name:focus-visible { outline: none; }
 .rows-box:focus-visible,
-.rows-chip:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+.rows-chip:has(> .rows-chip__name:focus-visible) { outline: 2px solid #6366f1; outline-offset: 2px; }
 
 /* ---- Nodes table ---- */
 .nodes-table-scroll {
@@ -639,6 +643,10 @@ button.rows-open__header { cursor: pointer; }
 .nodes-table tbody tr.nodes-group-row { background: #f8fafc; }
 .nodes-table tbody tr.nodes-group-row:hover { background: #f1f5f9; }
 .nodes-table tbody tr.nodes-group-row td { padding: 7px 14px; }
+/* The header stands on one line, as wide as the table, so its status pill
+   ends at the right edge. */
+.nodes-group-row .row-toggle { align-items: center; }
+.nodes-group-row .row-toggle > div { flex: 1; }
 .nodes-group-header {
   display: flex;
   align-items: center;
@@ -658,6 +666,7 @@ button.rows-open__header { cursor: pointer; }
                      margin-right: auto; }
 
 .nodes-node-name  { font-weight: 600; color: #1e293b; font-size: 12.5px; text-decoration: none; }
+.nodes-node-name a { color: inherit; text-decoration: none; }
 .nodes-node-name .pill-sm { margin-left: 6px; }
 .nodes-node-schema { color: #94a3b8; font-size: 11px; margin-top: 1px; }
 
@@ -1818,11 +1827,10 @@ a.release-author:hover { text-decoration: underline; }
                       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- Remediation panel ---- */
-/* Group rows: one per (release, round). The first cell is the
+/* Group rows: one per (release, round). The first cell starts with the
    expander — a chevron that turns to point down while the group is open —
    and an open group tints its row and drops its divider, so the tries
    block below reads as the row's continuation rather than a new table. */
-.nodes-table tbody td.remediation-group__toggle { width: 30px; padding-right: 0; }
 .remediation-chevron {
   display: inline-block;
   font-size: 14px;
@@ -1830,7 +1838,8 @@ a.release-author:hover { text-decoration: underline; }
   color: #64748b;
   transition: transform 0.12s, color 0.1s;
 }
-.remediation-group:hover .remediation-chevron { color: #1e293b; }
+.remediation-group:hover .remediation-chevron,
+.nodes-group-row:hover .remediation-chevron { color: #1e293b; }
 .remediation-chevron--open { transform: rotate(90deg); }
 .nodes-table tbody tr.remediation-group--open,
 .nodes-table tbody tr.remediation-group--open.nodes-row--static:hover { background: #f8fafc; }

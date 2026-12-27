@@ -115,33 +115,27 @@ export default function NodeTableBody({
           const tasksById = new Map(group.tasks.map(t => [taskNodeId(t), t]));
           const orderedTasks = orderedIds.map(id => tasksById.get(id)!).filter(Boolean);
 
+          const toggleGroup = () => onProjectToggle(group.project);
+
           return (
             <Fragment key={group.project}>
               <tr
                 className={`nodes-group-row${isExpanded ? ' nodes-group-row--open' : ''}`}
                 ref={el => { if (el) groupRefMap.current.set(group.project, el); }}
-                onClick={() => onProjectToggle(group.project)}
-                tabIndex={0}
-                role="button"
-                aria-expanded={isExpanded}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onProjectToggle(group.project);
-                  }
-                }}
+                onClick={toggleGroup}
               >
                 <td colSpan={COLUMNS}>
-                  <div className="nodes-group-header">
-                    <span className="nodes-group-chevron">{isExpanded ? '▾' : '▸'}</span>
-                    <span
-                      className="nodes-group-dot"
-                      style={{ background: projectColors?.get(group.project) ?? UNKNOWN_PROJECT_ACCENT }}
-                    />
-                    <span className="nodes-group-name">{group.project}</span>
-                    <span className="nodes-group-count">{group.tasks.length}</span>
-                    <span className={`pill-sm ${taskPillClass(group.status)}`}>{group.status}</span>
-                  </div>
+                  <RowToggle label={`Nodes of ${group.project}`} isOpen={isExpanded} onToggle={toggleGroup}>
+                    <div className="nodes-group-header">
+                      <span
+                        className="nodes-group-dot"
+                        style={{ background: projectColors?.get(group.project) ?? UNKNOWN_PROJECT_ACCENT }}
+                      />
+                      <span className="nodes-group-name">{group.project}</span>
+                      <span className="nodes-group-count">{group.tasks.length}</span>
+                      <span className={`pill-sm ${taskPillClass(group.status)}`}>{group.status}</span>
+                    </div>
+                  </RowToggle>
                 </td>
               </tr>
               {isExpanded && orderedTasks.map(task => {

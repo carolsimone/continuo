@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import DormantRunButton, { type RunErrorHandler } from './DormantRunButton';
 import { RequestIdHolder } from './request-id';
 import NodeTypeIcon, { isExternalNodeType } from './NodeTypeIcon';
@@ -460,6 +460,9 @@ function OpenBox({ rect, box, accent, closable, onClose }: {
   );
 }
 
+// One node. Its name is the button that selects it, and a dormant node's ▶ is
+// another button beside that one. A click anywhere else on the chip selects the
+// node too; each button keeps its click to itself.
 function NodeChip({ rect, node, role, onSelect, requestIdsOf, onRunError }: {
   rect: RowsChip;
   node: GraphNode;
@@ -476,26 +479,28 @@ function NodeChip({ rect, node, role, onSelect, requestIdsOf, onRunError }: {
     '--chip-border': look.border,
     ...(look.text ? { '--chip-text': look.text } : {}),
   } as CSSProperties;
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    e.preventDefault();
-    onSelect(node.node_id);
-  };
+  const select = () => onSelect(node.node_id);
   return (
     <div
-      role="button"
-      tabIndex={0}
       className={role ? `rows-chip rows-chip--${role}` : 'rows-chip'}
       data-node-id={node.node_id}
       title={look.title}
       style={{ ...rectStyle(rect), ...colors }}
-      onClick={() => onSelect(node.node_id)}
-      onKeyDown={onKeyDown}
+      onClick={select}
     >
       {look.iconType && <NodeTypeIcon nodeType={look.iconType} />}
       {/* The name keeps its full text as its own title, since a dormant or
-          unknown-external chip's title says what the node is. */}
-      <span className="rows-chip__name" title={look.label}>{look.label}</span>
+          unknown-external chip's title says what the node is. The button takes
+          that title as its description, so a screen reader says it too. */}
+      <button
+        type="button"
+        className="rows-chip__name"
+        title={look.label}
+        aria-description={look.title === look.label ? undefined : look.title}
+        onClick={(e) => { e.stopPropagation(); select(); }}
+      >
+        {look.label}
+      </button>
       {look.tag && <span className={`graph-node-chip graph-node-chip--${look.tag}`}>{look.tag}</span>}
       {look.runByHand && (
         <DormantRunButton nodeId={node.node_id} requestIds={requestIdsOf(node.node_id)} onRunError={onRunError} />

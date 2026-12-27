@@ -565,9 +565,10 @@ Rules:
 - Past twelve rows, rows group under collapsible per-service headers,
   sorted by service name and collapsed by default. The header reuses the
   Grouped table rows header (`.nodes-group-header`: chevron, accent dot,
-  service name, `.nodes-group-count`) and its keyboard/role contract
-  (`role="button"`, `tabIndex={0}`, Enter/Space, `aria-expanded`). There
-  is no rolled-up status pill: preview rows carry no status.
+  service name, `.nodes-group-count`). It is no table row and holds only
+  text, so the whole header is the button (`role="button"`, `tabIndex={0}`,
+  Enter/Space, `aria-expanded`). There is no rolled-up status pill: preview
+  rows carry no status.
 - Empty state: no section at all when an empty list would say nothing the
   counts above have not said; otherwise an `.info-strip--neutral`.
 - While a preview that an explicit action started loads (the modal
@@ -1107,11 +1108,12 @@ other.
 
 ```jsx
 {/* A node chip of the latest graph; nodeLookOf gives its colours, label, tag and title */}
-<div className="rows-chip" role="button" tabIndex={0}
+<div className="rows-chip" onClick={select}
      title="No schedule tag: you run it by hand. Last run 2h ago."
      style={{ '--chip-fill': '#f1f5f9', '--chip-border': '#94a3b8', '--chip-text': '#475569' }}>
   <NodeTypeIcon nodeType="dbt-model" />
-  <span className="rows-chip__name" title="orders_backfill">orders_backfill</span>
+  <button className="rows-chip__name" title="orders_backfill" onClick={select}
+          aria-description="No schedule tag: you run it by hand. Last run 2h ago.">orders_backfill</button>
   <span className="graph-node-chip graph-node-chip--dormant">dormant</span>
   <button className="btn btn--secondary btn--icon" aria-label="Run orders_backfill"
           title="Run orders_backfill by hand">▶</button>
@@ -1149,8 +1151,9 @@ Rules:
   same text titles the `dormant` chip on the node page and the Nodes tab.
 - **The `▶` on a dormant node** (`.btn--icon`) starts a run of that node alone
   from the live release, as the node page's `Run this node` does
-  (`useSingleNodeRun`), with no confirmation. Its press is its own: it does
-  not select the node (its click and keys stop at the button). A click
+  (`useSingleNodeRun`), with no confirmation. It stands beside the button that
+  names the node, never inside it. Its press is its own: it does
+  not select the node (its click stops at the button). A click
   elsewhere on the node selects it as on any node, and the `Selected node`
   card's `Open node detail →` opens its node page; an unknown-external node
   has no node page.
@@ -1173,26 +1176,34 @@ Rules:
 A `.nodes-table` may group its rows under collapsible per-group header rows:
 
 ```jsx
-<tr className="nodes-group-row" role="button" aria-expanded={isExpanded}>
-  <td colSpan={6}>
-    <div className="nodes-group-header">
-      <span className="nodes-group-chevron">▸</span>
-      <span className="nodes-group-dot" style={{ background: accent }} />
-      <span className="nodes-group-name">service-1</span>
-      <span className="nodes-group-count">8</span>
-      <span className="pill-sm pill-sm--failed">failed</span>
-    </div>
+<tr className="nodes-group-row" onClick={toggle}>
+  <td colSpan={8}>
+    <RowToggle label="Nodes of service-1" isOpen={isExpanded} onToggle={toggle}>
+      <div className="nodes-group-header">
+        <span className="nodes-group-dot" style={{ background: accent }} />
+        <span className="nodes-group-name">service-1</span>
+        <span className="nodes-group-count">8</span>
+        <span className="pill-sm pill-sm--failed">failed</span>
+      </div>
+    </RowToggle>
   </td>
 </tr>
 ```
 
 Rules:
 
-- The header row spans every column and toggles its group on click and on
-  Enter/Space (`role="button"`, `tabIndex={0}`, `aria-expanded`). Only this
-  header, the rows of the Nodes tab and those of the Remediation tab have this
-  contract. Any other row that opens something takes a button in its first cell
-  instead (`RowToggle`, see "Nested child rows").
+- The header row spans every column. A click anywhere on it, or Enter or Space
+  on the button at its start, opens and closes its group.
+- **A row that acts stays a table row**, here and in every other table. The
+  `<tr>` has its `onClick` and no `role`, no `tabIndex` and no `onKeyDown`: with
+  `role="button"` on a `<tr>` a screen reader finds neither the row nor its cells,
+  and the row's links and buttons stand inside a button. The keyboard and the
+  screen reader use a control in the row's first cell, which does what a click on
+  the row does and keeps its own click to itself, so one press does one thing:
+  - a row that opens the rows beneath it has a button there, `RowToggle`, whose
+    name says what it opens (`Nodes of service-1`);
+  - a row that opens a page has a `<Link>` there, on the name of what it opens
+    (a node on the Nodes tab, a release on the Releases tab).
 - `.nodes-group-count` uses the same count-pill treatment as
   `.section-header__count` / `.tabs__count` (bare number, `#f1f3f5` pill).
 - The trailing status pill is the group's rolled-up status using the
@@ -1209,15 +1220,16 @@ one contained block hosted by the group's expansion row, never as a second
 full-width table whose header competes with the group table's:
 
 ```jsx
-<tr className="remediation-group remediation-group--open nodes-row--no-border" role="button" aria-expanded>
-  <td className="remediation-group__toggle" aria-hidden="true">
-    <span className="remediation-chevron remediation-chevron--open">▸</span>
+<tr className="remediation-group remediation-group--open nodes-row--no-border" onClick={toggle}>
+  <td>
+    <RowToggle label="Tries of rel-…, round 2" isOpen onToggle={toggle}>
+      <div className="nodes-node-name">rel-…</div>
+    </RowToggle>
   </td>
-  <td className="nodes-node-name">rel-…</td>
   {/* … round · services · nodes · <StatusPill/> · count · PR chips */}
 </tr>
 <tr className="remediation-group__body nodes-row--static">
-  <td colSpan={8}>
+  <td colSpan={7}>
     <div className="remediation-tries">
       <table className="nodes-table remediation-tries__table">…</table>
     </div>
@@ -1249,10 +1261,12 @@ Rules:
 - Per-item detail lines under a row (a release check, say) are a
   `.remediation-subrow` sub-row: a 10px uppercase label followed by compact
   12px lines, each with its `.btn--secondary` link-out.
-- The expander is `.remediation-chevron` in the first cell — a 14px chevron
-  that rotates to point down while the group is open and darkens on row
-  hover — with the whole row as the click target (Grouped table rows
-  keyboard/role contract).
+- The expander is `RowToggle` in the first cell, before the release id: a 14px
+  chevron (`.remediation-chevron`) that rotates to point down while the group is
+  open and darkens on row hover, with the whole row as the click target (see
+  "Grouped table rows").
+- A try's row opens its card the same way, from a `RowToggle` before the try's
+  name (`Details of round 2, try 1`).
 - Pull-request states are `.pr-chip` chips (`--merged` green, `--rejected`
   red, `--open` indigo, anything else the grey base), prefixed by their
   service via `.pr-chip-labeled` (11px muted `__service` + chip, never split
@@ -1307,11 +1321,9 @@ Rules:
   that says what it opens (`Attempts of orders`, `Attempts in the run created …`,
   `Stages of attempt 2`, and `Queries of attempt 2` on a line of the card) and
   `aria-expanded`. It takes the focus, with the usual focus ring.
-- The row itself stays a table row, with no `role` and no `tabIndex`. With
-  `role="button"` on a `<tr>` a screen reader finds neither the row nor its cells,
-  and the row's links and buttons stand inside a button. The row's `onClick` is the
-  button's `onToggle`, so the whole row is the click target. Each control in the row
-  keeps its click to itself (`RowToggle`, `LogLink`, `ErrorCell`).
+- The row itself stays a table row (see "Grouped table rows"). The row's `onClick`
+  is the button's `onToggle`, so the whole row is the click target. Each control in
+  the row keeps its click to itself (`RowToggle`, `LogLink`, `ErrorCell`).
 - The expander sits in the Node cell, before the node name, not in a column of
   its own: the node table keeps its eight columns, and the expansion row has
   `colSpan={8}`. The block's indent lines it up under the node name. On the node
@@ -1506,11 +1518,11 @@ Rules:
   its detail row into view (`ref` + `scrollIntoView({ behavior: 'smooth',
   block: 'nearest' })`) — an auto-expanded row needs neither, since it is
   already in place and already visible.
-- **Collapsed rows follow the Grouped table rows keyboard/role contract**
-  above: `role="button"`, `tabIndex={0}`, Enter/Space activation,
-  `aria-expanded`. An auto-expanded row gets none of those attributes — it
-  isn't a toggle, so it has nothing to expose to assistive tech beyond the
-  card that's already rendered.
+- **Collapsed rows open from a `RowToggle` in their first cell** (see "Grouped
+  table rows"). An auto-expanded row has no `onClick`, and its `RowToggle` no
+  `onToggle`: it isn't a toggle, so it shows no chevron, only the chevron-wide
+  space that keeps its first cell in line with the other rows. The same holds for
+  the group row around it.
 - **`.nodes-row--static`** removes the table's default pointer cursor and
   hover background from any row that isn't a click target: the auto-expanded
   compact row, and the `<tr>` hosting any expanded detail card (auto or
@@ -1562,10 +1574,10 @@ pattern for any page that draws groups of nodes in the order the work runs.
         <span>6 nodes</span> <span className="rows-open__close">close ▴</span>
       </button>
     </div>
-    <div className="rows-chip rows-chip--upstream" role="button" tabIndex={0} title="fx_transactions_eur"
+    <div className="rows-chip rows-chip--upstream" onClick={select} title="fx_transactions_eur"
          style={{ left, top, width, height, '--chip-fill': '#fff', '--chip-border': '#d1d5db' }}>
       <NodeTypeIcon nodeType="dbt-model" />
-      <span className="rows-chip__name" title="fx_transactions_eur">fx_transactions_eur</span>
+      <button className="rows-chip__name" title="fx_transactions_eur" onClick={select}>fx_transactions_eur</button>
     </div>
   </div>
 </div>
@@ -1599,7 +1611,12 @@ Rules:
   the arrows under it show. A graph whose nodes all fall into one box shows
   that box open with no close control.
 - **Chips.** A chip is one node: its type icon and table name, cut with an
-  ellipsis, the name titled with its full text. `nodeLookOf`
+  ellipsis, the name titled with its full text. The name is the button that
+  selects the node (`.rows-chip__name`), its focus ring goes round the whole
+  chip, and a hover title that says more than the name is also the button's
+  description (`aria-description`). A click anywhere else on the chip selects
+  the node too, but the chip has no `role`: it can hold a second button, and a
+  screen reader can skip a button inside a button. `nodeLookOf`
   (`node-look.ts`) gives its fill, border, text colour, label, tag and hover
   title; a node type adds one entry there. The colours are resolved per
   node, so the view sets them inline like an accent, as the custom

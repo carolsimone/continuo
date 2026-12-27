@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-// RowToggle is what the first cell of a row holds when the row can open the row beneath
+// RowToggle is what the first cell of a row holds when the row can open the rows beneath
 // it: the chevron, then the cell's own words. The chevron is a button, which takes the
 // focus and says what it opens (`label`) and whether that is open, so the row around it
 // stays a row of cells for a screen reader. The row takes the same onToggle as its

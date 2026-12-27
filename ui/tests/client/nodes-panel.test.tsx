@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import NodesPanel from '../../src/client/NodesPanel';
 import { groupAttemptsByTask } from '../../src/client/detail-page-helpers';
 import type { Task, TaskAttempt } from '../../src/client/types';
@@ -79,24 +80,30 @@ describe('NodesPanel project grouping', () => {
     expect(screen.getAllByText('svc-a · sch')).toHaveLength(2);
   });
 
-  it('invokes onProjectToggle when a group header is clicked or activated by keyboard', () => {
+  it('keeps a project header a table row, and toggles the project once per press on it or on its button', async () => {
+    const user = userEvent.setup();
     const onProjectToggle = vi.fn();
-    const { container } = setup({ onProjectToggle });
-    const header = [...container.querySelectorAll('.nodes-group-row')]
-      .find(h => h.textContent?.includes('svc-a'))!;
-    fireEvent.click(header);
-    expect(onProjectToggle).toHaveBeenCalledWith('svc-a');
-    fireEvent.keyDown(header, { key: 'Enter' });
+    setup({ onProjectToggle });
+    const header = screen.getByText('svc-a').closest('tr')!;
+    expect(screen.getAllByRole('row')).toContain(header);
+    expect(header).not.toHaveAttribute('tabindex');
+    await user.click(header);
+    expect(onProjectToggle.mock.calls).toEqual([['svc-a']]);
+
+    const button = within(header.children[0] as HTMLElement).getByRole('button', { name: 'Nodes of svc-a' });
+    button.focus();
+    await user.keyboard('{Enter}');
     expect(onProjectToggle).toHaveBeenCalledTimes(2);
+    await user.keyboard(' ');
+    expect(onProjectToggle).toHaveBeenCalledTimes(3);
+    await user.click(button);
+    expect(onProjectToggle.mock.calls).toEqual([['svc-a'], ['svc-a'], ['svc-a'], ['svc-a']]);
   });
 
-  it('marks group headers with aria-expanded reflecting their state', () => {
-    const { container } = setup({ expandedProjects: new Set(['svc-a']) });
-    const headers = [...container.querySelectorAll('.nodes-group-row')];
-    const svcA = headers.find(h => h.textContent?.includes('svc-a'))!;
-    const svcB = headers.find(h => h.textContent?.includes('svc-b'))!;
-    expect(svcA.getAttribute('aria-expanded')).toBe('true');
-    expect(svcB.getAttribute('aria-expanded')).toBe('false');
+  it("says on each project header's button whether the project is open", () => {
+    setup({ expandedProjects: new Set(['svc-a']) });
+    expect(screen.getByRole('button', { name: 'Nodes of svc-a' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Nodes of svc-b' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('still selects a node row and renders attempt details inside an expanded group', () => {

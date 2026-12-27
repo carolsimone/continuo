@@ -11,6 +11,7 @@ import {
 import { useCurrentUser } from './auth/AuthContext';
 import CreatePrModal from './CreatePrModal';
 import DiffView from './DiffView';
+import RowToggle from './RowToggle';
 
 // sourceLabel says whether the try found the real source file it needed
 // to change: only a resolved source can become a pull request.
@@ -280,7 +281,9 @@ function TryRows({
           const isSelected = !autoExpanded && selectedId === p.id;
           const showCard = autoExpanded || isSelected;
           const showRuns = hasReleaseChecks(p);
-          const toggle = () => onToggleTry(p);
+          // A card that is open because its fix waits for a person has no toggle.
+          const toggle = autoExpanded ? undefined : () => onToggleTry(p);
+          const name = tryLabel(p.round, p.try);
           const compactRowClass = [
             autoExpanded ? 'nodes-row--static' : '',
             isSelected ? 'nodes-row--selected' : '',
@@ -289,20 +292,10 @@ function TryRows({
 
           return (
             <Fragment key={p.id}>
-              <tr
-                className={compactRowClass}
-                onClick={autoExpanded ? undefined : toggle}
-                role={autoExpanded ? undefined : 'button'}
-                tabIndex={autoExpanded ? undefined : 0}
-                aria-expanded={autoExpanded ? undefined : isSelected}
-                onKeyDown={autoExpanded ? undefined : (e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    toggle();
-                  }
-                }}
-              >
-                <td className="nodes-try">{tryLabel(p.round, p.try)}</td>
+              <tr className={compactRowClass} onClick={toggle}>
+                <td className="nodes-try">
+                  <RowToggle label={`Details of ${name}`} isOpen={showCard} onToggle={toggle}>{name}</RowToggle>
+                </td>
                 <td>{p.confidence}</td>
                 <td className="nodes-reason">{sourceLabel(p.source_resolved)}</td>
                 <td><div className="remediation-prs"><StatusPill status={p.status} />{prStateChips(p)}</div></td>
@@ -438,7 +431,6 @@ export default function RemediationPanel() {
         <table className="nodes-table remediation-table">
           <thead>
             <tr>
-              <th aria-hidden="true"></th>
               <th>Release</th>
               <th>Round</th>
               <th>Projects</th>
@@ -452,7 +444,8 @@ export default function RemediationPanel() {
             {groups.map(g => {
               const autoExpanded = g.tries.some(isActionable);
               const isOpen = autoExpanded || openGroups.has(g.key);
-              const toggle = () => toggleGroup(g.key);
+              // A group that is open because a fix in it waits for a person has no toggle.
+              const toggle = autoExpanded ? undefined : () => toggleGroup(g.key);
               const rowClass = [
                 'remediation-group',
                 autoExpanded ? 'nodes-row--static' : '',
@@ -461,23 +454,12 @@ export default function RemediationPanel() {
 
               return (
                 <Fragment key={g.key}>
-                  <tr
-                    className={rowClass}
-                    onClick={autoExpanded ? undefined : toggle}
-                    role={autoExpanded ? undefined : 'button'}
-                    tabIndex={autoExpanded ? undefined : 0}
-                    aria-expanded={autoExpanded ? undefined : isOpen}
-                    onKeyDown={autoExpanded ? undefined : (e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        toggle();
-                      }
-                    }}
-                  >
-                    <td className="remediation-group__toggle" aria-hidden="true">
-                      <span className={`remediation-chevron${isOpen ? ' remediation-chevron--open' : ''}`}>▸</span>
+                  <tr className={rowClass} onClick={toggle}>
+                    <td>
+                      <RowToggle label={`Tries of ${g.releaseId}, round ${g.round}`} isOpen={isOpen} onToggle={toggle}>
+                        <div className="nodes-node-name">{g.releaseId}</div>
+                      </RowToggle>
                     </td>
-                    <td className="nodes-node-name">{g.releaseId}</td>
                     <td>{g.round}</td>
                     <td className="remediation-group__projects">
                       {g.projects.length > 0 ? g.projects.join(', ') : <span className="nodes-dash">—</span>}
@@ -493,7 +475,7 @@ export default function RemediationPanel() {
                   </tr>
                   {isOpen && (
                     <tr className="remediation-group__body nodes-row--static">
-                      <td colSpan={8}>
+                      <td colSpan={7}>
                         <div className="remediation-tries">
                           <TryRows
                             group={g}
