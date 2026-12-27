@@ -877,10 +877,12 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   - **Run mode** (`/schedule/:name`): the tabs and their content sit in a centered, width-capped column (`.detail-run`, `max-width: 1180px; margin: 0 auto`) so a wide monitor gets balanced margins instead of columns stretched edge to edge; everything the tab bar frames — the List table, the Graph swimlane, the Past runs list and the Performance cards — shares that column.
     Page tabs (`Tabs variant="page" param="panel"`) are **Run** (default slug `run`), **Past runs** (`runs`, carrying the run-count badge) and **Performance** (`performance`).
     While its address names no run, the page follows the schedule's newest run: `useLastRun` reads `/api/schedules` every 5 s and right after a start or rerun the page sent, and moves to a newer `last_run_id` however that run started (the page, the assistant, a cron fire, another tab), emptying the old run's rows at once.
-    A list that names no run leaves the run as it is, and an unanswered read shows the page's read notice and is retried.
-    The Past runs list is read again when the page sees a run end, the one on screen or the newest, and when another run is the newest.
+    A schedule the list names no run for, such as the one of a single-node run, has the newest run the page has read on screen instead: the newest of its past runs, or a run the page has shown that was created after it.
+    The newest past run is read by itself at once and every 5 s (`useNewestPastRun`, `GET /api/schedules/:name/runs?limit=1`), so the page moves to a run that ended anywhere; no read names an active run of such a schedule, so the page shows one only when its address does.
+    A list that stops naming a run leaves the run as it is, and an unanswered read shows the page's read notice and is retried.
+    The Past runs list is read again when the page sees a run end, the one on screen or the newest, and when the schedule has another newest run.
     The **Run** tab is status-first: a `.seg-toggle` List/Graph switch (List default) sits above `RunProgressHeader`; List renders `RunNodeTable` (task rows, plus the active run graph's `edges` for dependency ordering within a project); Graph renders `RunSwimlane` (the active run graph, tasks, project order, and per-lane collapse state).
-    The switch, header and views render only when the resolved run has tasks: a schedule that has never run (no resolved run, no tasks, no run history) shows a "No runs yet." placeholder; a selected past run whose rows are still loading — or a live run whose tasks are still arriving — shows a "Loading run…" placeholder, or "Run unavailable" while the reads it waits for are failing; and a run whose tasks were read and are none (a cron fire recorded `failed` with `empty_selection` or `invalid_node_type`) shows "This run has no tasks.".
+    The switch, header and views render only when the resolved run has tasks: a schedule that has never run (the list names no run and the read of its newest past run found none), or whose first run, which the list does not name, has not ended, shows a "No runs yet." placeholder; a selected past run whose rows are still loading — or a live run whose tasks are still arriving — shows a "Loading run…" placeholder, or "Run unavailable" while the reads it waits for are failing; and a run whose tasks were read and are none (a cron fire recorded `failed` with `empty_selection` or `invalid_node_type`) shows "This run has no tasks.".
     The progress header never renders a fake "0 of 0 nodes complete / 0%" over an empty task list.
     Under its counts it shows the run's node time (`NodeTime`): the time of every attempt of every node added up, a bar of it split by system, a legend with what each system took (and, apart, the time that has no breakdown) and, once the run has completed, the run's length.
     Nodes run in parallel, so the node time can be longer than the run, and a line says so; the block is absent until an attempt was dispatched.
@@ -932,9 +934,11 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     Projects and attempts opened by hand and graph lanes closed by hand are not in the address, so a way back from another page finds the projects and attempts closed and the lanes open.
   - **The run on screen** (`useShownRun`) is the run the address names, else the newest one.
     A named run stays on screen whichever run is the newest, is read every 5 s until it has ended as the newest one is, and has its status, its times and its release from its own `GET /api/runs/:id`.
-    It counts as the newest run itself while the schedule list names no run for the schedule, which is always so for a single-node run.
-    While the list names none, a press on `Current run` or on the row of the run on screen leaves the run in the address, because the page has no other run to go to.
-    When the list names another run, the page reads the status of that newest run every 5 s until it has ended too, for the Start run button, the `Current run` row and Past runs, and, unless continuo does not have the named run, the strip `PastRunStrip` says that a past run is on screen, with a way back to the latest.
+    While the schedule list names no run for the schedule, which is always so for a single-node run, the newest run is the one created last among its past runs and the runs the page has shown, so an active run the address named stays the newest when an older one is chosen.
+    A press on the row of such a newest run while it is on screen leaves it in the address.
+    Every way back to an active one (`Return to live run`, `Current run`, a press on the row of the older run on screen) names it in the address, because neither the list nor Past runs have it, so a page opened without it would not find it.
+    Rerun and Rebase stay disabled until the page knows the newest run.
+    When another run is the newest, the page reads the status of that newest run every 5 s until it has ended too, for the Start run button, the `Current run` row and Past runs, and, unless continuo does not have the named run, the strip `PastRunStrip` says that a past run is on screen, with a way back to the latest.
     A named run of another schedule leads to the page of its own schedule, with the rest of the address kept.
     A dialog that is open for a run (Rerun, Rebase) closes when another run comes on screen.
     The status, the times and the graph read of a run are kept by the run's id, so the page has them at once when it comes back to the run, and an answer sent before a run's end does not overwrite the end.
@@ -955,7 +959,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   The Run List's expanded projects (`useProjectTree`) belong to the run view alone: the latest view's graph keeps its own open boxes and shares only the selected node.
 - **Failed reads**: every read of `DetailPage` goes through `readJson` or `fetchAllPages`, both of which reject a non-2xx answer, so an error body is never taken for a run, a graph or a list, and abort a read left unanswered for 10 s, so a backend that has stopped answering counts as a failure.
   Reads can outlast the 5 s poll, so an answer that lands after a newer read settled is dropped.
-  A read that fails leaves what the page already holds on screen (the status, the rows, the graph, the run list) and is made again every 5 s until one lands: the one-shot reads through `useRetriedRead`, the shown run's rows and status, and the newest run's status beside it, through the poll of `useRunRows`, which starts even when the first read fails.
+  A read that fails leaves what the page already holds on screen (the status, the rows, the graph, the run list) and is made again every 5 s until one lands: the one-shot reads through `useRetriedRead`, the shown run's rows and status, and the newest run's status beside it, through the poll of `useRunRows`, which starts even when the first read fails, and the newest past run of a schedule the schedule list names no run for, through the poll of `useNewestPastRun`.
   While any read is failing the page shows a warning strip, "Can't read the latest data from the server.
   Retrying every 5 seconds.", and a status pill with no status to show reads `unavailable`.
   While the schedule list cannot be read the last run stays unresolved, which is not a schedule that never ran.
@@ -1080,7 +1084,8 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     Nothing is dragged or zoomed and there is no minimap: the view scrolls inside its card.
 - `PastRunsPanel`: lists one page of historical runs from `run-controller.ListRuns` (10 per page, `RUNS_PAGE_SIZE` in `DetailPage`).
   When the schedule has more runs than fit a page, a pager below the list shows `Newer` / `Older` buttons and the range (`11–20 of 50`); moving to another page refetches with the new `offset`.
-  A press on a run puts it in the page's address (`run`), and one on `Current run` or on the run on screen takes it out, unless the schedule list names no run to show instead.
+  A press on a run puts it in the page's address (`run`), and one on `Current run` or on the run on screen takes it out, so the page follows the newest run.
+  On a schedule the schedule list names no run for, an active newest run is put in the address instead, and a newest run that is on screen stays in it ("The run on screen").
   `DetailPage` keeps what the row said of the run, so the header describes the run at once, and it reads the status only of a run that has not ended.
   The pager is absent when the parent passes no paging props.
 - `LiveOutputPanel` (`src/client/live-output/`): the live output of one attempt, over `/ws/attempt-output` (`useAttemptOutput`).

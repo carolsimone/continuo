@@ -22,7 +22,8 @@ const NO_HISTORY = {
 // no run id is 400, Past runs are a page of the runs of a schedule that ended, newest first,
 // and the schedule list has the newest run of each of the schedules in listed. Each task that
 // started has one attempt. It knows no history of a node, so every node's is the empty one of
-// a node with no runs, and what it does not serve is 404. A test changes runs and listed
+// a node with no runs, and what it does not serve is 404. Each run is created a minute after the
+// one added before it. A test changes runs and listed
 // between two reads, and finds in reads the path of every read the page made.
 // run-server.contract.test.ts holds these answers to those of the ui server, behind which
 // stand the fake services of `npm run dev:mock`: run-controller is a Go process, which cannot
@@ -61,9 +62,10 @@ export class RunServer {
     return { schedule_name: schedule, last_run_id: ids.at(-1) ?? null };
   }
 
-  // The graph of a schedule has the nodes of its newest run.
+  // The graph of a schedule has the nodes of its newest run, and none for a schedule that is not
+  // in the list.
   private scheduleGraph(schedule: string) {
-    const newest = this.runs.get(this.scheduleRow(schedule).last_run_id ?? '');
+    const newest = this.listed.has(schedule) ? this.runs.get(this.scheduleRow(schedule).last_run_id ?? '') : undefined;
     const nodes = (newest?.tasks ?? []).map(({ node, project = 'shop' }) => ({
       node_id: `${project}.marts.${node}`, node_type: 'dbt-model', schedule_name: schedule, dormant: false, last_run_at: null,
     }));
@@ -79,9 +81,11 @@ export class RunServer {
 
   private summary(id: string, run: RunOfServer) {
     const ended = run.status !== 'running';
+    const createdAt = Date.parse('2026-09-01T10:00:00Z') + [...this.runs.keys()].indexOf(id) * 60_000;
+    const after = (seconds: number) => new Date(createdAt + seconds * 1000).toISOString();
     return {
       run_id: id, schedule_name: run.schedule, status: run.status, failure_reason: null, release_id: run.release,
-      created_at: '2026-09-01T10:00:00Z', started_at: '2026-09-01T10:00:01Z', completed_at: ended ? '2026-09-01T10:05:00Z' : null,
+      created_at: after(0), started_at: after(1), completed_at: ended ? after(300) : null,
     };
   }
 

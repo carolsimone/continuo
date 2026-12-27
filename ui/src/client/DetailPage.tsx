@@ -69,8 +69,9 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   // The run the address names; without one the page follows the newest run.
   const [namedRunId, setNamedRunId] = useAddressParam('run', 'push');
   const {
-    shown, newest, isPast, isUnknown, tasks, attempts, tasksRead, readFailed: runReadFailed, keepRun, pastRunsVersion,
-  } = useShownRun({ lastRunId, namedRunId, mode });
+    shown, newest, isNewestKnown, isPast, isUnknown, tasks, attempts, tasksRead, readFailed: runReadFailed, keepRun,
+    pastRunsVersion,
+  } = useShownRun({ name, lastRunId, namedRunId, mode });
   const pastRunId = isPast ? namedRunId : null;
   const { graph, graphState, promotionSeq } = useScheduleGraph(name, mode);
   const { runs, runsPage, setRunsPage, runsCount, readFailed: runsReadFailed } = useScheduleRuns(name, pastRunsVersion);
@@ -108,12 +109,22 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   }, [refreshLastRun]);
   const closeDialog = useCallback(() => setOpenDialog(null), []);
 
+  const liveRunExists = !!newest.run && !isTerminalStatus(newest.run.status);
+
+  // The page shows the newest run when its address names none. An active run the schedule list
+  // does not name is the exception: neither the list nor Past runs have it, so a page opened
+  // without it in the address would not find it.
+  const returnToNewest = () => setNamedRunId(!lastRunId && liveRunExists && newest.id ? newest.id : null);
+
   // What the row of a run in Past runs says of it describes the run until, and unless, the
   // page reads the run itself.
   const handleSelectRun = (runId: string | null) => {
-    // The address goes on naming the newest run when the schedule list does not: without it
-    // the page has no run to show.
-    if (runId === null && !lastRunId) return;
+    if (runId === null) {
+      // On a schedule the list names no run for, a press on the newest run, on screen already,
+      // changes nothing, whether it is active or has ended.
+      if (lastRunId || newest.id !== namedRunId) returnToNewest();
+      return;
+    }
     const chosen = runs.find((run) => run.run_id === runId);
     if (chosen) keepRun(chosen);
     setNamedRunId(runId);
@@ -121,14 +132,13 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
 
   const statusOf = ({ id, run }: PageRun) =>
     run?.status || (id === null ? 'never run' : readFailed ? 'unavailable' : 'loading');
-  const liveRunExists = !!newest.run && !isTerminalStatus(newest.run.status);
   const shouldRenderGraph = !!activeGraph && activeGraph.nodes.length > 0;
   // The run Rerun and Rebase act on. A status still being read is null.
   const runOnScreen = shown.id && !isUnknown ? { run_id: shown.id, status: shown.run?.status ?? null } : null;
   const actions = runActions({
     run: runOnScreen,
     // While the page looks for the newest run, it cannot tell whether the shown one is.
-    lastRunId: lastRunId === undefined ? undefined : newest.id,
+    lastRunId: isNewestKnown ? newest.id : undefined,
     liveRunExists,
     driftState: getDriftState(shown.graph?.run_promotion_seq, shown.graph?.latest_promotion_seq),
   });
@@ -206,13 +216,13 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
         )}
 
         {shown.id && isUnknown && (
-          <UnknownRunStrip runId={shown.id} onReturn={namedRunId ? () => setNamedRunId(null) : undefined} />
+          <UnknownRunStrip runId={shown.id} onReturn={namedRunId ? returnToNewest : undefined} />
         )}
         {isPast && (
           <PastRunStrip
             run={shown.run ?? { completed_at: null, created_at: null, status: null }}
             liveRunExists={liveRunExists}
-            onReturn={() => setNamedRunId(null)}
+            onReturn={returnToNewest}
           />
         )}
 
@@ -240,7 +250,7 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
             // summarise it must not render RunProgressHeader over an empty
             // list, which would read as a fake "0 of 0 nodes complete / 0%".
             state={runTabState({
-              isUnknown, lastRunId: shown.id, runsCount, taskCount: tasks.length, tasksRead, selectedRunId: namedRunId, runGraph: shown.graph, readFailed,
+              isUnknown, lastRunId: shown.id, taskCount: tasks.length, tasksRead, selectedRunId: namedRunId, runGraph: shown.graph, readFailed,
             })}
             selectedRunId={pastRunId}
             releaseId={shown.run?.release_id}

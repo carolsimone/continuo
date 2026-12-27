@@ -6,6 +6,7 @@ import DetailPage from '../../src/client/DetailPage';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
 import RunRedirect from '../../src/client/RunRedirect';
 import { RunServer } from './fixtures/run-server';
+import type { RunStatus } from '../../src/server/generated/vocabulary.gen';
 
 const PAST_RUN_STRIP = /Viewing the past run/;
 const NOT_OPENED = /could not be opened/;
@@ -58,6 +59,7 @@ async function open(path: string) {
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const link = (name: string) => screen.getByRole('link', { name });
 const runShown = () => screen.queryAllByText(/^node_of_/).map(name => name.textContent);
+const pageStatus = () => document.querySelector('.detail-scheduler-name + .pill')?.textContent;
 const readsOf = (id: string) => server.reads.filter(path => path.startsWith(`/api/runs/${id}`));
 
 describe('a link to a run', () => {
@@ -243,6 +245,188 @@ describe('a link to a run', () => {
     await open(`/schedule/daily/latest?run=${encodeURIComponent(id)}`);
     expect(screen.getByText(NOT_OPENED)).toHaveTextContent(id);
     expect(document.querySelector('.detail-graph-card')).toHaveTextContent('shop');
+  });
+});
+
+describe('a schedule the schedule list does not name', () => {
+  const SCHEDULE = 'single-node-run-ab12';
+  const page = `/schedule/${SCHEDULE}`;
+  const add = (id: string, status: RunStatus = 'succeeded') => server.add(id, status, { schedule: SCHEDULE });
+
+  it('shows the newer of its two past runs while the address names no run', async () => {
+    add('first', 'failed');
+    add('rerun');
+    await open(page);
+    expect(address).toBe(page);
+    expect(runShown()).toEqual(['node_of_rerun']);
+    expect(screen.queryByText(PAST_RUN_STRIP)).toBeNull();
+    expect(pageStatus()).toBe('succeeded');
+  });
+
+  it('leads back to its newest past run from a run continuo does not have', async () => {
+    add('first', 'failed');
+    add('rerun');
+    await open(`${page}?run=gone`);
+    expect(screen.getByText(NOT_OPENED)).toHaveTextContent('gone');
+
+    await press(button('Back to latest run'));
+    expect(address).toBe(page);
+    expect(screen.queryByText(NOT_OPENED)).toBeNull();
+    expect(runShown()).toEqual(['node_of_rerun']);
+  });
+
+  it('shows the older of its two past runs as a past run, with the way back to the newer one', async () => {
+    add('first', 'failed');
+    add('rerun');
+    await open(`${page}?run=first`);
+    expect(runShown()).toEqual(['node_of_first']);
+    expect(screen.getByText(PAST_RUN_STRIP)).toBeInTheDocument();
+    expect(button('↺ Rerun')).toHaveAttribute('title', 'A newer run has ended. Rerun only the latest run');
+
+    await press(button('Back to latest run'));
+    expect(address).toBe(page);
+    expect(runShown()).toEqual(['node_of_rerun']);
+  });
+
+  it('leads to its newer past run with a press on the row of the older one on screen', async () => {
+    add('first', 'failed');
+    add('rerun');
+    await open(`${page}?run=first&panel=runs`);
+    await press(document.querySelectorAll<HTMLElement>('.run-row')[1]);
+    expect(address).toBe(`${page}?panel=runs`);
+    await press(screen.getByRole('tab', { name: /^Run$/ }));
+    expect(runShown()).toEqual(['node_of_rerun']);
+  });
+
+  it('shows an active run the address names as its newest run, while it runs and once it has ended', async () => {
+    add('first', 'failed');
+    add('rerun', 'running');
+    await open(`${page}?run=rerun`);
+    expect(runShown()).toEqual(['node_of_rerun']);
+    expect(screen.queryByText(PAST_RUN_STRIP)).toBeNull();
+    expect(button(/Start run/)).toBeDisabled();
+
+    server.end('rerun', 'failed');
+    await nextPoll();
+    expect(screen.queryByText(PAST_RUN_STRIP)).toBeNull();
+    expect(button('↺ Rerun')).toBeEnabled();
+  });
+
+  it('leads back to its active run from an older one chosen in Past runs, and follows it to its end', async () => {
+    add('first', 'failed');
+    add('second');
+    add('active', 'running');
+    await open(`${page}?run=active&panel=runs`);
+    // The rows: the current run, second, first.
+    await press(document.querySelectorAll<HTMLElement>('.run-row')[2]);
+    expect(address).toBe(`${page}?run=first&panel=runs`);
+    expect(button(/Start run/)).toBeDisabled();
+
+    await press(button('Return to live run'));
+    // Neither the list nor Past runs have the run, so the address goes on naming it for a reload.
+    expect(address).toBe(`${page}?run=active&panel=runs`);
+    await press(document.querySelectorAll<HTMLElement>('.run-row')[1]);
+    await press(document.querySelectorAll<HTMLElement>('.run-row')[0]);
+    expect(address).toBe(`${page}?run=active&panel=runs`);
+    await press(screen.getByRole('tab', { name: /^Run$/ }));
+    expect(runShown()).toEqual(['node_of_active']);
+
+    server.end('active');
+    await nextPoll();
+    expect(pageStatus()).toBe('succeeded');
+    expect(screen.getByRole('tab', { name: /Past runs/ })).toHaveTextContent('3');
+  });
+
+  it('leads back to a run that ended while an older page of Past runs was open', async () => {
+    for (let i = 1; i <= 11; i += 1) add(`run-${i}`);
+    add('active', 'running');
+    await open(`${page}?run=active&panel=runs`);
+    await press(button('Older'));
+    server.end('active');
+    await nextPoll();
+    const rows = document.querySelectorAll<HTMLElement>('.run-row');
+    await press(rows[rows.length - 1]);
+    expect(address).toBe(`${page}?run=run-1&panel=runs`);
+
+    await press(button('Back to latest run'));
+    await press(screen.getByRole('tab', { name: /^Run$/ }));
+    expect(runShown()).toEqual(['node_of_active']);
+  });
+
+  it('moves to a run that started and ended elsewhere, and lists it in Past runs', async () => {
+    add('first', 'failed');
+    await open(page);
+    expect(runShown()).toEqual(['node_of_first']);
+
+    add('rerun');
+    await nextPoll();
+    expect(runShown()).toEqual(['node_of_rerun']);
+    expect(pageStatus()).toBe('succeeded');
+    expect(screen.getByRole('tab', { name: /Past runs/ })).toHaveTextContent('2');
+  });
+
+  it('says that it has no run before its first one has ended, then shows that one', async () => {
+    add('only', 'running');
+    await open(page);
+    expect(screen.getByText('No runs yet.')).toBeInTheDocument();
+
+    server.end('only');
+    await nextPoll();
+    expect(runShown()).toEqual(['node_of_only']);
+    expect(screen.getByRole('tab', { name: /Past runs/ })).toHaveTextContent('1');
+  });
+
+  it('keeps the run on screen while its newest past run cannot be read, and says so', async () => {
+    add('first', 'failed');
+    await open(page);
+    let down = true;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => (
+      down && String(input).startsWith(`/api/schedules/${SCHEDULE}/runs`)
+        ? new Response(JSON.stringify({ error: '14 UNAVAILABLE' }), { status: 500 })
+        : server.fetch(input)
+    ));
+    await nextPoll();
+    expect(runShown()).toEqual(['node_of_first']);
+    expect(screen.getByText(/Can.t read the latest data/)).toBeInTheDocument();
+
+    down = false;
+    add('rerun');
+    await nextPoll();
+    expect(runShown()).toEqual(['node_of_rerun']);
+    expect(screen.queryByText(/Can.t read the latest data/)).toBeNull();
+  });
+
+  it('has no graph on the page of the latest graph, which calls none of its ended runs active', async () => {
+    add('first');
+    await open(`${page}/latest`);
+    expect(screen.getByText('This schedule does not have a dependency graph yet.')).toBeInTheDocument();
+  });
+
+  it('offers no rerun of a run before its past runs are read', async () => {
+    add('first', 'failed');
+    add('rerun');
+    let answerPastRuns = () => {};
+    const pastRunsRead = new Promise<void>(resolve => { answerPastRuns = resolve; });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).startsWith(`/api/schedules/${SCHEDULE}/runs`)) await pastRunsRead;
+      return server.fetch(input);
+    });
+    await open(`${page}?run=first`);
+    expect(runShown()).toEqual(['node_of_first']);
+    expect(button('↺ Rerun')).toBeDisabled();
+
+    answerPastRuns();
+    await settle();
+    expect(button('↺ Rerun')).toHaveAttribute('title', 'A newer run has ended. Rerun only the latest run');
+  });
+
+  it('goes on showing its newest past run while an older page of Past runs is open', async () => {
+    for (let i = 1; i <= 11; i += 1) add(`run-${i}`);
+    await open(`${page}?panel=runs`);
+    await press(button('Older'));
+    expect(document.querySelectorAll('.run-row')).toHaveLength(1);
+    await press(screen.getByRole('tab', { name: /^Run$/ }));
+    expect(runShown()).toEqual(['node_of_run-11']);
   });
 });
 

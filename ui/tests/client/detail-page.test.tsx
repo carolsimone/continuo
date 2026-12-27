@@ -1793,7 +1793,8 @@ describe('DetailPage — arrival and teardown', () => {
         </Routes>
       </MemoryRouter>,
     );
-    await screen.findByText('No runs yet.');
+    // The page cannot tell that schedule a never ran before its past runs are read.
+    await screen.findByText('Loading run…');
 
     fireEvent.click(screen.getByRole('button', { name: 'go' }));
     await waitFor(() => expect(
