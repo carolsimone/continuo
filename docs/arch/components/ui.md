@@ -934,7 +934,8 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   - **The run on screen** (`useShownRun`) is the run the address names, else the newest one.
     A named run stays on screen whichever run is the newest, is read every 5 s until it has ended as the newest one is, and has its status, its times and its release from its own `GET /api/runs/:id`.
     While the schedule list names no run for the schedule, which is always so for a single-node run, the newest run is the one created last among its past runs and the runs the page has shown, so an active run the address named stays the newest when an older one is chosen.
-    Such a newest run stays in the address on a press on `Current run` or on its row, because a reload without it would lose the run while it is active: neither the list nor Past runs have it.
+    A press on the row of such a newest run while it is on screen leaves it in the address.
+    The ways back to an active one (`Return to live run`, `Current run`) name it in the address, because neither the list nor Past runs have it, so a page opened without it would not find it.
     Rerun and Rebase stay disabled until the page knows the newest run.
     When another run is the newest, the page reads the status of that newest run every 5 s until it has ended too, for the Start run button, the `Current run` row and Past runs, and, unless continuo does not have the named run, the strip `PastRunStrip` says that a past run is on screen, with a way back to the latest.
     A named run of another schedule leads to the page of its own schedule, with the rest of the address kept.

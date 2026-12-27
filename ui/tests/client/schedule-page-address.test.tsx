@@ -323,6 +323,11 @@ describe('a schedule the schedule list does not name', () => {
     expect(button(/Start run/)).toBeDisabled();
 
     await press(button('Return to live run'));
+    // Neither the list nor Past runs have the run, so the address goes on naming it for a reload.
+    expect(address).toBe(`${page}?run=active&panel=runs`);
+    await press(document.querySelectorAll<HTMLElement>('.run-row')[1]);
+    await press(document.querySelectorAll<HTMLElement>('.run-row')[0]);
+    expect(address).toBe(`${page}?run=active&panel=runs`);
     await press(screen.getByRole('tab', { name: /^Run$/ }));
     expect(runShown()).toEqual(['node_of_active']);
 

@@ -108,12 +108,21 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   }, [refreshLastRun]);
   const closeDialog = useCallback(() => setOpenDialog(null), []);
 
+  const liveRunExists = !!newest.run && !isTerminalStatus(newest.run.status);
+
+  // The page shows the newest run when its address names none. An active run the schedule list
+  // does not name is the exception: neither the list nor Past runs have it, so a page opened
+  // without it in the address would not find it.
+  const returnToNewest = () => setNamedRunId(!lastRunId && liveRunExists && newest.id ? newest.id : null);
+
   // What the row of a run in Past runs says of it describes the run until, and unless, the
   // page reads the run itself.
   const handleSelectRun = (runId: string | null) => {
-    // The address goes on naming the newest run when the schedule list does not: a reload without
-    // it would lose the run while it is active, as neither the list nor Past runs have it.
-    if (runId === null && !lastRunId && newest.id === namedRunId) return;
+    if (runId === null) {
+      // On a schedule the list names no run for, a press on the newest run keeps it in the address.
+      if (lastRunId || newest.id !== namedRunId) returnToNewest();
+      return;
+    }
     const chosen = runs.find((run) => run.run_id === runId);
     if (chosen) keepRun(chosen);
     setNamedRunId(runId);
@@ -121,7 +130,6 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
 
   const statusOf = ({ id, run }: PageRun) =>
     run?.status || (id === null ? 'never run' : readFailed ? 'unavailable' : 'loading');
-  const liveRunExists = !!newest.run && !isTerminalStatus(newest.run.status);
   const shouldRenderGraph = !!activeGraph && activeGraph.nodes.length > 0;
   // The run Rerun and Rebase act on. A status still being read is null.
   const runOnScreen = shown.id && !isUnknown ? { run_id: shown.id, status: shown.run?.status ?? null } : null;
@@ -206,13 +214,13 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
         )}
 
         {shown.id && isUnknown && (
-          <UnknownRunStrip runId={shown.id} onReturn={namedRunId ? () => setNamedRunId(null) : undefined} />
+          <UnknownRunStrip runId={shown.id} onReturn={namedRunId ? returnToNewest : undefined} />
         )}
         {isPast && (
           <PastRunStrip
             run={shown.run ?? { completed_at: null, created_at: null, status: null }}
             liveRunExists={liveRunExists}
-            onReturn={() => setNamedRunId(null)}
+            onReturn={returnToNewest}
           />
         )}
 

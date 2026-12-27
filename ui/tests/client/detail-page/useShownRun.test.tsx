@@ -49,6 +49,24 @@ describe('useShownRun', () => {
     expect([result.current.shown.id, result.current.newest.id, result.current.isPast]).toEqual([null, null, false]);
   });
 
+  it('counts a named run as the newest until its own read tells when it was created', async () => {
+    server.add('a', 'succeeded');
+    server.add('b', 'succeeded');
+    let answerRun = () => {};
+    const runRead = new Promise<void>(resolve => { answerRun = resolve; });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/runs/a') await runRead;
+      return server.fetch(input);
+    });
+    const { result } = await show({ namedRunId: 'a', lastRunId: null });
+    expect(result.current.pastRuns.runs).toHaveLength(2);
+    expect([result.current.newest.id, result.current.isPast]).toEqual(['a', false]);
+
+    answerRun();
+    await wait(0);
+    expect([result.current.newest.id, result.current.isPast]).toEqual(['b', true]);
+  });
+
   it('keeps what it shows of the named run, and reads none of it again, when the list names another run', async () => {
     server.add('a', 'succeeded');
     server.add('b', 'running');

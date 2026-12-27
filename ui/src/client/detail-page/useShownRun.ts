@@ -34,8 +34,8 @@ function newestOf(runs: RunSummary[]): RunSummary | null {
 // runs, and of the runs it has shown, one of which can be active or have ended since.
 //
 // A named run stays on screen whichever run is the newest; isPast tells that another one is.
-// While the reads that tell the newest run are under way (isNewestKnown false), or the named
-// run itself is not read, the named run counts as the newest.
+// While the reads that tell the newest run are under way (isNewestKnown false), the named run
+// counts as the newest, and so it does until it is read itself when the list names no run.
 //
 // The shown run is read every 5 s until it has ended (see useRunRows), and so is the status
 // of the newest run when it is another one. The status, the times and the graph read of a
@@ -77,13 +77,13 @@ export function useShownRun({ name, lastRunId, namedRunId, mode }: {
 
   // The schedule's newest run, whatever the address names: undefined until it is known, null
   // when the schedule has none.
-  const newestOfSchedule = (): string | null | undefined => {
+  const findScheduleNewestId = (): string | null | undefined => {
     if (lastRunId !== null) return lastRunId;
     if (newestPastRun === undefined) return undefined;
     const heldRuns = [...runs.values()].map(({ run }) => run).filter((run) => run.schedule_name === name);
     return newestOf(newestPastRun ? [newestPastRun, ...heldRuns] : heldRuns)?.run_id ?? null;
   };
-  const scheduleNewestId = newestOfSchedule();
+  const scheduleNewestId = findScheduleNewestId();
   const shownRunId = namedRunId ?? scheduleNewestId;
   const runOf = (runId: string | null | undefined) => {
     if (!runId) return null;
