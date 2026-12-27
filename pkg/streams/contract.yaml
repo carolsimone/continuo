@@ -582,10 +582,10 @@ vocabularies:
         description: the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
       - value: node_lost
         const: NodeLost
-        description: no pod of the attempt can run again, yet none showed how it ended and the Job did not report success.
+        description: no pod of the attempt can run again, yet the worker's last read showed how none of them ended, and the Job did not report success.
       - value: vanished
         const: Vanished
-        description: someone other than the worker deleted the attempt's Job, and nothing seen of the attempt shows how it ended.
+        description: someone other than the worker deleted the attempt's Job before the worker recorded how the attempt ended.
       - value: launch_failed
         const: LaunchFailed
         description: Kubernetes refused the attempt's Job on every one of the worker's creation tries.
@@ -1100,11 +1100,11 @@ vocabularies:
       - value: node_lost
         const: NodeLost
         class: infra
-        description: the pod left the API before its main container terminated, and execution-controller did not remove it.
+        description: the pod left the API before the attempt ended, and execution-controller did not remove it.
       - value: job_missing
         const: JobMissing
         class: infra
-        description: the attempt's Job is gone from Kubernetes and nothing seen of the attempt shows how it ended.
+        description: the attempt's Job was gone from Kubernetes before the worker recorded how the attempt ended.
       - value: worker_offline
         const: WorkerOffline
         class: infra

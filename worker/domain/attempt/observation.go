@@ -266,8 +266,8 @@ func (j Judged) Bounded() Judged {
 }
 
 // jobGoneText is the text of an attempt whose Job someone else deleted and
-// whose pods say nothing of how it ended.
-const jobGoneText = "the Job is gone from Kubernetes and nothing seen of the attempt shows how it ended"
+// whose pods say nothing of why.
+const jobGoneText = "the Job is gone from Kubernetes: someone other than the worker deleted it before the worker recorded how the attempt ended"
 
 // Kubernetes words Ending reads.
 const (
@@ -356,10 +356,8 @@ func (o Observation) LogContainer() string {
 // attempt's: a pod's main container once it terminated, else the first init
 // container that failed; nil when no container ended so.
 func (o Observation) decidingContainer() *Container {
-	for i := range o.Pods {
-		if o.Pods[i].Main.Terminated {
-			return &o.Pods[i].Main
-		}
+	if p := o.mainEnded(); p != nil {
+		return &p.Main
 	}
 	for i := range o.Pods {
 		for j := range o.Pods[i].Inits {

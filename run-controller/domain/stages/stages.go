@@ -137,9 +137,9 @@ func Of(m Moments, now time.Time) (list []Stage, whole time.Duration) {
 	return list, over.Sub(first)
 }
 
-// unseenEnds are the failure reasons of an attempt whose end nobody saw: its
-// pod, its Job or continuo's own record of it was gone by then. Its main
-// container can have run, though nobody told when it started.
+// unseenEnds are the failure reasons of an attempt whose pod, Job or own record
+// in continuo was gone when it ended. When nobody told an end of its main
+// container, that container can have run, though nobody told when it started.
 var unseenEnds = []model.FailureReason{
 	model.FailureReasonNodeLost, model.FailureReasonJobMissing, model.FailureReasonAttemptLost,
 }

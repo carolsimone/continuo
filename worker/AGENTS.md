@@ -47,6 +47,7 @@ The steps of one attempt, from its launch in execution-controller to the report 
 - A Role that does not let it list its Jobs and their pods, its policy ConfigMap or its settings ConfigMap stops it at startup within a minute, naming the grants its watches need (list and watch on its Jobs and their pods; get, list and watch on each of the two ConfigMaps).
 - It reads its Jobs and their pods from its watch's copy (`ports.Jobs.Observe`), so following them sends the API server no request, and reads them live (`ports.Jobs.ObserveLive`) only where the copy cannot answer and before a step that cannot be undone: the choice to end an attempt by deleting its Job, a Delete tried again after a note or a Delete that failed or after a restart, sealing an exit record, a Stop's choice between ending an attempt and keeping its result, and the end of a Stop's wait.
 - Every read of the Job of an attempt it follows goes through `Owner.observe` (`service/attempts/owner_progress.go`), which keeps what the read shows, since the next one may find the pod gone.
+- An exit record sealed on a read that shows no pod holds the main container's end as an earlier read showed it (`attempt.Observation.MainEnd`), as for an attempt stopped at its Job's deadline, and no container when no read showed one or Kubernetes gave it no time; the kept end never changes the record's ending.
 
 ## What execution-controller counts on
 

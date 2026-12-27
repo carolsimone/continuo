@@ -660,8 +660,8 @@ The rules (`stages.Of`):
   A stage the attempt did not reach is not listed: an attempt whose image could not be pulled ends in `kubernetes_start`.
 - An attempt whose end nobody saw can have got further than the last moment known, so every stage after that moment is `unknown`, up to `continuo_end`.
   It is an attempt whose main container ran and of whose end no time was told: its start or the split of its runtime was told, or it succeeded, as an attempt does whose Job completed and whose pod was gone before the worker saw it.
-  An attempt whose Job ran past its deadline is usually one too: Kubernetes deletes its pod before it marks the Job failed, so the worker tells the start of its main container and no end.
-  It is also an attempt that failed `node_lost`, `job_missing` or `attempt_lost`: its main container can have run.
+  An attempt whose Job ran past its deadline is one too when the worker did not see the end before Kubernetes deleted the pod, as when it restarted in between: it then tells the start of the main container and no end.
+  It is also an attempt that failed `node_lost`, `job_missing` or `attempt_lost` with no end of its main container told: that container can have run.
   Its `whole_milliseconds` is known, because `run-controller` recorded its end.
   In every other attempt that ended, a main container with no start told counts as one that never started, so the stage after the last moment known lasts until the end was recorded.
   That is wrong when the container ran and `run-controller` was not told so: in a stopped attempt that execution-controller settled while the worker was offline, in an attempt that failed `worker_offline` or `control_plane_unavailable` although its Run had reached the worker, or in one whose main container started and whose Job then ran past its deadline, both while the worker was down.

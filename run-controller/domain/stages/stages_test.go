@@ -640,6 +640,9 @@ func TestOf_AnEndNobodySawLeavesEveryStageSinceTheLastKnownMomentUnknown(t *test
 	wasDispatched.StartedAt, wasDispatched.Telemetry = nil, &run.AttemptTelemetry{TaskReadyAt: at(0)}
 	keepsNoTelemetry := lost(model.FailureReasonJobMissing)
 	keepsNoTelemetry.StartedAt, keepsNoTelemetry.Telemetry = nil, nil
+	// The worker saw its main container end before someone deleted its Job.
+	endWasSeen := lost(model.FailureReasonJobMissing)
+	endWasSeen.FinishedAt = at(9000)
 
 	for name, tc := range map[string]struct {
 		m    stages.Moments
@@ -648,6 +651,10 @@ func TestOf_AnEndNobodySawLeavesEveryStageSinceTheLastKnownMomentUnknown(t *test
 		"its main container started": {started, []string{
 			"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start 1.98s",
 			"runtime ?", "continuo_end ?", "whole 9.35s",
+		}},
+		"its Job was deleted after its main container was seen to end": {endWasSeen, []string{
+			"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start 1.98s",
+			"runtime 5s", "continuo_end 350ms", "whole 9.35s",
 		}},
 		"its main container started, and it was stopped": {stopped, []string{
 			"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 400ms", "kubernetes_start 1.98s",

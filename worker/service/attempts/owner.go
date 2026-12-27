@@ -201,7 +201,7 @@ type Owner struct {
 
 // held is one attempt whose Job the worker follows. Owner.mu guards the
 // fields that change while the worker follows it: judged, deleted, deleting,
-// facts, told, taken, seenStarted, finishing and sealing.
+// facts, told, mainEnd, taken, seenStarted, finishing and sealing.
 type held struct {
 	name, attempt string
 	run           string
@@ -232,6 +232,12 @@ type held struct {
 	// facts are what the worker knows of the attempt, and told what of them
 	// the connector was handed last.
 	facts, told facts
+	// mainEnd is how the attempt's main container ended, nil until a read showed
+	// it. The exit record tells it when the read that shows the attempt ended
+	// shows no pod: Kubernetes deletes the pod of a Job at its deadline before it
+	// marks the Job failed. It lives in memory only: a restarted worker knows
+	// what Kubernetes still shows.
+	mainEnd *attempt.ContainerEnd
 	// taken is what the attempt's pod sent to the telemetry port. It lives in
 	// memory only: after a restart the worker has what the pod sends from then
 	// on.
@@ -1297,7 +1303,9 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	if logContainer != "" {
 		full = o.copies.Passed(storeCtx, h.attempt, logContainer)
 	}
-	ends := obs.ContainerEnds()
+	o.mu.Lock()
+	ends := obs.ContainerEnds(h.mainEnd)
+	o.mu.Unlock()
 	var files []attempt.FileEnd
 	for i, c := range ends {
 		switch {

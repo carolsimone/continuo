@@ -107,9 +107,9 @@ Output (stdout, JSON):
     continuo_end         until continuo recorded the attempt's end
   state is one of ended|current|unknown. current is the stage the attempt is in now,
   with its milliseconds so far. unknown means continuo was not told when the stage
-  started, when it ended or whether the attempt got to it, as when the attempt's Job was
-  lost, or ran past its deadline while the node's runtime ran: it has no milliseconds and
-  does not mean 0. A stage the attempt did not reach is not listed. The times of telemetry
+  started, when it ended or whether the attempt got to it, as when the attempt's pod
+  was gone before continuo saw its main container end: it has no milliseconds and does
+  not mean 0. A stage the attempt did not reach is not listed. The times of telemetry
   are when the task was ready, its Job was created, its pod got its machine, its main
   container started, the node's code started, its runtime exited and continuo recorded its
   end, each omitted while unknown. They have milliseconds, and so do dispatched_at and

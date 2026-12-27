@@ -57,6 +57,9 @@ func (o *Owner) observe(ctx context.Context, h *held, read func(ctx context.Cont
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	h.facts = h.facts.seen(obs, h.createdAt, now)
+	if h.mainEnd == nil {
+		h.mainEnd = obs.MainEnd()
+	}
 	return obs, nil
 }
 

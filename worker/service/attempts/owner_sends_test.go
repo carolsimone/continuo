@@ -282,19 +282,37 @@ func TestTheExitRecordHoldsTheNodeTelemetry(t *testing.T) {
 // time says nothing while nobody knows how that time splits up.
 func TestAnAttemptWithoutALastSendKeepsItsQueriesOnlyWhenItWasKilledAtOnce(t *testing.T) {
 	gone := attempt.Observation{}
+	podGone := attempt.Observation{JobPresent: true, JobFailed: true, JobFailureReason: "DeadlineExceeded"}
+	exited := func(code int32) *attempt.Observation {
+		o := ended(code)
+		o.JobFailed, o.Pods[0].Deleting = false, true
+		return &o
+	}
 	for name, c := range map[string]struct {
+		// shown is what a read showed before the attempt ended, nil for nothing new.
+		shown   *attempt.Observation
 		end     attempt.Observation
 		queries int
 	}{
-		"killed for its memory": {ended(137), 2},
-		"the Job is gone":       {gone, 2},
-		"the node failed":       {ended(1), 0},
-		"the node succeeded":    {ended(0), 0},
+		"killed for its memory": {nil, ended(137), 2},
+		"the Job is gone":       {nil, gone, 2},
+		"the node failed":       {nil, ended(1), 0},
+		"the node succeeded":    {nil, ended(0), 0},
+		"stopped at the deadline, and no read showed its end":         {nil, podGone, 2},
+		"stopped at the deadline, and a read showed SIGTERM ended it": {exited(143), podGone, 0},
+		"stopped at the deadline, and a read showed SIGKILL ended it": {exited(137), podGone, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := runningOnMachine(t, attempts.Config{Check: time.Hour})
 			r.keeps(t, used(2*time.Second, time.Second, 300), withCode(sentAt(2*time.Second), 1500*time.Millisecond))
 			require.False(t, r.next(t).Progress.Telemetry.CodeStartedAt.IsZero(), "told while the node ran")
+			if c.shown != nil {
+				r.jobs.set("job-1", *c.shown, "")
+				require.Eventually(t, func() bool {
+					read, _ := r.live.state("a-1")
+					return len(read.Pods) == 1 && read.Pods[0].Main.Terminated
+				}, 5*time.Second, time.Millisecond, "the worker read the end")
+			}
 			r.jobs.set("job-1", c.end, "")
 
 			exit := r.nextExit(t)

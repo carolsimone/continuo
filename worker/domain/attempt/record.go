@@ -275,19 +275,43 @@ func initBlockLeftOut(container string, size int) string {
 	return fmt.Sprintf("the result block of init container %s was %d bytes, more than an exit record carries", container, size)
 }
 
-// ContainerEnds returns every container of the pod that decides the
-// attempt, init containers first: the pod whose main container terminated,
-// else the first pod. It returns none when the Job made no pod.
-func (o Observation) ContainerEnds() []ContainerEnd {
-	if len(o.Pods) == 0 {
+// mainEnded returns the pod whose main container ended, nil while none has.
+func (o Observation) mainEnded() *Pod {
+	for i := range o.Pods {
+		if o.Pods[i].Main.Terminated {
+			return &o.Pods[i]
+		}
+	}
+	return nil
+}
+
+// MainEnd returns how the main container of the attempt ended, nil when o shows
+// no end of it. An end with no time is one nobody saw: Kubernetes writes it for
+// a container it lost, and for one that never started when its pod is deleted.
+func (o Observation) MainEnd() *ContainerEnd {
+	p := o.mainEnded()
+	if p == nil || p.Main.FinishedAt == nil {
 		return nil
 	}
-	pod := o.Pods[0]
-	for _, p := range o.Pods {
-		if p.Main.Terminated {
-			pod = p
-			break
+	end := endOf(p.Main, false)
+	return &end
+}
+
+// ContainerEnds returns every container of the pod that decides the
+// attempt, init containers first: the pod whose main container terminated,
+// else the first pod. When o shows no pod, as once Kubernetes deleted it, it
+// returns seen alone, the MainEnd an earlier read of the attempt showed, and
+// none when no read showed one.
+func (o Observation) ContainerEnds(seen *ContainerEnd) []ContainerEnd {
+	if len(o.Pods) == 0 {
+		if seen == nil {
+			return nil
 		}
+		return []ContainerEnd{*seen}
+	}
+	pod := o.mainEnded()
+	if pod == nil {
+		pod = &o.Pods[0]
 	}
 	ends := make([]ContainerEnd, 0, len(pod.Inits)+1)
 	for _, c := range pod.Inits {
