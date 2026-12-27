@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { useEffect } from 'react';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Routes, Route, useNavigate } from 'react-router';
+import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
 import type { AttemptTelemetry, NodeDetailFrom, TaskAttempt } from '../../src/client/types';
 import {
@@ -23,15 +24,17 @@ function jsonResp(body: unknown, status = 200) {
   return Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body } as Response);
 }
 
-function renderPage(from?: NodeDetailFrom, navOperation?: string) {
-  const state = from || navOperation ? { ...(from ? { from } : {}), ...(navOperation ? { operation: navOperation } : {}) } : null;
+// Opens the page from a place of the app (from), at an address that names an
+// operation or none, as a new tab does.
+function renderPage(from?: NodeDetailFrom, operation?: string) {
+  const search = operation ? `?operation=${operation}` : '';
   return render(
-    <MemoryRouter initialEntries={[{ pathname: '/node/svc.schema.tbl', state }]}>
+    <MemoryRouter initialEntries={[{ pathname: '/node/svc.schema.tbl', search, state: from ? { from } : null }]}>
       <Routes>
         <Route path="/" element={<div>NODES TAB</div>} />
         <Route path="/schedule/:name" element={<div>RUN MODE</div>} />
         <Route path="/schedule/:name/latest" element={<div>LATEST MODE</div>} />
-        <Route path="/node/:fqn" element={<NodeDetailPage />} />
+        <Route path="/node/:fqn" element={<><NodeDetailPage /><Browser /></>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -43,6 +46,16 @@ function deferred() {
   let reject!: (e: unknown) => void;
   const promise = new Promise<Response>((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
+}
+
+// The browser around the page: it records the address the router is at, for a
+// test that reads what the page wrote there, and has a Back button.
+let address = '';
+function Browser() {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => { address = pathname + search; }, [pathname, search]);
+  return <button type="button" onClick={() => navigate(-1)}>browser back</button>;
 }
 
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)); });
@@ -1017,8 +1030,8 @@ describe('NodeDetailPage back link', () => {
   });
 });
 
-describe('NodeDetailPage — operation carried from node list navigation', () => {
-  it('initializes the operation selector from location.state and fetches operation=test first', async () => {
+describe('NodeDetailPage — operation the address names', () => {
+  it('initializes the operation selector from the address and fetches operation=test first', async () => {
     mockFetch.mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/meta')) return jsonResp({});
@@ -1033,7 +1046,7 @@ describe('NodeDetailPage — operation carried from node list navigation', () =>
     });
   });
 
-  it('falls back to run when nav state carries a value outside run|test|build', async () => {
+  it('falls back to run when the address names an operation the page does not know', async () => {
     mockFetch.mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/meta')) return jsonResp({});
@@ -1054,6 +1067,62 @@ describe('NodeDetailPage — operation carried from node list navigation', () =>
     expect(await screen.findByRole('button', { name: /back to daily/i })).toBeInTheDocument();
     const select = await screen.findByLabelText(/operation/i) as HTMLSelectElement;
     expect(select.value).toBe('build');
+  });
+
+  it('writes the operation a person picks into the address, and none for Run', async () => {
+    mockFetch.mockImplementation((input: RequestInfo | URL) =>
+      jsonResp(String(input).endsWith('/meta') ? {} : { tasks: [] }));
+    renderPage({ type: 'schedule', name: 'daily', mode: 'run' }, 'test');
+    const select = await screen.findByLabelText(/operation/i);
+
+    await userEvent.selectOptions(select, 'build');
+    expect(select).toHaveValue('build');
+    expect(address).toBe('/node/svc.schema.tbl?operation=build');
+
+    await userEvent.selectOptions(select, 'run');
+    expect(select).toHaveValue('run');
+    expect(address).toBe('/node/svc.schema.tbl');
+
+    // The page still knows the place it was opened from.
+    await userEvent.click(screen.getByRole('button', { name: /back to daily/i }));
+    expect(screen.getByText('RUN MODE')).toBeInTheDocument();
+  });
+
+  it('keeps the operation when another tab of the page opens', async () => {
+    mockFetch.mockImplementation((input: RequestInfo | URL) =>
+      jsonResp(String(input).endsWith('/meta') ? {} : { tasks: [] }));
+    renderPage();
+    const select = await screen.findByLabelText(/operation/i);
+    await userEvent.selectOptions(select, 'test');
+
+    await userEvent.click(screen.getByRole('tab', { name: /data contract/i }));
+
+    expect(select).toHaveValue('test');
+    expect(address).toBe('/node/svc.schema.tbl?operation=test&tab=data-contract');
+  });
+
+  it('reads the history of the operation it shows when Back changes it before the run has started', async () => {
+    const post = deferred();
+    mockFetch.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') return post.promise;
+      if (url.endsWith('/meta')) return jsonResp({});
+      return jsonResp({ tasks: [mkRun({ image_tag: url.includes('operation=build') ? 'build-img' : 'run-img' })] });
+    });
+    renderPage();
+    const select = await screen.findByLabelText(/operation/i);
+    await userEvent.click(screen.getByRole('tab', { name: /data contract/i }));
+    await userEvent.selectOptions(select, 'build');
+    await userEvent.click(screen.getByRole('button', { name: /build this node/i }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'browser back' }));
+    expect(select).toHaveValue('run');
+    expect(await screen.findByText('run-img')).toBeInTheDocument();
+    await act(async () => { post.resolve(await jsonResp({ run_id: 'new' })); });
+    await flush();
+
+    expect(screen.getByText('run-img')).toBeInTheDocument();
+    expect(screen.queryByText('build-img')).toBeNull();
   });
 });
 
@@ -1210,7 +1279,7 @@ describe('NodeDetailPage full refresh', () => {
     expect(await screen.findByText(/^full refresh$/i, { selector: '.pill-sm' })).toBeInTheDocument();
   });
 
-  it('resets to Run when navigated in with full_refresh onto an unsupported node', async () => {
+  it('shows Run when the address names full_refresh and the node does not support it', async () => {
     mockFetch.mockImplementation(metaAndRuns('dbt-snapshot'));
     renderPage(undefined, 'full_refresh');
     await screen.findByText('dbt-snapshot');

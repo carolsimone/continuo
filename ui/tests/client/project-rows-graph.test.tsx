@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ProjectRowsGraph from '../../src/client/ProjectRowsGraph';
 import type { RequestIdHolder } from '../../src/client/request-id';
@@ -32,6 +32,8 @@ const openBox = (container: HTMLElement, id: string) =>
   container.querySelector(`.rows-open[data-box-id="${id}"]`) as HTMLElement | null;
 const chip = (container: HTMLElement, id: string) =>
   container.querySelector(`.rows-chip[data-node-id="${id}"]`) as HTMLElement | null;
+// The button that selects a node, named after it.
+const nameButton = (name: string) => screen.getByRole('button', { name });
 const arrow = (container: HTMLElement, from: string, to: string) =>
   container.querySelector(`path.rows-arrow[data-from="${from}"][data-to="${to}"]`) as SVGPathElement | null;
 const searchBox = (container: HTMLElement) => container.querySelector('.graph-search-input') as HTMLInputElement;
@@ -296,13 +298,18 @@ describe('ProjectRowsGraph, selection', () => {
     expect(onSelect).toHaveBeenLastCalledWith(null);
   });
 
-  it('selects a node with Enter on its focused chip', async () => {
+  it('selects a node, and clears it, with one press of the button that names it', async () => {
     const onSelect = vi.fn();
     const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect });
     fireEvent.click(closedBox(container, 'core@0')!);
-    chip(container, 'core.a.users')!.focus();
-    await userEvent.setup().keyboard('{Enter}');
-    expect(onSelect).toHaveBeenCalledWith('core.a.users');
+    const user = userEvent.setup();
+    nameButton('users').focus();
+    await user.keyboard('{Enter}');
+    expect(onSelect.mock.calls).toEqual([['core.a.users']]);
+    await user.keyboard(' ');
+    expect(onSelect.mock.calls).toEqual([['core.a.users'], [null]]);
+    await user.click(nameButton('users'));
+    expect(onSelect.mock.calls).toEqual([['core.a.users'], [null], ['core.a.users']]);
   });
 
   it('unselects the selected node when its box closes', () => {
@@ -715,7 +722,8 @@ describe('ProjectRowsGraph, dormant nodes', () => {
     return posts;
   }
 
-  const runButton = (container: HTMLElement) => chip(container, DORMANT_ID)!.querySelector('button') as HTMLButtonElement;
+  const runButton = (container: HTMLElement) =>
+    within(chip(container, DORMANT_ID)!).getByRole('button', { name: 'Run dormant_m' }) as HTMLButtonElement;
 
   it('draws a dormant node light grey, solid, with its type icon, a dormant tag and ▶', () => {
     const { container } = setup({ nodes: [dormantNode(), READER], edges: EDGES });
@@ -732,7 +740,7 @@ describe('ProjectRowsGraph, dormant nodes', () => {
     expect(reader.style.getPropertyValue('--chip-fill')).toBe('#fff');
     expect(reader.style.getPropertyValue('--chip-text')).toBe('');
     expect(reader.querySelector('.graph-node-chip')).toBeNull();
-    expect(reader.querySelector('button')).toBeNull();
+    expect(within(reader).getAllByRole('button')).toEqual([nameButton('reader')]);
   });
 
   it('marks the dormant node in the hover title of its closed box', () => {
@@ -841,12 +849,27 @@ describe('ProjectRowsGraph, dormant nodes', () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(onSelect).not.toHaveBeenCalled();
 
-    // Enter on the focused chip itself selects it, so the check above can
-    // tell a selection when there is one.
-    chip(container, READER_ID)!.focus();
+    // Enter on a node's name selects the node, so the check above can tell a
+    // selection when there is one.
+    nameButton('reader').focus();
     await user.keyboard('{Enter}');
     expect(onSelect).toHaveBeenCalledWith(READER_ID);
     expect(posts).toHaveLength(1);
+  });
+
+  it("puts a dormant node's name and its ▶ side by side, neither button inside another", () => {
+    const { container } = setup({ nodes: [dormantNode(), READER], edges: EDGES });
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toContain(nameButton('dormant_m'));
+    expect(buttons).toContain(runButton(container));
+    for (const button of buttons) {
+      expect(button.parentElement!.closest('button, [role="button"]')).toBeNull();
+    }
+  });
+
+  it("describes the button that names a node of no schedule with the chip's hover title", () => {
+    setup({ nodes: [dormantNode(), READER], edges: EDGES });
+    expect(nameButton('dormant_m')).toHaveAccessibleDescription('No schedule tag: you run it by hand. Last run: never.');
   });
 
   it('says why a refused run did not start', async () => {

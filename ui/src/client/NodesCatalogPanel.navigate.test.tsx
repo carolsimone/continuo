@@ -25,11 +25,11 @@ function node(over: Partial<NodeSummary> = {}): NodeSummary {
   };
 }
 
-// Probe that renders the state landed on /node/:fqn so we can assert on the
-// navigation state without mocking useNavigate.
+// Probe that renders the address and the state landed on /node/:fqn, so we can
+// assert on the navigation without mocking useNavigate.
 function LocationProbe() {
-  const location = useLocation();
-  return <div data-testid="probe">{JSON.stringify(location.state)}</div>;
+  const { pathname, search, state } = useLocation();
+  return <div data-testid="probe">{JSON.stringify({ url: pathname + search, state })}</div>;
 }
 
 function stubFetch(nodes: NodeSummary[]) {
@@ -52,36 +52,21 @@ function renderWithProbe() {
   );
 }
 
-it('clicking a row while operation is test navigates carrying the selected operation', async () => {
+const landedOn = () => JSON.parse(screen.getByTestId('probe').textContent || 'null');
+
+it.each([
+  ['test', '/node/svc.schema.customers?operation=test'],
+  ['build', '/node/svc.schema.customers?operation=build'],
+  ['run', '/node/svc.schema.customers'],
+])("opens a node's page with the operation %s in its address, from the row and from the link", async (operation, url) => {
   stubFetch([node()]);
   renderWithProbe();
+  fireEvent.change(await screen.findByLabelText('Operation'), { target: { value: operation } });
 
-  fireEvent.change(await screen.findByLabelText('Operation'), { target: { value: 'test' } });
+  // The browser opens the link's address alone in a new tab, with no state.
+  const link = await screen.findByRole('link', { name: 'customers' });
+  expect(link).toHaveAttribute('href', url);
 
-  const row = await screen.findByText('customers');
-  fireEvent.click(row.closest('tr') as HTMLElement);
-
-  await waitFor(() => {
-    const probe = screen.getByTestId('probe');
-    expect(JSON.parse(probe.textContent || 'null')).toEqual({
-      from: { type: 'nodes' },
-      operation: 'test',
-    });
-  });
-});
-
-it('clicking a row while operation is the default run navigates carrying operation=run', async () => {
-  stubFetch([node()]);
-  renderWithProbe();
-
-  const row = await screen.findByText('customers');
-  fireEvent.click(row.closest('tr') as HTMLElement);
-
-  await waitFor(() => {
-    const probe = screen.getByTestId('probe');
-    expect(JSON.parse(probe.textContent || 'null')).toEqual({
-      from: { type: 'nodes' },
-      operation: 'run',
-    });
-  });
+  fireEvent.click(link.closest('tr') as HTMLElement);
+  await waitFor(() => expect(landedOn()).toEqual({ url, state: { from: { type: 'nodes' } } }));
 });

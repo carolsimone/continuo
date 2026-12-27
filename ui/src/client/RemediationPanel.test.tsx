@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import RemediationPanel from './RemediationPanel';
 import { FixDTO } from './types';
@@ -323,24 +324,58 @@ describe('RemediationPanel — expanding a group and its tries', () => {
     expect(screen.getByText('Fixes the JOIN clause that was missing a condition.')).toBeInTheDocument();
   });
 
-  it('opens a collapsed group on Enter and closes it on Space', async () => {
-    const fix = makeFix({ status: 'skipped' });
-    mockFetchFixes.mockResolvedValue([fix]);
+  it('keeps a group row a table row, and opens and closes it from a button in its first cell', async () => {
+    const user = userEvent.setup();
+    mockFetchFixes.mockResolvedValue([makeFix({ release_id: 'rel-x', round: 2, status: 'skipped' })]);
+
+    renderPanel();
+    const groupRow = (await screen.findByText('rel-x')).closest('tr')!;
+    expect(screen.getAllByRole('row')).toContain(groupRow);
+    expect(groupRow).not.toHaveAttribute('tabindex');
+    // Each cell stands under the name of its column, the button's cell included.
+    expect(screen.getAllByRole('columnheader').map(th => th.textContent))
+      .toEqual(['Release', 'Round', 'Projects', 'Nodes', 'Latest status', 'Tries', 'PR']);
+    expect(within(groupRow).getAllByRole('cell')).toHaveLength(7);
+    const button = within(groupRow.children[0] as HTMLElement).getByRole('button', { name: 'Tries of rel-x, round 2' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('high')).toBeInTheDocument(); // try row shown
+
+    await user.keyboard(' ');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('high')).toBeNull();
+
+    await user.click(button);
+    expect(screen.getByText('high')).toBeInTheDocument();
+  });
+
+  it('keeps a try row a table row, and opens and closes its card from a button in its first cell', async () => {
+    const user = userEvent.setup();
+    mockFetchFixes.mockResolvedValue([makeFix({ round: 2, try: 1, status: 'skipped', rationale: 'Maintenance mode is on.' })]);
 
     renderPanel();
     await waitFor(() => screen.getByText('svc.schema.my_model'));
-    const groupRow = screen.getByText('svc.schema.my_model').closest('tr')!;
-    expect(groupRow).toHaveAttribute('role', 'button');
-    expect(groupRow).toHaveAttribute('tabIndex', '0');
-    expect(groupRow).toHaveAttribute('aria-expanded', 'false');
+    expandGroupByNodes('svc.schema.my_model');
+    const tryRow = screen.getByText('high').closest('tr')!;
+    expect(screen.getAllByRole('row')).toContain(tryRow);
+    expect(tryRow).not.toHaveAttribute('tabindex');
+    const button = within(tryRow.children[0] as HTMLElement).getByRole('button', { name: 'Details of round 2, try 1' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
 
-    fireEvent.keyDown(groupRow, { key: 'Enter' });
-    expect(groupRow).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('high')).toBeInTheDocument(); // try row shown
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Maintenance mode is on.')).toBeInTheDocument();
 
-    fireEvent.keyDown(groupRow, { key: ' ' });
-    expect(groupRow).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText('high')).toBeNull();
+    await user.keyboard(' ');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Maintenance mode is on.')).toBeNull();
+
+    await user.click(button);
+    expect(screen.getByText('Maintenance mode is on.')).toBeInTheDocument();
   });
 
   it('shows the source warning in the try card', async () => {
@@ -454,19 +489,6 @@ describe('RemediationPanel — expanding a group and its tries', () => {
     expect(el.tagName).toBe('PRE');
     expect(el.textContent).toContain('\nEdited: `p`');
   });
-
-  it('the try row within an expanded group carries the button role, the group row above it too', async () => {
-    const fix = makeFix({ status: 'skipped' });
-    mockFetchFixes.mockResolvedValue([fix]);
-
-    renderPanel();
-    await waitFor(() => screen.getByText('svc.schema.my_model'));
-    expandGroupByNodes('svc.schema.my_model');
-
-    const tryRow = screen.getByText('high').closest('tr')!;
-    expect(tryRow).toHaveAttribute('role', 'button');
-    expect(tryRow).toHaveAttribute('tabIndex', '0');
-  });
 });
 
 describe('RemediationPanel — a fix that waits for check approval', () => {
@@ -506,15 +528,19 @@ describe('RemediationPanel — an actionable fix', () => {
     expect(screen.getByText('Adds the missing GROUP BY column.')).toBeInTheDocument();
   });
 
-  it('an auto-expanded group row has no role or tabIndex', async () => {
-    const fix = makeFix({ status: 'proposed', source_resolved: true, pr_url: '' });
+  it('offers no button to close a group and a card that are open because they wait for a person', async () => {
+    const fix = makeFix({ status: 'proposed', source_resolved: true, pr_url: '', rationale: 'Adds the missing GROUP BY column.' });
     mockFetchFixes.mockResolvedValue([fix]);
 
     renderPanel();
-    await waitFor(() => expect(screen.getAllByText('svc.schema.my_model').length).toBeGreaterThan(0));
-    const groupRow = screen.getAllByText('svc.schema.my_model')[0].closest('tr')!;
-    expect(groupRow).not.toHaveAttribute('role');
-    expect(groupRow).not.toHaveAttribute('tabIndex');
+    const groupRow = (await screen.findByText('rel-abc')).closest('tr')!;
+    const tryRow = screen.getByText('high').closest('tr')!;
+    for (const row of [groupRow, tryRow]) {
+      expect(screen.getAllByRole('row')).toContain(row);
+      expect(within(row).queryByRole('button')).toBeNull();
+      fireEvent.click(row);
+      expect(screen.getByText('Adds the missing GROUP BY column.')).toBeInTheDocument();
+    }
   });
 
   it.each(['', 'failed'])(

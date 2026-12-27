@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import PageHeader from './PageHeader';
 import Tabs, { useActiveTab } from './Tabs';
 import NodeDataContractPanel from './NodeDataContractPanel';
@@ -163,10 +163,8 @@ export default function NodeDetailPage() {
   const { fqn } = useParams<{ fqn: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const navState = location.state as { from?: NodeDetailFrom; operation?: string } | null;
-  const from = navState?.from;
-  const navOperation = navState?.operation;
-  const initialOperation: NodeOperation = isNodeOperation(navOperation) ? navOperation : 'run';
+  const from = (location.state as { from?: NodeDetailFrom } | null)?.from;
+  const [searchParams, setSearchParams] = useSearchParams();
 
   let backLabel = '← Back to Nodes';
   let backPath = '/?tab=nodes';
@@ -177,7 +175,6 @@ export default function NodeDetailPage() {
   const openAttempts = useOpenAttempts();
   const openLiveQueryList = useLiveQueryList();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [operation, setOperation] = useState<NodeOperation>(initialOperation);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pendingSource, setPendingSource] = useState<string | null>(null);
   const [testCount, setTestCount] = useState<{ count: number; known: boolean } | null>(null);
@@ -193,6 +190,24 @@ export default function NodeDetailPage() {
   // node-list row.
   const [dormant, setDormant] = useState<{ lastRunAt: string | null } | null>(null);
   const activeTab = useActiveTab('tab', 'history', TAB_SLUGS);
+
+  const canFullRefresh = FULL_REFRESH_NODE_TYPES.has(nodeType);
+
+  // The operation is the one the `operation` query parameter names, so a reload
+  // or a copied link opens the page with it. Run is the default and writes
+  // nothing to the URL. A full refresh counts as Run once the node's type is
+  // known and does not support it.
+  const namedOperation = searchParams.get('operation');
+  const operation: NodeOperation = !isNodeOperation(namedOperation)
+    || (namedOperation === 'full_refresh' && nodeType !== '' && !canFullRefresh)
+    ? 'run' : namedOperation;
+  const setOperation = (picked: NodeOperation) => {
+    const next = new URLSearchParams(searchParams);
+    if (picked === 'run') next.delete('operation');
+    else next.set('operation', picked);
+    // The page stays the same page, so what it was opened with stays with it.
+    setSearchParams(next, { replace: true, state: location.state });
+  };
 
   const parts = (fqn ?? '').split('.');
   const project = parts[0] ?? '';
@@ -278,14 +293,6 @@ export default function NodeDetailPage() {
     setConfirmOpen(false);
     setPendingSource(null);
   }, [project, schema, table]);
-
-  const canFullRefresh = FULL_REFRESH_NODE_TYPES.has(nodeType);
-
-  // A full refresh selected via navigation state falls back to Run once the
-  // node's type is known and does not support it.
-  useEffect(() => {
-    if (operation === 'full_refresh' && nodeType !== '' && !canFullRefresh) setOperation('run');
-  }, [operation, nodeType, canFullRefresh]);
 
   // latestHasNoTests reflects the LATEST topology's test_count only. It gates the
   // latest-mode button (which the backend evaluates against latest metadata) but
