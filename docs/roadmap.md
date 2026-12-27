@@ -72,7 +72,8 @@ covering the cross-project and cross-runtime cases.
 ### Every UI action available through the CLI
 
 `agent-chat` builds its tool catalog from `continuo describe` at boot, so the
-CLI's command tree *is* the set of operations the chat agent can perform. Today
+CLI's command tree *is* the set of operations the chat agent can perform, less
+the commands marked `not_for_chat` (failed-log erasure, an admin's). Today
 the CLI covers schedules (list, status, runs, graph, build, test, run,
 cancel, and their crons: set-cron, remove-cron, pause, resume), runs (show,
 graph, attempts, cancel, rerun, rebase), single nodes (build, test, run,

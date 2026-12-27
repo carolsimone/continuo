@@ -3,7 +3,7 @@
     {
       "path": "describe",
       "short": "Emit a machine-readable catalog of every command",
-      "long": "Emit a machine-readable catalog of every command.\n\nUse to discover the entire CLI surface in one call: command paths, purpose,\narguments, flags, examples, output schema, and exit codes. A flag marked\n\"chat\" is one the chat may set on that command; a flag marked \"repeated\" may\nbe given more than once. Both are left out when false.\n\nArguments: none.\n\nOutput (stdout, JSON):\n  {\"commands\":[{\"path\":string,\"short\":string,\"long\":string,\"args\":[string],\n   \"flags\":[{\"name\":string,\"shorthand\":string,\"usage\":string,\"default\":string,\n             \"chat\":bool,\"repeated\":bool}],\n   \"examples\":[string],\"output_schema\":object,\"exit_codes\":[number]}]}\n\nErrors:\n  usage (exit 2)  unexpected arguments",
+      "long": "Emit a machine-readable catalog of every command.\n\nUse to discover the entire CLI surface in one call: command paths, purpose,\narguments, flags, examples, output schema, and exit codes. A command marked\n\"mutating\" changes something; a command marked \"not_for_chat\" is an admin's,\nand the chat does not offer it. A flag marked \"chat\" is one the chat may set\non that command; a flag marked \"repeated\" may be given more than once. Each\nmark is left out when false.\n\nArguments: none.\n\nOutput (stdout, JSON):\n  {\"commands\":[{\"path\":string,\"short\":string,\"long\":string,\"args\":[string],\n   \"flags\":[{\"name\":string,\"shorthand\":string,\"usage\":string,\"default\":string,\n             \"chat\":bool,\"repeated\":bool}],\n   \"examples\":[string],\"output_schema\":object,\"exit_codes\":[number],\n   \"mutating\":bool,\"not_for_chat\":bool}]}\n\nErrors:\n  usage (exit 2)  unexpected arguments",
       "args": [],
       "flags": [
         {
@@ -11,6 +11,12 @@
           "shorthand": "h",
           "usage": "help for describe",
           "default": "false"
+        },
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
         },
         {
           "name": "catalog-endpoint",
@@ -28,6 +34,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -76,6 +88,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -91,6 +109,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -144,6 +168,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -159,6 +189,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -213,6 +249,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -228,6 +270,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -273,16 +321,31 @@
       ]
     },
     {
-      "path": "node build",
-      "short": "Run and test a model node with dbt build",
-      "long": "Run and test a model node with dbt build.\n\nUse when the user asks to build a specific dbt model now, as opposed to only\ntesting it. dbt build both materializes (runs) the model and runs its tests\nin one invocation. There is no \"no_tests\" skip for a single-node build: a\nmodel with no tests defined is still built. By default the run uses the\nmodel's current (latest) image and manifest version. Pass a past run id to\nbuild the model exactly as that run saw it.\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model) name.\n  [source-run-id]  Optional. The id of a past run of this node, as listed by\n                   \"node history\". When given, the new run reuses the image\n                   and manifest version that run used (\"release_of_run\"\n                   metadata) instead of the latest topology. The source run\n                   must have finished (succeeded, failed or cancelled) and\n                   must have included this node. Omit the argument for\n                   latest mode; an empty value is a usage error.\n\nThe initiating identity is not an argument: it is taken from the CONTINUO_ACTOR\nenvironment variable when set, otherwise run-controller records its own\nsystem identity.\n\nThis command reports acceptance, not completion. On success the new run is\nplanned and durably recorded with its first dispatches; a node the live\nrelease does not hold is refused (not_found) and no run is created.\nA task whose node another run is writing waits for that run to finish\nwriting it before it is dispatched: \"node history\" and \"schedule status\" show\nthe task pending, with wait_reason \"node_lease\" and the run it waits on\n(waiting_on_run_id).\nCheck the outcome of an accepted run with \"node history\".\n\nEach invocation sends one request id (the CONTINUO_REQUEST_ID environment\nvariable when set, otherwise a fresh UUID). CONTINUO_REQUEST_ID must be a UUID:\nany other value is refused (usage, exit 2). run-controller answers\na repeat of the same id and the same arguments with the run the first call\nstarted or cancelled and writes nothing, so a lost response is safe to retry.\nThe same id with other arguments is refused (conflict, exit 4, not retryable):\nno retry of it can succeed, so send other arguments under a new id. A call\nrefused because run-controller is unavailable, or because\nconcurrent calls of the same id kept rolling back, is sent again with the same\nid up to twice before it is reported (unavailable or conflict, retryable).\n\nOutput (stdout, JSON):\n  {\"run_id\":string,\"schedule_name\":string}\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a malformed source run id, or the server rejects the identity triple\n  not_found  (exit 3)  the node is not in the release the run would use, or the source run does not exist\n  conflict   (exit 4)  the source run has not finished yet, the node's schedule has an active run, or the request id was used before with other arguments\n  unavailable(exit 5)  run-controller is unreachable\n  maintenance(exit 7)  continuo is in maintenance mode; new work is refused until it is turned off (not retryable)\n  internal   (exit 6)  unexpected server error",
+      "path": "erase attempts",
+      "short": "Erase the failed-log copy and failure message of named attempts",
+      "long": "Erase, for good, the failed-log copy and failure message of each named\nattempt, for a deletion request. execution-controller deletes the attempt's\nfailed-log copy and result block and the failure text of its deployment;\nrun-controller removes its failure message and the addresses of its log and\nresult block. An attempt has no failure line in catalog. An attempt a\ncomponent does not hold is skipped.\n\nAn admin command: it is not one for the chat.\n\nArguments:\n  <task-id>/<attempt>  One or more attempts: the task id, a slash, and the\n                       attempt number (0 for the task's first try), as\n                       \"run attempts\" lists them. Split at the first slash.\n\nFlags:\n  --reason <text>  Why, such as the ticket of the deletion request. Required;\n                   each component logs it with what it erased and the caller's\n                   identity (CONTINUO_ACTOR, sent as x-continuo-user-id).\n  --dry-run        Only print what each component would erase.\n\nThe command first asks every component for a dry run, in this order:\nexecution-controller, run-controller.\nA component that refuses stops the command before anything is erased. Without\n--dry-run it then sends the real calls in the same order and stops at the\nfirst error: the components before it have erased their part (listed on\nstderr), and running the same command again finishes the failed-log erasure, because a\nsecond failed-log erasure of the same thing erases nothing more.\nThe customer's own bucket is never touched.\n\nOutput (stdout, JSON):\n  {\"dry_run\":boolean,\n   \"components\":[{\"component\":string,\"failed_log_copies\":number,\n                  \"failure_messages\":number,\"failure_lines\":number}],\n   \"total\":{\"failed_log_copies\":number,\"failure_messages\":number,\"failure_lines\":number}}\n  One entry per component, in call order: what it erased, or with --dry-run\n  what it would erase. Something already erased counts no more.\n\nErrors (the message names the component):\n  usage      (exit 2)  a missing or malformed argument, no --reason, or a request\n                       the component refuses as malformed\n  conflict   (exit 4)  a component refuses because a named attempt has not ended; nothing\n                       was erased\n  unavailable(exit 5)  a component is unreachable or too slow\n  internal   (exit 6)  a component failed; the same command may be run again",
       "args": [
-        "<project>",
-        "<schema>",
-        "<table>",
-        "[source-run-id]"
+        "<task-id>/<attempt>..."
       ],
       "flags": [
+        {
+          "name": "dry-run",
+          "shorthand": "",
+          "usage": "only print what each component would erase, and erase nothing",
+          "default": "false"
+        },
+        {
+          "name": "reason",
+          "shorthand": "",
+          "usage": "why the failed-log erasure is done, such as the ticket of the deletion request; required, and each component logs it",
+          "default": ""
+        },
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
         {
           "name": "catalog-endpoint",
           "shorthand": "",
@@ -299,6 +362,317 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "human",
+          "shorthand": "",
+          "usage": "emit human text on stderr instead of JSON on stdout",
+          "default": "false"
+        },
+        {
+          "name": "json",
+          "shorthand": "",
+          "usage": "forward-compat no-op; JSON is the default",
+          "default": "true"
+        },
+        {
+          "name": "release-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of release-controller (env: CONTINUO_RELEASE_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "timeout",
+          "shorthand": "",
+          "usage": "gRPC deadline (env: CONTINUO_TIMEOUT)",
+          "default": ""
+        }
+      ],
+      "examples": [
+        "continuo erase attempts 6f1c0a52-8d1e-4b7a-9c3f-2a5d4e6b7c80/0 --reason \"ticket 4711\"",
+        "continuo erase attempts t-42/3 t-42/4 --reason \"ticket 4711\" --dry-run"
+      ],
+      "output_schema": {
+        "dry_run": "boolean",
+        "components": [
+          {
+            "component": "string",
+            "failed_log_copies": "number",
+            "failure_messages": "number",
+            "failure_lines": "number"
+          }
+        ],
+        "total": {
+          "failed_log_copies": "number",
+          "failure_messages": "number",
+          "failure_lines": "number"
+        }
+      },
+      "exit_codes": [
+        0,
+        2,
+        4,
+        5,
+        6
+      ],
+      "mutating": true,
+      "not_for_chat": true
+    },
+    {
+      "path": "erase precedents",
+      "short": "Erase the failure text of named failure precedents",
+      "long": "Erase, for good, the failure text of each named failure precedent, for an\ndeletion request. execution-controller deletes the failed-log copies and result\nblocks and the failure text of the node's release check leg Jobs in that\nrelease; catalog removes the precedent's failure line and log address, and the\nprecedent stays, marked erased, with its error signature and its fix;\nrelease-controller removes the node's failure text from the release's checks\nand its fixes' checks; agent-remediation removes the node's failure line from\nthe release's fixes. A precedent a component holds nothing of is skipped.\n\nAn admin command: it is not one for the chat.\n\nArguments:\n  <release-id>/<node-id>  One or more failure precedents: the rejected release,\n                          a slash, and the node that failed in it, as\n                          \"precedents\" lists them. Split at the first slash.\n\nFlags:\n  --reason <text>  Why, such as the ticket of the deletion request. Required;\n                   each component logs it with what it erased and the caller's\n                   identity (CONTINUO_ACTOR, sent as x-continuo-user-id).\n  --dry-run        Only print what each component would erase.\n\nThe command first asks every component for a dry run, in this order:\nexecution-controller, catalog, release-controller, agent-remediation.\nA component that refuses stops the command before anything is erased. Without\n--dry-run it then sends the real calls in the same order and stops at the\nfirst error: the components before it have erased their part (listed on\nstderr), and running the same command again finishes the failed-log erasure, because a\nsecond failed-log erasure of the same thing erases nothing more.\nThe customer's own bucket is never touched.\n\nOutput (stdout, JSON):\n  {\"dry_run\":boolean,\n   \"components\":[{\"component\":string,\"failed_log_copies\":number,\n                  \"failure_messages\":number,\"failure_lines\":number}],\n   \"total\":{\"failed_log_copies\":number,\"failure_messages\":number,\"failure_lines\":number}}\n  One entry per component, in call order: what it erased, or with --dry-run\n  what it would erase. Something already erased counts no more.\n\nErrors (the message names the component):\n  usage      (exit 2)  a missing or malformed argument, no --reason, or a request\n                       the component refuses as malformed\n  conflict   (exit 4)  a component refuses the failed-log erasure; nothing was erased\n  unavailable(exit 5)  a component is unreachable or too slow\n  internal   (exit 6)  a component failed; the same command may be run again",
+      "args": [
+        "<release-id>/<node-id>..."
+      ],
+      "flags": [
+        {
+          "name": "dry-run",
+          "shorthand": "",
+          "usage": "only print what each component would erase, and erase nothing",
+          "default": "false"
+        },
+        {
+          "name": "reason",
+          "shorthand": "",
+          "usage": "why the failed-log erasure is done, such as the ticket of the deletion request; required, and each component logs it",
+          "default": ""
+        },
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "catalog-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "dead-letter-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of dead-letter-controller (env: CONTINUO_DEAD_LETTER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "human",
+          "shorthand": "",
+          "usage": "emit human text on stderr instead of JSON on stdout",
+          "default": "false"
+        },
+        {
+          "name": "json",
+          "shorthand": "",
+          "usage": "forward-compat no-op; JSON is the default",
+          "default": "true"
+        },
+        {
+          "name": "release-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of release-controller (env: CONTINUO_RELEASE_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "timeout",
+          "shorthand": "",
+          "usage": "gRPC deadline (env: CONTINUO_TIMEOUT)",
+          "default": ""
+        }
+      ],
+      "examples": [
+        "continuo erase precedents rel-a1b2c3d-201/finance.analytics.fct_orders --reason \"ticket 4711\""
+      ],
+      "output_schema": {
+        "dry_run": "boolean",
+        "components": [
+          {
+            "component": "string",
+            "failed_log_copies": "number",
+            "failure_messages": "number",
+            "failure_lines": "number"
+          }
+        ],
+        "total": {
+          "failed_log_copies": "number",
+          "failure_messages": "number",
+          "failure_lines": "number"
+        }
+      },
+      "exit_codes": [
+        0,
+        2,
+        4,
+        5,
+        6
+      ],
+      "mutating": true,
+      "not_for_chat": true
+    },
+    {
+      "path": "erase tenant",
+      "short": "Erase every failed-log copy and failure text of a tenant",
+      "long": "Erase, for good, every failed-log copy of a tenant and the failure messages\nand failure lines taken from them, for example when the tenant leaves.\nexecution-controller deletes the failed-log copies and result blocks and the\nfailure text of each attempt and release check leg; catalog removes the failure\nline and log address of each failure precedent, which stays, marked erased,\nwith its error signature and its fix; release-controller removes the failure\ntext of each release check; agent-remediation the failure lines of each fix;\nrun-controller the failure message and log addresses of each attempt.\n\nAn admin command: it is not one for the chat.\n\nArguments:\n  <tenant-id>  The tenant to erase. It must be the tenant the components serve\n               (default on a single-tenant install), which confirms which\n               tenant is meant.\n\nFlags:\n  --reason <text>  Why, such as the ticket of the deletion request. Required;\n                   each component logs it with what it erased and the caller's\n                   identity (CONTINUO_ACTOR, sent as x-continuo-user-id).\n  --dry-run        Only print what each component would erase.\n\nThe command first asks every component for a dry run, in this order:\nexecution-controller, catalog, release-controller, agent-remediation, run-controller.\nA component that refuses stops the command before anything is erased. Without\n--dry-run it then sends the real calls in the same order and stops at the\nfirst error: the components before it have erased their part (listed on\nstderr), and running the same command again finishes the failed-log erasure, because a\nsecond failed-log erasure of the same thing erases nothing more.\nThe customer's own bucket is never touched.\n\nOutput (stdout, JSON):\n  {\"dry_run\":boolean,\n   \"components\":[{\"component\":string,\"failed_log_copies\":number,\n                  \"failure_messages\":number,\"failure_lines\":number}],\n   \"total\":{\"failed_log_copies\":number,\"failure_messages\":number,\"failure_lines\":number}}\n  One entry per component, in call order: what it erased, or with --dry-run\n  what it would erase. Something already erased counts no more.\n\nErrors (the message names the component):\n  usage      (exit 2)  a missing or malformed argument, no --reason, or a request\n                       the component refuses as malformed\n  conflict   (exit 4)  a component refuses: execution-controller while a worker of the tenant\n                       is connected or an attempt of it has not ended, run-controller\n                       while a run of the tenant has not ended; the message names\n                       what still runs, and nothing was erased\n  unavailable(exit 5)  a component is unreachable or too slow\n  internal   (exit 6)  a component failed; the same command may be run again",
+      "args": [
+        "<tenant-id>"
+      ],
+      "flags": [
+        {
+          "name": "dry-run",
+          "shorthand": "",
+          "usage": "only print what each component would erase, and erase nothing",
+          "default": "false"
+        },
+        {
+          "name": "reason",
+          "shorthand": "",
+          "usage": "why the failed-log erasure is done, such as the ticket of the deletion request; required, and each component logs it",
+          "default": ""
+        },
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "catalog-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "dead-letter-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of dead-letter-controller (env: CONTINUO_DEAD_LETTER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "human",
+          "shorthand": "",
+          "usage": "emit human text on stderr instead of JSON on stdout",
+          "default": "false"
+        },
+        {
+          "name": "json",
+          "shorthand": "",
+          "usage": "forward-compat no-op; JSON is the default",
+          "default": "true"
+        },
+        {
+          "name": "release-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of release-controller (env: CONTINUO_RELEASE_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "timeout",
+          "shorthand": "",
+          "usage": "gRPC deadline (env: CONTINUO_TIMEOUT)",
+          "default": ""
+        }
+      ],
+      "examples": [
+        "continuo erase tenant default --reason \"ticket 4711\" --dry-run",
+        "continuo erase tenant default --reason \"ticket 4711\""
+      ],
+      "output_schema": {
+        "dry_run": "boolean",
+        "components": [
+          {
+            "component": "string",
+            "failed_log_copies": "number",
+            "failure_messages": "number",
+            "failure_lines": "number"
+          }
+        ],
+        "total": {
+          "failed_log_copies": "number",
+          "failure_messages": "number",
+          "failure_lines": "number"
+        }
+      },
+      "exit_codes": [
+        0,
+        2,
+        4,
+        5,
+        6
+      ],
+      "mutating": true,
+      "not_for_chat": true
+    },
+    {
+      "path": "node build",
+      "short": "Run and test a model node with dbt build",
+      "long": "Run and test a model node with dbt build.\n\nUse when the user asks to build a specific dbt model now, as opposed to only\ntesting it. dbt build both materializes (runs) the model and runs its tests\nin one invocation. There is no \"no_tests\" skip for a single-node build: a\nmodel with no tests defined is still built. By default the run uses the\nmodel's current (latest) image and manifest version. Pass a past run id to\nbuild the model exactly as that run saw it.\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model) name.\n  [source-run-id]  Optional. The id of a past run of this node, as listed by\n                   \"node history\". When given, the new run reuses the image\n                   and manifest version that run used (\"release_of_run\"\n                   metadata) instead of the latest topology. The source run\n                   must have finished (succeeded, failed or cancelled) and\n                   must have included this node. Omit the argument for\n                   latest mode; an empty value is a usage error.\n\nThe initiating identity is not an argument: it is taken from the CONTINUO_ACTOR\nenvironment variable when set, otherwise run-controller records its own\nsystem identity.\n\nThis command reports acceptance, not completion. On success the new run is\nplanned and durably recorded with its first dispatches; a node the live\nrelease does not hold is refused (not_found) and no run is created.\nA task whose node another run is writing waits for that run to finish\nwriting it before it is dispatched: \"node history\" and \"schedule status\" show\nthe task pending, with wait_reason \"node_lease\" and the run it waits on\n(waiting_on_run_id).\nCheck the outcome of an accepted run with \"node history\".\n\nEach invocation sends one request id (the CONTINUO_REQUEST_ID environment\nvariable when set, otherwise a fresh UUID). CONTINUO_REQUEST_ID must be a UUID:\nany other value is refused (usage, exit 2). run-controller answers\na repeat of the same id and the same arguments with the run the first call\nstarted or cancelled and writes nothing, so a lost response is safe to retry.\nThe same id with other arguments is refused (conflict, exit 4, not retryable):\nno retry of it can succeed, so send other arguments under a new id. A call\nrefused because run-controller is unavailable, or because\nconcurrent calls of the same id kept rolling back, is sent again with the same\nid up to twice before it is reported (unavailable or conflict, retryable).\n\nOutput (stdout, JSON):\n  {\"run_id\":string,\"schedule_name\":string}\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a malformed source run id, the server rejects the identity triple, or the node is a seed set to +full_refresh: false whose columns changed (seed_full_refresh_disabled; \"node full-refresh\" overrides the setting)\n  not_found  (exit 3)  the node is not in the release the run would use, or the source run does not exist\n  conflict   (exit 4)  the source run has not finished yet, the node's schedule has an active run, or the request id was used before with other arguments\n  unavailable(exit 5)  run-controller is unreachable\n  maintenance(exit 7)  continuo is in maintenance mode; new work is refused until it is turned off (not retryable)\n  internal   (exit 6)  unexpected server error",
+      "args": [
+        "<project>",
+        "<schema>",
+        "<table>",
+        "[source-run-id]"
+      ],
+      "flags": [
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "catalog-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "dead-letter-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of dead-letter-controller (env: CONTINUO_DEAD_LETTER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -378,6 +752,12 @@
           "default": ""
         },
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -393,6 +773,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -444,6 +830,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -459,6 +851,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -523,6 +921,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -538,6 +942,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -596,6 +1006,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -611,6 +1027,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -687,6 +1109,12 @@
           "default": "0"
         },
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -702,6 +1130,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -754,7 +1188,7 @@
     {
       "path": "node full-refresh",
       "short": "Rebuild one dbt model or seed from scratch (dbt --full-refresh)",
-      "long": "Rebuild one dbt model or seed from scratch (dbt --full-refresh).\n\nUse when the user asks to fully refresh, rebuild from scratch, or re-create a\nspecific dbt model or seed — for example an incremental model whose logic or\ncolumns changed, whose normal runs only insert new rows. The node's production\ntable is dropped and rebuilt. Only this node runs; continuo does not run its\nupstream or downstream nodes. On Postgres, views that select from a model are\ndropped with it until their own models run again. Only dbt models and dbt seeds\ncan be fully refreshed; snapshots, dbt tests and python nodes are rejected.\nA seed's full refresh also rebuilds the continuo views that read it, in the same\nrun: they appear in \"run show\" as tasks whose plan_reason starts with \"rebuild:\".\nOn Postgres the seed's table is dropped, so the refresh stops before the drop\n(the seed's task fails with failure_reason unowned_dependents and lists the\nobjects) when an object continuo does not own reads the seed, unless each such\nobject is named with --acknowledge <schema>.<name>; repeat the flag for every\nobject the stopped load listed. \"node history\" lists them in blocking_objects\non the seed task that stopped. A seed set to +full_refresh: false on Postgres\nis refused (usage, exit 2) and no run is created. A project whose governing\ncommand block has no seed_full_refresh (seed) or full_refresh (model) makes the\ntask fail with failure_reason seed_full_refresh_undefined or\nfull_refresh_undefined before any container starts.\nBy default the run uses the node's current (latest) image and manifest version.\nPass a past run id to rebuild the node exactly as that run saw it.\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model or seed) name.\n  [source-run-id]  Optional. The id of a past run of this node, as listed by\n                   \"node history\". When given, the new run reuses the image\n                   and manifest version that run used (\"release_of_run\"\n                   metadata) instead of the latest topology. The source run\n                   must have finished (succeeded, failed or cancelled) and\n                   must have included this node. Omit the argument for\n                   latest mode; an empty value is a usage error.\n\nFlags:\n  --acknowledge <schema>.<name>  Repeatable. An object outside continuo that the\n                                 seed's full refresh may drop. Valid only for a\n                                 dbt seed; on a model it is a usage error. Names\n                                 are trimmed, lowercased and deduplicated by the\n                                 server.\n\nThe initiating identity is not an argument: it is taken from the CONTINUO_ACTOR\nenvironment variable when set, otherwise run-controller records its own\nsystem identity.\n\nThis command reports acceptance, not completion. On success the new run is\nplanned and durably recorded with its first dispatches. A node the live\nrelease does not hold is refused (not_found), and a node that is not a dbt\nmodel or seed is refused (usage); neither creates a run. A seed whose table the\nrefresh would not rebuild (+full_refresh: false on Postgres) is refused too\n(usage, exit 2, \"seed_full_refresh_disabled\"), and so is --acknowledge on\nanything but a seed's full refresh. If the node's project governing command\nblock defines no full_refresh (model) or seed_full_refresh (seed) command, the\nrun is accepted and fails when it executes.\nA task whose node another run is writing waits for that run to finish\nwriting it before it is dispatched: \"node history\" and \"schedule status\" show\nthe task pending, with wait_reason \"node_lease\" and the run it waits on\n(waiting_on_run_id).\nCheck the outcome of an accepted run with \"node history\".\n\nEach invocation sends one request id (the CONTINUO_REQUEST_ID environment\nvariable when set, otherwise a fresh UUID). CONTINUO_REQUEST_ID must be a UUID:\nany other value is refused (usage, exit 2). run-controller answers\na repeat of the same id and the same arguments with the run the first call\nstarted or cancelled and writes nothing, so a lost response is safe to retry.\nThe same id with other arguments is refused (conflict, exit 4, not retryable):\nno retry of it can succeed, so send other arguments under a new id. A call\nrefused because run-controller is unavailable, or because\nconcurrent calls of the same id kept rolling back, is sent again with the same\nid up to twice before it is reported (unavailable or conflict, retryable).\n\nOutput (stdout, JSON):\n  {\"run_id\":string,\"schedule_name\":string}\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a malformed source run id, the server rejects the identity triple, the seed is set to +full_refresh: false on Postgres, or --acknowledge names an object on a node that is not a seed\n  not_found  (exit 3)  the node is not in the release the run would use, or the source run does not exist\n  conflict   (exit 4)  the source run has not finished yet, the node's schedule has an active run, or the request id was used before with other arguments\n  unavailable(exit 5)  run-controller is unreachable\n  maintenance(exit 7)  continuo is in maintenance mode; new work is refused until it is turned off (not retryable)\n  internal   (exit 6)  unexpected server error",
+      "long": "Rebuild one dbt model or seed from scratch (dbt --full-refresh).\n\nUse when the user asks to fully refresh, rebuild from scratch, or re-create a\nspecific dbt model or seed — for example an incremental model whose logic or\ncolumns changed, whose normal runs only insert new rows. Run\n\"node full-refresh-preview\" with the same arguments first, show the user the plan\nit prints, and ask for approval before running this command. The node's\nproduction table is rebuilt from scratch (on Trino a seed's table is replaced, never dropped). Only this node runs; continuo does not run its\nupstream or downstream nodes. On Postgres, views that select from a model are\ndropped with it until their own models run again; on Trino and DuckDB they stay\nand may be stale. Only dbt models and dbt seeds\ncan be fully refreshed; snapshots, dbt tests and python nodes are rejected.\nA seed's full refresh also rebuilds the continuo views that read it, in the same\nrun: they appear in \"run show\" as tasks whose plan_reason starts with \"rebuild:\".\nOn every warehouse the refresh stops before the load (the seed's task fails\nwith failure_reason unowned_dependents and lists the objects) when an object\ncontinuo does not own reads the seed, unless each such object is named with\n--acknowledge <schema>.<name>; repeat the flag for every object the stopped\nload listed. \"node history\" lists them in blocking_objects on the seed task\nthat stopped. A named object is dropped: on Postgres with the seed's table, on\nTrino and DuckDB once the load has succeeded (the run's page in the ui lists each object\nit could not drop). A seed set to +full_refresh: false is fully\nrefreshed too: the request overrides the setting for this run, so the seed's\ntask runs the plain seed command (operation \"run\", plan_reason \"full refresh\nrequested by an operator; +full_refresh: false is overridden for this run, so\nthe table is dropped and created again\") and dbt creates the table again: on\nPostgres and DuckDB it drops and creates it, on Trino the seed load replaces it\n(below).\nThat task fails without a retry with failure_reason\nseed_full_refresh_macro_conflict when the project defines its own\nshould_full_refresh macro, and seed_full_refresh_kept_table when dbt kept the\ntable anyway. On Trino a seed's table is never dropped: continuo's seed load\nmacro replaces it in one commit (the override's plan_reason ends \"so the table\nis created again\"), and the seed's task\nfails without a retry with failure_reason seed_load_macro_conflict when the\nproject defines its own seed materialization for trino,\nseed_table_replace_unsupported when the seed's catalog cannot replace a table,\nseed_load_macro_unused when dbt loaded the seed without the macro, and\nseed_load_refused when continuo-dbt or the macro stopped the load before it\nchanged the table. A project whose governing\ncommand block has no seed_full_refresh (seed) or full_refresh (model) makes the\ntask fail with failure_reason seed_full_refresh_undefined or\nfull_refresh_undefined before any container starts.\nBy default the run uses the node's current (latest) image and manifest version.\nPass a past run id to rebuild the node exactly as that run saw it.\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model or seed) name.\n  [source-run-id]  Optional. The id of a past run of this node, as listed by\n                   \"node history\". When given, the new run reuses the image\n                   and manifest version that run used (\"release_of_run\"\n                   metadata) instead of the latest topology. The source run\n                   must have finished (succeeded, failed or cancelled) and\n                   must have included this node. Omit the argument for\n                   latest mode; an empty value is a usage error.\n\nFlags:\n  --acknowledge <schema>.<name>  Repeatable. An object outside continuo that the\n                                 seed's full refresh may drop. Valid only for a\n                                 dbt seed; on a model it is a usage error. Names\n                                 are trimmed, lowercased and deduplicated by the\n                                 server.\n\nThe initiating identity is not an argument: it is taken from the CONTINUO_ACTOR\nenvironment variable when set, otherwise run-controller records its own\nsystem identity.\n\nThis command reports acceptance, not completion. On success the new run is\nplanned and durably recorded with its first dispatches. A node the live\nrelease does not hold is refused (not_found), and a node that is not a dbt\nmodel or seed is refused (usage); neither creates a run, and neither does\n--acknowledge on anything but a seed's full refresh (usage). If the node's project governing command\nblock defines no full_refresh (model) or seed_full_refresh (seed) command, the\nrun is accepted and fails when it executes.\nA task whose node another run is writing waits for that run to finish\nwriting it before it is dispatched: \"node history\" and \"schedule status\" show\nthe task pending, with wait_reason \"node_lease\" and the run it waits on\n(waiting_on_run_id).\nCheck the outcome of an accepted run with \"node history\".\n\nEach invocation sends one request id (the CONTINUO_REQUEST_ID environment\nvariable when set, otherwise a fresh UUID). CONTINUO_REQUEST_ID must be a UUID:\nany other value is refused (usage, exit 2). run-controller answers\na repeat of the same id and the same arguments with the run the first call\nstarted or cancelled and writes nothing, so a lost response is safe to retry.\nThe same id with other arguments is refused (conflict, exit 4, not retryable):\nno retry of it can succeed, so send other arguments under a new id. A call\nrefused because run-controller is unavailable, or because\nconcurrent calls of the same id kept rolling back, is sent again with the same\nid up to twice before it is reported (unavailable or conflict, retryable).\n\nOutput (stdout, JSON):\n  {\"run_id\":string,\"schedule_name\":string}\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a malformed source run id, the server rejects the identity triple, or --acknowledge names an object on a node that is not a seed\n  not_found  (exit 3)  the node is not in the release the run would use, or the source run does not exist\n  conflict   (exit 4)  the source run has not finished yet, the node's schedule has an active run, or the request id was used before with other arguments\n  unavailable(exit 5)  run-controller is unreachable\n  maintenance(exit 7)  continuo is in maintenance mode; new work is refused until it is turned off (not retryable)\n  internal   (exit 6)  unexpected server error",
       "args": [
         "<project>",
         "<schema>",
@@ -769,6 +1203,12 @@
           "default": "[]",
           "chat": true,
           "repeated": true
+        },
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
         },
         {
           "name": "catalog-endpoint",
@@ -786,6 +1226,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -834,20 +1280,29 @@
       "mutating": true
     },
     {
-      "path": "node history",
-      "short": "List the recent run history of one model node",
-      "long": "List the recent run history of one model node.\n\nUse when the user wants to see the last runs of a specific dbt model, including\nwhether each run succeeded, which attempt the task reached, why its latest\nattempt failed (failure class, reason and error message), which image it ran,\nits log and result locations, and the content hash of the code it executed.\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model) name.\n\nFlags:\n  --operation  Filter history to one operation kind: run | test | build.\n               Default \"run\" (dbt run/materialize rows). \"test\" returns dbt\n               test rows; \"build\" returns dbt build rows. An unrecognized\n               value is a usage error.\n\nOutput (stdout, JSON): up to 50 runs, newest first.\n  {\"runs\":[{\"run_id\":string,\"schedule_name\":string,\"kind\":string,\n   \"run_status\":string,\"task_id\":string,\"task_status\":string,\n   \"attempt\":number,\"image_tag\":string,\n   \"created_at\":string,\"started_at\":string,\"completed_at\":string,\n   \"error_message\":string,\"failure_class\":string,\"failure_reason\":string,\n   \"log_s3_key\":string,\"run_results_uri\":string,\"operation\":string,\n   \"content_hash\":string,\n   \"wait_reason\":string,\"waiting_on_run_id\":string,\"waiting_since\":string,\n   \"blocking_objects\":[string]}]}\n  attempt is the zero-based number of the task's current attempt (0 on the\n  first try). run_status is the run's status: pending|running|cancelling|succeeded|failed|cancelled|skipped.\n  task_status is one of: pending|dispatched|queued|running|stopping|succeeded|failed|cancelled|skipped.\n  failure_class and failure_reason say why the latest attempt\n  failed. run_status, started_at, completed_at, error_message,\n  failure_class, failure_reason, log_s3_key, run_results_uri, and content_hash\n  are omitted when empty. run_results_uri points at the structured result\n  block the run's container printed — python-family nodes (python-node,\n  python-csv, python-api) always emit one, dbt nodes never do. An unknown node returns {\"runs\":[]}, not an error.\n\ncontent_hash is the node's content hash in the release the run ran on, as\nrun-controller records it; it is omitted for runs that name no release.\n\nwait_reason is node_lease while the task waits for another run to release its node:\nanother run's task is writing this node, and this run's pending task starts\nonce that write ends. waiting_on_run_id is the run writing the node (empty\nfor a moment when the node has just been freed and the task is about to be\ngranted it); waiting_since is when the wait began (RFC3339). The three are\nomitted when the task waits for nothing besides its upstreams.\n\nblocking_objects lists, as <schema>.<name>, the objects outside continuo that\nread a seed and stopped its load before the drop: it is set on a seed task\nwhose latest attempt failed with failure_reason unowned_dependents, and is []\non every other run. To let the load drop them, name each one with\n\"continuo node full-refresh <project> <schema> <table> --acknowledge\n<schema>.<name>\".\n\nIn --human mode, content_hash is rendered too: each line ends with an\nEXECUTED_HASH column (the first 12 characters of content_hash, or \"-\" when\nit is unavailable).\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, or --operation is not run|test|build\n  unavailable(exit 5)  run-controller is unreachable\n  internal   (exit 6)  unexpected server error",
+      "path": "node full-refresh-preview",
+      "short": "Show what a full refresh of one dbt model or seed would run, without running it",
+      "long": "Show what a full refresh of one dbt model or seed would run, without running it.\n\nUse before \"node full-refresh\": show the user the plan, then ask them to approve\nthe full refresh with the same arguments. It is read-only and creates no run.\n\nThe plan is the run run-controller would create for the same request: each task\nwith its operation and plan reason, the continuo views a seed's full refresh\nrebuilds in the same run, and the nodes below the seed that refresh only on\ntheir own schedule. A model's full refresh is one task. A seed's full refresh\ndrops the seed's table and loads the CSV into a new one, even when the seed sets\n+full_refresh: false: the request overrides the setting for that run\n(overrides_full_refresh_setting on the seed's task). Before the load, its\ndependents check looks at what reads the seed (dependents_check_mode \"check\"\nstops the load on an object outside continuo that is not acknowledged). On\nTrino (replaces_seed_table true) the seed's table is not dropped: continuo's\nseed load macro replaces it with the CSV's rows in one commit. On Trino and\nDuckDB (drop_semantics \"late_binding\") the views that read the seed stay and\nmay be stale, and continuo drops the acknowledged objects once the load has\nsucceeded.\n\nWhen node full-refresh would refuse the request (a node the release does not\nhold, a node type that cannot be rebuilt from scratch, --acknowledge on a node\nthat is not a seed, a source run that has not finished), the preview still\nsucceeds: \"refused\" is true, \"refusal_code\" is the error code node full-refresh\nwould exit with (not_found, usage or conflict) and \"refusal_message\" says why.\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model or seed) name.\n  [source-run-id]  Optional. The id of a past run of this node, as listed by\n                   \"node history\". When given, the new run reuses the image\n                   and manifest version that run used (\"release_of_run\"\n                   metadata) instead of the latest topology. The source run\n                   must have finished (succeeded, failed or cancelled) and\n                   must have included this node. Omit the argument for\n                   latest mode; an empty value is a usage error.\n\nFlags:\n  --acknowledge <schema>.<name>  Repeatable. An object outside continuo that the\n                                 seed's full refresh may drop, as for\n                                 node full-refresh.\n\nOutput (stdout, JSON):\n  {\"release_id\":string,\"promotion_seq\":number,\"operation\":string,\"drop_semantics\":string,\n   \"replaces_seed_table\":boolean,\n   \"tasks\":[{\"project_name\":string,\"schema_name\":string,\"table_name\":string,\"node_type\":string,\n             \"operation\":string,\"plan_reason\":string,\"rebuild_seed_key\":string,\n             \"overrides_full_refresh_setting\":boolean,\"dependents_check_mode\":string}],\n   \"refresh_on_schedule\":[{\"node_key\":string,\"schedule_name\":string,\"materialized\":string}],\n   \"refused\":boolean,\"refusal_code\":string,\"refusal_message\":string}\n  release_id is the release the run would use. A task with a rebuild_seed_key\n  rebuilds a continuo view the seed's load drops. drop_semantics is\n  \"schema_bound\" when those views are missing until rebuilt, \"late_binding\" when\n  they may be stale, and empty when no table is dropped. replaces_seed_table is\n  true when the seed's load replaces its table in one commit instead of dropping\n  it (Trino), and false otherwise. A node in\n  refresh_on_schedule with an empty schedule_name is dormant and refreshes only\n  when run by hand. tasks is empty when refused. Maintenance mode does not refuse\n  a preview.\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, or a request the server cannot parse (a malformed source run id)\n  unavailable(exit 5)  run-controller is unreachable\n  internal   (exit 6)  unexpected server error",
       "args": [
         "<project>",
         "<schema>",
-        "<table>"
+        "<table>",
+        "[source-run-id]"
       ],
       "flags": [
         {
-          "name": "operation",
+          "name": "acknowledge",
           "shorthand": "",
-          "usage": "Filter history by operation: run | test | build (default \"run\")",
-          "default": "run"
+          "usage": "an object outside continuo that the seed's full refresh may drop, as <schema>.<name>; repeat for each object the stopped load listed",
+          "default": "[]",
+          "chat": true,
+          "repeated": true
+        },
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
         },
         {
           "name": "catalog-endpoint",
@@ -865,6 +1320,124 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "human",
+          "shorthand": "",
+          "usage": "emit human text on stderr instead of JSON on stdout",
+          "default": "false"
+        },
+        {
+          "name": "json",
+          "shorthand": "",
+          "usage": "forward-compat no-op; JSON is the default",
+          "default": "true"
+        },
+        {
+          "name": "release-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of release-controller (env: CONTINUO_RELEASE_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "timeout",
+          "shorthand": "",
+          "usage": "gRPC deadline (env: CONTINUO_TIMEOUT)",
+          "default": ""
+        }
+      ],
+      "examples": [
+        "continuo node full-refresh-preview finance analytics orders",
+        "continuo node full-refresh-preview project-1 analytics seed_table_1 --acknowledge ext.finance_report"
+      ],
+      "output_schema": {
+        "release_id": "string",
+        "promotion_seq": "number",
+        "operation": "string",
+        "drop_semantics": "string",
+        "replaces_seed_table": "boolean",
+        "tasks": [
+          {
+            "project_name": "string",
+            "schema_name": "string",
+            "table_name": "string",
+            "node_type": "string",
+            "operation": "string",
+            "plan_reason": "string",
+            "rebuild_seed_key": "string",
+            "overrides_full_refresh_setting": "boolean",
+            "dependents_check_mode": "string"
+          }
+        ],
+        "refresh_on_schedule": [
+          {
+            "node_key": "string",
+            "schedule_name": "string",
+            "materialized": "string"
+          }
+        ],
+        "refused": "boolean",
+        "refusal_code": "string",
+        "refusal_message": "string"
+      },
+      "exit_codes": [
+        0,
+        2,
+        5,
+        6
+      ]
+    },
+    {
+      "path": "node history",
+      "short": "List the recent run history of one model node",
+      "long": "List the recent run history of one model node.\n\nUse when the user wants to see the last runs of a specific dbt model, including\nwhether each run succeeded, which attempt the task reached, why its latest\nattempt failed (failure class, reason and error message), which image it ran,\nits log and result locations, and the content hash of the code it executed.\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model) name.\n\nFlags:\n  --operation  Filter history to one operation kind: run | test | build.\n               Default \"run\" (dbt run/materialize rows). \"test\" returns dbt\n               test rows; \"build\" returns dbt build rows. An unrecognized\n               value is a usage error.\n\nOutput (stdout, JSON): up to 50 runs, newest first.\n  {\"runs\":[{\"run_id\":string,\"schedule_name\":string,\"kind\":string,\n   \"run_status\":string,\"task_id\":string,\"task_status\":string,\n   \"attempt\":number,\"image_tag\":string,\n   \"created_at\":string,\"started_at\":string,\"completed_at\":string,\n   \"error_message\":string,\"failure_class\":string,\"failure_reason\":string,\n   \"log_s3_key\":string,\"run_results_uri\":string,\"operation\":string,\n   \"content_hash\":string,\"node_type\":string,\n   \"wait_reason\":string,\"waiting_on_run_id\":string,\"waiting_since\":string,\n   \"blocking_objects\":[string]}]}\n  attempt is the zero-based number of the task's current attempt (0 on the\n  first try). run_status is the run's status: pending|running|cancelling|succeeded|failed|cancelled|skipped.\n  task_status is one of: pending|dispatched|queued|running|stopping|succeeded|failed|cancelled|skipped.\n  failure_class and failure_reason say why the latest attempt\n  failed. run_status, started_at, completed_at, error_message,\n  failure_class, failure_reason, log_s3_key, run_results_uri, content_hash, and\n  node_type are omitted when empty. run_results_uri points at the structured result\n  block the run's container printed — python-family nodes (python-node,\n  python-csv, python-api) always emit one, dbt nodes never do. An unknown node returns {\"runs\":[]}, not an error.\n\ncontent_hash is the node's content hash in the release the run ran on, as\nrun-controller records it. node_type is the node's type in that release: dbt-model,\ndbt-seed, dbt-snapshot, python-node, python-csv or python-api. A node that was a dbt\nmodel and is a Python node now keeps dbt-model on its older runs. Both are omitted\nfor runs that name no release.\n\nwait_reason is node_lease while the task waits for another run to release its node:\nanother run's task is writing this node, and this run's pending task starts\nonce that write ends. waiting_on_run_id is the run writing the node (empty\nfor a moment when the node has just been freed and the task is about to be\ngranted it); waiting_since is when the wait began (RFC3339). The three are\nomitted when the task waits for nothing besides its upstreams.\n\nblocking_objects lists, as <schema>.<name>, the objects outside continuo that\nread a seed and stopped its load before the drop: it is set on a seed task\nwhose latest attempt failed with failure_reason unowned_dependents, and is []\non every other run. To let the load drop them, name each one with\n\"continuo node full-refresh <project> <schema> <table> --acknowledge\n<schema>.<name>\".\n\nIn --human mode, content_hash is rendered too: each line ends with an\nEXECUTED_HASH column (the first 12 characters of content_hash, or \"-\" when\nit is unavailable).\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, or --operation is not run|test|build\n  unavailable(exit 5)  run-controller is unreachable\n  internal   (exit 6)  unexpected server error",
+      "args": [
+        "<project>",
+        "<schema>",
+        "<table>"
+      ],
+      "flags": [
+        {
+          "name": "operation",
+          "shorthand": "",
+          "usage": "Filter history by operation: run | test | build (default \"run\")",
+          "default": "run"
+        },
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "catalog-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "dead-letter-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of dead-letter-controller (env: CONTINUO_DEAD_LETTER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -916,6 +1489,7 @@
             "run_results_uri": "string",
             "operation": "string",
             "content_hash": "string",
+            "node_type": "string",
             "wait_reason": "string",
             "waiting_on_run_id": "string",
             "waiting_since": "string",
@@ -935,7 +1509,7 @@
     {
       "path": "node list",
       "short": "List the nodes with per-node run statistics",
-      "long": "List the nodes with per-node run statistics, one page at a time.\n\nUse when the user names a model but not its project or schema, wants to know\nwhich nodes exist in a project, or asks how reliable or slow a model has been.\nEach row carries the (project, schema, table) triple every other node\nsubcommand takes as arguments, so this is the command that resolves a bare\ntable name into an addressable node.\n\nStatistics cover each node's most recent 50 tasks of the selected operation.\nEvery node the live release builds is listed, one that never ran included. A\ntable continuo reads and does not build (type \"unknown-external\") is never\nlisted.\n\nArguments: none. Every filter is a flag.\n\nFlags:\n  --search     Table name to look up. Case-insensitive EXACT match on the\n               table name, not a substring: \"orders\" matches \"orders\" and\n               \"Orders\", never \"orders_daily\". Default \"\" (no filter).\n  --project    Exact project name. Default \"\" (all projects).\n  --dormant    List only dormant nodes, the ones that belong to no schedule. A\n               run started by hand executes them\n               (\"continuo node run <project> <schema> <table>\"). Default\n               false (every node of the live release).\n  --operation  Which operation's tasks feed the statistics: run | test |\n               build. Default \"run\". An unrecognized value is a usage error.\n  --limit      Page size, 1..200. Default 50. A value outside that range is\n               a usage error.\n  --offset     Number of matching rows to skip, >= 0. Default 0.\n\nOutput (stdout, JSON):\n  {\"total_count\":number,\n   \"nodes\":[{\"project_name\":string,\"schema_name\":string,\"table_name\":string,\n   \"node_type\":string,\"dormant\":bool,\n   \"task_count\":number,\"success_rate_pct\":number,\"median_duration_sec\":number,\n   \"p95_duration_sec\":number,\"flaky_rate_pct\":number,\"last_status\":string,\n   \"last_run_at\":string,\"operation\":string,\"timeout_seconds\":number,\n   \"timeout_declared\":bool}]}\n  node_type is the node's type in the live release, such as dbt-model. dormant\n  is true for a node continuo builds that belongs to no schedule: a run started\n  by hand executes it, and any run whose load of a seed drops the seed's table\n  includes it only to rebuild it, as a view or materialized view below that\n  seed. It is false for every other node, and is always present.\n  task_count is the number of the node's tasks in the statistics window (at\n  most 50). A node that never ran has task_count 0 and no last_run_at, and\n  last_status is \"\" for it; it is listed after the nodes that ran. total_count\n  is the number of nodes matching the filters regardless of paging; when it\n  exceeds offset + len(nodes), request the next page with a larger --offset.\n  median_duration_sec and p95_duration_sec are the median and the 95th\n  percentile, in seconds, of the time the succeeded attempt of each task in the\n  window took: one very slow run raises the second, not the first. Both are\n  omitted when the window has no succeeded attempt with a duration. success_rate_pct is omitted when the node has no\n  terminal task in the window; last_run_at is omitted when the node has never\n  run. For a node that ran, last_status is one of succeeded, failed,\n  running, stopping, queued, dispatched, cancelled, skipped, pending.\n  timeout_seconds is the task timeout the node's tasks get, always present: its\n  declared timeout in the live release when timeout_declared is true, else the\n  install default. No match returns {\"total_count\":0,\"nodes\":[]}, not an error.\n\nErrors:\n  usage      (exit 2)  a positional argument was given, --operation is not\n                       run|test|build, --limit is outside 1..200, or --offset\n                       is negative\n  unavailable(exit 5)  run-controller is unreachable\n  internal   (exit 6)  unexpected server error",
+      "long": "List the nodes with per-node run statistics, one page at a time.\n\nUse when the user names a model but not its project or schema, wants to know\nwhich nodes exist in a project, or asks how reliable or slow a model has been.\nEach row carries the (project, schema, table) triple every other node\nsubcommand takes as arguments, so this is the command that resolves a bare\ntable name into an addressable node.\n\nStatistics cover each node's most recent 50 tasks of the selected operation.\nEvery node the live release builds is listed, one that never ran included. A\ntable continuo reads and does not build (type \"unknown-external\") is never\nlisted.\n\nArguments: none. Every filter is a flag.\n\nFlags:\n  --search     Table name to look up. Case-insensitive EXACT match on the\n               table name, not a substring: \"orders\" matches \"orders\" and\n               \"Orders\", never \"orders_daily\". Default \"\" (no filter).\n  --project    Exact project name. Default \"\" (all projects).\n  --dormant    List only dormant nodes, the ones that belong to no schedule. A\n               run started by hand executes them\n               (\"continuo node run <project> <schema> <table>\"). Default\n               false (every node of the live release).\n  --operation  Which operation's tasks feed the statistics: run | test |\n               build. Default \"run\". An unrecognized value is a usage error.\n  --limit      Page size, 1..200. Default 50. A value outside that range is\n               a usage error.\n  --offset     Number of matching rows to skip, >= 0. Default 0.\n\nOutput (stdout, JSON):\n  {\"total_count\":number,\n   \"nodes\":[{\"project_name\":string,\"schema_name\":string,\"table_name\":string,\n   \"node_type\":string,\"dormant\":bool,\n   \"task_count\":number,\"success_rate_pct\":number,\"median_duration_sec\":number,\n   \"p95_duration_sec\":number,\"flaky_rate_pct\":number,\"last_status\":string,\n   \"last_run_at\":string,\"operation\":string,\"timeout_seconds\":number,\n   \"timeout_declared\":bool}]}\n  node_type is the node's type in the live release, such as dbt-model. dormant\n  is true for a node continuo builds that belongs to no schedule: a run started\n  by hand executes it, and any run whose load of a seed creates the seed's table again\n  includes it only to rebuild it, as a view or materialized view below that\n  seed. It is false for every other node, and is always present.\n  task_count is the number of the node's tasks in the statistics window (at\n  most 50). A node that never ran has task_count 0 and no last_run_at, and\n  last_status is \"\" for it; it is listed after the nodes that ran. total_count\n  is the number of nodes matching the filters regardless of paging; when it\n  exceeds offset + len(nodes), request the next page with a larger --offset.\n  median_duration_sec and p95_duration_sec are the median and the 95th\n  percentile, in seconds, of the time the succeeded attempt of each task in the\n  window took: one very slow run raises the second, not the first. Both are\n  omitted when the window has no succeeded attempt with a duration. success_rate_pct is omitted when the node has no\n  terminal task in the window; last_run_at is omitted when the node has never\n  run. For a node that ran, last_status is one of succeeded, failed,\n  running, stopping, queued, dispatched, cancelled, skipped, pending.\n  timeout_seconds is the task timeout the node's tasks get, always present: its\n  declared timeout in the live release when timeout_declared is true, else the\n  install default. No match returns {\"total_count\":0,\"nodes\":[]}, not an error.\n\nErrors:\n  usage      (exit 2)  a positional argument was given, --operation is not\n                       run|test|build, --limit is outside 1..200, or --offset\n                       is negative\n  unavailable(exit 5)  run-controller is unreachable\n  internal   (exit 6)  unexpected server error",
       "args": [],
       "flags": [
         {
@@ -975,6 +1549,12 @@
           "default": ""
         },
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -990,6 +1570,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1054,7 +1640,7 @@
     {
       "path": "node run",
       "short": "Start a single-node run of one model node",
-      "long": "Start a single-node run of one model node: a run of that node alone, started by hand.\n\nUse when the user asks to run, re-run, or rebuild a specific dbt model now.\nBy default the run uses the model's current (latest) image and manifest\nversion. Pass a past run id to re-run the model exactly as that run saw it.\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model) name.\n  [source-run-id]  Optional. The id of a past run of this node, as listed by\n                   \"node history\". When given, the new run reuses the image\n                   and manifest version that run used (\"release_of_run\"\n                   metadata) instead of the latest topology. The source run\n                   must have finished (succeeded, failed or cancelled) and\n                   must have included this node. Omit the argument for\n                   latest mode; an empty value is a usage error.\n\nThe initiating identity is not an argument: it is taken from the CONTINUO_ACTOR\nenvironment variable when set, otherwise run-controller records its own\nsystem identity.\n\nThis command reports acceptance, not completion. On success the new run is\nplanned and durably recorded with its first dispatches; a node the live\nrelease does not hold is refused (not_found) and no run is created.\nA task whose node another run is writing waits for that run to finish\nwriting it before it is dispatched: \"node history\" and \"schedule status\" show\nthe task pending, with wait_reason \"node_lease\" and the run it waits on\n(waiting_on_run_id).\nCheck the outcome of an accepted run with \"node history\".\n\nEach invocation sends one request id (the CONTINUO_REQUEST_ID environment\nvariable when set, otherwise a fresh UUID). CONTINUO_REQUEST_ID must be a UUID:\nany other value is refused (usage, exit 2). run-controller answers\na repeat of the same id and the same arguments with the run the first call\nstarted or cancelled and writes nothing, so a lost response is safe to retry.\nThe same id with other arguments is refused (conflict, exit 4, not retryable):\nno retry of it can succeed, so send other arguments under a new id. A call\nrefused because run-controller is unavailable, or because\nconcurrent calls of the same id kept rolling back, is sent again with the same\nid up to twice before it is reported (unavailable or conflict, retryable).\n\nOutput (stdout, JSON):\n  {\"run_id\":string,\"schedule_name\":string}\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a malformed source run id, or the server rejects the identity triple\n  not_found  (exit 3)  the node is not in the release the run would use, or the source run does not exist\n  conflict   (exit 4)  the source run has not finished yet, the node's schedule has an active run, or the request id was used before with other arguments\n  unavailable(exit 5)  run-controller is unreachable\n  maintenance(exit 7)  continuo is in maintenance mode; new work is refused until it is turned off (not retryable)\n  internal   (exit 6)  unexpected server error",
+      "long": "Start a single-node run of one model node: a run of that node alone, started by hand.\n\nUse when the user asks to run, re-run, or rebuild a specific dbt model now.\nBy default the run uses the model's current (latest) image and manifest\nversion. Pass a past run id to re-run the model exactly as that run saw it.\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model) name.\n  [source-run-id]  Optional. The id of a past run of this node, as listed by\n                   \"node history\". When given, the new run reuses the image\n                   and manifest version that run used (\"release_of_run\"\n                   metadata) instead of the latest topology. The source run\n                   must have finished (succeeded, failed or cancelled) and\n                   must have included this node. Omit the argument for\n                   latest mode; an empty value is a usage error.\n\nThe initiating identity is not an argument: it is taken from the CONTINUO_ACTOR\nenvironment variable when set, otherwise run-controller records its own\nsystem identity.\n\nThis command reports acceptance, not completion. On success the new run is\nplanned and durably recorded with its first dispatches; a node the live\nrelease does not hold is refused (not_found) and no run is created.\nA task whose node another run is writing waits for that run to finish\nwriting it before it is dispatched: \"node history\" and \"schedule status\" show\nthe task pending, with wait_reason \"node_lease\" and the run it waits on\n(waiting_on_run_id).\nCheck the outcome of an accepted run with \"node history\".\n\nEach invocation sends one request id (the CONTINUO_REQUEST_ID environment\nvariable when set, otherwise a fresh UUID). CONTINUO_REQUEST_ID must be a UUID:\nany other value is refused (usage, exit 2). run-controller answers\na repeat of the same id and the same arguments with the run the first call\nstarted or cancelled and writes nothing, so a lost response is safe to retry.\nThe same id with other arguments is refused (conflict, exit 4, not retryable):\nno retry of it can succeed, so send other arguments under a new id. A call\nrefused because run-controller is unavailable, or because\nconcurrent calls of the same id kept rolling back, is sent again with the same\nid up to twice before it is reported (unavailable or conflict, retryable).\n\nOutput (stdout, JSON):\n  {\"run_id\":string,\"schedule_name\":string}\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a malformed source run id, the server rejects the identity triple, or the node is a seed set to +full_refresh: false whose columns changed (seed_full_refresh_disabled; \"node full-refresh\" overrides the setting)\n  not_found  (exit 3)  the node is not in the release the run would use, or the source run does not exist\n  conflict   (exit 4)  the source run has not finished yet, the node's schedule has an active run, or the request id was used before with other arguments\n  unavailable(exit 5)  run-controller is unreachable\n  maintenance(exit 7)  continuo is in maintenance mode; new work is refused until it is turned off (not retryable)\n  internal   (exit 6)  unexpected server error",
       "args": [
         "<project>",
         "<schema>",
@@ -1062,6 +1648,12 @@
         "[source-run-id]"
       ],
       "flags": [
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
         {
           "name": "catalog-endpoint",
           "shorthand": "",
@@ -1078,6 +1670,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1136,6 +1734,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -1151,6 +1755,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1220,6 +1830,12 @@
           "default": ""
         },
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -1235,6 +1851,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1299,6 +1921,12 @@
           "default": "20"
         },
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -1314,6 +1942,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1358,7 +1992,7 @@
     {
       "path": "precedents",
       "short": "Look up how a classified failure was rejected and fixed before",
-      "long": "Look up how a classified failure was rejected and fixed before.\n\nUse when an LLM needs to answer \"how was this exact error solved before?\" for\na validation rejection: has this same failure signature — or the same\n(category, reason) pair — been seen and resolved on a prior release, and if\nso, what changed to fix it.\n\nArguments:\n  signature  Optional positional form of --signature. At most one positional\n             argument is accepted.\n\nSelectors (precedence: --signature, then the positional signature, then\n--category/--reason):\n  --signature  The exact classifier signature to match. Wins over a\n               positional signature when both are given.\n  --category   Together with --reason, matches every rejection sharing that\n               (category, reason) pair. Both must be set to use this form.\n  --reason     See --category.\n\nFlags:\n  --limit         Caps the number of precedents returned, resolved-first then\n                  newest. 0 (the default) applies the server default of 5;\n                  the server clamps the maximum to 20 — this command does not\n                  re-implement that clamp client-side.\n  --include-code  Also return the failing candidate's raw code and the\n                  resolving version's raw code. The error excerpt and the\n                  resolution diff are ALWAYS included regardless of this\n                  flag; the diff is capped server-side at 8 KiB with a\n                  truncated flag set on any diff that was cut.\n\nOutput (stdout, JSON):\n  {\"precedents\":[{\"release_id\":string,\"node_id\":string,\"stage\":string,\n   \"category\":string,\"reason\":string,\"error_excerpt\":string,\n   \"rejected_at\":string,\"failing_code\":string,\"resolved\":bool,\n   \"resolving_version\":{\"version_seq\":number,\"content_hash\":string,\n   \"release_id\":string,\"repo\":string,\"commit_sha\":string,\n   \"promoted_at\":string,\"raw_code\":string},\"resolution_diff\":string,\n   \"resolution_diff_truncated\":bool,\n   \"fixes\":[{\"fix_id\":string,\"pr_url\":string,\"pr_number\":number,\n   \"pr_state\":string}]}]}\n  failing_code and resolving_version.raw_code are only populated when\n  --include-code is set. resolving_version is omitted when resolved is false.\n  fixes[].pr_state is the PR's current state: \"open\" until catalog records\n  how the PR closed, then \"merged\" or \"rejected\".\n\nAn unknown signature — or an unseen (category, reason) pair — is NOT an\nerror: it returns an empty precedents list with exit 0, because \"no\nprecedent\" is a valid answer to the question this command asks.\n\nErrors:\n  usage      (exit 2)  more than one positional argument was given, or\n                        neither a signature (--signature or positional) nor a\n                        complete --category and --reason pair was given\n  unavailable(exit 5)  catalog is unreachable\n  internal   (exit 6)  unexpected server error",
+      "long": "Look up how a classified failure was rejected and fixed before.\n\nUse when an LLM needs to answer \"how was this exact error solved before?\" for\na validation rejection: has this same failure signature — or the same\n(category, reason) pair — been seen and resolved on a prior release, and if\nso, what changed to fix it.\n\nArguments:\n  signature  Optional positional form of --signature. At most one positional\n             argument is accepted.\n\nSelectors (precedence: --signature, then the positional signature, then\n--category/--reason):\n  --signature  The exact classifier signature to match. Wins over a\n               positional signature when both are given.\n  --category   Together with --reason, matches every rejection sharing that\n               (category, reason) pair. Both must be set to use this form.\n  --reason     See --category.\n\nFlags:\n  --limit         Caps the number of precedents returned, resolved-first then\n                  newest. 0 (the default) applies the server default of 5;\n                  the server clamps the maximum to 20 — this command does not\n                  re-implement that clamp client-side.\n  --include-code  Also return the failing candidate's raw code and the\n                  resolving version's raw code. The error excerpt and the\n                  resolution diff are ALWAYS included regardless of this\n                  flag; the diff is capped server-side at 8 KiB with a\n                  truncated flag set on any diff that was cut.\n\nOutput (stdout, JSON):\n  {\"precedents\":[{\"release_id\":string,\"node_id\":string,\"stage\":string,\n   \"category\":string,\"reason\":string,\"error_excerpt\":string,\n   \"rejected_at\":string,\"erased_at\":string,\"failing_code\":string,\"resolved\":bool,\n   \"resolving_version\":{\"version_seq\":number,\"content_hash\":string,\n   \"release_id\":string,\"repo\":string,\"commit_sha\":string,\n   \"promoted_at\":string,\"raw_code\":string},\"resolution_diff\":string,\n   \"resolution_diff_truncated\":bool,\n   \"fixes\":[{\"fix_id\":string,\"pr_url\":string,\"pr_number\":number,\n   \"pr_state\":string}]}]}\n  failing_code and resolving_version.raw_code are only populated when\n  --include-code is set. resolving_version is omitted when resolved is false.\n  fixes[].pr_state is the PR's current state: \"open\" until catalog records\n  how the PR closed, then \"merged\" or \"rejected\".\n  erased_at is when a failed-log erasure removed the precedent's failure\n  line (error_excerpt, then empty) and log address; empty when never erased.\n\nAn unknown signature — or an unseen (category, reason) pair — is NOT an\nerror: it returns an empty precedents list with exit 0, because \"no\nprecedent\" is a valid answer to the question this command asks.\n\nErrors:\n  usage      (exit 2)  more than one positional argument was given, or\n                        neither a signature (--signature or positional) nor a\n                        complete --category and --reason pair was given\n  unavailable(exit 5)  catalog is unreachable\n  internal   (exit 6)  unexpected server error",
       "args": [
         "[signature]"
       ],
@@ -1394,6 +2028,12 @@
           "default": ""
         },
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -1409,6 +2049,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1460,6 +2106,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -1475,6 +2127,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1521,12 +2179,18 @@
     {
       "path": "run attempts",
       "short": "List the attempts of a run's tasks, or of one task",
-      "long": "List the attempts of a run's tasks, or of one task.\n\nUse when the user asks why a task failed, how often it was retried, how long an\nattempt took, or where its logs and results are. \"run show\" gives each task's\nlatest failure; this lists every attempt with its timings and error.\n\nArguments:\n  <run-id>   The UUID of the run.\n  [task-id]  Optional. The UUID of one task of the run (the task_id of \"run graph\");\n             only that task's attempts are listed. A blank value is refused.\n\nOutput (stdout, JSON):\n  {\"attempts\":[{\"task_id\":string,\"attempt\":number,\"job_name\":string,\"status\":string,\n                \"failure_class\":string,\"failure_reason\":string,\"exit_code\":number,\n                \"dispatched_at\":string,\"queued_at\":string,\"started_at\":string,\n                \"finished_at\":string,\"execution_seconds\":number,\"error_message\":string,\n                \"log_s3_key\":string,\"run_results_uri\":string}],\n   \"total_count\":number}\n  Attempts are ordered by task id, then attempt number (0-based). status is one of\n  dispatched|queued|running|succeeded|failed|stopped. failure_class and failure_reason\n  are set only for a failed attempt; a timestamp, error_message, log_s3_key and\n  run_results_uri are omitted until recorded. Timestamps are RFC3339 in UTC.\n  exit_code 0 is a clean exit only for a succeeded attempt; it is also what an\n  unknown exit code reads as.\n  The output is ONE page of at most 200 attempts, in that order. total_count counts every\n  attempt the filter matches: when it exceeds the length of \"attempts\", the list is\n  truncated, so name a task-id to read one task's attempts.\n  An unknown run, or a task the run does not have, lists nothing and exits 0.\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a blank task id, or an id that is not a UUID\n  unavailable(exit 5)  run-controller is unreachable\n  internal   (exit 6)  unexpected server error",
+      "long": "List the attempts of a run's tasks, or of one task.\n\nUse when the user asks why a task failed, how often it was retried, how long an\nattempt took and where that time went (waiting for continuo, waiting for\nKubernetes, starting dbt or Python, waiting for the warehouse, or working), how much\nCPU time and memory it used, or where its logs and results are. \"run show\" gives each\ntask's latest failure; this lists every attempt with its timings and error, and\n\"run queries\" lists the queries of one attempt.\n\nArguments:\n  <run-id>   The UUID of the run.\n  [task-id]  Optional. The UUID of one task of the run (the task_id of \"run graph\");\n             only that task's attempts are listed. A blank value is refused.\n\nOutput (stdout, JSON):\n  {\"attempts\":[{\"task_id\":string,\"attempt\":number,\"job_name\":string,\"status\":string,\n                \"failure_class\":string,\"failure_reason\":string,\"exit_code\":number,\n                \"dispatched_at\":string,\"queued_at\":string,\"started_at\":string,\n                \"finished_at\":string,\"execution_seconds\":number,\n                \"telemetry\":{\"stages\":[{\"stage\":string,\"state\":string,\"milliseconds\":number}],\n                             \"whole_milliseconds\":number,\"task_ready_at\":string,\n                             \"job_created_at\":string,\"pod_has_machine_at\":string,\n                             \"main_container_started_at\":string,\"code_started_at\":string,\n                             \"runtime_exited_at\":string,\"end_recorded_at\":string,\n                             \"pod_name\":string,\"machine_name\":string,\n                             \"cpu_time_milliseconds\":number,\"memory_peak_bytes\":number,\n                             \"query_totals\":[{\"kind\":string,\"count\":number,\n                                              \"milliseconds\":number,\"rows\":number}]},\n                \"error_message\":string,\"log_s3_key\":string,\"run_results_uri\":string}],\n   \"total_count\":number}\n  Attempts are ordered by task id, then attempt number (0-based). status is one of\n  dispatched|queued|running|succeeded|failed|stopped. failure_class and failure_reason\n  are set only for a failed attempt; a timestamp, error_message, log_s3_key and\n  run_results_uri are omitted until recorded. Timestamps are RFC3339 in UTC.\n  exit_code 0 is a clean exit only for a succeeded attempt; it is also what an\n  unknown exit code reads as.\n  telemetry says where the attempt's time went. stages are the parts of that time in\n  the order they happened, and add up to whole_milliseconds when none is unknown:\n    continuo_lease_wait  the task was ready but waited for its node's write lease, which\n                         another run's task held; only a task's first attempt has it\n    continuo_wait        from its dispatch until its Job was created\n    kubernetes_wait      until Kubernetes gave its pod a machine\n    kubernetes_start     until the main container started, image downloads and init steps\n                         included\n    runtime_start        until dbt or Python handed over to the node's code, its queries\n                         left out\n    warehouse_time       at least one query was waited for, dbt's own and those sent\n                         before the node's code started included\n    runtime_work         the node's code ran, outside its queries; missing when the code\n                         never started\n    runtime              in place of the three before it while the attempt goes on, and\n                         when it ended with no breakdown: nobody told how the time of its\n                         runtime splits up\n    continuo_end         until continuo recorded the attempt's end\n  state is one of ended|current|unknown. current is the stage the attempt is in now,\n  with its milliseconds so far. unknown means continuo was not told when the stage\n  started, when it ended or whether the attempt got to it, as when the attempt's pod\n  was gone before continuo saw its main container end: it has no milliseconds and does\n  not mean 0. A stage the attempt did not reach is not listed. The times of telemetry\n  are when the task was ready, its Job was created, its pod got its machine, its main\n  container started, the node's code started, its runtime exited and continuo recorded its\n  end, each omitted while unknown. They have milliseconds, and so do dispatched_at and\n  queued_at; started_at and finished_at, the main container's, are in whole seconds, as\n  Kubernetes tells them.\n  cpu_time_milliseconds is the CPU time the main container used (one second on two cores\n  is 2000) and memory_peak_bytes the most memory it used at once. Each is omitted when it\n  was not measured, which does not mean 0. query_totals are the attempt's queries that\n  ended, as its pod told them, added up per kind, the first SQL keyword of a query; rows\n  is omitted when the warehouse reported none. query_totals is omitted when the pod told\n  of no query and when there is no breakdown. All three come with the attempt's end.\n  telemetry is omitted for an attempt that was refused before its dispatch.\n  The output is ONE page of at most 200 attempts, in that order. total_count counts every\n  attempt the filter matches: when it exceeds the length of \"attempts\", the list is\n  truncated, so name a task-id to read one task's attempts.\n  An unknown run, or a task the run does not have, lists nothing and exits 0.\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a blank task id, or an id that is not a UUID\n  unavailable(exit 5)  run-controller is unreachable\n  internal   (exit 6)  unexpected server error",
       "args": [
         "<run-id>",
         "[task-id]"
       ],
       "flags": [
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
         {
           "name": "catalog-endpoint",
           "shorthand": "",
@@ -1543,6 +2207,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1589,6 +2259,35 @@
             "started_at": "string",
             "finished_at": "string",
             "execution_seconds": "number",
+            "telemetry": {
+              "stages": [
+                {
+                  "stage": "string",
+                  "state": "string",
+                  "milliseconds": "number"
+                }
+              ],
+              "whole_milliseconds": "number",
+              "task_ready_at": "string",
+              "job_created_at": "string",
+              "pod_has_machine_at": "string",
+              "main_container_started_at": "string",
+              "code_started_at": "string",
+              "runtime_exited_at": "string",
+              "end_recorded_at": "string",
+              "pod_name": "string",
+              "machine_name": "string",
+              "cpu_time_milliseconds": "number",
+              "memory_peak_bytes": "number",
+              "query_totals": [
+                {
+                  "kind": "string",
+                  "count": "number",
+                  "milliseconds": "number",
+                  "rows": "number"
+                }
+              ]
+            },
             "error_message": "string",
             "log_s3_key": "string",
             "run_results_uri": "string"
@@ -1613,6 +2312,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -1628,6 +2333,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1697,6 +2408,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -1712,6 +2429,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1774,15 +2497,20 @@
       ]
     },
     {
-      "path": "run rebase",
-      "short": "Restart a failed or cancelled run from its failure on the live release",
-      "long": "Restart a failed or cancelled run from its failure on the live release.\n\nUse when the user asks to restart a failed or cancelled run from its failure on\nthe newest code. Always run \"run rebase-preview\" first, show the user its counts\n(how many nodes run, how many are new, changed upstream or inherited), ask for\napproval, and only then run this command with the release_id the preview printed.\nThe release id makes the approval binding: if the live release moved since the\npreview, the rebase is refused and nothing is started.\n\nThe new run keeps the source's schedule name and runs on the live release. It\nre-executes the source's tasks that did not succeed, the live schedule's nodes\nthe source never ran, everything below them and, with with-changed-upstream,\nevery changed node upstream of those. Every other success is inherited.\n\nArguments:\n  <run-id>                The UUID of the failed or cancelled run to rebase from.\n  <release-id>            The release_id \"run rebase-preview\" printed, which must still\n                          be the live release. Required and must be non-empty.\n  [with-changed-upstream] Optional: \"true\" or \"false\" (default false); pass the value\n                          that was previewed. Any other value is refused.\n\nOutput (stdout, JSON):\n  {\"run_id\":string,\"schedule_name\":string}\n  run_id is the id of the new run; schedule_name is the source run's schedule.\n\nEach invocation sends one request id (the CONTINUO_REQUEST_ID environment\nvariable when set, otherwise a fresh UUID). CONTINUO_REQUEST_ID must be a UUID:\nany other value is refused (usage, exit 2). run-controller answers\na repeat of the same id and the same arguments with the run the first call\nstarted or cancelled and writes nothing, so a lost response is safe to retry.\nThe same id with other arguments is refused (conflict, exit 4, not retryable):\nno retry of it can succeed, so send other arguments under a new id. A call\nrefused because run-controller is unavailable, or because\nconcurrent calls of the same id kept rolling back, is sent again with the same\nid up to twice before it is reported (unavailable or conflict, retryable).\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a blank run id or release id, [with-changed-upstream] not true or false, or the run id is not a UUID\n  not_found  (exit 3)  no run with that id\n  conflict   (exit 4)  the live release is not <release-id> (not retryable: the message says to run \"continuo run rebase-preview\" again and use its new release_id), the run is not failed or cancelled, has no task that did not succeed, names no release, is a test run, leaves nothing to re-execute, or its schedule already has an active run; or the request id was used before with other arguments\n  unavailable(exit 5)  run-controller is unreachable\n  maintenance(exit 7)  continuo is in maintenance mode; new work is refused until it is turned off (not retryable)\n  internal   (exit 6)  unexpected server error",
+      "path": "run queries",
+      "short": "List the queries one attempt sent its warehouse",
+      "long": "List the queries one attempt sent its warehouse, or the slowest of them.\n\nUse when the user asks which queries made a node slow, what its warehouse time went\ninto, what dbt itself asked the warehouse, or which query failed. \"run attempts\" gives\nthe task id, the number and the warehouse time of each attempt.\n\nArguments:\n  <task-id>  The UUID of the task (the task_id of \"run attempts\" and \"run graph\").\n  <attempt>  The number of the attempt, from 0 (the attempt of \"run attempts\").\n\nOutput (stdout, JSON):\n  {\"state\":string,\n   \"queries\":[{\"position\":number,\"kind\":string,\"table\":string,\n               \"sent_after_milliseconds\":number,\"milliseconds\":number,\"rows\":number,\n               \"before_code_start\":boolean,\"failed\":boolean}],\n   \"total_count\":number,\n   \"totals\":[{\"kind\":string,\"count\":number,\"milliseconds\":number,\"rows\":number}]}\n  state says what became of the list, which is empty in every state but listed:\n    listed        the list is there; it is empty when the attempt sent no query, or ended\n                  before it told of one\n    not_ended     the attempt goes on, and its queries are told with its end\n    no_breakdown  nobody told how the time of the attempt's runtime splits up, so nothing\n                  is known of its queries; also when the attempt never got to its runtime\n    lost          the list did not reach continuo, for example because the worker\n                  restarted, so only the totals are known\n    deleted       the list was older than this install keeps query lists (90 days, unless\n                  its admin set another number); the totals stay\n  total_count counts the queries that ended, as the attempt's pod told them, and totals\n  adds them up per kind. A query that still waited for its answer when dbt exited counts\n  as one that failed. One that still ran when the Python runtime exited is in neither.\n  Nor are the last queries of a main container that was killed at once, such as for its\n  memory. When total_count exceeds the length of \"queries\", the list holds the slowest\n  ones, at most 300 of them.\n  The list is in the order the queries were sent. position is a query's place among all\n  the attempt's queries, from 1. kind is its first SQL keyword, such as SELECT, or OTHER.\n  table is the table it is about, omitted when the node's runtime named none: dbt never\n  names one, and Python only the table the node writes.\n  sent_after_milliseconds is how long after the start of the main container it was sent,\n  and milliseconds how long the attempt waited for its answer. rows is omitted when the\n  warehouse reported none. before_code_start is true for a query sent before the node's\n  code started, such as the ones dbt sends for itself. failed is true for one that failed,\n  or still waited for its answer when dbt exited.\n  continuo never keeps the text of a query.\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a task id that is blank or not a UUID, or\n                       an attempt that is not a whole number of 0 or more\n  not_found  (exit 3)  there is no such attempt\n  unavailable(exit 5)  run-controller is unreachable\n  internal   (exit 6)  unexpected server error",
       "args": [
-        "<run-id>",
-        "<release-id>",
-        "[with-changed-upstream]"
+        "<task-id>",
+        "<attempt>"
       ],
       "flags": [
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
         {
           "name": "catalog-endpoint",
           "shorthand": "",
@@ -1799,6 +2527,112 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "human",
+          "shorthand": "",
+          "usage": "emit human text on stderr instead of JSON on stdout",
+          "default": "false"
+        },
+        {
+          "name": "json",
+          "shorthand": "",
+          "usage": "forward-compat no-op; JSON is the default",
+          "default": "true"
+        },
+        {
+          "name": "release-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of release-controller (env: CONTINUO_RELEASE_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "timeout",
+          "shorthand": "",
+          "usage": "gRPC deadline (env: CONTINUO_TIMEOUT)",
+          "default": ""
+        }
+      ],
+      "examples": [
+        "continuo run queries 7c9e6679-7425-40de-944b-e07fc1f90ae7 0"
+      ],
+      "output_schema": {
+        "state": "string",
+        "queries": [
+          {
+            "position": "number",
+            "kind": "string",
+            "table": "string",
+            "sent_after_milliseconds": "number",
+            "milliseconds": "number",
+            "rows": "number",
+            "before_code_start": "boolean",
+            "failed": "boolean"
+          }
+        ],
+        "total_count": "number",
+        "totals": [
+          {
+            "kind": "string",
+            "count": "number",
+            "milliseconds": "number",
+            "rows": "number"
+          }
+        ]
+      },
+      "exit_codes": [
+        0,
+        2,
+        3,
+        5,
+        6
+      ]
+    },
+    {
+      "path": "run rebase",
+      "short": "Restart a failed or cancelled run from its failure on the live release",
+      "long": "Restart a failed or cancelled run from its failure on the live release.\n\nUse when the user asks to restart a failed or cancelled run from its failure on\nthe newest code. Always run \"run rebase-preview\" first, show the user its counts\n(how many nodes run, how many are new, changed upstream or inherited), ask for\napproval, and only then run this command with the release_id the preview printed.\nThe release id makes the approval binding: if the live release moved since the\npreview, the rebase is refused and nothing is started.\n\nThe new run keeps the source's schedule name and runs on the live release. It\nre-executes the source's tasks that did not succeed, the live schedule's nodes\nthe source never ran, everything below them and, with with-changed-upstream,\nevery changed node upstream of those. Every other success is inherited.\n\nArguments:\n  <run-id>                The UUID of the failed or cancelled run to rebase from.\n  <release-id>            The release_id \"run rebase-preview\" printed, which must still\n                          be the live release. Required and must be non-empty.\n  [with-changed-upstream] Optional: \"true\" or \"false\" (default false); pass the value\n                          that was previewed. Any other value is refused.\n\nOutput (stdout, JSON):\n  {\"run_id\":string,\"schedule_name\":string}\n  run_id is the id of the new run; schedule_name is the source run's schedule.\n\nEach invocation sends one request id (the CONTINUO_REQUEST_ID environment\nvariable when set, otherwise a fresh UUID). CONTINUO_REQUEST_ID must be a UUID:\nany other value is refused (usage, exit 2). run-controller answers\na repeat of the same id and the same arguments with the run the first call\nstarted or cancelled and writes nothing, so a lost response is safe to retry.\nThe same id with other arguments is refused (conflict, exit 4, not retryable):\nno retry of it can succeed, so send other arguments under a new id. A call\nrefused because run-controller is unavailable, or because\nconcurrent calls of the same id kept rolling back, is sent again with the same\nid up to twice before it is reported (unavailable or conflict, retryable).\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a blank run id or release id, [with-changed-upstream] not true or false, or the run id is not a UUID\n  not_found  (exit 3)  no run with that id\n  conflict   (exit 4)  the live release is not <release-id> (not retryable: the message says to run \"continuo run rebase-preview\" again and use its new release_id), the run is not failed or cancelled, has no task that did not succeed, names no release, is a test run, leaves nothing to re-execute, or its schedule already has an active run; or the request id was used before with other arguments\n  unavailable(exit 5)  run-controller is unreachable\n  maintenance(exit 7)  continuo is in maintenance mode; new work is refused until it is turned off (not retryable)\n  internal   (exit 6)  unexpected server error",
+      "args": [
+        "<run-id>",
+        "<release-id>",
+        "[with-changed-upstream]"
+      ],
+      "flags": [
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "catalog-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "dead-letter-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of dead-letter-controller (env: CONTINUO_DEAD_LETTER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1854,6 +2688,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -1869,6 +2709,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -1937,6 +2783,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -1952,6 +2804,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2006,6 +2864,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2021,6 +2885,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2101,6 +2971,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2116,6 +2992,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2172,6 +3054,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2187,6 +3075,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2234,11 +3128,17 @@
     {
       "path": "schedule graph",
       "short": "Show the dependency graph for the named schedule",
-      "long": "Show the dependency graph for the named schedule.\n\nUse when the user wants the topology (nodes and edges) of a schedule: the nodes\nof the live release that belong to it, the nodes of other schedules and the\ndormant nodes (nodes continuo builds that belong to no schedule) that feed them\none hop upstream, and the edges among them.\n\nArguments:\n  <schedule-name>  The schedule whose graph to fetch.\n\nOutput (stdout, JSON):\n  {\"schedule_name\":string,\n   \"nodes\":[{\"table_name\":string,\"schema_name\":string,\"project_name\":string,\n             \"node_type\":string,\"dormant\":boolean}],\n   \"edges\":[{\"from_node_id\":string,\"to_node_id\":string}]}\n  A node id is \"project.schema.table\"; an edge runs from the dependent node to\n  its dependency.\n  A node of type \"unknown-external\" is a table continuo reads and does not build:\n  its \"project_name\" is empty, so its node id starts with a dot\n  (\".raw.external_probe\"), nothing runs it, and \"continuo node\" commands cannot\n  address it.\n  \"dormant\" is true for a node continuo builds that belongs to no schedule: it\n  is in this graph as an upstream of a node that reads it, and a run started by\n  hand executes it\n  (\"continuo node run <project> <schema> <table>\"). No cron or schedule run\n  includes it, except to rebuild a dormant view or materialized view below a\n  seed: a run whose load of that seed drops the seed's table rebuilds it, and a\n  rerun or rebase of that run rebuilds it again if the rebuild did not finish.\n  It is false for every other node, an \"unknown-external\" one included.\n\nA schedule the live release does not hold returns {\"nodes\":[],\"edges\":[]}, not\nan error.\n\nErrors:\n  usage      (exit 2)  wrong number of arguments\n  unavailable(exit 5)  run-controller is unreachable\n  internal   (exit 6)  unexpected server error",
+      "long": "Show the dependency graph for the named schedule.\n\nUse when the user wants the topology (nodes and edges) of a schedule: the nodes\nof the live release that belong to it, the nodes of other schedules and the\ndormant nodes (nodes continuo builds that belong to no schedule) that feed them\none hop upstream, and the edges among them.\n\nArguments:\n  <schedule-name>  The schedule whose graph to fetch.\n\nOutput (stdout, JSON):\n  {\"schedule_name\":string,\n   \"nodes\":[{\"table_name\":string,\"schema_name\":string,\"project_name\":string,\n             \"node_type\":string,\"dormant\":boolean}],\n   \"edges\":[{\"from_node_id\":string,\"to_node_id\":string}]}\n  A node id is \"project.schema.table\"; an edge runs from the dependent node to\n  its dependency.\n  A node of type \"unknown-external\" is a table continuo reads and does not build:\n  its \"project_name\" is empty, so its node id starts with a dot\n  (\".raw.external_probe\"), nothing runs it, and \"continuo node\" commands cannot\n  address it.\n  \"dormant\" is true for a node continuo builds that belongs to no schedule: it\n  is in this graph as an upstream of a node that reads it, and a run started by\n  hand executes it\n  (\"continuo node run <project> <schema> <table>\"). No cron or schedule run\n  includes it, except to rebuild a dormant view or materialized view below a\n  seed: a run whose load of that seed creates the seed's table again rebuilds it, and a\n  rerun or rebase of that run rebuilds it again if the rebuild did not finish.\n  It is false for every other node, an \"unknown-external\" one included.\n\nA schedule the live release does not hold returns {\"nodes\":[],\"edges\":[]}, not\nan error.\n\nErrors:\n  usage      (exit 2)  wrong number of arguments\n  unavailable(exit 5)  run-controller is unreachable\n  internal   (exit 6)  unexpected server error",
       "args": [
         "<schedule-name>"
       ],
       "flags": [
+        {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
         {
           "name": "catalog-endpoint",
           "shorthand": "",
@@ -2255,6 +3155,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2317,6 +3223,12 @@
       "args": [],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2332,6 +3244,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2400,6 +3318,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2415,6 +3339,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2473,6 +3403,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2488,6 +3424,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2540,6 +3482,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2555,6 +3503,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2614,6 +3568,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2629,6 +3589,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2684,6 +3650,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2699,6 +3671,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2761,6 +3739,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2776,6 +3760,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2840,6 +3830,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2855,6 +3851,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {
@@ -2935,6 +3937,12 @@
       ],
       "flags": [
         {
+          "name": "agent-remediation-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of agent-remediation (env: CONTINUO_AGENT_REMEDIATION_ADDR)",
+          "default": ""
+        },
+        {
           "name": "catalog-endpoint",
           "shorthand": "",
           "usage": "gRPC address of catalog (env: CONTINUO_CATALOG_ADDR)",
@@ -2950,6 +3958,12 @@
           "name": "endpoint",
           "shorthand": "",
           "usage": "gRPC address of run-controller (env: CONTINUO_RUN_CONTROLLER_ADDR)",
+          "default": ""
+        },
+        {
+          "name": "execution-endpoint",
+          "shorthand": "",
+          "usage": "gRPC address of execution-controller's internal port (env: CONTINUO_EXECUTION_CONTROLLER_ADDR)",
           "default": ""
         },
         {

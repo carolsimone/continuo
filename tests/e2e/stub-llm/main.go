@@ -3,6 +3,11 @@
 // responses so the agent-chat and agent-remediation openai adapters can be
 // exercised without a real LLM.
 //
+// A request whose tools hold a parameter name Anthropic's API refuses is
+// answered 400, as that API answers it, whatever the request asks for. The
+// chart's default model provider is anthropic, so a tool list this stub took
+// and that API refuses would leave a chat that answers nothing.
+//
 // Routing logic (evaluated in order):
 //
 //  1. propose_fix mode: when the request body contains a tool named "propose_fix"
@@ -51,6 +56,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -97,6 +104,28 @@ type toolParams struct {
 	Properties map[string]json.RawMessage `json:"properties"`
 }
 
+// parameterName is the pattern Anthropic's API holds every tool parameter name
+// to.
+var parameterName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
+
+// refusedParameter returns the first tool parameter whose name Anthropic's API
+// refuses, with the name of its tool. refused is false when it accepts them all.
+func refusedParameter(tools []toolDef) (tool, parameter string, refused bool) {
+	for _, t := range tools {
+		names := make([]string, 0, len(t.Function.Parameters.Properties))
+		for name := range t.Function.Parameters.Properties {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if !parameterName.MatchString(name) {
+				return t.Function.Name, name, true
+			}
+		}
+	}
+	return "", "", false
+}
+
 func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -106,6 +135,11 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	var req requestPayload
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+
+	if tool, parameter, refused := refusedParameter(req.Tools); refused {
+		http.Error(w, fmt.Sprintf("tool %q: parameter name %q should match pattern '%s'", tool, parameter, parameterName), http.StatusBadRequest)
 		return
 	}
 

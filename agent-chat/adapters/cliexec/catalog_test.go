@@ -2,6 +2,7 @@ package cliexec
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,6 +57,60 @@ func TestCatalog_ExcludesDescribeItself(t *testing.T) {
 	c := loadCatalog(t)
 	_, ok := c.Lookup("describe")
 	assert.False(t, ok)
+}
+
+// Failed-log erasure is an admin's command: describe marks its three commands
+// as not for the chat, so no tool of the chat runs one.
+func TestCatalog_ACommandNotForTheChatIsNoTool(t *testing.T) {
+	c := loadCatalog(t)
+	for _, name := range []string{"erase_tenant", "erase_attempts", "erase_precedents"} {
+		_, ok := c.Lookup(name)
+		assert.False(t, ok, "Lookup(%q)", name)
+	}
+	for _, tool := range c.Tools() {
+		assert.NotEqual(t, "erase", tool.CLIPath[0], "tool %q is offered to the model", tool.Name)
+	}
+}
+
+// One parameter name the model provider refuses makes it refuse every message,
+// so the catalog refuses the command that has it, and names both.
+func TestCatalog_RefusesAParameterNameTheModelProviderRefuses(t *testing.T) {
+	for name, tc := range map[string]struct{ command, want string }{
+		"an argument": {
+			command: `{"path":"run stop","args":["<run-id>","<task-id>/<attempt>..."]}`,
+			want:    `"<task-id>/<attempt>..."`,
+		},
+		"an argument over 64 characters": {
+			command: `{"path":"run stop","args":["<` + strings.Repeat("a", 65) + `>"]}`,
+			want:    strings.Repeat("a", 65),
+		},
+		"an argument with no name": {
+			command: `{"path":"run stop","args":["<>"]}`,
+			want:    `"<>"`,
+		},
+		"a chat flag": {
+			command: `{"path":"run stop","args":[],"flags":[{"name":"why/how","chat":true}]}`,
+			want:    `"--why/how"`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewCatalogFromDescribe([]byte(`{"commands":[` + tc.command + `]}`))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), `"run stop"`)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+// A command that is not for the chat gives it no parameter, so its argument
+// names are free.
+func TestCatalog_TakesAnyArgumentNameOfACommandNotForTheChat(t *testing.T) {
+	c, err := NewCatalogFromDescribe([]byte(`{"commands":[
+		{"path":"erase attempts","args":["<task-id>/<attempt>..."],"not_for_chat":true},
+		{"path":"run show","args":["<run-id>"]}]}`))
+	require.NoError(t, err)
+	require.Len(t, c.Tools(), 1)
+	assert.Equal(t, "run_show", c.Tools()[0].Name)
 }
 
 func TestCatalog_UnknownToolDoesNotExist(t *testing.T) {
@@ -182,28 +237,31 @@ func TestCatalog_ReleaseNoticesIsAReadWithOneRequiredPositional(t *testing.T) {
 	assert.False(t, tool.Mutating, "release_notices is a read")
 }
 
-// node full-refresh marks --acknowledge as a chat flag, so the chat can name
-// the objects a seed's full refresh may drop: the tool offers it as an optional
-// list parameter, after the positionals and outside their order. No other tool
-// gains a flag parameter.
+// node full-refresh and its preview mark --acknowledge as a chat flag, so the
+// chat can name the objects a seed's full refresh may drop: each tool offers it
+// as an optional list parameter, after the positionals and outside their order.
+// No other tool gains a flag parameter.
 func TestCatalog_OnlyChatMarkedFlagsBecomeParameters(t *testing.T) {
 	c := loadCatalog(t)
 
-	refresh, ok := c.Lookup("node_full-refresh")
-	require.True(t, ok)
-	assert.True(t, refresh.Mutating)
-	assert.Equal(t, []string{"project", "schema", "table", "source-run-id"}, refresh.ParamOrder)
-	require.Len(t, refresh.Params, 5)
-	ack := refresh.Params[4]
-	assert.Equal(t, "acknowledge", ack.Name)
-	assert.True(t, ack.Flag)
-	assert.True(t, ack.Repeated)
-	assert.False(t, ack.Required)
-	assert.Contains(t, ack.Description, "<schema>.<name>", "the flag's usage describes the parameter")
+	acknowledges := map[string]bool{"node_full-refresh": true, "node_full-refresh-preview": false}
+	for name, mutating := range acknowledges {
+		tool, ok := c.Lookup(name)
+		require.True(t, ok, name)
+		assert.Equal(t, mutating, tool.Mutating, name)
+		assert.Equal(t, []string{"project", "schema", "table", "source-run-id"}, tool.ParamOrder, name)
+		require.Len(t, tool.Params, 5, name)
+		ack := tool.Params[4]
+		assert.Equal(t, "acknowledge", ack.Name, name)
+		assert.True(t, ack.Flag, name)
+		assert.True(t, ack.Repeated, name)
+		assert.False(t, ack.Required, name)
+		assert.Contains(t, ack.Description, "<schema>.<name>", "%s: the flag's usage describes the parameter", name)
+	}
 
 	for _, tool := range c.Tools() {
 		for _, p := range tool.Params {
-			if tool.Name == "node_full-refresh" && p.Name == "acknowledge" {
+			if _, ok := acknowledges[tool.Name]; ok && p.Name == "acknowledge" {
 				continue
 			}
 			assert.False(t, p.Flag, "tool %q must not offer flag %q to the chat", tool.Name, p.Name)

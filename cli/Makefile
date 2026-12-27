@@ -12,8 +12,10 @@ build:
 # All tests except integration (matches sibling-component convention).
 test: test-unit
 
+# -count=1: go test keeps a result when only a file outside this module changed,
+# such as agent-chat's copy of describe or a component's .proto.
 test-unit:
-	go test -v -short ./...
+	go test -count=1 -v -short ./...
 
 test-integration:
 	go test -v -tags=integration ./... -timeout 2m
@@ -30,6 +32,15 @@ vet:
 
 clean:
 	rm -rf bin/
+
+# Write the copy of `continuo describe` agent-chat's tests build the chat's
+# tools from. TestAgentChatsCopyOfDescribeIsWhatTheCLIPrints fails when the copy
+# is not what the CLI prints. Prerequisite on PATH: jq, which indents it.
+DESCRIBE_COPY := ../agent-chat/adapters/cliexec/testdata/describe.json
+.PHONY: describe-copy
+describe-copy: build
+	bin/continuo describe > bin/describe.json
+	jq . bin/describe.json > $(DESCRIBE_COPY)
 
 # Regenerate gRPC stubs from the vendored public .proto contracts under proto/.
 # Never generates from a component's source tree — the CLI is a pure client.

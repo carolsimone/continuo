@@ -137,6 +137,16 @@ func TestExecutor_RejectsUnknownTool(t *testing.T) {
 	assert.Contains(t, res.Output, "unknown tool")
 }
 
+// The model can name a command it was not offered, so the refusal of failed-log
+// erasure does not rest on the tool list alone.
+func TestExecutor_RejectsACommandNotForTheChatAsAnUnknownTool(t *testing.T) {
+	e := newExecutor(t)
+	res := e.Execute(context.Background(), "alice", uuid.New(),
+		call("erase_tenant", map[string]string{"tenant-id": "default"}))
+	assert.True(t, res.IsError)
+	assert.Contains(t, res.Output, "unknown tool")
+}
+
 func TestExecutor_RejectsMissingRequiredParam(t *testing.T) {
 	e := newExecutor(t)
 	res := e.Execute(context.Background(), "alice", uuid.New(), call("schedule_status", map[string]string{}))

@@ -170,4 +170,4 @@ Each command takes a required `--reason` (such as the ticket of the deletion req
 
 | Command | What it does | Changes state |
 |---|---|:--:|
-| `describe` | Prints the catalog of every command with its arguments, flags (marking the ones the in-UI assistant may set and the ones that repeat), exit codes and output shape. | |
+| `describe` | Prints the catalog of every command with its arguments, flags (marking the ones the in-UI assistant may set and the ones that repeat), exit codes and output shape. It also marks the commands that change something and the ones the in-UI assistant does not offer, which are the `erase` commands. | |
