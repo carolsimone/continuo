@@ -34,9 +34,9 @@ type LogFollower interface {
 	// once the container exited. It can end so earlier too, as when the API
 	// server loses its connection to the kubelet, so its end says nothing of
 	// the log's: only ReadPodLog of a container that ended does. The start of
-	// a line may wait for the line's end or the container's. The reader ends with ErrFollowCut when
-	// Kubernetes stopped following the log early; a log it cannot follow
-	// that holds nothing yet may fail to open instead.
+	// a line may wait for the line's end or the container's. The reader ends
+	// with ErrFollowCut when Kubernetes stopped following the log early; a
+	// log it cannot follow that holds nothing yet may fail to open instead.
 	FollowLog(ctx context.Context, pod, container string) (io.ReadCloser, error)
 	// ReadPodLog reads the log without following it: the reader ends
 	// (io.EOF) where the log ends at that moment. Kubernetes can serve it

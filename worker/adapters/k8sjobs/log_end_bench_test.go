@@ -24,10 +24,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// BenchmarkALogToItsEnd measures how the bucket copy and the live output take
+// BenchmarkALogToItsEnd measures how the full log's pass and the live output take
 // one container's log from its first byte to its end: the container starts,
 // the service follows its log, the container ends, and the service calls the
-// copy whole or sends the container's end. The log is a small node's 20 KiB
+// full log complete or sends the container's end. The log is a small node's 20 KiB
 // or 10 MiB, the most Kubernetes keeps in a log's newest file, in lines of
 // 100 bytes. An HTTP server on the machine plays the API server's log
 // endpoint; what the services write goes nowhere. It reports the log requests
@@ -38,8 +38,8 @@ import (
 func BenchmarkALogToItsEnd(b *testing.B) {
 	quiet := slog.New(slog.DiscardHandler)
 	services := map[string]func(*k8sjobs.Jobs) logTaker{
-		"bucket copy": func(j *k8sjobs.Jobs) logTaker {
-			return bucketCopy{bucketlogs.New(bucketlogs.Config{}, j, nowhere{}, nowhere{}, nowhere{}, quiet)}
+		"full log": func(j *k8sjobs.Jobs) logTaker {
+			return fullLog{bucketlogs.New(bucketlogs.Config{}, j, nowhere{}, nowhere{}, nowhere{}, quiet)}
 		},
 		"live output": func(j *k8sjobs.Jobs) logTaker {
 			sender := endsOnly{ends: make(chan struct{}, 1)}
@@ -67,13 +67,19 @@ func BenchmarkALogToItsEnd(b *testing.B) {
 				require.NoError(b, err)
 				s := open(k8sjobs.New(cs, goldenSettings(b)))
 				b.SetBytes(int64(len(log)))
+				ctx, cancel := context.WithTimeout(b.Context(), 10*time.Minute)
+				defer cancel()
 				b.ResetTimer()
 				for i := range b.N {
 					att := fmt.Sprintf("a-%d", i)
-					s.seen(b.Context(), att, false)
-					<-followed
-					s.seen(b.Context(), att, true)
-					s.wait(b, att)
+					s.seen(ctx, att, false)
+					select {
+					case <-followed:
+					case <-ctx.Done():
+						b.Fatal("the service did not follow the log before the benchmark's deadline")
+					}
+					s.seen(ctx, att, true)
+					s.wait(ctx, b, att)
 				}
 				b.StopTimer()
 				b.ReportMetric(float64(requests.Load())/float64(b.N), "requests/op")
@@ -88,7 +94,7 @@ func BenchmarkALogToItsEnd(b *testing.B) {
 // whole log.
 type logTaker interface {
 	seen(ctx context.Context, att string, ended bool)
-	wait(b *testing.B, att string)
+	wait(ctx context.Context, b *testing.B, att string)
 }
 
 func observed(ended bool) attempt.Observation {
@@ -100,14 +106,14 @@ func observed(ended bool) attempt.Observation {
 	return attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Name: "job-1-x", Main: main}}}
 }
 
-type bucketCopy struct{ s *bucketlogs.Service }
+type fullLog struct{ s *bucketlogs.Service }
 
-func (c bucketCopy) seen(ctx context.Context, att string, ended bool) {
+func (c fullLog) seen(ctx context.Context, att string, ended bool) {
 	c.s.Seen(ctx, att, "job-1", observed(ended))
 }
 
-func (c bucketCopy) wait(b *testing.B, att string) {
-	require.True(b, c.s.Copied(b.Context(), att, "dbt-job").Complete)
+func (c fullLog) wait(ctx context.Context, b *testing.B, att string) {
+	require.True(b, c.s.Copied(ctx, att, "dbt-job").Complete)
 	c.s.Release(att)
 }
 
@@ -120,8 +126,12 @@ func (l liveOutput) seen(ctx context.Context, att string, ended bool) {
 	l.s.Seen(ctx, att, observed(ended))
 }
 
-func (l liveOutput) wait(_ *testing.B, att string) {
-	<-l.sender.ends
+func (l liveOutput) wait(ctx context.Context, b *testing.B, att string) {
+	select {
+	case <-l.sender.ends:
+	case <-ctx.Done():
+		b.Fatal("the container's end was not sent before the benchmark's deadline")
+	}
 	l.s.Release(att)
 }
 

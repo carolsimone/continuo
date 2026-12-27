@@ -14,9 +14,9 @@
 // lines and byte total for the exit record and writes the failed-log copy
 // into the worker's file folder (the failed folder), so no whole copy of it is
 // held in memory. Once the container ended, the service reads the log once
-// more past what the follow read, since a follow can end early. The
-// failed-log copies are deleted once the attempt is released, and the ones a
-// worker that stopped left when it starts again.
+// more past what the follow read, since a follow can end early. The failed-log
+// copies are deleted once the attempt is released, and the ones a worker that
+// stopped left when it starts again.
 //
 // The same bytes go into the log's log backup in the worker's file folder
 // (ports.LogSpool) too, which is deleted once the bucket landed the log. A
@@ -31,7 +31,6 @@ package bucketlogs
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -46,6 +45,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/checks"
+	"github.com/carolsimone/continuo/worker/service/logtail"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
@@ -55,6 +55,11 @@ type Config struct {
 	// waits for a read that shows its container ended before it opens the log
 	// again. Default 5 seconds.
 	EndWait time.Duration
+	// LastReadWait is how long a copy goes on trying to read the log of an
+	// ended container after a read of it first failed, before it ends with
+	// what it holds, not complete: well within the time the attempt's record
+	// waits for the pass. Default 30 seconds.
+	LastReadWait time.Duration
 	// RetryWait is how often the log backups are tried again while the
 	// bucket takes writes. Default 30 seconds.
 	RetryWait time.Duration
@@ -72,6 +77,7 @@ func (c Config) withDefaults() Config {
 		}
 	}
 	def(&c.EndWait, 5*time.Second)
+	def(&c.LastReadWait, 30*time.Second)
 	def(&c.RetryWait, 30*time.Second)
 	def(&c.CheckEvery, time.Minute)
 	def(&c.CheckTimeout, 30*time.Second)
@@ -798,22 +804,6 @@ func (s *Service) endPass(cp *copyOf, p *passFile, readToEnd bool) {
 // copyBytes is how much of a log one read takes at most.
 const copyBytes = 32 << 10
 
-// resumeCheckBytes is how many of the last bytes written a copy that opens
-// its log again compares with the log, to tell that the log still starts, or
-// ends, as the copy does.
-const resumeCheckBytes = 4 << 10
-
-// lastBytes keeps the last resumeCheckBytes written to it.
-type lastBytes struct{ kept []byte }
-
-func (l *lastBytes) Write(p []byte) (int, error) {
-	l.kept = append(l.kept, p[max(0, len(p)-resumeCheckBytes):]...)
-	if over := len(l.kept) - resumeCheckBytes; over > 0 {
-		l.kept = append(l.kept[:0], l.kept[over:]...)
-	}
-	return len(p), nil
-}
-
 // copyLog writes cp's container's log, from its first byte, to out, until it
 // read the log to its end (whole), the log is gone (not whole), or ctx ends:
 // a write out refuses ends no read, so the pass reads the log to its end. A
@@ -825,15 +815,29 @@ func (l *lastBytes) Write(p []byte) (int, error) {
 // read's end is the log's. The last bytes written must read the same in the
 // reopened log, else the log is no longer the one the copy holds (Kubernetes
 // rotated it, and serves only its newest file), and the copy ends there: whole
-// when the container ended, its last follow ended as that of a whole log does
-// and the newest file ends as the copy does, else not whole.
+// when the container ended and all the newest file holds reads as the copy's
+// last bytes do, else not whole. A last read that goes on failing for
+// LastReadWait ends the copy too, not whole, so the pass still gives the facts
+// of what was read.
 func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole bool) {
 	var written int64
-	var tail lastBytes
+	var tail logtail.Tail
 	buf := make([]byte, copyBytes)
-	// atEOF is whether the last follow ended as that of a whole log does:
-	// neither broken nor cut, and no EndWait before its container ended.
-	warned, atEOF := false, false
+	warned := false
+	// failing is when a read of the ended container's log first failed, zero
+	// while none did.
+	var failing time.Time
+	again := func(follows bool, err error) bool {
+		if !follows && failing.IsZero() {
+			failing = time.Now()
+		}
+		if !follows && time.Since(failing) >= s.cfg.LastReadWait {
+			s.logger.Warn("The log of a container that ended cannot be read to its end; the copy ends with what it holds, not complete",
+				"location", s.bucket.Location(cp.key), "bytes", written, "error", err)
+			return false
+		}
+		return s.pause(ctx, cp, follows)
+	}
 	for ctx.Err() == nil {
 		follows := !isClosed(cp.ended)
 		open := s.logs.ReadPodLog
@@ -845,11 +849,11 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			return false
 		}
 		if err == nil && written > 0 {
-			at, rerr := standing(log, written, tail.kept)
-			if rerr != nil || at != goesOn {
+			at, rerr := tail.Stands(log, written)
+			if rerr != nil || at != logtail.GoesOn {
 				_ = log.Close()
 				if rerr == nil {
-					if at == endsAsCopy && !follows && atEOF {
+					if at == logtail.EndsTheSame && !follows {
 						return true
 					}
 					s.logger.Warn("A container's log no longer starts as its copy does (Kubernetes rotated it); the copy ends here, not complete",
@@ -860,7 +864,7 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			}
 		}
 		if err != nil {
-			if !s.pause(ctx, cp, follows) {
+			if !again(follows, err) {
 				return false
 			}
 			continue
@@ -876,9 +880,7 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 				continue
 			}
 			_ = log.Close()
-			if follows {
-				atEOF = errors.Is(rerr, io.EOF)
-			} else if errors.Is(rerr, io.EOF) {
+			if errors.Is(rerr, io.EOF) && !follows {
 				return true
 			}
 			if errors.Is(rerr, ports.ErrFollowCut) && !warned {
@@ -886,46 +888,13 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 				s.logger.Warn("Kubernetes stopped following a container's log early; the worker opens the log again until it holds all of it. The pod's machine may have no inotify instance left (fs.inotify.max_user_instances)",
 					"location", s.bucket.Location(cp.key), "pod", cp.pod)
 			}
-			if !s.pause(ctx, cp, follows) {
+			if !again(follows, rerr) {
 				return false
 			}
-			// A follow that ended while its container ran on ended early.
-			atEOF = atEOF && isClosed(cp.ended)
 			break
 		}
 	}
 	return false
-}
-
-// logStanding is how a log opened again stands to the copy of it.
-type logStanding int
-
-const (
-	// goesOn: the log starts as the copy does, and what it holds past the
-	// copy is the log's next bytes.
-	goesOn logStanding = iota
-	// endsAsCopy: the log is shorter than the copy, as its newest file is
-	// after a rotation, and ends with the copy's last bytes.
-	endsAsCopy
-	// anotherLog: the log is not the one the copy holds.
-	anotherLog
-)
-
-// standing reads log, opened again, up to written bytes, the length of the
-// copy, whose last bytes are tail, and returns how it stands to the copy. An
-// error is a read that failed, to try again.
-func standing(log io.Reader, written int64, tail []byte) (logStanding, error) {
-	var got lastBytes
-	_, err := io.CopyN(&got, log, written)
-	switch {
-	case err == nil && bytes.Equal(got.kept, tail):
-		return goesOn, nil
-	case errors.Is(err, io.EOF) && bytes.HasSuffix(tail, got.kept):
-		return endsAsCopy, nil
-	case err == nil || errors.Is(err, io.EOF):
-		return anotherLog, nil
-	}
-	return anotherLog, err
 }
 
 // pause waits EndWait before a log is opened again, or, after a follow

@@ -30,6 +30,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/service/logtail"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
@@ -227,19 +228,21 @@ func closed(c chan struct{}) bool {
 // errGiveUp ends a follower that has nothing more it can send.
 var errGiveUp = errors.New("nothing more can be sent")
 
-// errLogShorter is the error of an ended container's log that holds fewer
-// bytes than were sent: Kubernetes rotated it, and serves only its newest
-// file, so nothing in it can be placed past what was sent.
-var errLogShorter = errors.New("the ended container's log is shorter than what was sent")
+// errNothingToAdd is the error of an ended container's log that does not go on
+// from what was sent: Kubernetes rotated it, and serves only its newest file,
+// so nothing in it can be placed past what was sent.
+var errNothingToAdd = errors.New("the ended container's log does not go on from what was sent")
 
 // position is where a follower stands in its container's log: the open log
 // stream, whether it follows the log (its end then says nothing of the log's
-// end), how many bytes of the log it has read, the chunk it read and has not
-// sent yet, at its position, and how many chunks it has sent in all.
+// end), how many bytes of the log it has read and the last of them, the chunk
+// it read and has not sent yet, at its position, and how many chunks it has
+// sent in all.
 type position struct {
 	log       io.ReadCloser
 	follows   bool
 	read      uint64
+	tail      logtail.Tail
 	pending   []byte
 	pendingAt uint64
 	sent      uint64
@@ -299,13 +302,14 @@ func (s *Service) follow(ctx context.Context, fl *follower) {
 // execution-controller holds, until the container's end. When storedUpTo lies
 // inside the chunk the last call could not send, it sends the rest of that
 // chunk; when it lies anywhere else behind what the follower read (chunks a
-// dropped connection lost after gRPC queued them), it reads the log again
-// from storedUpTo; when it lies ahead (an earlier worker process sent more),
-// it skips to it. Then it sends each chunk it reads from the log. A followed
-// log that ends, that breaks, or whose follow Kubernetes cut, is opened again
-// at the position read: a follow can end before the log does, whatever ended
-// it, so the container's end is sent only once a read showed the container
-// ended and the log, opened after that, was read to its end.
+// dropped connection lost after gRPC queued them), it reads the log again from
+// storedUpTo; when it lies ahead (an earlier worker process sent more), it
+// skips to it. Then it sends each chunk it reads from the log. A followed log
+// that ends, or whose follow Kubernetes cut, is opened again at the position
+// read, and a log that breaks ends the call, so the next one opens it again: a
+// follow can end before the log does, whatever ended it, so the container's
+// end is sent only once a read showed the container ended and the log, opened
+// after that, was read to its end.
 func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall, storedUpTo uint64, pos *position) error {
 	pending := pos.pending
 	pos.pending = nil
@@ -341,6 +345,7 @@ func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall,
 		if n > 0 {
 			pos.pending, pos.pendingAt = append([]byte(nil), buf[:n]...), pos.read
 			pos.read += uint64(n)
+			_, _ = pos.tail.Write(buf[:n])
 			if err := call.Send(pos.pendingAt, pos.pending); err != nil {
 				return err
 			}
@@ -354,16 +359,18 @@ func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall,
 		if atEnd && !pos.follows {
 			return call.End(fl.end)
 		}
-		if atEnd || errors.Is(readErr, ports.ErrFollowCut) {
-			select {
-			case <-fl.ended:
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(s.cfg.EndWait):
-			}
-		}
 		_ = pos.log.Close()
 		pos.log = nil
+		if !atEnd && !errors.Is(readErr, ports.ErrFollowCut) {
+			// It is opened again on a new call, which waits first.
+			return fmt.Errorf("read the container's log: %w", readErr)
+		}
+		select {
+		case <-fl.ended:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.cfg.EndWait):
+		}
 		if err := s.open(ctx, fl, pos, pos.read); err != nil {
 			return s.endOrGiveUp(fl, call, err)
 		}
@@ -371,10 +378,10 @@ func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall,
 }
 
 // endOrGiveUp answers a log that could not be opened again: the container's
-// end is sent when a read showed it and the log is gone or holds nothing past
+// end is sent when a read showed it and the log is gone or does not go on from
 // what was sent, and the follower gives up on a log that is gone before.
 func (s *Service) endOrGiveUp(fl *follower, call ports.OutputCall, err error) error {
-	if errors.Is(err, errLogShorter) {
+	if errors.Is(err, errNothingToAdd) {
 		return call.End(fl.end)
 	}
 	if !errors.Is(err, ports.ErrLogGone) {
@@ -392,7 +399,9 @@ func (s *Service) endOrGiveUp(fl *follower, call ports.OutputCall, err error) er
 // were sent already. It follows the log until a read showed the container
 // ended, and reads it without a follow from then on, which Kubernetes can
 // serve when it can follow no log. The log of an ended container that holds
-// fewer than at bytes is errLogShorter.
+// fewer than at bytes, or, when at is where the follower stands, does not
+// read the same up to there, is errNothingToAdd. An error leaves pos where it
+// stood, with no log open.
 func (s *Service) open(ctx context.Context, fl *follower, pos *position, at uint64) error {
 	open, follows := s.logs.FollowLog, true
 	if closed(fl.ended) {
@@ -402,15 +411,23 @@ func (s *Service) open(ctx context.Context, fl *follower, pos *position, at uint
 	if err != nil {
 		return err
 	}
-	pos.log, pos.follows, pos.read = log, follows, 0
-	if err := skip(pos, at); err != nil {
-		_ = log.Close()
-		pos.log = nil
-		if !follows && errors.Is(err, io.EOF) {
-			return errLogShorter
+	opened := position{log: log, follows: follows}
+	if !follows && at == pos.read {
+		// The follower read these bytes itself, so it can tell a rotated log.
+		var stands logtail.Standing
+		stands, err = pos.tail.Stands(log, int64(at)) //nolint:gosec // G115: a position in a log file, which an int64 holds
+		if err == nil && stands != logtail.GoesOn {
+			err = errNothingToAdd
 		}
+		opened.read, opened.tail = at, pos.tail
+	} else if err = skip(&opened, at); !follows && errors.Is(err, io.EOF) {
+		err = errNothingToAdd
+	}
+	if err != nil {
+		_ = log.Close()
 		return err
 	}
+	pos.log, pos.follows, pos.read, pos.tail = opened.log, opened.follows, opened.read, opened.tail
 	return nil
 }
 
@@ -425,6 +442,7 @@ func skip(pos *position, at uint64) error {
 		n, err := pos.log.Read(chunk)
 		if n > 0 {
 			pos.read += uint64(n)
+			_, _ = pos.tail.Write(chunk[:n])
 		}
 		if err != nil && pos.read < at {
 			// A reader may return its last bytes with io.EOF: only a

@@ -478,7 +478,7 @@ func TestWhatAContainerPrintsAfterItsFollowEndedEarlyIsSentBeforeItsEnd(t *testi
 
 // Kubernetes serves only a log's newest file, so once it rotated a log that a
 // follow read through, the log holds less than what was sent: nothing more
-// can be sent, and the end is, on the same call.
+// can be sent, and the end is.
 func TestTheEndOfARotatedLogAFollowReadThroughIsSent(t *testing.T) {
 	logs, sender := logfollowertest.New(), newFakeSender()
 	s := newService(logs, sender)
@@ -492,7 +492,6 @@ func TestTheEndOfARotatedLogAFollowReadThroughIsSent(t *testing.T) {
 	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
 	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
 	assert.Equal(t, "one\ntwo\nthree\n", sender.output("a-1", "dbt-job"))
-	assert.Equal(t, 1, sender.callCount("a-1", "dbt-job"))
 }
 
 // The end of a container whose log is gone before its last read is sent.
@@ -507,4 +506,48 @@ func TestTheEndOfAContainerWhoseLogIsGoneIsSent(t *testing.T) {
 	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 143, "Error")))
 	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
 	assert.Equal(t, "one\n", sender.output("a-1", "dbt-job"))
+}
+
+// The newest file of a log Kubernetes rotated after its follow ended early can
+// be longer than what was sent, and its bytes are not the next ones: none of
+// them is sent, and the end is.
+func TestALongerNewestFileIsNotSentAsTheRestOfTheLog(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := liveoutput.New(liveoutput.Config{RetryWait: time.Millisecond, RetryMaxWait: 5 * time.Millisecond, EndWait: time.Hour}, logs, sender,
+		slog.New(slog.DiscardHandler))
+	logs.Write("job-1-a", "dbt-job", "one\n")
+	logs.Cut("job-1-a", "dbt-job", len("one\n"))
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	logs.Write("job-1-a", "dbt-job", "two\n")
+	logs.Rotate("job-1-a", "dbt-job")
+	logs.Write("job-1-a", "dbt-job", "a newer line\n")
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, "one\n", sender.output("a-1", "dbt-job"))
+}
+
+// A last read that breaks is tried again after RetryWait, not at once, so it
+// does not take the requests the worker's other calls to Kubernetes need, and
+// the rest is sent once a read goes through.
+func TestALastReadThatBreaksIsTriedAgainAfterAWait(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := liveoutput.New(liveoutput.Config{RetryWait: 20 * time.Millisecond, RetryMaxWait: 20 * time.Millisecond, EndWait: time.Hour}, logs,
+		sender, slog.New(slog.DiscardHandler))
+	logs.BreakReads("job-1-a", "dbt-job", len("one\n"), math.MaxInt)
+	logs.Write("job-1-a", "dbt-job", "one\n")
+	logs.Cut("job-1-a", "dbt-job", len("one\n"))
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	logs.Write("job-1-a", "dbt-job", "two\n")
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
+	time.Sleep(100 * time.Millisecond)
+	assert.LessOrEqual(t, logs.Opens("job-1-a", "dbt-job"), 10, "one follow, then at most one read each 20 ms")
+	_, over := sender.end("a-1", "dbt-job")
+	assert.False(t, over, "a read that broke is no end of the log")
+	logs.BreakReads("job-1-a", "dbt-job", 0, 0)
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, "one\ntwo\n", sender.output("a-1", "dbt-job"))
 }
