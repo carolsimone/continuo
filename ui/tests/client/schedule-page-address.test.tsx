@@ -353,6 +353,49 @@ describe('a schedule the schedule list does not name', () => {
     expect(runShown()).toEqual(['node_of_active']);
   });
 
+  it('moves to a run that started and ended elsewhere, and lists it in Past runs', async () => {
+    add('first', 'failed');
+    await open(page);
+    expect(runShown()).toEqual(['node_of_first']);
+
+    add('rerun');
+    await nextPoll();
+    expect(runShown()).toEqual(['node_of_rerun']);
+    expect(pageStatus()).toBe('succeeded');
+    expect(screen.getByRole('tab', { name: /Past runs/ })).toHaveTextContent('2');
+  });
+
+  it('says that it has no run before its first one has ended, then shows that one', async () => {
+    add('only', 'running');
+    await open(page);
+    expect(screen.getByText('No runs yet.')).toBeInTheDocument();
+
+    server.end('only');
+    await nextPoll();
+    expect(runShown()).toEqual(['node_of_only']);
+    expect(screen.getByRole('tab', { name: /Past runs/ })).toHaveTextContent('1');
+  });
+
+  it('keeps the run on screen while its newest past run cannot be read, and says so', async () => {
+    add('first', 'failed');
+    await open(page);
+    let down = true;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => (
+      down && String(input).startsWith(`/api/schedules/${SCHEDULE}/runs`)
+        ? new Response(JSON.stringify({ error: '14 UNAVAILABLE' }), { status: 500 })
+        : server.fetch(input)
+    ));
+    await nextPoll();
+    expect(runShown()).toEqual(['node_of_first']);
+    expect(screen.getByText(/Can.t read the latest data/)).toBeInTheDocument();
+
+    down = false;
+    add('rerun');
+    await nextPoll();
+    expect(runShown()).toEqual(['node_of_rerun']);
+    expect(screen.queryByText(/Can.t read the latest data/)).toBeNull();
+  });
+
   it('has no graph on the page of the latest graph, which calls none of its ended runs active', async () => {
     add('first');
     await open(`${page}/latest`);
@@ -377,7 +420,7 @@ describe('a schedule the schedule list does not name', () => {
     expect(button('↺ Rerun')).toHaveAttribute('title', 'A newer run has ended. Rerun only the latest run');
   });
 
-  it('goes on showing its newest past run while an older page of Past runs is read', async () => {
+  it('goes on showing its newest past run while an older page of Past runs is open', async () => {
     for (let i = 1; i <= 11; i += 1) add(`run-${i}`);
     await open(`${page}?panel=runs`);
     await press(button('Older'));

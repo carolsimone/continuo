@@ -59,7 +59,7 @@ describe('useShownRun', () => {
       return server.fetch(input);
     });
     const { result } = await show({ namedRunId: 'a', lastRunId: null });
-    expect(result.current.pastRuns.runs).toHaveLength(2);
+    expect(result.current.isNewestKnown).toBe(true);
     expect([result.current.newest.id, result.current.isPast]).toEqual(['a', false]);
 
     answerRun();

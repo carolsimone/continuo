@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isTerminalStatus, type DetailMode } from '../detail-page-helpers';
 import type { RunGraph, RunSummary, Task, TaskAttempt } from '../types';
+import { useNewestPastRun } from './useNewestPastRun';
 import { useRunGraphs } from './useRunGraphs';
 import { useRunRows } from './useRunRows';
-import { useScheduleRuns } from './useScheduleRuns';
 
 // A run of the page: its id, its status and times (null until they are read) and the graph
 // it ran on (null until it is read). The id is undefined until it is known, and null when
@@ -30,8 +30,8 @@ function newestOf(runs: RunSummary[]): RunSummary | null {
 // read, null when it names none for the schedule.
 //
 // The list names no run of a schedule it does not have, such as the one of a single-node run
-// (name is the schedule's). The newest run is then the newest the page has read: of the past
-// runs, and of the runs it has shown, one of which can be active or have ended since.
+// (name is the schedule's). The newest run is then the run created last among its newest past
+// run (see useNewestPastRun) and the runs the page has read, one of which can be active.
 //
 // A named run stays on screen whichever run is the newest; isPast tells that another one is.
 // While the reads that tell the newest run are under way (isNewestKnown false), the named run
@@ -47,7 +47,7 @@ function newestOf(runs: RunSummary[]): RunSummary | null {
 // no past run.
 //
 // pastRunsVersion rises each time the page sees a run end, the shown one or the newest, and
-// each time the list names another run, which is when the schedule's past runs may have
+// each time the schedule has another newest run, which is when the schedule's past runs may have
 // changed.
 export function useShownRun({ name, lastRunId, namedRunId, mode }: {
   name: string | undefined;
@@ -65,15 +65,10 @@ export function useShownRun({ name, lastRunId, namedRunId, mode }: {
   tasksRead: boolean;
   readFailed: boolean;
   keepRun: (run: RunSummary) => void;
-  pastRuns: ReturnType<typeof useScheduleRuns>;
   pastRunsVersion: number;
 } {
   const [runs, setRuns] = useState<ReadonlyMap<string, HeldRun>>(new Map());
-  const endsSeen = [...runs.values()].filter(({ run, wasActive }) => wasActive && isTerminalStatus(run.status)).length;
-  const [newestChanges, setNewestChanges] = useState(0);
-  const pastRunsVersion = endsSeen + newestChanges;
-  const pastRuns = useScheduleRuns(name, pastRunsVersion);
-  const { newestPastRun } = pastRuns;
+  const { newestPastRun, readFailed: newestPastRunReadFailed } = useNewestPastRun(lastRunId === null && name ? name : null);
 
   // The schedule's newest run, whatever the address names: undefined until it is known, null
   // when the schedule has none.
@@ -115,12 +110,14 @@ export function useShownRun({ name, lastRunId, namedRunId, mode }: {
   const unlessUnknown = (runId: string | null | undefined) => (isUnknown && runId === shownRunId ? null : runId);
   const { graphOf, readFailed: graphReadFailed } = useRunGraphs(unlessUnknown(shownRunId), unlessUnknown(newestRunId));
 
-  const seenNewest = useRef<string | null>(null);
+  const endsSeen = [...runs.values()].filter(({ run, wasActive }) => wasActive && isTerminalStatus(run.status)).length;
+  const [newestChanges, setNewestChanges] = useState(0);
+  const seenNewest = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!lastRunId) return;
-    if (seenNewest.current !== null && seenNewest.current !== lastRunId) setNewestChanges((changes) => changes + 1);
-    seenNewest.current = lastRunId;
-  }, [lastRunId]);
+    if (scheduleNewestId === undefined) return;
+    if (seenNewest.current !== undefined && seenNewest.current !== scheduleNewestId) setNewestChanges((changes) => changes + 1);
+    seenNewest.current = scheduleNewestId;
+  }, [scheduleNewestId]);
 
   return {
     shown: { id: shownRunId, run: shownRun, graph: graphOf(shownRunId) },
@@ -131,9 +128,8 @@ export function useShownRun({ name, lastRunId, namedRunId, mode }: {
     tasks,
     attempts,
     tasksRead,
-    readFailed: rowsReadFailed || newestReadFailed || graphReadFailed,
+    readFailed: rowsReadFailed || newestReadFailed || graphReadFailed || newestPastRunReadFailed,
     keepRun,
-    pastRuns,
-    pastRunsVersion,
+    pastRunsVersion: endsSeen + newestChanges,
   };
 }

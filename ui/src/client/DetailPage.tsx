@@ -24,7 +24,7 @@ import PastRunStrip from './detail-page/PastRunStrip';
 import UnknownRunStrip from './detail-page/UnknownRunStrip';
 import { useLastRun } from './detail-page/useLastRun';
 import { useScheduleGraph } from './detail-page/useScheduleGraph';
-import { RUNS_PAGE_SIZE } from './detail-page/useScheduleRuns';
+import { RUNS_PAGE_SIZE, useScheduleRuns } from './detail-page/useScheduleRuns';
 import { useProjectTree } from './detail-page/useProjectTree';
 import { useManualRun } from './detail-page/useManualRun';
 import { useShownRun, type PageRun } from './detail-page/useShownRun';
@@ -70,10 +70,11 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   const [namedRunId, setNamedRunId] = useAddressParam('run', 'push');
   const {
     shown, newest, isNewestKnown, isPast, isUnknown, tasks, attempts, tasksRead, readFailed: runReadFailed, keepRun,
-    pastRuns: { runs, runsPage, setRunsPage, runsCount, readFailed: runsReadFailed }, pastRunsVersion,
+    pastRunsVersion,
   } = useShownRun({ name, lastRunId, namedRunId, mode });
   const pastRunId = isPast ? namedRunId : null;
   const { graph, graphState, promotionSeq } = useScheduleGraph(name, mode);
+  const { runs, runsPage, setRunsPage, runsCount, readFailed: runsReadFailed } = useScheduleRuns(name, pastRunsVersion);
   // The page of the latest graph has no tabs, so it reads no performance.
   const performance = useSchedulePerformance(mode === 'run' ? name : undefined, pastRunsVersion);
   const manualRun = useManualRun(name, lastRunId, requestId, refreshLastRun);
