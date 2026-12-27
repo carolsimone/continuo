@@ -207,7 +207,7 @@ In a Kubernetes install with `networkPolicy.enabled` the NetworkPolicy `<release
 
 | Caller | Methods used |
 |---|---|
-| `continuo CLI` (including the subprocess `agent-chat` spawns, at `CONTINUO_RELEASE_CONTROLLER_ADDR`) | `GetReleaseNotices` on `release.v1.ReleaseQuery`, port 50056 (`continuo release notices`; read-only); `EraseTenant` and `ErasePrecedents` on `release.v1.FailedLogErasure`, the same port (`continuo erase`) |
+| `continuo CLI` (including the subprocess `agent-chat` spawns, at `CONTINUO_RELEASE_CONTROLLER_ADDR`) | `GetReleaseNotices` on `release.v1.ReleaseQuery`, port 50056 (`continuo release notices`; read-only); `EraseTenant` and `ErasePrecedents` on `release.v1.FailedLogErasure`, the same port (`continuo erase`, which the subprocess never runs) |
 
 > No backend component calls `release-controller` over gRPC.
 > In a Kubernetes install the NetworkPolicy `<release>-allow-release-controller-grpc` admits agent-chat alone to port 50056; `ui` reads the same notices through `GET /releases/{id}` on the HTTP API.

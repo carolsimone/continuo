@@ -174,6 +174,7 @@ func newEraseCommand(s spec, cfg *config.Config, stdout, stderr io.Writer) *cobr
 			"output_schema": outputSchema,
 			"exit_codes":    exitCodes,
 			"mutating":      "true",
+			"not_for_chat":  "true",
 		},
 		Args: func(cmd *cobra.Command, args []string) error {
 			parsed, msg := s.parse(args)

@@ -18,6 +18,10 @@ import (
 // the chat's reach.
 const chatFlagsAnnotation = "chat_flags"
 
+// notForChatAnnotation names the cobra annotation that, set to "true", keeps a
+// command out of the chat: the chat makes no tool of it.
+const notForChatAnnotation = "not_for_chat"
+
 type describeFlag struct {
 	Name      string `json:"name"`
 	Shorthand string `json:"shorthand"`
@@ -37,6 +41,7 @@ type describeCmd struct {
 	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
 	ExitCodes    json.RawMessage `json:"exit_codes,omitempty"`
 	Mutating     bool            `json:"mutating,omitempty"`
+	NotForChat   bool            `json:"not_for_chat,omitempty"`
 }
 
 type describePayload struct {
@@ -52,9 +57,11 @@ func NewDescribeCommand(cfg *config.Config, stdout, stderr io.Writer) *cobra.Com
 		Long: `Emit a machine-readable catalog of every command.
 
 Use to discover the entire CLI surface in one call: command paths, purpose,
-arguments, flags, examples, output schema, and exit codes. A flag marked
-"chat" is one the chat may set on that command; a flag marked "repeated" may
-be given more than once. Both are left out when false.
+arguments, flags, examples, output schema, and exit codes. A command marked
+"mutating" changes something; a command marked "not_for_chat" is an admin's,
+and the chat does not offer it. A flag marked "chat" is one the chat may set
+on that command; a flag marked "repeated" may be given more than once. Each
+mark is left out when false.
 
 Arguments: none.
 
@@ -62,7 +69,8 @@ Output (stdout, JSON):
   {"commands":[{"path":string,"short":string,"long":string,"args":[string],
    "flags":[{"name":string,"shorthand":string,"usage":string,"default":string,
              "chat":bool,"repeated":bool}],
-   "examples":[string],"output_schema":object,"exit_codes":[number]}]}
+   "examples":[string],"output_schema":object,"exit_codes":[number],
+   "mutating":bool,"not_for_chat":bool}]}
 
 Errors:
   usage (exit 2)  unexpected arguments`,
@@ -173,6 +181,9 @@ func toDescribeCmd(root, c *cobra.Command) describeCmd {
 	}
 	if c.Annotations["mutating"] == "true" {
 		dc.Mutating = true
+	}
+	if c.Annotations[notForChatAnnotation] == "true" {
+		dc.NotForChat = true
 	}
 	return dc
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ type describeCommandJSON struct {
 	OutputSchema json.RawMessage    `json:"output_schema"`
 	ExitCodes    json.RawMessage    `json:"exit_codes"`
 	Mutating     bool               `json:"mutating"`
+	NotForChat   bool               `json:"not_for_chat"`
 }
 type describePayloadJSON struct {
 	Commands []describeCommandJSON `json:"commands"`
@@ -390,6 +392,36 @@ func TestDescribe_MarksTheFlagsTheChatMaySetAndTheOnesThatRepeat(t *testing.T) {
 	require.Contains(t, byName, "endpoint")
 	assert.False(t, byName["endpoint"].Repeated)
 	assert.False(t, byName["endpoint"].Chat)
+}
+
+// Failed-log erasure is an admin's command, so describe marks the three erase
+// commands as not for the chat, and marks no other command.
+func TestDescribe_MarksExactlyTheEraseCommandsAsNotForTheChat(t *testing.T) {
+	var marked []string
+	for _, c := range runDescribe(t).Commands {
+		if c.NotForChat {
+			marked = append(marked, c.Path)
+		}
+	}
+	assert.Equal(t, []string{"erase attempts", "erase precedents", "erase tenant"}, marked)
+}
+
+// The chat makes a tool parameter of each argument of a command it offers,
+// named after the argument without its brackets (<name>, [name] or [<name>]),
+// and Anthropic's API refuses a whole request over one name outside this
+// pattern. A command that needs another argument name is one the chat cannot
+// offer.
+func TestDescribe_EveryArgumentOfAChatCommandGivesAParameterNameTheModelProviderAccepts(t *testing.T) {
+	const name = `[a-zA-Z0-9_.-]{1,64}`
+	argument := regexp.MustCompile(`^(<` + name + `>|\[` + name + `\]|\[<` + name + `>\])$`)
+	for _, c := range runDescribe(t).Commands {
+		if c.NotForChat {
+			continue
+		}
+		for _, a := range c.Args {
+			assert.Regexp(t, argument, a, "%s: rename the argument, or mark the command not_for_chat", c.Path)
+		}
+	}
 }
 
 // Every name a command lists in chat_flags is one of its own flags, and is a

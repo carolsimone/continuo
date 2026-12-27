@@ -18,6 +18,7 @@ var skipAllowlist = map[string]string{
 	"agent-chat/adapters/anthropic/provider_live_test.go":       "calls the paid Anthropic API; only the llm-live workflow holds its key",
 	"agent-remediation/adapters/llm/anthropic_live_test.go":     "calls the paid Anthropic API; only the llm-live workflow holds its key",
 	"agent-remediation/adapters/packaging/cli_packager_test.go": "continuo-runtime ships only in the agent-remediation image; a dedicated in-container CI step runs this package",
+	"cli/internal/cmd/describe_copy_test.go":                    "the cli module is built alone (its image holds no agent-chat source) and may not import pkg/testdeps; the comparison runs in the monorepo checkout",
 	"cli/proto_vendor_test.go":                                  "the cli module is built alone (its image holds no component source) and may not import pkg/testdeps; the contract comparison runs in the monorepo checkout",
 }
 

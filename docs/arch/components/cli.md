@@ -331,14 +331,18 @@ The mutating commands (`schedule run`/`test`/`build`, `schedule set-cron`/`remov
 
 `continuo describe` serializes the cobra command tree into a machine-readable catalog so an LLM can discover the entire surface in one call.
 For each runnable command it emits the path, `short`, `long`, positional `args`, `flags` (name, shorthand, usage, default — including inherited global flags), `examples`, and the `output_schema` / `exit_codes` annotations.
-A flag carries `"chat": true` when its command lists it in the `chat_flags` annotation (comma-separated flag names), which marks the flags the chat may set; only a command's own flags can be chat flags, and `node full-refresh`'s `--acknowledge` is the only one.
+A flag carries `"chat": true` when its command lists it in the `chat_flags` annotation (comma-separated flag names), which marks the flags the chat may set; only a command's own flags can be chat flags, and `--acknowledge` of `node full-refresh` and `node full-refresh-preview` is the only one.
 A flag that may be given more than once (a string array or slice) carries `"repeated": true`.
-Both are omitted when false.
+A command carries `"mutating": true` when its `mutating` annotation is `"true"`, and `"not_for_chat": true` when its `not_for_chat` annotation is: the chat makes no tool of such a command.
+The three `erase` commands are the only ones with this second mark, which a test holds.
+Each of these marks is omitted when false.
 A test fails a `chat_flags` name that is blank or is not a string or string-array flag of its own command (a string slice would split one approved name on its commas).
+Another test fails an argument of a command without the `not_for_chat` mark that is not one `<name>`, `[name]` or `[<name>]` with a name the chat can give a tool parameter (`components/agent-chat.md`, "Tool Execution").
 
 The catalog is derived from the command tree, not hand-maintained: a new command appears automatically.
 Cobra's auto-generated `help` and `completion` commands and any hidden commands are excluded.
 A test enforces that every first-class command carries a non-empty `Long` and at least one `Example`, and that each declared `output_schema` matches the JSON the command actually emits.
+`agent-chat`'s tests read a copy of what `continuo describe` prints, `agent-chat/adapters/cliexec/testdata/describe.json`, which `make -C cli describe-copy` writes; `TestAgentChatsCopyOfDescribeIsWhatTheCLIPrints` in `cli/internal/cmd` fails when the two differ.
 The `output_schema` of `schedule status` and `run show` spell out the fields of `run` and of each element of `tasks`, and that of `node history` the fields of each element of `runs`, the node-lease wait fields and `blocking_objects` included.
 
 ## Inbound Interfaces

@@ -41,6 +41,11 @@ It opens a single Redis connection only when `REDIS_ADDR` is set, used exclusive
 
 At boot, agent-chat runs `continuo describe` and builds its tool catalog from the output.
 Every tool the LLM may call is derived from the CLI's self-description; adding a CLI command makes it available to the agent without changes to agent-chat.
+Two kinds of command are left out: `describe` itself, and every command the CLI marks `"not_for_chat": true`, which are the three `erase` commands (failed-log erasure, an admin's command).
+The LLM is never offered them, and a call to one is rejected as an unknown tool.
+
+The catalog goes with every message, and Anthropic's API refuses a whole message over one tool parameter whose name does not match `^[a-zA-Z0-9_.-]{1,64}$`.
+So agent-chat checks each parameter name while it builds the catalog, whatever the LLM provider: on a name that does not match it logs `failed to load CLI catalog` with the command and the argument, and exits before it takes a chat.
 
 When the LLM requests a tool call, agent-chat:
 
