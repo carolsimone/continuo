@@ -180,8 +180,8 @@ func TestAStartedContainerIsFollowedOnceUntilItsEnd(t *testing.T) {
 	end, _ := sender.end("a-1", "dbt-job")
 	assert.Equal(t, protocol.OutputEnd{ExitCode: 3, Reason: "Error", FinishedAt: time.Date(2026, 12, 15, 10, 1, 0, 0, time.UTC)}, end)
 
-	assert.Equal(t, 1, logs.Opens("job-1-a", "dbt-job"), "one follower for the container")
-	assert.Equal(t, 1, sender.callCount("a-1", "dbt-job"))
+	assert.Equal(t, 2, logs.Opens("job-1-a", "dbt-job"), "one follow, then one read of the log once the container ended")
+	assert.Equal(t, 1, sender.callCount("a-1", "dbt-job"), "one follower for the container")
 	assert.Zero(t, sender.callCount("a-1", recipe.StageInContainer), "the stage-in step is the worker's own")
 	var at uint64
 	for _, c := range sender.chunks("a-1", "dbt-job") {
@@ -456,4 +456,55 @@ func TestACutFollowIsReadAgainAtOnceWhenItsContainerEnds(t *testing.T) {
 	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
 	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
 	assert.Equal(t, "one\ntwo", sender.output("a-1", "dbt-job"))
+}
+
+// A follow that ended early says nothing of the log's end: what the container
+// printed after it, before a read showed the container ended, is sent too,
+// each byte once, and then the end.
+func TestWhatAContainerPrintsAfterItsFollowEndedEarlyIsSentBeforeItsEnd(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := liveoutput.New(liveoutput.Config{RetryWait: time.Hour, RetryMaxWait: time.Hour, EndWait: time.Hour}, logs, sender,
+		slog.New(slog.DiscardHandler))
+	logs.Write("job-1-a", "dbt-job", "one\n")
+	logs.Cut("job-1-a", "dbt-job", len("one\n"))
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	logs.Write("job-1-a", "dbt-job", "two\n")
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, []chunk{{offset: 0, data: "one\n"}, {offset: 4, data: "two\n"}}, sender.chunks("a-1", "dbt-job"))
+}
+
+// Kubernetes serves only a log's newest file, so once it rotated a log that a
+// follow read through, the log holds less than what was sent: nothing more
+// can be sent, and the end is, on the same call.
+func TestTheEndOfARotatedLogAFollowReadThroughIsSent(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := newService(logs, sender)
+	logs.Write("job-1-a", "dbt-job", "one\ntwo\n")
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\ntwo\n" }, wait, time.Millisecond)
+	logs.Rotate("job-1-a", "dbt-job")
+	logs.Write("job-1-a", "dbt-job", "three\n")
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\ntwo\nthree\n" }, wait, time.Millisecond)
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, "one\ntwo\nthree\n", sender.output("a-1", "dbt-job"))
+	assert.Equal(t, 1, sender.callCount("a-1", "dbt-job"))
+}
+
+// The end of a container whose log is gone before its last read is sent.
+func TestTheEndOfAContainerWhoseLogIsGoneIsSent(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := newService(logs, sender)
+	logs.Write("job-1-a", "dbt-job", "one\n")
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	logs.Gone("job-1-a", "dbt-job")
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 143, "Error")))
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, "one\n", sender.output("a-1", "dbt-job"))
 }

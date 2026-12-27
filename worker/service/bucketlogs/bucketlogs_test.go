@@ -692,3 +692,105 @@ func TestALogRotatedAfterItsFollowWasCutEndsTheCopyIncomplete(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "first\n", obj, "the copy holds no byte of the newer file")
 }
+
+// A follow that ends early once a read already showed its container ended
+// says nothing of the log's end either: the log is read once more, and the
+// bucket holds the whole log, complete.
+func TestAFollowThatEndsEarlyAfterItsContainerEndedLeavesTheLogWhole(t *testing.T) {
+	r := newRig(t)
+	r.logs.Write(pod, "dbt-job", printed[:len("one\n")])
+	r.logs.Cut(pod, "dbt-job", len("one\ntwo\n"))
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("one\n") }, wait, time.Millisecond)
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 1)))
+	// The follow brings the rest only now, and ends inside it.
+	r.logs.Write(pod, "dbt-job", printed[len("one\n"):])
+	r.logs.Close(pod, "dbt-job")
+	r.landsPrintedWhole(t)
+}
+
+// A log Kubernetes rotated while a follow read it lands whole, complete,
+// whether the follow or the read that shows the container ended comes first:
+// the newest file, all Kubernetes still serves, ends as the copy does.
+func TestARotatedLogAFollowReadToItsEndLandsWhole(t *testing.T) {
+	for name, followEndsFirst := range map[string]bool{"the follow ends first": true, "the container's end is seen first": false} {
+		for file, newest := range map[string]string{"a newest file": "last line\n", "an empty newest file": ""} {
+			t.Run(name+", "+file, func(t *testing.T) {
+				r := newRig(t)
+				r.logs.Write(pod, "dbt-job", "first line\n")
+				r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+				require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("first line\n") }, wait, time.Millisecond)
+				r.logs.Rotate(pod, "dbt-job")
+				r.logs.Write(pod, "dbt-job", newest)
+				require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("first line\n"+newest) }, wait, time.Millisecond)
+				if followEndsFirst {
+					r.logs.Close(pod, "dbt-job")
+					time.Sleep(10 * time.Millisecond) // the follow ends
+				}
+				r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+				r.logs.Close(pod, "dbt-job")
+				full := r.copied(t, "dbt-job")
+				assert.True(t, full.Complete)
+				assert.True(t, full.ReadToEnd)
+				obj, _ := r.bucket.Object(key)
+				assert.Equal(t, "first line\n"+newest, obj)
+			})
+		}
+	}
+}
+
+// A follow Kubernetes cut may have missed bytes a rotation then moved away:
+// a newest file that ends as the copy does proves nothing, and the copy is
+// not complete.
+func TestALogRotatedEmptyAfterItsFollowWasCutIsNotComplete(t *testing.T) {
+	r := newRig(t)
+	r.logs.CutFollows(pod, "dbt-job", math.MaxInt)
+	r.logs.Write(pod, "dbt-job", "first\n")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("first\n") }, wait, time.Millisecond)
+	r.logs.Rotate(pod, "dbt-job")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+	full := r.copied(t, "dbt-job")
+	assert.False(t, full.Complete)
+	assert.False(t, full.ReadToEnd)
+}
+
+// A log that is gone before the read that would show its end, though its
+// container ended, lands with what the follow read, and is not complete.
+func TestALogGoneBeforeItsLastReadLandsIncomplete(t *testing.T) {
+	r := newRig(t)
+	r.logs.Write(pod, "dbt-job", "first line\n")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("first line\n") }, wait, time.Millisecond)
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 143)))
+	r.logs.Gone(pod, "dbt-job")
+	r.logs.Close(pod, "dbt-job")
+	full := r.copied(t, "dbt-job")
+	assert.False(t, full.Complete)
+	assert.False(t, full.ReadToEnd)
+	obj, ok := r.bucket.Object(key)
+	require.True(t, ok, "what was read lands")
+	assert.Equal(t, "first line\n", obj)
+}
+
+// A follow that ended while its container ran on ended early, so it may have
+// missed bytes a rotation then moved away: a newest file that ends as the
+// copy does proves nothing, and the copy is not complete.
+func TestALogRotatedEmptyAfterItsFollowEndedEarlyIsNotComplete(t *testing.T) {
+	r := newRig(t)
+	r.logs.Write(pod, "dbt-job", "first\n")
+	r.logs.Cut(pod, "dbt-job", len("first\n"))
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return r.bucket.Writing(key) == len("first\n") }, wait, time.Millisecond)
+	r.logs.Write(pod, "dbt-job", "missed\n")
+	r.logs.Rotate(pod, "dbt-job")
+	r.logs.CutFollows(pod, "dbt-job", math.MaxInt)
+	require.Eventually(t, func() bool { return r.logs.Opens(pod, "dbt-job") >= 2 }, wait, time.Millisecond,
+		"the follow opened again brings nothing")
+	r.logs.Close(pod, "dbt-job")
+	r.s.Seen(t.Context(), "a-1", "job-1", podWith(nil, ended("dbt-job", 0)))
+	full := r.copied(t, "dbt-job")
+	assert.False(t, full.Complete)
+	assert.False(t, full.ReadToEnd)
+}
