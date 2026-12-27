@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useEffect } from 'react';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router';
+import { MemoryRouter, Routes, Route, useLocation, useNavigate, useParams } from 'react-router';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
 import type { AttemptTelemetry, NodeDetailFrom, TaskAttempt } from '../../src/client/types';
 import {
@@ -34,10 +34,15 @@ function renderPage(from?: NodeDetailFrom, operation?: string) {
         <Route path="/" element={<div>NODES TAB</div>} />
         <Route path="/schedule/:name" element={<div>RUN MODE</div>} />
         <Route path="/schedule/:name/latest" element={<div>LATEST MODE</div>} />
+        <Route path="/run/:id" element={<OpenedRun />} />
         <Route path="/node/:fqn" element={<><NodeDetailPage /><Browser /></>} />
       </Routes>
     </MemoryRouter>,
   );
+}
+
+function OpenedRun() {
+  return <div>RUN {useParams().id}</div>;
 }
 
 // A response the test answers by hand, when it chooses.
@@ -1806,6 +1811,23 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
 
     await user.keyboard(' ');
     expect(container.querySelector('.run-attempts')).toBeNull();
+  });
+
+  it("links the date of a run to the run, above the run's schedule, and leaves the attempts closed", async () => {
+    const created = '2026-06-01T00:00:00Z';
+    serve(mkRun({ run_id: 'run 7', created_at: created, attempts: [failedAttempt] }));
+    renderPage();
+    const row = await rowOf('Cron run');
+    const date = within(row).getByRole('link', { name: new Date(created).toLocaleString() });
+    expect(date).toHaveAttribute('href', '/run/run%207');
+    expect(date.nextElementSibling).toHaveTextContent('daily');
+
+    // The browser opens a Cmd-click elsewhere, so the page stays, and so do its attempts.
+    fireEvent.click(date, { metaKey: true });
+    expect(openStateOf(row)).toBe('false');
+
+    fireEvent.click(date);
+    expect(await screen.findByText('RUN run 7')).toBeInTheDocument();
   });
 
   it('shows the output of a running attempt once, also when its task is open', async () => {

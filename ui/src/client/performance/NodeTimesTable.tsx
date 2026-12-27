@@ -1,8 +1,8 @@
-import { Link, useLocation } from 'react-router';
 import { medianText, noBreakdownMedianText } from '../attempt-stages/medians';
 import { formatMilliseconds } from '../attempt-stages/stages';
 import { SystemHeads, TimeParts } from '../attempt-stages/SystemColumns';
-import type { Median, NodeDetailFrom, NodeSystemMedians } from '../types';
+import ScheduleNodeLink from '../ScheduleNodeLink';
+import type { Median, NodeSystemMedians } from '../types';
 
 // NodeTimesTable lists the median time of each node of a schedule, whole and per system, over
 // the given number of runs, in the order of nodes. It marks no node: the numbers stand below
@@ -12,8 +12,6 @@ export default function NodeTimesTable({ schedule, nodes, runs }: {
   nodes: NodeSystemMedians[];
   runs: number;
 }) {
-  const { search } = useLocation();
-  const from: NodeDetailFrom = { type: 'schedule', name: schedule, mode: 'run', search };
   return (
     <div className="times-table-wrap">
       <table className="nodes-table times-table">
@@ -33,7 +31,7 @@ export default function NodeTimesTable({ schedule, nodes, runs }: {
             return (
               <tr key={id} className="nodes-row--static">
                 <td>
-                  <Link className="nodes-node-name" to={`/node/${encodeURIComponent(id)}`} state={{ from }}>{node.table_name}</Link>
+                  <ScheduleNodeLink className="nodes-node-name" schedule={schedule} nodeId={id}>{node.table_name}</ScheduleNodeLink>
                   <div className="nodes-node-schema">{node.project_name} · {node.schema_name}</div>
                 </td>
                 <Cell texts={[node.node_type]} />

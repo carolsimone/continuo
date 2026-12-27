@@ -103,6 +103,11 @@ export function runPagePath(runId: string): string {
   return `/run/${encodeURIComponent(runId)}`;
 }
 
+// runApiPath is the path the ui server answers the reads of a run on.
+export function runApiPath(runId: string): string {
+  return `/api/runs/${encodeURIComponent(runId)}`;
+}
+
 interface ResolveActiveGraphArgs {
   mode?: DetailMode;
   scheduleGraph: ScheduleGraph | null;
@@ -410,7 +415,7 @@ export function runActions({ run, lastRunId, liveRunExists, driftState }: {
 
   if (run === null) return both(lastRunId === null ? 'This schedule has not run yet' : null);
   if (liveRunExists) return both('A run is already active');
-  if (run.status === null) return both(null);
+  if (run.status === null || lastRunId === undefined) return both(null);
   if (run.status === 'succeeded') return each((verb) => `Nothing to ${verb}: every node of this run succeeded`);
   if (run.status === 'skipped') return each((verb) => `Nothing to ${verb}: this run was skipped`);
   if (!isRerunnableStatus(run.status)) return both(null);

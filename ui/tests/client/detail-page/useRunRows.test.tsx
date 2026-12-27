@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useRunRows } from '../../../src/client/detail-page/useRunRows';
-import type { Scheduler } from '../../../src/client/types';
+import type { RunSummary } from '../../../src/client/types';
 import { anAttempt } from '../fixtures/attempt-telemetry';
 
 // Only the interval is faked, and the reads run through act: waitFor polls
@@ -51,13 +51,13 @@ describe('useRunRows', () => {
     vi.useRealTimers();
   });
 
-  it('reads a selected past run once and does not poll', async () => {
+  it('reads the rows of a run it knows to have ended once, and does not poll', async () => {
     const fetchMock = stubFetch({
       '/api/runs/r2/tasks': () => tasksOf('old_orders', 'failed'),
       '/api/runs/r2/attempts': () => attemptsOf('t-old_orders'),
     });
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: 'r2', mode: 'run', onScheduler: vi.fn(),
+      runId: 'r2', hasEnded: true, mode: 'run', onRun: vi.fn(),
     }));
     await advance(0);
     expect(result.current.tasks.map((t) => t.table_name)).toEqual(['old_orders']);
@@ -67,15 +67,14 @@ describe('useRunRows', () => {
     expect(callsTo(fetchMock, '/api/runs/r2/tasks')).toBe(1);
     expect(callsTo(fetchMock, '/api/runs/r2/attempts')).toBe(1);
     expect(callsTo(fetchMock, '/api/runs/r2')).toBe(0);
-    expect(callsTo(fetchMock, '/api/runs/r1/tasks')).toBe(0);
   });
 
-  it('in latest mode polls only the latest run\'s status, until it is terminal', async () => {
+  it('in latest mode polls only the run\'s status, until it is terminal', async () => {
     let status = 'running';
     const fetchMock = stubFetch({ '/api/runs/r1': () => runAt('r1', status) });
-    const onScheduler = vi.fn<(s: Scheduler) => void>();
+    const onRun = vi.fn<(runId: string, run: RunSummary) => void>();
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: null, mode: 'latest', onScheduler,
+      runId: 'r1', hasEnded: false, mode: 'latest', onRun,
     }));
     await advance(0);
     await advance(5000);
@@ -83,7 +82,7 @@ describe('useRunRows', () => {
 
     status = 'succeeded';
     await advance(5000);
-    expect(onScheduler.mock.calls.map((c) => c[0].status)).toEqual(['running', 'running', 'succeeded']);
+    expect(onRun.mock.calls.map((c) => c[1].status)).toEqual(['running', 'running', 'succeeded']);
 
     await advance(15000);
     expect(callsTo(fetchMock, '/api/runs/r1')).toBe(3);
@@ -93,14 +92,14 @@ describe('useRunRows', () => {
     expect(result.current.readFailed).toBe(false);
   });
 
-  it('reads nothing in latest mode while a past run is selected', async () => {
+  it('reads nothing in latest mode of a run it knows to have ended', async () => {
     const fetchMock = stubFetch({});
-    renderHook(() => useRunRows({ lastRunId: 'r1', selectedRunId: 'r2', mode: 'latest', onScheduler: vi.fn() }));
+    renderHook(() => useRunRows({ runId: 'r2', hasEnded: true, mode: 'latest', onRun: vi.fn() }));
     await advance(15000);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('polls the latest run every 5 s until it is terminal, then reads the rows once more', async () => {
+  it('polls the run every 5 s until it is terminal, then reads the rows once more', async () => {
     let status = 'running';
     const fetchMock = stubFetch({
       '/api/runs/r1': () => runAt('r1', status),
@@ -108,7 +107,7 @@ describe('useRunRows', () => {
       '/api/runs/r1/attempts': () => attemptsOf('t-orders'),
     });
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: null, mode: 'run', onScheduler: vi.fn(),
+      runId: 'r1', hasEnded: false, mode: 'run', onRun: vi.fn(),
     }));
     await advance(0);
     expect(callsTo(fetchMock, '/api/runs/r1/tasks')).toBe(1);
@@ -127,20 +126,20 @@ describe('useRunRows', () => {
     expect(callsTo(fetchMock, '/api/runs/r1/tasks')).toBe(4);
   });
 
-  it('calls onScheduler with each polled run status', async () => {
+  it('calls onRun with each polled run status', async () => {
     let status = 'running';
     stubFetch({
       '/api/runs/r1': () => runAt('r1', status),
       '/api/runs/r1/tasks': () => tasksOf('orders'),
       '/api/runs/r1/attempts': () => attemptsOf('t-orders'),
     });
-    const onScheduler = vi.fn<(s: Scheduler) => void>();
-    renderHook(() => useRunRows({ lastRunId: 'r1', selectedRunId: null, mode: 'run', onScheduler }));
+    const onRun = vi.fn<(runId: string, run: RunSummary) => void>();
+    renderHook(() => useRunRows({ runId: 'r1', hasEnded: false, mode: 'run', onRun }));
     await advance(0);
     status = 'failed';
     await advance(5000);
 
-    expect(onScheduler.mock.calls.map((c) => c[0].status)).toEqual(['running', 'failed']);
+    expect(onRun.mock.calls.map((c) => c[1].status)).toEqual(['running', 'failed']);
   });
 
   it('ignores the rows of a run that is no longer shown', async () => {
@@ -152,12 +151,12 @@ describe('useRunRows', () => {
       '/api/runs/r3/attempts': () => attemptsOf('t-third'),
     });
     const { result, rerender } = renderHook(
-      ({ selectedRunId }) => useRunRows({ lastRunId: 'r1', selectedRunId, mode: 'run', onScheduler: vi.fn() }),
-      { initialProps: { selectedRunId: 'r2' } },
+      ({ runId }) => useRunRows({ runId, hasEnded: true, mode: 'run', onRun: vi.fn() }),
+      { initialProps: { runId: 'r2' } },
     );
     await advance(0);
 
-    rerender({ selectedRunId: 'r3' });
+    rerender({ runId: 'r3' });
     await advance(0);
     firstTasks.resolve(tasksOf('second', 'failed'));
     await advance(0);
@@ -166,21 +165,25 @@ describe('useRunRows', () => {
     expect(result.current.attempts.map((a) => a.task_id)).toEqual(['t-third']);
   });
 
-  it('empties tasks and attempts with clearRows', async () => {
+  it('has no rows from the first moment another run is shown', async () => {
     stubFetch({
       '/api/runs/r2/tasks': () => tasksOf('old_orders', 'failed'),
       '/api/runs/r2/attempts': () => attemptsOf('t-old_orders'),
+      '/api/runs/r3/tasks': () => new Promise(() => {}),
     });
-    const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: 'r2', mode: 'run', onScheduler: vi.fn(),
-    }));
+    const drawn: { runId: string; tasks: number; attempts: number; tasksRead: boolean }[] = [];
+    const { rerender } = renderHook(({ runId }) => {
+      const { tasks, attempts, tasksRead } = useRunRows({ runId, hasEnded: true, mode: 'run', onRun: vi.fn() });
+      drawn.push({ runId, tasks: tasks.length, attempts: attempts.length, tasksRead });
+    }, { initialProps: { runId: 'r2' } });
     await advance(0);
-    expect(result.current.tasks).toHaveLength(1);
+    expect(drawn.at(-1)).toEqual({ runId: 'r2', tasks: 1, attempts: 1, tasksRead: true });
 
-    act(() => result.current.clearRows());
-    expect(result.current.tasks).toEqual([]);
-    expect(result.current.attempts).toEqual([]);
-    expect(result.current.tasksRead).toBe(false);
+    rerender({ runId: 'r3' });
+    await advance(0);
+    const ofTheNext = drawn.filter(({ runId }) => runId === 'r3');
+    expect(ofTheNext.length).toBeGreaterThan(0);
+    for (const next of ofTheNext) expect(next).toEqual({ runId: 'r3', tasks: 0, attempts: 0, tasksRead: false });
   });
 
   it('reports that the tasks were read for a run that has none', async () => {
@@ -190,7 +193,7 @@ describe('useRunRows', () => {
       '/api/runs/r1/attempts': () => ({ total_count: 0, attempts: [] }),
     });
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: null, mode: 'run', onScheduler: vi.fn(),
+      runId: 'r1', hasEnded: false, mode: 'run', onRun: vi.fn(),
     }));
     expect(result.current.tasksRead).toBe(false);
     await advance(0);
@@ -233,9 +236,9 @@ describe('useRunRows when a read fails', () => {
   it('keeps the rows and the status of the last good read while polls fail, then picks up again', async () => {
     let down = false;
     stubBackend(latestRun(), () => (down ? backendDown() : null));
-    const onScheduler = vi.fn<(s: Scheduler) => void>();
+    const onRun = vi.fn<(runId: string, run: RunSummary) => void>();
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: null, mode: 'run', onScheduler,
+      runId: 'r1', hasEnded: false, mode: 'run', onRun,
     }));
     await advance(0);
     expect(result.current.tasks).toHaveLength(1);
@@ -247,12 +250,12 @@ describe('useRunRows when a read fails', () => {
     expect(result.current.attempts).toHaveLength(1);
     expect(result.current.readFailed).toBe(true);
     // An error body is not a run: only real statuses reach the page.
-    expect(onScheduler.mock.calls.map((c) => c[0].status)).toEqual(['running']);
+    expect(onRun.mock.calls.map((c) => c[1].status)).toEqual(['running']);
 
     down = false;
     await advance(5000);
     expect(result.current.readFailed).toBe(false);
-    expect(onScheduler.mock.calls.map((c) => c[0].status)).toEqual(['running', 'running']);
+    expect(onRun.mock.calls.map((c) => c[1].status)).toEqual(['running', 'running']);
   });
 
   it.each([
@@ -263,7 +266,7 @@ describe('useRunRows when a read fails', () => {
     let down = true;
     const fetchMock = stubBackend(latestRun(), () => (down ? fail() : null));
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: null, mode: 'run', onScheduler: vi.fn(),
+      runId: 'r1', hasEnded: false, mode: 'run', onRun: vi.fn(),
     }));
     await advance(0);
     expect(result.current.tasks).toEqual([]);
@@ -292,7 +295,7 @@ describe('useRunRows when a read fails', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: null, mode: 'run', onScheduler: vi.fn(),
+      runId: 'r1', hasEnded: false, mode: 'run', onRun: vi.fn(),
     }));
     await advance(0);
     expect(result.current.readFailed).toBe(true);
@@ -318,7 +321,7 @@ describe('useRunRows when a read fails', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: null, mode: 'run', onScheduler: vi.fn(),
+      runId: 'r1', hasEnded: false, mode: 'run', onRun: vi.fn(),
     }));
     await advance(0);
     expect(result.current.tasks[0].status).toBe('running');
@@ -352,14 +355,14 @@ describe('useRunRows when a read fails', () => {
       }
       return ok(path.endsWith('/tasks') ? tasksOf('orders', 'running') : attemptsOf('t-orders'));
     }));
-    const onScheduler = vi.fn<(s: Scheduler) => void>();
-    renderHook(() => useRunRows({ lastRunId: 'r1', selectedRunId: null, mode: 'run', onScheduler }));
+    const onRun = vi.fn<(runId: string, run: RunSummary) => void>();
+    renderHook(() => useRunRows({ runId: 'r1', hasEnded: false, mode: 'run', onRun }));
     await advance(10000);
-    expect(onScheduler.mock.calls.at(-1)?.[0].status).toBe('succeeded');
+    expect(onRun.mock.calls.at(-1)?.[1].status).toBe('succeeded');
 
     slowStatus.resolve(ok(runAt('r1', 'running')));
     await advance(0);
-    expect(onScheduler.mock.calls.at(-1)?.[0].status).toBe('succeeded');
+    expect(onRun.mock.calls.at(-1)?.[1].status).toBe('succeeded');
   });
 
   it('ignores rows that land after the rows the run ended with, and stays settled', async () => {
@@ -376,7 +379,7 @@ describe('useRunRows when a read fails', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: null, mode: 'run', onScheduler: vi.fn(),
+      runId: 'r1', hasEnded: false, mode: 'run', onRun: vi.fn(),
     }));
     await advance(5000);
 
@@ -408,7 +411,7 @@ describe('useRunRows when a read fails', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: null, mode: 'run', onScheduler: vi.fn(),
+      runId: 'r1', hasEnded: false, mode: 'run', onRun: vi.fn(),
     }));
     await advance(5000);
 
@@ -425,14 +428,14 @@ describe('useRunRows when a read fails', () => {
     expect(fetchMock.mock.calls.length).toBe(before);
   });
 
-  it('reads a chosen past run again until a read lands, then stops', async () => {
+  it('reads the rows of a run that had ended again until a read lands, then stops', async () => {
     let down = true;
     const fetchMock = stubBackend({
       '/api/runs/r2/tasks': () => tasksOf('old_orders', 'failed'),
       '/api/runs/r2/attempts': () => attemptsOf('t-old_orders'),
     }, () => (down ? backendDown() : null));
     const { result } = renderHook(() => useRunRows({
-      lastRunId: 'r1', selectedRunId: 'r2', mode: 'run', onScheduler: vi.fn(),
+      runId: 'r2', hasEnded: true, mode: 'run', onRun: vi.fn(),
     }));
     await advance(0);
     expect(result.current.tasks).toEqual([]);
@@ -449,6 +452,26 @@ describe('useRunRows when a read fails', () => {
     expect(callsTo(fetchMock, '/api/runs/r2')).toBe(0);
   });
 
+  it.each([404, 400])('tells that run-controller has no such run when it answers %i, and reads it no more', async (status) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => (
+      String(input) === '/api/runs/gone' ? new Response('{}', { status }) : ok({})
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const { result, rerender } = renderHook(
+      ({ runId }) => useRunRows({ runId, hasEnded: false, mode: 'run', onRun: vi.fn() }),
+      { initialProps: { runId: 'gone' } },
+    );
+    await advance(0);
+    expect(result.current.isUnknown).toBe(true);
+    expect(result.current.readFailed).toBe(false);
+    const reads = fetchMock.mock.calls.length;
+    await advance(15000);
+    expect(fetchMock.mock.calls.length).toBe(reads);
+
+    rerender({ runId: 'r1' });
+    expect(result.current.isUnknown).toBe(false);
+  });
+
   it('stops retrying the previous run when another is chosen', async () => {
     const fetchMock = stubBackend({
       '/api/runs/r3/tasks': () => tasksOf('third', 'failed'),
@@ -460,13 +483,13 @@ describe('useRunRows when a read fails', () => {
       return ok(path.endsWith('/tasks') ? tasksOf('third', 'failed') : attemptsOf('t-third'));
     });
     const { result, rerender } = renderHook(
-      ({ selectedRunId }) => useRunRows({ lastRunId: 'r1', selectedRunId, mode: 'run', onScheduler: vi.fn() }),
-      { initialProps: { selectedRunId: 'r2' } },
+      ({ runId }) => useRunRows({ runId, hasEnded: true, mode: 'run', onRun: vi.fn() }),
+      { initialProps: { runId: 'r2' } },
     );
     await advance(0);
     expect(result.current.readFailed).toBe(true);
 
-    rerender({ selectedRunId: 'r3' });
+    rerender({ runId: 'r3' });
     await advance(0);
     expect(result.current.readFailed).toBe(false);
 

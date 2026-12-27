@@ -21,6 +21,7 @@ const graph: ScheduleGraph = {
 
 function renderRunView(overrides: Partial<React.ComponentProps<typeof RunView>> = {}, path = '/schedule/s') {
   const props: React.ComponentProps<typeof RunView> = {
+    schedule: 's',
     state: 'ready',
     selectedRunId: null,
     run: null,
@@ -45,6 +46,12 @@ describe('RunView', () => {
   it('renders "No runs yet." for state no-runs', () => {
     renderRunView({ state: 'no-runs', tasks: [] });
     expect(screen.getByText('No runs yet.')).toBeInTheDocument();
+    expect(screen.queryByTestId('run-progress-pct')).toBeNull();
+  });
+
+  it('says there is no run to show for state unknown', () => {
+    renderRunView({ state: 'unknown', tasks: [] });
+    expect(screen.getByText('No run to show.')).toBeInTheDocument();
     expect(screen.queryByTestId('run-progress-pct')).toBeNull();
   });
 

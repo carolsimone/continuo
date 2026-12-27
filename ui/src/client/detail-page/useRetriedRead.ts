@@ -4,8 +4,8 @@ import { readJson } from '../read-json';
 const RETRY_INTERVAL_MS = 5000;
 
 // Reads url and, while the read fails, reads it again every 5 s until one
-// lands; the answer goes to onData. A null url reads nothing, and a new url or
-// a new refreshKey starts over. Returns whether the latest attempt failed, so
+// lands; the answer goes to the onData that was given with that url. A null url reads
+// nothing, and a new url or a new refreshKey starts over. Returns whether the latest attempt failed, so
 // the page can say it is retrying.
 export function useRetriedRead<T>(
   url: string | null,
@@ -19,6 +19,7 @@ export function useRetriedRead<T>(
   useEffect(() => {
     setFailed(false);
     if (!url) return;
+    const onAnswer = onDataRef.current;
     // Set once a read has landed or the url has changed: an answer that
     // arrives after that, from a read still in flight, changes nothing.
     let settled = false;
@@ -31,7 +32,7 @@ export function useRetriedRead<T>(
           settled = true;
           window.clearInterval(timer);
           setFailed(false);
-          onDataRef.current(data);
+          onAnswer(data);
         })
         .catch(() => {
           if (settled) return;

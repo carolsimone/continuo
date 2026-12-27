@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import PageHeader from './PageHeader';
 import Tabs, { useActiveTab } from './Tabs';
 import NodeDataContractPanel from './NodeDataContractPanel';
@@ -8,7 +8,7 @@ import { useNodeHistory } from './useNodeHistory';
 import { useSingleNodeRun } from './useSingleNodeRun';
 import type { NodeMedians, NodeRun, NodeDetailFrom, NodesResponse } from './types';
 import { kindLabel, computeNodeStats, dormantTitle, formatRelative, formatTimeout, tagOfImage } from './node-helpers';
-import { isLiveAttempt, isTerminalStatus, latestAttempt, taskPillClass, taskStatusTitle } from './detail-page-helpers';
+import { isLiveAttempt, isTerminalStatus, latestAttempt, runPagePath, taskPillClass, taskStatusTitle } from './detail-page-helpers';
 import type { LiveNews } from './live-output/live-output';
 import LiveOutputPanel from './live-output/LiveOutputPanel';
 import { attemptLogHref } from './attempt-log';
@@ -63,8 +63,9 @@ function ImageTag({ image }: { image: string }) {
 
 // NodeRunRow is one task of the node's history: how it ended and where the time of all
 // its attempts went, on the scale of longest, the time of the longest task of the
-// history. The row opens and closes the table of every attempt beneath it, which
-// openAttempts keeps, and medians are the node's.
+// history. The date links to the task's run, above the run's schedule, as one history mixes
+// the runs of several. The rest of the row opens and closes the table of every attempt
+// beneath it, which openAttempts keeps, and medians are the node's.
 function NodeRunRow({ run: r, longest, medians, openAttempts }: {
   run: NodeRun;
   longest: number;
@@ -87,7 +88,8 @@ function NodeRunRow({ run: r, longest, medians, openAttempts }: {
       >
         <td>
           <RowToggle label={`Attempts in the run created ${created}`} isOpen={isOpen} onToggle={toggle}>
-            {created}
+            <Link className="nodes-run-date" to={runPagePath(r.run_id)} onClick={e => e.stopPropagation()}>{created}</Link>
+            <div className="nodes-node-schema">{r.schedule_name}</div>
           </RowToggle>
         </td>
         <td>{kindLabel(r.kind)}</td>

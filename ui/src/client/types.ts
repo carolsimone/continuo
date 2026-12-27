@@ -37,23 +37,6 @@ export interface CronPreview {
   next_fire_times: string[];  // its next three fires from now
 }
 
-// One run, from GET /api/runs/:id.
-export interface Scheduler {
-  run_id: string;
-  schedule_name: string;
-  status: RunStatus;
-  created_at: string | null;
-  started_at: string | null;
-  completed_at: string | null;
-  cancelled_at: string | null;
-  cancelled_by: string;
-  // Why the run failed when no task of it failed (stalled, empty_selection,
-  // invalid_node_type); null otherwise.
-  failure_reason?: string | null;
-  // The release the run executes on; null when run-controller recorded none.
-  release_id?: string | null;
-}
-
 export interface Task {
   task_id: string;
   project_name: string;
@@ -124,7 +107,8 @@ export interface RunSummary {
   status: RunStatus;
   created_at: string | null;
   completed_at: string | null;
-  // Why the run failed when no task of it failed; null otherwise.
+  // Why the run failed when no task of it failed (stalled, empty_selection,
+  // invalid_node_type); null otherwise.
   failure_reason?: string | null;
   // The release the run executed on; null when run-controller recorded none.
   release_id?: string | null;

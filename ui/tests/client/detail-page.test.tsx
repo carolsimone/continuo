@@ -1579,6 +1579,20 @@ describe('DetailPage — Run List project grouping', () => {
   });
 });
 
+describe('DetailPage — a run of one project', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('shows the nodes of the project, whose header has no button because it cannot close', async () => {
+    vi.stubGlobal('fetch', mockFetchSequence(freshRoutes()));
+    render(withRouter({ last_run_id: RUN_ID }));
+    const node = await screen.findByText('orders');
+    const header = screen.getByText('svc1').closest('tr')!;
+    await waitFor(() => expect(within(header).queryByRole('button')).toBeNull());
+    fireEvent.click(header);
+    expect(node).toBeInTheDocument();
+  });
+});
+
 describe('DetailPage — the runtime of a node', () => {
   it("has the name of the node's type in the run's release, and no name before that is known", async () => {
     // The node was a dbt model when the run ran, and is a Python node in the live release.

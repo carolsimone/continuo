@@ -9,18 +9,22 @@ import RunSwimlane from '../RunSwimlane';
 import type { runTabState } from '../detail-page-helpers';
 import { useOpenAttempts } from '../attempt-stages/useOpenAttempts';
 import { toggled } from '../toggled';
+import { useAddressParam } from '../useAddressParam';
 import type { RunGraph, ScheduleGraph, Task, TaskAttempt } from '../types';
 
 // The run layout: full-width tabs, status first (Run), then history (Past
-// runs) and where its time went (Performance). The Run tab summarises the shown run's task set as a list or a
-// swimlane, or says why there is none to summarise: no run yet, the run still
-// loading, its reads failing, or a run with no tasks. The Past runs tab lists
-// the schedule's runs.
+// runs) and where its time went (Performance). The Run tab summarises the shown
+// run's task set as a list or a swimlane, whichever the page's address names, or
+// says why there is none to summarise: no run yet, the run still loading, its
+// reads failing, a run continuo does not have, or a run with no tasks. The Past
+// runs tab lists the schedule's runs.
 export default function RunView({
-  state, selectedRunId, releaseId, run, tasks, attemptsByTask, activeGraph, runGraph, projects, expandedProjects, onProjectToggle,
+  schedule, state, selectedRunId, releaseId, run, tasks, attemptsByTask, activeGraph, runGraph, projects, expandedProjects, onProjectToggle,
   pastRuns, performance,
 }: {
-  state: ReturnType<typeof runTabState>;
+  schedule: string;
+  // 'unknown' while the page shows a run that run-controller does not have.
+  state: ReturnType<typeof runTabState> | 'unknown';
   selectedRunId: string | null;
   // The release the shown run executes on, null when unknown.
   releaseId?: string | null;
@@ -35,11 +39,12 @@ export default function RunView({
   runGraph: RunGraph | null;
   projects: string[];
   expandedProjects: Set<string>;
-  onProjectToggle: (project: string) => void;
+  onProjectToggle?: (project: string) => void;
   pastRuns: ComponentProps<typeof PastRunsPanel>;
   performance: ComponentProps<typeof PerformanceView>;
 }) {
-  const [runView, setRunView] = useState<'list' | 'graph'>('list');
+  const [namedView, setNamedView] = useAddressParam('view', 'replace');
+  const runView = namedView === 'graph' ? 'graph' : 'list';
   const [laneCollapsed, setLaneCollapsed] = useState<Set<string>>(new Set());
   const openAttempts = useOpenAttempts();
   const pageTabSpecs = [
@@ -71,6 +76,11 @@ export default function RunView({
               <p className="graph-empty-title">Run unavailable</p>
               <p className="graph-empty-copy">This page updates once the server answers.</p>
             </div>
+          ) : state === 'unknown' ? (
+            <div className="graph-empty-state">
+              <p className="graph-empty-title">No run to show.</p>
+              <p className="graph-empty-copy">Choose a run in Past runs, or go back to the latest run.</p>
+            </div>
           ) : state === 'no-tasks' ? (
             <div className="graph-empty-state">
               <p className="graph-empty-title">This run has no tasks.</p>
@@ -79,8 +89,8 @@ export default function RunView({
           ) : (
             <>
               <div className="seg-toggle">
-                <button className={runView === 'list' ? 'on' : ''} onClick={() => setRunView('list')}>List</button>
-                <button className={runView === 'graph' ? 'on' : ''} onClick={() => setRunView('graph')}>Graph</button>
+                <button className={runView === 'list' ? 'on' : ''} onClick={() => setNamedView(null)}>List</button>
+                <button className={runView === 'graph' ? 'on' : ''} onClick={() => setNamedView('graph')}>Graph</button>
               </div>
               <RunProgressHeader
                 tasks={tasks}
@@ -90,6 +100,7 @@ export default function RunView({
               />
               {runView === 'list' ? (
                 <RunNodeTable
+                  schedule={schedule}
                   tasks={tasks}
                   attemptsByTask={attemptsByTask}
                   edges={activeGraph?.edges ?? []}
@@ -100,6 +111,7 @@ export default function RunView({
                 />
               ) : (
                 <RunSwimlane
+                  schedule={schedule}
                   graph={activeGraph ?? { nodes: [], edges: [] }}
                   tasks={tasks}
                   projectOrder={projects}

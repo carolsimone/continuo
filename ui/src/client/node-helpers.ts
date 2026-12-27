@@ -1,4 +1,15 @@
+import { RUN_OPERATIONS, type WireOperation } from '../server/shared/operation';
 import type { NodeRun } from './types';
+
+// nodePagePath is the address of a node's page. The page opens on the history of the given
+// operation. The history of run is the page's default, so it adds nothing, and it holds the
+// full refreshes too, so full_refresh adds nothing either: the page would open with Full
+// refresh chosen as what to start.
+export function nodePagePath(nodeId: string, operation?: WireOperation): string {
+  const page = `/node/${encodeURIComponent(nodeId)}`;
+  const named = operation !== 'run' && (RUN_OPERATIONS as readonly (string | undefined)[]).includes(operation);
+  return named ? `${page}?operation=${operation}` : page;
+}
 
 export function kindLabel(kind: string): string {
   switch (kind) {

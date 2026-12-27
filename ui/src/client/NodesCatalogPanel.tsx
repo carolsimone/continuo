@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import type { NodeSummary, NodesResponse } from './types';
-import { dormantTitle, formatDuration, formatRelative } from './node-helpers';
+import { dormantTitle, formatDuration, formatRelative, nodePagePath } from './node-helpers';
 import { taskPillClass } from './detail-page-helpers';
 import { fetchNodeProjects } from './node-api';
 
@@ -186,8 +186,8 @@ export default function NodesCatalogPanel() {
               <tbody>
                 {nodes.map(n => {
                   // The address names the operation, so the page opens with it in a
-                  // new tab too. Run is the page's default and adds nothing.
-                  const page = `/node/${encodeURIComponent(fqnOf(n))}${operation === 'run' ? '' : `?operation=${operation}`}`;
+                  // new tab too.
+                  const page = nodePagePath(fqnOf(n), operation);
                   const state = { from: { type: 'nodes' } };
                   // A node that never ran has no last run and no stats.
                   const neverRan = !n.last_run_at;

@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { RunSummary } from './types';
 import {
   DetailMode,
   isTerminalStatus,
@@ -22,13 +21,14 @@ import DetailHeader from './detail-page/DetailHeader';
 import LatestView from './detail-page/LatestView';
 import RunView from './detail-page/RunView';
 import PastRunStrip from './detail-page/PastRunStrip';
+import UnknownRunStrip from './detail-page/UnknownRunStrip';
 import { useLastRun } from './detail-page/useLastRun';
-import { useRunRows } from './detail-page/useRunRows';
 import { useScheduleGraph } from './detail-page/useScheduleGraph';
 import { RUNS_PAGE_SIZE, useScheduleRuns } from './detail-page/useScheduleRuns';
-import { useSelectedRunGraph } from './detail-page/useSelectedRunGraph';
 import { useProjectTree } from './detail-page/useProjectTree';
 import { useManualRun } from './detail-page/useManualRun';
+import { useShownRun, type PageRun } from './detail-page/useShownRun';
+import { useAddressParam } from './useAddressParam';
 import { useSchedulePerformance } from './performance/useSchedulePerformance';
 import RebaseDialog from './RebaseDialog';
 import RerunDialog from './RerunDialog';
@@ -37,9 +37,11 @@ interface DetailPageProps {
   mode?: DetailMode;
 }
 
-// A schedule's page. Each schedule gets its own ScheduleDetail, so arriving
+// A schedule's page. Its address says what it shows: the run (run), the open
+// tab (panel), and the view and the filter of the run's nodes (view, status,
+// search). Each schedule gets its own ScheduleDetail, so arriving
 // at another schedule starts from empty page state, while a navigation that
-// changes only the query string — a panel tab — keeps it. The Start run
+// changes only the query string — a panel tab, another run — keeps it. The Start run
 // button's request id is held here, above that boundary: a press that got no
 // answer and is repeated after the page left the schedule and came back
 // still sends the same id. So is each dormant node's run request id, by node
@@ -62,37 +64,28 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   const navigate = useNavigate();
   const location = useLocation();
 
+  const { lastRunId, readFailed: lastRunReadFailed, refreshLastRun } = useLastRun(name, location.state);
+  // The run the address names; without one the page follows the newest run.
+  const [namedRunId, setNamedRunId] = useAddressParam('run', 'push');
   const {
-    lastRunId, scheduler, setScheduler, liveRunGraph, readFailed: lastRunReadFailed, refreshLastRun, pastRunsVersion,
-  } = useLastRun(name, location.state);
+    shown, newest, isPast, isUnknown, tasks, attempts, tasksRead, readFailed: runReadFailed, keepRun, pastRunsVersion,
+  } = useShownRun({ lastRunId, namedRunId, mode });
+  const pastRunId = isPast ? namedRunId : null;
   const { graph, graphState, promotionSeq } = useScheduleGraph(name, mode);
   const { runs, runsPage, setRunsPage, runsCount, readFailed: runsReadFailed } = useScheduleRuns(name, pastRunsVersion);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  // The selected run's summary, kept so the header still describes it after
-  // paging away from the page it was chosen on.
-  const [pinnedRun, setPinnedRun] = useState<RunSummary | null>(null);
-  const {
-    tasks, attempts, tasksRead, readFailed: rowsReadFailed, clearRows,
-  } = useRunRows({
-    lastRunId, selectedRunId, mode, onScheduler: setScheduler,
-  });
-  const { runGraph, readFailed: runGraphReadFailed } = useSelectedRunGraph(selectedRunId);
   // The page of the latest graph has no tabs, so it reads no performance.
   const performance = useSchedulePerformance(mode === 'run' ? name : undefined, pastRunsVersion);
   const manualRun = useManualRun(name, lastRunId, requestId, refreshLastRun);
   // Any read of this page is failing and being retried.
-  const readFailed = lastRunReadFailed || graphState === 'error' || runsReadFailed || rowsReadFailed || runGraphReadFailed
-    || performance.readFailed;
+  const readFailed = lastRunReadFailed || graphState === 'error' || runsReadFailed || runReadFailed || performance.readFailed;
   const [rerunState, setRerunState] = useState<'idle' | 'success'>('idle');
   const [rebaseState, setRebaseState] = useState<'idle' | 'success'>('idle');
   const [openDialog, setOpenDialog] = useState<'rerun' | 'rebase' | null>(null);
 
-  const selectedRun = runs.find((run) => run.run_id === selectedRunId)
-    ?? (pinnedRun && pinnedRun.run_id === selectedRunId ? pinnedRun : null);
   const activeGraph = resolveActiveGraph({
-    mode, scheduleGraph: graph, liveRunGraph, selectedRunGraph: runGraph, selectedRunId,
+    mode, scheduleGraph: graph, liveRunGraph: newest.graph, selectedRunGraph: shown.graph, selectedRunId: namedRunId,
   });
-  const tree = useProjectTree(activeGraph, tasks);
+  const tree = useProjectTree(activeGraph, tasks, namedRunId);
   const attemptsByTask = useMemo(() => groupAttemptsByTask(attempts), [attempts]);
 
   // The Rerun and Rebase dialogs post their run themselves; once one is
@@ -111,49 +104,34 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   }, [refreshLastRun]);
   const closeDialog = useCallback(() => setOpenDialog(null), []);
 
-  // The shown run's rows are cleared at once, so the newly chosen run never
-  // renders over the previous run's tasks while its own are read.
+  // What the row of a run in Past runs says of it describes the run until, and unless, the
+  // page reads the run itself.
   const handleSelectRun = (runId: string | null) => {
-    if (runId !== selectedRunId) clearRows();
-    setSelectedRunId(runId);
-    setPinnedRun(runs.find((run) => run.run_id === runId) ?? null);
-    tree.resetTree();
+    const chosen = runs.find((run) => run.run_id === runId);
+    if (chosen) keepRun(chosen);
+    setNamedRunId(runId);
   };
 
-  const liveSchedulerStatus =
-    scheduler?.status ||
-    (lastRunId === null ? 'never run' : readFailed ? 'unavailable' : 'loading');
-  const schedulerStatus = selectedRun
-    ? selectedRun.status || 'pending'
-    : liveSchedulerStatus;
-  const liveRunExists = !!lastRunId && !!scheduler && !isTerminalStatus(scheduler.status);
-  const pastRun = selectedRunId
-    ? selectedRun ?? { completed_at: null, created_at: null, status: null }
-    : null;
-  // The release of the run the page shows: a selected past run's own, which
-  // is unknown (no link) rather than the latest run's when its summary names
-  // none, else the latest run's.
-  const shownReleaseId = selectedRunId ? selectedRun?.release_id : scheduler?.release_id;
+  const statusOf = ({ id, run }: PageRun) =>
+    run?.status || (id === null ? 'never run' : readFailed ? 'unavailable' : 'loading');
+  const liveRunExists = !!newest.run && !isTerminalStatus(newest.run.status);
   const shouldRenderGraph = !!activeGraph && activeGraph.nodes.length > 0;
-  // The run Rerun and Rebase act on: the chosen past run, else the latest run.
-  // A status still being read is null.
-  const runOnScreen = selectedRunId
-    ? { run_id: selectedRunId, status: selectedRun?.status ?? null }
-    : lastRunId ? { run_id: lastRunId, status: scheduler?.status ?? null } : null;
-  const runOnScreenGraph = selectedRunId ? runGraph : liveRunGraph;
+  // The run Rerun and Rebase act on. A status still being read is null.
+  const runOnScreen = shown.id && !isUnknown ? { run_id: shown.id, status: shown.run?.status ?? null } : null;
   const actions = runActions({
     run: runOnScreen,
-    lastRunId,
+    // While the page looks for the newest run, it cannot tell whether the shown one is.
+    lastRunId: lastRunId === undefined ? undefined : newest.id,
     liveRunExists,
-    driftState: getDriftState(runOnScreenGraph?.run_promotion_seq, runOnScreenGraph?.latest_promotion_seq),
+    driftState: getDriftState(shown.graph?.run_promotion_seq, shown.graph?.latest_promotion_seq),
   });
-  const graphBadge = graphBadgeLabelOf({ mode, selectedRun, liveRunExists, activeGraph });
-  const driftLabel = driftLabelOf(liveRunGraph);
+  const graphBadge = graphBadgeLabelOf({ mode, selectedRun: isPast ? shown.run : null, liveRunExists, activeGraph });
+  const driftLabel = driftLabelOf(newest.graph);
   const pastRuns = {
     runs,
-    liveRunId: liveRunExists ? lastRunId : null,
-    liveStatus: liveRunExists ? formatStatusLabel(liveSchedulerStatus) : null,
-    selectedRunId,
+    liveRunId: liveRunExists ? newest.id ?? null : null,
+    liveStatus: liveRunExists ? formatStatusLabel(statusOf(newest)) : null,
+    selectedRunId: namedRunId,
     onSelectRun: handleSelectRun,
     page: runsPage,
     pageSize: RUNS_PAGE_SIZE,
@@ -165,8 +143,8 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
     <div className="page">
       <DetailHeader
         name={name}
-        status={schedulerStatus}
-        failureLabel={runFailureLabel(selectedRun ? selectedRun.failure_reason : scheduler?.failure_reason)}
+        status={isUnknown ? 'not found' : statusOf(shown)}
+        failureLabel={runFailureLabel(shown.run?.failure_reason)}
         driftLabel={driftLabel}
         mode={mode}
         promotionSeq={promotionSeq}
@@ -196,7 +174,7 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
         {openDialog === 'rerun' && runOnScreen && (
           <RerunDialog
             runId={runOnScreen.run_id}
-            releaseId={shownReleaseId}
+            releaseId={shown.run?.release_id}
             driftLabel={driftLabel}
             projectColors={tree.projectColors}
             onClose={closeDialog}
@@ -213,8 +191,15 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
           />
         )}
 
-        {pastRun && (
-          <PastRunStrip run={pastRun} liveRunExists={liveRunExists} onReturn={() => handleSelectRun(null)} />
+        {shown.id && isUnknown && (
+          <UnknownRunStrip runId={shown.id} onReturn={namedRunId ? () => setNamedRunId(null) : undefined} />
+        )}
+        {isPast && !isUnknown && (
+          <PastRunStrip
+            run={shown.run ?? { completed_at: null, created_at: null, status: null }}
+            liveRunExists={liveRunExists}
+            onReturn={() => setNamedRunId(null)}
+          />
         )}
 
         {mode === 'latest' ? (
@@ -222,13 +207,13 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
             name={name}
             activeGraph={activeGraph}
             graphCardState={graphCardStateOf({
-              selectedRunId, runGraph, shouldRenderGraph, graphState, selectedRunGraphFailed: runGraphReadFailed,
+              selectedRunId: pastRunId, runGraph: shown.graph, shouldRenderGraph, graphState, selectedRunGraphFailed: runReadFailed,
             })}
             graphBadge={graphBadge}
-            graphBadgeClass={graphBadgeClass(graphBadge, pastRun?.status)}
+            graphBadgeClass={graphBadgeClass(graphBadge, isPast ? shown.run?.status : undefined)}
             selectedNodeId={tree.selectedNodeId}
-            selectedRunId={selectedRunId}
-            lastRunId={lastRunId}
+            selectedRunId={pastRunId}
+            lastRunId={newest.id}
             projectColors={tree.projectColors}
             onNodeSelect={tree.handleNodeSelect}
             runRequestIds={runRequestIds}
@@ -236,19 +221,20 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
           />
         ) : (
           <RunView
+            schedule={name ?? ''}
             // The Run tab summarises a run's task set. With nothing yet to
             // summarise it must not render RunProgressHeader over an empty
             // list, which would read as a fake "0 of 0 nodes complete / 0%".
-            state={runTabState({
-              lastRunId, runsCount, taskCount: tasks.length, tasksRead, selectedRunId, runGraph, readFailed,
+            state={isUnknown ? 'unknown' : runTabState({
+              lastRunId: shown.id, runsCount, taskCount: tasks.length, tasksRead, selectedRunId: namedRunId, runGraph: shown.graph, readFailed,
             })}
-            selectedRunId={selectedRunId}
-            releaseId={shownReleaseId}
-            run={selectedRunId ? selectedRun : scheduler}
+            selectedRunId={pastRunId}
+            releaseId={shown.run?.release_id}
+            run={shown.run}
             tasks={tasks}
             attemptsByTask={attemptsByTask}
             activeGraph={activeGraph}
-            runGraph={runOnScreenGraph}
+            runGraph={shown.graph}
             projects={tree.projects}
             expandedProjects={tree.effectiveExpandedProjects}
             onProjectToggle={tree.handleProjectToggle}

@@ -3,8 +3,18 @@
 // connection lasts, with nothing on screen saying so.
 const READ_TIMEOUT_SECONDS = 10;
 
-// Reads a JSON endpoint. An answer that is not 2xx rejects, so a caller's
-// success path only ever sees the endpoint's own payload, never an error body.
+// ResponseError is an answer that is not 2xx, with its status.
+export class ResponseError extends Error {
+  readonly status: number;
+
+  constructor(url: string, status: number) {
+    super(`${url} responded ${status}`);
+    this.status = status;
+  }
+}
+
+// Reads a JSON endpoint. An answer that is not 2xx rejects with a ResponseError, so a
+// caller's success path only ever sees the endpoint's own payload, never an error body.
 // The read also rejects, and its request is aborted, after READ_TIMEOUT_SECONDS
 // or when the caller's signal aborts.
 export async function readJson<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -18,7 +28,7 @@ export async function readJson<T>(url: string, signal?: AbortSignal): Promise<T>
   try {
     const response = await fetch(url, { signal: request.signal });
     if (!response.ok) {
-      throw new Error(`${url} responded ${response.status}`);
+      throw new ResponseError(url, response.status);
     }
     return (await response.json()) as T;
   } finally {

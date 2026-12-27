@@ -5,8 +5,8 @@ import { MemoryRouter, Routes, Route, useLocation } from 'react-router';
 import RunRedirect from '../../src/client/RunRedirect';
 
 function SchedulePage() {
-  const location = useLocation();
-  return <div data-testid="schedule">{location.pathname} {JSON.stringify(location.state)}</div>;
+  const { pathname, search } = useLocation();
+  return <div data-testid="schedule">{pathname + search}</div>;
 }
 
 function renderAt(path: string) {
@@ -23,7 +23,7 @@ function renderAt(path: string) {
 describe('RunRedirect', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('opens the run on its schedule\'s run page', async () => {
+  it('opens the page of the run\'s schedule, whose address names the run', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true, json: async () => ({ run_id: 'run-1', schedule_name: 'single-node-run-ab12cd34' }),
     });
@@ -33,7 +33,7 @@ describe('RunRedirect', () => {
 
     const page = await screen.findByTestId('schedule');
     expect(fetchMock).toHaveBeenCalledWith('/api/runs/run-1');
-    expect(page.textContent).toBe('/schedule/single-node-run-ab12cd34 {"last_run_id":"run-1"}');
+    expect(page.textContent).toBe('/schedule/single-node-run-ab12cd34?run=run-1');
   });
 
   it('says so when the run cannot be read', async () => {
