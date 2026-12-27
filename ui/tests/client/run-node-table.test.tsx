@@ -8,6 +8,7 @@ import {
   anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, ended, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, NO_BREAKDOWN, telemetryOf,
 } from './fixtures/attempt-telemetry';
 import { DBT_QUERIES, serveQueryLists } from './fixtures/query-list';
+import { openedNodePage } from './fixtures/RunPage';
 import RunTable from './fixtures/RunTable';
 import { cellsOf, marksOf, openStateOf } from './fixtures/table';
 
@@ -80,6 +81,63 @@ describe('RunNodeTable', () => {
     fireEvent.change(screen.getByPlaceholderText(/filter nodes/i), { target: { value: 'bad' } });
     expect(screen.getByText('bad_node')).toBeInTheDocument();
     expect(screen.queryByText('ok_node')).not.toBeInTheDocument();
+  });
+
+  it('gives a project no button while a filter keeps it open, and a click on its header changes nothing', () => {
+    const onProjectToggle = vi.fn();
+    render(
+      <RunTable tasks={tasks} attemptsByTask={noAttempts} edges={[]}
+        expandedProjects={new Set()} onProjectToggle={onProjectToggle} />,
+    );
+    const header = () => screen.getByText('core').closest('tr')!;
+    fireEvent.click(screen.getByRole('button', { name: /^failed/i }));
+    expect(openStateOf(header())).toBeNull();
+    expect(header()).toHaveClass('nodes-row--static');
+    fireEvent.click(header());
+    expect(onProjectToggle).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /^all/i }));
+    expect(openStateOf(header())).toBe('false');
+    expect(header()).not.toHaveClass('nodes-row--static');
+    fireEvent.click(screen.getByRole('button', { name: 'Nodes of core' }));
+    fireEvent.click(header());
+    expect(onProjectToggle.mock.calls).toEqual([['core'], ['core']]);
+  });
+
+  it.each([
+    ['test', '/node/core.a.orders?operation=test'],
+    ['build', '/node/core.a.orders?operation=build'],
+    ['run', '/node/core.a.orders'],
+    // The history of the operation run holds the full refreshes too, and the node page
+    // must not open with Full refresh already chosen.
+    ['full_refresh', '/node/core.a.orders'],
+  ])("links the name of a node to its page, on the history of the task's operation %s", (operation, address) => {
+    render(
+      <RunTable tasks={[task('orders', 'pending', { operation })]} attemptsByTask={noAttempts} edges={[]}
+        expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
+    );
+    expect(screen.getByRole('link', { name: 'orders' })).toHaveAttribute('href', address);
+  });
+
+  it("opens the node's page from its name with the way back to the run page as it was, and leaves the attempts closed", () => {
+    render(
+      <RunTable address="/schedule/daily?run=r1&status=failed" tasks={[task('bad_node', 'failed')]}
+        attemptsByTask={groupAttemptsByTask([attempt('bad_node', 0)])} edges={[]}
+        expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
+    );
+    const link = screen.getByRole('link', { name: 'bad_node' });
+    const row = link.closest('tr')!;
+    // The browser opens a Cmd-click elsewhere, so the page stays, and so do its attempts.
+    fireEvent.click(link, { metaKey: true });
+    expect(openStateOf(row)).toBe('false');
+    fireEvent.click(row);
+    expect(openStateOf(row)).toBe('true');
+
+    fireEvent.click(link);
+    expect(openedNodePage()).toEqual({
+      address: '/node/core.a.bad_node',
+      state: { from: { type: 'schedule', name: 'daily', mode: 'run', search: '?run=r1&status=failed' } },
+    });
   });
 
   it('reads the Attempt column as attempt+1 / max_retries+1', () => {

@@ -31,7 +31,8 @@ see [node-telemetry-export.md](node-telemetry-export.md).
 ## Where you see it
 
 **The run page.** Open a schedule: the **Run** tab shows its latest run. The
-**Past runs** tab has the older ones.
+**Past runs** tab has the older ones. The address of the page names the run you chose,
+so you can send the link to someone.
 
 - The top of the page shows the run's **node time**: the time of all its nodes
   added up, and how much of it each system took: continuo, Kubernetes, the nodes'
@@ -40,18 +41,19 @@ see [node-telemetry-export.md](node-telemetry-export.md).
 - The list shows one bar per node, split by system. The legend above the list
   names the colours. All bars have the same scale, so the longest bar is the
   node that took longest.
-- Click a node to see its attempts. The newest one is open: it lists each stage,
+- Click a node's row to see its attempts. The newest one is open: it lists each stage,
   the pod the attempt ran in and the machine the pod ran on. When the attempt has
   ended, it also shows the CPU time and the highest memory of the node's
   container. Click another attempt to open it too.
 - Click the line **warehouse time** of an attempt to see its queries: see
   [the queries of an attempt](#the-queries-of-an-attempt).
+- Click a node's name, in the list or in the graph, to open the node page.
 
 **The node page.** Its **History** tab shows the node's last 50 tasks: a chart with
 one bar per run, and a list with the same bars. A row of the list opens in the same
 way. The bars have one scale here too, so you can compare last night with the nights
-before. Beside each number of an attempt stands the node's median: see
-[is this a usual time?](#is-this-a-usual-time)
+before. The date of a row opens that run on its run page. Beside each number of an
+attempt stands the node's median: see [is this a usual time?](#is-this-a-usual-time)
 
 **The Performance tab.** Open a schedule and click **Performance**: it shows the last
 runs of the schedule and its nodes, the slowest first. See

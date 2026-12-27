@@ -836,6 +836,9 @@ Rules:
   label. Inactive tabs are gray with a transparent underline.
 - Labels are short nouns (`Runs`, `Topology`, `Nodes`, `Past Runs`).
   No verbs, no icons, no truncation.
+- A tab is a real link (`<Link>` in `Tabs.tsx`) to the page's own address with
+  that tab in it, so a ⌘- or Ctrl-click opens the tab in a new browser tab. It
+  passes on the navigation state the page was opened with.
 - Active tab is encoded in the URL. Use `?tab=<slug>` for page-level
   tabs and `?panel=<slug>` for panel-level tabs. The default tab
   emits no query string. Unknown values fall back to the default.
@@ -1206,6 +1209,14 @@ Rules:
     pointer is on the row;
   - a row that opens a page has a `<Link>` there, on the name of what it opens
     (a node on the Nodes tab, a release on the Releases tab).
+- **A row can open rows and lead to a page.** Its chevron, and a click on the row,
+  open what is beneath it; the name in the row is a `<Link>` to the page and keeps
+  its click to itself. A node's row on the run page works so (attempts, node page),
+  and so does a run's row on the node page (attempts, the run by its date).
+- **A header that cannot close has no toggle.** The only project of a run is always
+  open, and so is every project while the table is filtered or searched: the header
+  has no `onClick`, its `RowToggle` gets no `onToggle` and so draws no button, and
+  the class `nodes-row--static` takes away the pointer and the hover fill.
 - `.nodes-group-count` uses the same count-pill treatment as
   `.section-header__count` / `.tabs__count` (bare number, `#f1f3f5` pill).
 - The trailing status pill is the group's rolled-up status using the
@@ -1213,6 +1224,29 @@ Rules:
   skipped > succeeded > cancelled).
 - Node rows inside an expanded group keep the table's normal columns
   unchanged — grouping never alters row content.
+
+### Names that open a page
+
+A name, or the date of a run, that opens a page is a `<Link>` in the link colour,
+underlined under the pointer, with the focus ring of the buttons:
+
+```css
+.nodes-node-name  { font-weight: 600; color: #1e293b; font-size: 12.5px; }
+a.nodes-node-name, .nodes-node-name a, .nodes-run-date { color: #4338ca; text-decoration: none; }
+a.nodes-node-name:hover, .nodes-node-name a:hover, .nodes-run-date:hover { text-decoration: underline; }
+```
+
+Rules:
+
+- The colour says that a click leaves the page. A name that opens nothing stays
+  dark (`#1e293b`), such as a release on the Remediation tab, whose row opens its
+  tries in place.
+- A node box of the run's graph (`.swim-node`) is one link. Its fill and border say
+  the status, so its name stays dark and is underlined under the pointer.
+- A link from a schedule's page to a node is a `ScheduleNodeLink`, which passes on
+  the page's address so that `← Back to <schedule>` returns to the same view.
+- A date that is a link has the schedule's name under it in the grey second line
+  (`.nodes-node-schema`), which says where the click leads.
 
 ### Nested child rows
 

@@ -1001,7 +1001,7 @@ describe('DetailPage in latest mode — following a run to its end', () => {
     await waitFor(() => expect(screen.queryByText(/Current run/)).toBeNull());
   });
 
-  it('holds the live status while a past run is chosen, then reads it again on the way back', async () => {
+  it('follows the live run to its end while a past run is chosen', async () => {
     useFakeInterval();
     const { state } = schedule({ lastRunId: LATEST_RUN_ID, lastRunStatus: 'running' });
     state.pastRuns = [runOf('an-older-run', 'succeeded')];
@@ -1011,13 +1011,13 @@ describe('DetailPage in latest mode — following a run to its end', () => {
     await waitFor(() => expect(container.querySelectorAll('.run-row')).toHaveLength(2));
     fireEvent.click(container.querySelectorAll('.run-row')[1]);
     await screen.findByText(/Viewing the past run from/);
-    const readsWhileChosen = state.statusReads;
-    await nextPoll();
-    expect(state.statusReads).toBe(readsWhileChosen);
+    expect(screen.getByRole('button', { name: 'Return to live run' })).toBeInTheDocument();
 
     state.lastRunStatus = 'succeeded';
-    fireEvent.click(screen.getByRole('button', { name: /Return to live run/ }));
+    await nextPoll();
     await waitFor(() => expect(screen.queryByText(/Current run/)).toBeNull());
+    expect(screen.getByRole('button', { name: 'Back to latest run' })).toBeInTheDocument();
+    expect(screen.getByText(/Viewing the past run from/)).toBeInTheDocument();
   });
 });
 
@@ -1576,6 +1576,20 @@ describe('DetailPage — Run List project grouping', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('DetailPage — a run of one project', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('shows the nodes of the project, whose header has no button because it cannot close', async () => {
+    vi.stubGlobal('fetch', mockFetchSequence(freshRoutes()));
+    render(withRouter({ last_run_id: RUN_ID }));
+    const node = await screen.findByText('orders');
+    const header = screen.getByText('svc1').closest('tr')!;
+    await waitFor(() => expect(within(header).queryByRole('button')).toBeNull());
+    fireEvent.click(header);
+    expect(node).toBeInTheDocument();
   });
 });
 

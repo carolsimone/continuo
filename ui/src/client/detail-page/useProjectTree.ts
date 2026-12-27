@@ -1,12 +1,14 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { buildProjectColors, listProjects, projectOfNode } from '../project-helpers';
 import type { ScheduleGraph, Task } from '../types';
 
 // The page's selected node, and the expanded projects of the run view's node
 // table. A run with a single project always renders expanded: a lone project
-// header would carry no information. The latest view's graph keeps its own
-// open boxes and shares only the selection.
-export function useProjectTree(activeGraph: ScheduleGraph | null, tasks: Task[]) {
+// header would carry no information. It cannot close, so there is no
+// handleProjectToggle then. The latest view's graph keeps its own open boxes
+// and shares only the selection. When the run the address names changes (namedRunId), the
+// selection is dropped and every project closes.
+export function useProjectTree(activeGraph: ScheduleGraph | null, tasks: Task[], namedRunId: string | null) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
 
@@ -45,14 +47,13 @@ export function useProjectTree(activeGraph: ScheduleGraph | null, tasks: Task[])
     }
   }, [expandedProjects]);
 
-  // Drops the selection and collapses every project, as when another run is chosen.
-  const resetTree = useCallback(() => {
+  useEffect(() => {
     setSelectedNodeId(null);
     setExpandedProjects(new Set());
-  }, []);
+  }, [namedRunId]);
 
   return {
     selectedNodeId, projects, projectColors, effectiveExpandedProjects,
-    handleNodeSelect, handleProjectToggle, resetTree,
+    handleNodeSelect, handleProjectToggle: projects.length <= 1 ? undefined : handleProjectToggle,
   };
 }

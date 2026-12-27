@@ -2,7 +2,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import NodeTableBody from '../../src/client/NodeTableBody';
-import RunSwimlane from '../../src/client/RunSwimlane';
 import {
   leaseWaitOf,
   leaseWaitTitle,
@@ -13,6 +12,7 @@ import {
   toScheduleGraph,
 } from '../../src/client/detail-page-helpers';
 import type { GraphEdge, GraphNode, RunGraph, Task, TaskAttempt } from '../../src/client/types';
+import RunLanes from './fixtures/RunLanes';
 import RunTable from './fixtures/RunTable';
 
 const HOLDER = '9f1c2d3e-4b5a-6789-abcd-ef0123456789';
@@ -143,7 +143,7 @@ describe('the waiting for node pill', () => {
     const node = (id: string): GraphNode => ({ node_id: id, node_type: 'dbt-model', schedule_name: 's', dormant: false, last_run_at: null });
     const graph = { nodes: [node('core.a.orders'), node('core.a.customers')], edges: [] as GraphEdge[] };
     const { container } = render(
-      <RunSwimlane graph={graph} tasks={[waiting('orders'), task('customers', 'pending')]}
+      <RunLanes graph={graph} tasks={[waiting('orders'), task('customers', 'pending')]}
         projectOrder={['core']} collapsed={new Set()} onLaneToggle={vi.fn()} />,
     );
     const pills = container.querySelectorAll('.swim-wait');
@@ -157,7 +157,7 @@ describe('the waiting for node pill', () => {
   it('a collapsed lane names the wait in its cell\'s title', () => {
     const graph = { nodes: [{ node_id: 'core.a.orders', node_type: 'dbt-model', schedule_name: 's', dormant: false, last_run_at: null }], edges: [] as GraphEdge[] };
     const { container } = render(
-      <RunSwimlane graph={graph} tasks={[waiting('orders')]}
+      <RunLanes graph={graph} tasks={[waiting('orders')]}
         projectOrder={['core']} collapsed={new Set(['core'])} onLaneToggle={vi.fn()} />,
     );
     expect(container.querySelector('.swim-wait')).toBeNull();

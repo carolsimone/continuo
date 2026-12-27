@@ -1,7 +1,7 @@
-import { useNavigate } from 'react-router';
 import NodeTypeIcon, { isExternalNodeType } from '../NodeTypeIcon';
 import { NAMES_LISTED, directNeighbours, tableNameOf } from '../detail-page-helpers';
 import { nodeLookOf } from '../node-look';
+import ScheduleNodeLink from '../ScheduleNodeLink';
 import type { ScheduleGraph } from '../types';
 
 // One side of the selected node: upstream is what it depends on, downstream
@@ -18,7 +18,6 @@ export default function SelectedNodeCard({ nodeId, graph, scheduleName, onNodeSe
   scheduleName: string | undefined;
   onNodeSelect: (nodeId: string | null) => void;
 }) {
-  const navigate = useNavigate();
   const nodeById = new Map(graph.nodes.map((n) => [n.node_id, n]));
   const nodeType = nodeById.get(nodeId)?.node_type ?? '';
   // A node is named as its chip names it.
@@ -27,7 +26,6 @@ export default function SelectedNodeCard({ nodeId, graph, scheduleName, onNodeSe
     return node ? nodeLookOf(node).label : tableNameOf(id);
   };
   const { upstream, downstream } = directNeighbours(graph.edges, nodeId);
-  const nodePage = `/node/${encodeURIComponent(nodeId)}`;
 
   return (
     <section className="detail-card selected-node-card">
@@ -56,16 +54,9 @@ export default function SelectedNodeCard({ nodeId, graph, scheduleName, onNodeSe
         <NodeList side="downstream" ids={downstream} nameOf={nameOf} onNodeSelect={onNodeSelect} />
         {/* An unknown-external node has no node page. */}
         {scheduleName && !isExternalNodeType(nodeType) && (
-          <a
-            className="selected-node-card__link"
-            href={nodePage}
-            onClick={(e) => {
-              e.preventDefault();
-              navigate(nodePage, { state: { from: { type: 'schedule', name: scheduleName, mode: 'latest' } } });
-            }}
-          >
+          <ScheduleNodeLink className="selected-node-card__link" schedule={scheduleName} mode="latest" nodeId={nodeId}>
             Open node detail →
-          </a>
+          </ScheduleNodeLink>
         )}
       </div>
     </section>

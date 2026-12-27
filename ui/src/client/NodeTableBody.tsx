@@ -20,10 +20,14 @@ import ErrorCell from './ErrorCell';
 import LeaseWaitPill from './LeaseWaitPill';
 import LogLink from './LogLink';
 import RowToggle from './RowToggle';
+import ScheduleNodeLink from './ScheduleNodeLink';
 
 const COLUMNS = 8;
 
 interface Props {
+  // The schedule whose run page shows the table: each node's name links to the node's
+  // page. A caller whose rows select a node (NodesPanel) gives none, and the names are text.
+  schedule?: string;
   groups: ProjectGroup[];
   // Each task's attempts in attempt order. A row's Time cell adds them all up,
   // on the scale of the longest task here; its Error, Started, Completed and Logs
@@ -44,7 +48,10 @@ interface Props {
   // group open regardless of the persisted expand/collapse state.
   forceExpanded: boolean;
   expandedProjects: Set<string>;
-  onProjectToggle: (project: string) => void;
+  // Absent when no project can close, as in a run of one project. A project that
+  // cannot close, for this reason or because of forceExpanded, has a header with
+  // no button that takes no click.
+  onProjectToggle?: (project: string) => void;
   // Row selection is optional: NodesPanel wires it to the graph/detail view,
   // making each node row a selection button.
   selectedNodeId?: string | null;
@@ -63,6 +70,7 @@ interface Props {
 }
 
 export default function NodeTableBody({
+  schedule,
   groups,
   attemptsByTask,
   edges,
@@ -115,12 +123,12 @@ export default function NodeTableBody({
           const tasksById = new Map(group.tasks.map(t => [taskNodeId(t), t]));
           const orderedTasks = orderedIds.map(id => tasksById.get(id)!).filter(Boolean);
 
-          const toggleGroup = () => onProjectToggle(group.project);
+          const toggleGroup = onProjectToggle && !forceExpanded ? () => onProjectToggle(group.project) : undefined;
 
           return (
             <Fragment key={group.project}>
               <tr
-                className={`nodes-group-row${isExpanded ? ' nodes-group-row--open' : ''}`}
+                className={`nodes-group-row${isExpanded ? ' nodes-group-row--open' : ''}${toggleGroup ? '' : ' nodes-row--static'}`}
                 ref={el => { if (el) groupRefMap.current.set(group.project, el); }}
                 onClick={toggleGroup}
               >
@@ -175,7 +183,9 @@ export default function NodeTableBody({
                 const nameBlock = (
                   <>
                     <div className="nodes-node-name">
-                      {task.table_name}
+                      {schedule === undefined ? task.table_name : (
+                        <ScheduleNodeLink schedule={schedule} nodeId={nid} operation={task.operation}>{task.table_name}</ScheduleNodeLink>
+                      )}
                       {task.operation === 'full_refresh' && <span className="pill-sm pill-sm--muted">Full refresh</span>}
                     </div>
                     <div className="nodes-node-schema">{task.project_name} · {task.schema_name}</div>

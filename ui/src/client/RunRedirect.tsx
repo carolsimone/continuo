@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import PageHeader from './PageHeader';
+import { runApiPath } from './detail-page-helpers';
 
 // RunRedirect opens a run addressed by its id alone (/run/:id): it reads the
-// run's schedule from run-controller and replaces itself with that schedule's run page,
-// opened on this run. A run that cannot be read is named in an error strip.
+// run's schedule from run-controller and replaces itself with that schedule's page, whose
+// address names this run. A run that cannot be read is named in an error strip.
 export default function RunRedirect() {
   const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -13,15 +14,12 @@ export default function RunRedirect() {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    fetch(`/api/runs/${encodeURIComponent(id)}`)
+    fetch(runApiPath(id))
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
       .then((run: { schedule_name?: string }) => {
         if (cancelled) return;
         if (!run.schedule_name) throw new Error('the run names no schedule');
-        navigate(`/schedule/${encodeURIComponent(run.schedule_name)}`, {
-          replace: true,
-          state: { last_run_id: id },
-        });
+        navigate(`/schedule/${encodeURIComponent(run.schedule_name)}?run=${encodeURIComponent(id)}`, { replace: true });
       })
       .catch((err: Error) => {
         if (!cancelled) setError(err.message);

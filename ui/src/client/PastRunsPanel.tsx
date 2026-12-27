@@ -63,7 +63,7 @@ function dotClass(status: RunStatus): string {
 export default function PastRunsPanel({
   runs, liveRunId, liveStatus, selectedRunId, onSelectRun, page, pageSize, total, onPageChange,
 }: Props) {
-  const isLiveSelected = selectedRunId === null;
+  const isLiveSelected = selectedRunId === null || selectedRunId === liveRunId;
   const paged = page !== undefined && pageSize !== undefined && total !== undefined && onPageChange !== undefined;
   const showPager = paged && total > pageSize;
 

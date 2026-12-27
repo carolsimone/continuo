@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { Task, TaskAttempt, GraphEdge } from './types';
 import { groupTasksByProject, type ProjectGroup } from './NodesPanel';
 import { latestAttempt, taskNodeId } from './detail-page-helpers';
@@ -6,14 +5,16 @@ import NodeTableBody from './NodeTableBody';
 import SystemsLegend from './attempt-stages/SystemsLegend';
 import { splitTime } from './attempt-stages/stages';
 import type { OpenAttempts } from './attempt-stages/useOpenAttempts';
+import { useAddressParam } from './useAddressParam';
 
 interface Props {
+  schedule: string; // the schedule whose run page shows the table
   tasks: Task[];
   attemptsByTask: Map<string, TaskAttempt[]>; // each task's attempts in attempt order
   edges: GraphEdge[]; // run graph edges, for intra-project order
   nodeTypes: ReadonlyMap<string, string>; // each node's type in the run's release, by node id
   expandedProjects: Set<string>;
-  onProjectToggle: (project: string) => void;
+  onProjectToggle?: (project: string) => void; // absent when no project can close
   openAttempts: OpenAttempts; // kept above the table, which the Graph view and the Past runs tab take away
 }
 
@@ -29,7 +30,10 @@ function matchesFilter(status: string, filter: Filter): boolean {
     || (filter === 'failed' && (status === 'failed' || status === 'skipped'));
 }
 
+// The nodes of a run by project, with a filter by status and one by name, which the page's
+// address keeps (?status=failed&search=orders).
 export default function RunNodeTable({
+  schedule,
   tasks,
   attemptsByTask,
   edges,
@@ -38,8 +42,10 @@ export default function RunNodeTable({
   onProjectToggle,
   openAttempts,
 }: Props) {
-  const [filter, setFilter] = useState<Filter>('all');
-  const [query, setQuery] = useState('');
+  const [status, setStatus] = useAddressParam('status', 'replace');
+  const filter: Filter = status === 'running' || status === 'failed' ? status : 'all';
+  const [search, setSearch] = useAddressParam('search', 'replace');
+  const query = search ?? '';
 
   const startedAt: Record<string, string | null | undefined> = {};
   for (const t of tasks) {
@@ -66,19 +72,19 @@ export default function RunNodeTable({
       <div className="run-filters">
         <button
           className={`rf-btn${filter === 'all' ? ' on' : ''}`}
-          onClick={() => setFilter('all')}
+          onClick={() => setStatus(null)}
         >
           All {tasks.length}
         </button>
         <button
           className={`rf-btn${filter === 'running' ? ' on' : ''}`}
-          onClick={() => setFilter('running')}
+          onClick={() => setStatus('running')}
         >
           Running {runningCount}
         </button>
         <button
           className={`rf-btn fail${filter === 'failed' ? ' on' : ''}`}
-          onClick={() => setFilter('failed')}
+          onClick={() => setStatus('failed')}
         >
           Failed {failedCount}
         </button>
@@ -87,11 +93,12 @@ export default function RunNodeTable({
           className="run-search"
           placeholder="Filter nodes…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => setSearch(e.target.value)}
         />
       </div>
       <div className="run-table-wrap">
         <NodeTableBody
+          schedule={schedule}
           groups={groups}
           attemptsByTask={attemptsByTask}
           edges={edges}

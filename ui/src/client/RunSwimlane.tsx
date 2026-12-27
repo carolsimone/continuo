@@ -4,6 +4,8 @@ import { buildSwimlaneLayout, laneLabelColumnWidth } from './run-graph-helpers';
 import { projectOfNode, buildProjectColors, rollupStatus } from './project-helpers';
 import { resolveNodeStatus, resolveNodeWait, leaseWaitTitle, parseNodeId, tasksByNodeId, type LeaseWait } from './detail-page-helpers';
 import LeaseWaitPill from './LeaseWaitPill';
+import ScheduleNodeLink from './ScheduleNodeLink';
+import type { WireOperation } from '../server/shared/operation';
 
 const CLS: Record<string, string> = {
   succeeded: 'ok', dispatched: 'disp', queued: 'queue', stopping: 'stop', running: 'run', failed: 'fail', skipped: 'skip', cancelled: 'cancel', pending: 'pend',
@@ -31,11 +33,13 @@ const WAIT_PILL_INSET = 8;
 // small `.swim-cell` squares instead of full node boxes. A node is coloured by
 // its status alone (fill, border and dot); the project colour appears only on
 // the lane label, since the lane a node sits in already says which project it
-// belongs to. The label column is sized to the widest label so nodes never
-// start under a long project name.
+// belongs to. A node box is a link to the node's page; a `.swim-cell` is not, as it
+// is too small to press. The label column is sized to the widest label so nodes
+// never start under a long project name.
 export default function RunSwimlane({
-  graph, tasks, projectOrder, collapsed, onLaneToggle,
+  schedule, graph, tasks, projectOrder, collapsed, onLaneToggle,
 }: {
+  schedule: string; // the schedule whose run page shows the graph
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
   tasks: Task[];
   projectOrder: string[];
@@ -47,18 +51,21 @@ export default function RunSwimlane({
   // tasks, the project order and the collapse state; they are memoised so a
   // large topology is laid out once per poll rather than on every render. Each
   // node's status and wait are read through one index of the tasks by node.
-  const { statusById, waitById, reasonById, rollups, layout, pos } = useMemo(() => {
+  const { statusById, waitById, reasonById, operationById, rollups, layout, pos } = useMemo(() => {
     const taskByNode = tasksByNodeId(tasks);
     const statusById = new Map(graph.nodes.map((n) => [n.node_id, resolveNodeStatus(n, taskByNode)]));
     const waitById = new Map<string, LeaseWait>();
-    // Each node's plan reason, from its task when the run's tasks hold it,
-    // else from the graph.
+    // Each node's plan reason and operation, from its task when the run's tasks
+    // hold it, else from the graph.
     const reasonById = new Map<string, string>();
+    const operationById = new Map<string, WireOperation | undefined>();
     for (const n of graph.nodes) {
       const wait = resolveNodeWait(n, taskByNode);
       if (wait) waitById.set(n.node_id, wait);
-      const reason = taskByNode.get(n.node_id)?.plan_reason ?? n.plan_reason;
+      const task = taskByNode.get(n.node_id);
+      const reason = task?.plan_reason ?? n.plan_reason;
       if (reason) reasonById.set(n.node_id, reason);
+      operationById.set(n.node_id, task?.operation ?? n.operation);
     }
     const laneRollup = (project: string) => {
       const statuses = graph.nodes
@@ -76,7 +83,7 @@ export default function RunSwimlane({
     const nodeIds = graph.nodes.map((n) => n.node_id);
     const layout = buildSwimlaneLayout(nodeIds, graph.edges, projectOrder, collapsed, { laneLeft });
     const pos = new Map(layout.nodes.map((n) => [n.nodeId, n]));
-    return { statusById, waitById, reasonById, rollups, layout, pos };
+    return { statusById, waitById, reasonById, operationById, rollups, layout, pos };
   }, [graph, tasks, projectOrder, collapsed]);
 
   return (
@@ -153,14 +160,17 @@ export default function RunSwimlane({
           }
           return (
             <Fragment key={n.nodeId}>
-              <div
+              <ScheduleNodeLink
+                schedule={schedule}
+                nodeId={n.nodeId}
+                operation={operationById.get(n.nodeId)}
                 className={`swim-node ${status}`}
                 title={nodeTitle}
                 style={{ position: 'absolute', left: n.x, top: n.y, width: NODE_W }}
               >
                 <span className={`swim-sd ${status}`} />
-                {parseNodeId(n.nodeId).table_name}
-              </div>
+                <span className="swim-node__name">{parseNodeId(n.nodeId).table_name}</span>
+              </ScheduleNodeLink>
               {/* A node waiting for its lease carries the pill on its top
                   border, right-aligned: .swim-wait shifts it left by its own
                   width and up by half its height from this anchor. */}

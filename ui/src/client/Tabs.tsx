@@ -1,4 +1,4 @@
-import { useLocation, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 
 export type TabSpec = {
   slug: string;
@@ -21,18 +21,18 @@ export function useActiveTab(param: string, defaultSlug: string, knownSlugs: str
 }
 
 export default function Tabs({ tabs, param, defaultSlug, variant = 'page' }: Props) {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const { state } = useLocation();
   const knownSlugs = tabs.map(t => t.slug);
   const active = useActiveTab(param, defaultSlug, knownSlugs);
 
-  const select = (slug: string) => {
+  // The page's own address with only the tab changed. The default tab is the
+  // address without the param.
+  const searchOf = (slug: string) => {
     const next = new URLSearchParams(searchParams);
     if (slug === defaultSlug) next.delete(param);
     else next.set(param, slug);
-    // The page stays the same page, so what it was opened with (the schedule a
-    // node page was opened from, say) stays with it.
-    setSearchParams(next, { replace: false, state });
+    return next.toString();
   };
 
   const navClass = ['tabs', variant === 'panel' ? 'tabs--panel' : ''].filter(Boolean).join(' ');
@@ -43,19 +43,21 @@ export default function Tabs({ tabs, param, defaultSlug, variant = 'page' }: Pro
         const isActive = t.slug === active;
         const tabClass = ['tabs__tab', isActive ? 'tabs__tab--active' : ''].filter(Boolean).join(' ');
         return (
-          <a
+          // The page stays the same page, so what it was opened with (the
+          // schedule a node page was opened from, say) stays with it.
+          <Link
             key={t.slug}
             role="tab"
             aria-selected={isActive}
             className={tabClass}
-            href={t.slug === defaultSlug ? '#' : `?${param}=${t.slug}`}
-            onClick={e => { e.preventDefault(); select(t.slug); }}
+            to={{ search: searchOf(t.slug) }}
+            state={state}
           >
             {t.label}
             {typeof t.count === 'number' && (
               <span className="tabs__count">{t.count}</span>
             )}
-          </a>
+          </Link>
         );
       })}
     </nav>

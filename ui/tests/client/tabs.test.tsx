@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import Tabs, { useActiveTab } from '../../src/client/Tabs';
@@ -85,6 +85,30 @@ describe('Tabs', () => {
     expect(screen.getByTestId('state').textContent).toBe('{"from":{"type":"schedule","name":"daily"}}');
     await user.click(screen.getByRole('tab', { name: /runs/i }));
     expect(screen.getByTestId('state').textContent).toBe('{"from":{"type":"schedule","name":"daily"}}');
+  });
+
+  it('links a tab to the address a click goes to, with the other query params in it', () => {
+    render(<Harness entries={['/?operation=test']} param="tab" defaultSlug="runs" />);
+    expect(screen.getByRole('tab', { name: /topology/i })).toHaveAttribute('href', '/?operation=test&tab=topology');
+  });
+
+  it('links the default tab to the address without the tab, not to the one the page is at', () => {
+    render(<Harness entries={['/?operation=test&tab=topology']} param="tab" defaultSlug="runs" />);
+    expect(screen.getByRole('tab', { name: /runs/i })).toHaveAttribute('href', '/?operation=test');
+  });
+
+  it.each([
+    ['Cmd', { metaKey: true }],
+    ['Ctrl', { ctrlKey: true }],
+    ['Shift', { shiftKey: true }],
+    ['the middle button', { button: 1 }],
+  ])('leaves a click with %s to the browser, which opens the tab elsewhere', (_how, press) => {
+    render(<Harness entries={['/?operation=test']} param="tab" defaultSlug="runs" />);
+    const tab = screen.getByRole('tab', { name: /topology/i });
+    const click = createEvent.click(tab, press);
+    fireEvent(tab, click);
+    expect(click.defaultPrevented).toBe(false);
+    expect(screen.getByTestId('location').textContent).toBe('/?operation=test');
   });
 
   it('renders the count pill when count is 0 (not just truthy)', () => {

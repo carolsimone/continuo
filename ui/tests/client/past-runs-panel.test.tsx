@@ -78,3 +78,23 @@ describe('PastRunsPanel pager', () => {
     expect(onPageChange).toHaveBeenNthCalledWith(2, 1);
   });
 });
+
+describe('PastRunsPanel current run', () => {
+  const currentRun = (selectedRunId: string | null) => {
+    render(
+      <PastRunsPanel runs={runs(1)} liveRunId="run-now" liveStatus="running"
+                     selectedRunId={selectedRunId} onSelectRun={vi.fn()} />,
+    );
+    return screen.getByRole('button', { name: /Current run/ });
+  };
+
+  it('is marked as the run on screen when no run is chosen, and when it is itself chosen', () => {
+    expect(currentRun(null).className).toContain('run-row--selected');
+    cleanup();
+    expect(currentRun('run-now').className).toContain('run-row--selected');
+  });
+
+  it('is not marked while a past run is on screen', () => {
+    expect(currentRun('run-0').className).not.toContain('run-row--selected');
+  });
+});

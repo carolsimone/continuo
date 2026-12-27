@@ -642,6 +642,7 @@ button.rows-open__header { cursor: pointer; }
 /* Collapsible per-project group header rows */
 .nodes-table tbody tr.nodes-group-row { background: #f8fafc; }
 .nodes-table tbody tr.nodes-group-row:hover { background: #f1f5f9; }
+.nodes-table tbody tr.nodes-group-row.nodes-row--static:hover { background: #f8fafc; }
 .nodes-table tbody tr.nodes-group-row td { padding: 7px 14px; }
 /* The header stands on one line, as wide as the table, so its status pill
    ends at the right edge. */
@@ -665,8 +666,14 @@ button.rows-open__header { cursor: pointer; }
                      padding: 1px 7px; border-radius: 999px; font-weight: 500;
                      margin-right: auto; }
 
-.nodes-node-name  { font-weight: 600; color: #1e293b; font-size: 12.5px; text-decoration: none; }
-.nodes-node-name a { color: inherit; text-decoration: none; }
+.nodes-node-name  { font-weight: 600; color: #1e293b; font-size: 12.5px; }
+/* A name, or the date of a run, that opens a page has the link colour. A name that
+   opens nothing stays dark. */
+a.nodes-node-name, .nodes-node-name a, .nodes-run-date { color: #4338ca; text-decoration: none; }
+a.nodes-node-name:hover, .nodes-node-name a:hover, .nodes-run-date:hover { text-decoration: underline; }
+a.nodes-node-name:focus-visible, .nodes-node-name a:focus-visible, .nodes-run-date:focus-visible {
+  outline: 2px solid #a5b4fc; outline-offset: 2px; border-radius: 2px;
+}
 .nodes-node-name .pill-sm { margin-left: 6px; }
 .nodes-node-schema { color: #94a3b8; font-size: 11px; margin-top: 1px; }
 
@@ -2407,7 +2414,8 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
    colour, matching the run-progress header and .swim-legend. Pending is a
    dashed outline (nothing has happened yet), skipped is muted and struck
    through (it will never run in this run). Project colour is on the lane
-   label only. */
+   label only. The box is a link to the node's page: it keeps its status colours,
+   and only its name is underlined under the pointer. */
 .swim-node {
   position: relative;
   height: 30px;
@@ -2420,11 +2428,12 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
   border-radius: 8px;
   font-size: 11.5px;
   color: #0f172a;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-decoration: none;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
+.swim-node__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swim-node:hover .swim-node__name { text-decoration: underline; }
+.swim-node:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
 .swim-node.ok     { background: #f0fdf4; border-color: #22c55e; }
 .swim-node.run    { background: #f5f3ff; border-color: #6d28d9; }
 .swim-node.fail   { background: #fef2f2; border-color: #dc2626; }
