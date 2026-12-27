@@ -27,7 +27,8 @@ interface Options {
   // (see Observation). A page that shows no such run by its id leaves it out:
   // a press then keeps its id until the server has given its final answer.
   observed?: Observation;
-  // Called once the server has started the run.
+  // Called once the server has started the run: the one of the latest render,
+  // since what the page shows can change while the request is in flight.
   onStarted?: () => void;
   // The request id of the node's press, held by the caller when the id must
   // outlive the component (a control the page unmounts and draws again);
@@ -69,9 +70,11 @@ export function useSingleNodeRun({ project, schema, table }: NodeRef, { operatio
   // shows the node left, and an answer then belongs to it.
   const shownNode = `${project}.${schema}.${table}`;
   const shownNodeRef = useRef(shownNode);
+  const onStartedRef = useRef(onStarted);
   useLayoutEffect(() => {
     shownNodeRef.current = shownNode;
-  }, [shownNode]);
+    onStartedRef.current = onStarted;
+  }, [shownNode, onStarted]);
 
   // The timers that return a started press to idle; the component clears them
   // when it unmounts, so none updates it once it is gone.
@@ -112,7 +115,7 @@ export function useSingleNodeRun({ project, schema, table }: NodeRef, { operatio
       if (settlesRequest(res)) ids.renew(requestId);
       if (res.ok) {
         settle('success', null);
-        if (stillShown()) onStarted?.();
+        if (stillShown()) onStartedRef.current?.();
         const timer = setTimeout(() => {
           idleTimers.current.delete(timer);
           settle('idle', null);
@@ -128,7 +131,7 @@ export function useSingleNodeRun({ project, schema, table }: NodeRef, { operatio
       settle('error', REQUEST_FAILED);
       return REQUEST_FAILED;
     }
-  }, [shownNode, project, schema, table, onStarted, operation, observed, ids]);
+  }, [shownNode, project, schema, table, operation, observed, ids]);
 
   return { runState, runError, postRun };
 }

@@ -201,7 +201,7 @@ export default function NodeDetailPage() {
   const operation: NodeOperation = !isNodeOperation(namedOperation)
     || (namedOperation === 'full_refresh' && nodeType !== '' && !canFullRefresh)
     ? 'run' : namedOperation;
-  const setOperation = (picked: string) => {
+  const setOperation = (picked: NodeOperation) => {
     const next = new URLSearchParams(searchParams);
     if (picked === 'run') next.delete('operation');
     else next.set('operation', picked);
@@ -452,7 +452,7 @@ export default function NodeDetailPage() {
             id="node-operation"
             value={operation}
             disabled={runState === 'loading'}
-            onChange={e => setOperation(e.target.value)}
+            onChange={e => setOperation(e.target.value as NodeOperation)}
           >
             <option value="run">Run</option>
             <option value="test">Test</option>

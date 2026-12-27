@@ -34,7 +34,7 @@ function renderPage(from?: NodeDetailFrom, operation?: string) {
         <Route path="/" element={<div>NODES TAB</div>} />
         <Route path="/schedule/:name" element={<div>RUN MODE</div>} />
         <Route path="/schedule/:name/latest" element={<div>LATEST MODE</div>} />
-        <Route path="/node/:fqn" element={<><NodeDetailPage /><RecordAddress /></>} />
+        <Route path="/node/:fqn" element={<><NodeDetailPage /><Browser /></>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -48,12 +48,14 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-// The address the router is at, for a test that reads what the page wrote there.
+// The browser around the page: it records the address the router is at, for a
+// test that reads what the page wrote there, and has a Back button.
 let address = '';
-function RecordAddress() {
+function Browser() {
   const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   useEffect(() => { address = pathname + search; }, [pathname, search]);
-  return null;
+  return <button type="button" onClick={() => navigate(-1)}>browser back</button>;
 }
 
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)); });
@@ -1098,6 +1100,30 @@ describe('NodeDetailPage — operation the address names', () => {
     expect(select).toHaveValue('test');
     expect(address).toBe('/node/svc.schema.tbl?operation=test&tab=data-contract');
   });
+
+  it('reads the history of the operation it shows when Back changes it before the run has started', async () => {
+    const post = deferred();
+    mockFetch.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') return post.promise;
+      if (url.endsWith('/meta')) return jsonResp({});
+      return jsonResp({ tasks: [mkRun({ image_tag: url.includes('operation=build') ? 'build-img' : 'run-img' })] });
+    });
+    renderPage();
+    const select = await screen.findByLabelText(/operation/i);
+    await userEvent.click(screen.getByRole('tab', { name: /data contract/i }));
+    await userEvent.selectOptions(select, 'build');
+    await userEvent.click(screen.getByRole('button', { name: /build this node/i }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'browser back' }));
+    expect(select).toHaveValue('run');
+    expect(await screen.findByText('run-img')).toBeInTheDocument();
+    await act(async () => { post.resolve(await jsonResp({ run_id: 'new' })); });
+    await flush();
+
+    expect(screen.getByText('run-img')).toBeInTheDocument();
+    expect(screen.queryByText('build-img')).toBeNull();
+  });
 });
 
 describe('NodeDetailPage — history fetch race guard', () => {
@@ -1253,7 +1279,7 @@ describe('NodeDetailPage full refresh', () => {
     expect(await screen.findByText(/^full refresh$/i, { selector: '.pill-sm' })).toBeInTheDocument();
   });
 
-  it('resets to Run when navigated in with full_refresh onto an unsupported node', async () => {
+  it('shows Run when the address names full_refresh and the node does not support it', async () => {
     mockFetch.mockImplementation(metaAndRuns('dbt-snapshot'));
     renderPage(undefined, 'full_refresh');
     await screen.findByText('dbt-snapshot');

@@ -488,7 +488,7 @@ the failure ("Changed upstream").
 </section>
 ```
 
-Past twelve rows the list groups them by service; each group is one
+Past twelve rows the list groups them by project; each group is one
 `li.preview-group` holding a header and, while open, its rows:
 
 ```jsx
@@ -550,8 +550,8 @@ Rules:
   what it is out of in the sub-line; a breakdown of the same total is one
   `.preview-facts--summary` line directly under the header, never a
   second sub-line. A count that is zero is left out of the breakdown.
-- Each row: the service accent dot (`.nodes-group-dot`, colour from the
-  page's own `buildProjectColors` map so a service is painted as
+- Each row: the project accent dot (`.nodes-group-dot`, colour from the
+  page's own `buildProjectColors` map so a project is painted as
   everywhere else on the page, slate `#94a3b8` for a project the page
   does not show — the sanctioned style exception, see Project accent
   colors), then the monospace identifier (`.preview-row__id`, ellipsised,
