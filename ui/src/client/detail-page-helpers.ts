@@ -317,7 +317,6 @@ export function graphCardState({
 interface RunTabStateArgs {
   isUnknown: boolean;
   lastRunId: string | null | undefined;
-  runsCount: number;
   taskCount: number;
   tasksRead: boolean;
   selectedRunId: string | null;
@@ -326,13 +325,12 @@ interface RunTabStateArgs {
 }
 
 // What the Run tab shows before it has a task set to summarise: a run that
-// run-controller does not have (isUnknown) and a schedule that never ran say so,
+// run-controller does not have (isUnknown) and a schedule that never ran (lastRunId null) say so,
 // a run whose graph or tasks are still arriving reads as loading, and only a
 // non-empty task set renders the progress header and the views.
 export function runTabState({
   isUnknown,
   lastRunId,
-  runsCount,
   taskCount,
   tasksRead,
   selectedRunId,
@@ -340,7 +338,7 @@ export function runTabState({
   readFailed,
 }: RunTabStateArgs): 'unknown' | 'no-runs' | 'loading' | 'unavailable' | 'no-tasks' | 'ready' {
   if (isUnknown) return 'unknown';
-  if (lastRunId === null && runsCount === 0 && taskCount === 0) return 'no-runs';
+  if (lastRunId === null) return 'no-runs';
   const unresolved = selectedRunId ? runGraph === null : lastRunId === undefined;
   // Rows already held do not wait for a graph that cannot be read.
   if (taskCount > 0 && (!unresolved || readFailed)) return 'ready';

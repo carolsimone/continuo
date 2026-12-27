@@ -123,7 +123,7 @@ describe('graphCardState', () => {
 
 describe('runTabState', () => {
   const runGraph = { nodes: [], edges: [] } as unknown as RunGraph;
-  const base = { isUnknown: false, lastRunId: 'r' as string | null | undefined, runsCount: 0, taskCount: 1, tasksRead: false, selectedRunId: null as string | null, runGraph: null as RunGraph | null, readFailed: false };
+  const base = { isUnknown: false, lastRunId: 'r' as string | null | undefined, taskCount: 1, tasksRead: false, selectedRunId: null as string | null, runGraph: null as RunGraph | null, readFailed: false };
 
   it('is "unavailable" rather than "loading" while the reads it waits for are failing', () => {
     expect(runTabState({ ...base, lastRunId: undefined, taskCount: 0, readFailed: true })).toBe('unavailable');
@@ -152,13 +152,8 @@ describe('runTabState', () => {
     expect(runTabState({ ...base, taskCount: 0, tasksRead: true, selectedRunId: 'old', runGraph: null })).toBe('loading');
   });
 
-  it('is "no-runs" for a schedule that never ran and has no past runs or tasks', () => {
+  it('is "no-runs" for a schedule that never ran', () => {
     expect(runTabState({ ...base, lastRunId: null, taskCount: 0 })).toBe('no-runs');
-  });
-
-  it('is not "no-runs" once a past run or a task exists', () => {
-    expect(runTabState({ ...base, lastRunId: null, runsCount: 2, taskCount: 0 })).toBe('loading');
-    expect(runTabState({ ...base, lastRunId: null, taskCount: 1 })).toBe('ready');
   });
 
   it('is "loading" while the last run is unresolved', () => {

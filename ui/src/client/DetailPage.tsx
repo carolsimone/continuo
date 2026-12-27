@@ -24,7 +24,7 @@ import PastRunStrip from './detail-page/PastRunStrip';
 import UnknownRunStrip from './detail-page/UnknownRunStrip';
 import { useLastRun } from './detail-page/useLastRun';
 import { useScheduleGraph } from './detail-page/useScheduleGraph';
-import { RUNS_PAGE_SIZE, useScheduleRuns } from './detail-page/useScheduleRuns';
+import { RUNS_PAGE_SIZE } from './detail-page/useScheduleRuns';
 import { useProjectTree } from './detail-page/useProjectTree';
 import { useManualRun } from './detail-page/useManualRun';
 import { useShownRun, type PageRun } from './detail-page/useShownRun';
@@ -69,11 +69,11 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   // The run the address names; without one the page follows the newest run.
   const [namedRunId, setNamedRunId] = useAddressParam('run', 'push');
   const {
-    shown, newest, isPast, isUnknown, tasks, attempts, tasksRead, readFailed: runReadFailed, keepRun, pastRunsVersion,
-  } = useShownRun({ lastRunId, namedRunId, mode });
+    shown, newest, isNewestKnown, isPast, isUnknown, tasks, attempts, tasksRead, readFailed: runReadFailed, keepRun,
+    pastRuns: { runs, runsPage, setRunsPage, runsCount, readFailed: runsReadFailed }, pastRunsVersion,
+  } = useShownRun({ name, lastRunId, namedRunId, mode });
   const pastRunId = isPast ? namedRunId : null;
   const { graph, graphState, promotionSeq } = useScheduleGraph(name, mode);
-  const { runs, runsPage, setRunsPage, runsCount, readFailed: runsReadFailed } = useScheduleRuns(name, pastRunsVersion);
   // The page of the latest graph has no tabs, so it reads no performance.
   const performance = useSchedulePerformance(mode === 'run' ? name : undefined, pastRunsVersion);
   const manualRun = useManualRun(name, lastRunId, requestId, refreshLastRun);
@@ -111,9 +111,9 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   // What the row of a run in Past runs says of it describes the run until, and unless, the
   // page reads the run itself.
   const handleSelectRun = (runId: string | null) => {
-    // The address goes on naming the newest run when the schedule list does not: without it
-    // the page has no run to show.
-    if (runId === null && !lastRunId) return;
+    // The address goes on naming the newest run when the schedule list does not: Past runs, which
+    // the page would follow without it, have no active run.
+    if (runId === null && !lastRunId && newest.id === namedRunId) return;
     const chosen = runs.find((run) => run.run_id === runId);
     if (chosen) keepRun(chosen);
     setNamedRunId(runId);
@@ -128,7 +128,7 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   const actions = runActions({
     run: runOnScreen,
     // While the page looks for the newest run, it cannot tell whether the shown one is.
-    lastRunId: lastRunId === undefined ? undefined : newest.id,
+    lastRunId: isNewestKnown ? newest.id : undefined,
     liveRunExists,
     driftState: getDriftState(shown.graph?.run_promotion_seq, shown.graph?.latest_promotion_seq),
   });
@@ -240,7 +240,7 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
             // summarise it must not render RunProgressHeader over an empty
             // list, which would read as a fake "0 of 0 nodes complete / 0%".
             state={runTabState({
-              isUnknown, lastRunId: shown.id, runsCount, taskCount: tasks.length, tasksRead, selectedRunId: namedRunId, runGraph: shown.graph, readFailed,
+              isUnknown, lastRunId: shown.id, taskCount: tasks.length, tasksRead, selectedRunId: namedRunId, runGraph: shown.graph, readFailed,
             })}
             selectedRunId={pastRunId}
             releaseId={shown.run?.release_id}
