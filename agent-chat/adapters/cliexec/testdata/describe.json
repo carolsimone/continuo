@@ -1089,25 +1089,15 @@
     {
       "path": "node diff",
       "short": "Render the diff between two recorded versions of one model node",
-      "long": "Render the diff between two recorded versions of one model node.\n\nUse when the user wants to see exactly what changed between two code versions\nof a dbt model: the raw source diff, the config diff, and which of source,\nshared code, and config actually changed.\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model) name.\n\nThe node is addressed by its unique_id, \"<schema>.<table>\"; <project> is\naccepted for consistency with the other node subcommands but does not appear\nin the unique_id.\n\nFlags:\n  --from  Required. The version_seq to diff from. version_seq is a stable\n          per-node handle used to address a version — it is NOT a\n          chronological ordering, and --from need not be the older version.\n  --to    Required. The version_seq to diff to. Same handle semantics as\n          --from.\n\nOutput (stdout, JSON):\n  {\"unique_id\":string,\n   \"from\":{...version object, same shape as \"node versions\"...},\n   \"to\":{...version object, same shape as \"node versions\"...},\n   \"raw_code_diff\":string,\"config_diff\":string,\"source_changed\":bool,\n   \"shared_code_changed\":bool,\"config_changed\":bool,\"truncated\":bool}\n  raw_code_diff and config_diff are omitted when that part is unchanged.\n  truncated is set when either diff was cut to the server's per-diff 8 KiB cap.\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, missing --from/--to, or --from equals --to\n  not_found  (exit 3)  the node's unique_id, or one of the two seqs, is not recorded\n  unavailable(exit 5)  catalog is unreachable\n  internal   (exit 6)  unexpected server error",
+      "long": "Render the diff between two recorded versions of one model node.\n\nUse when the user wants to see exactly what changed between two code versions\nof a dbt model: the raw source diff, the config diff, and which of source,\nshared code, and config actually changed. Take the version numbers from\n\"node versions\".\n\nArguments:\n  <project>  The owning project name.\n  <schema>   The schema name.\n  <table>    The table (model) name.\n  <from>     The version_seq to diff from, a whole number. version_seq is a\n             stable per-node handle used to address a version: it is NOT a\n             chronological ordering, and <from> need not be the older version.\n  <to>       The version_seq to diff to. Same handle semantics as <from>.\n\nThe node is addressed by its unique_id, \"<schema>.<table>\"; <project> is\naccepted for consistency with the other node subcommands but does not appear\nin the unique_id.\n\nOutput (stdout, JSON):\n  {\"unique_id\":string,\n   \"from\":{...version object, same shape as \"node versions\"...},\n   \"to\":{...version object, same shape as \"node versions\"...},\n   \"raw_code_diff\":string,\"config_diff\":string,\"source_changed\":bool,\n   \"shared_code_changed\":bool,\"config_changed\":bool,\"truncated\":bool}\n  raw_code_diff and config_diff are omitted when that part is unchanged.\n  truncated is set when either diff was cut to the server's per-diff 8 KiB cap.\n\nErrors:\n  usage      (exit 2)  wrong number of arguments, a version that is not a whole number, or <from> equals <to>\n  not_found  (exit 3)  the node's unique_id, or one of the two seqs, is not recorded\n  unavailable(exit 5)  catalog is unreachable\n  internal   (exit 6)  unexpected server error",
       "args": [
         "<project>",
         "<schema>",
-        "<table>"
+        "<table>",
+        "<from>",
+        "<to>"
       ],
       "flags": [
-        {
-          "name": "from",
-          "shorthand": "",
-          "usage": "Required. The version_seq to diff from (a stable handle, not a chronological position)",
-          "default": "0"
-        },
-        {
-          "name": "to",
-          "shorthand": "",
-          "usage": "Required. The version_seq to diff to (a stable handle, not a chronological position)",
-          "default": "0"
-        },
         {
           "name": "agent-remediation-endpoint",
           "shorthand": "",
@@ -1164,7 +1154,7 @@
         }
       ],
       "examples": [
-        "continuo node diff finance analytics orders --from 1 --to 3"
+        "continuo node diff finance analytics orders 1 3"
       ],
       "output_schema": {
         "unique_id": "string",

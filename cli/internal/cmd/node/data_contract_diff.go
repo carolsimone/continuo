@@ -68,17 +68,17 @@ Errors:
 			if len(args) != 3 {
 				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError("data-contract-diff requires exactly three arguments: <unique_id> <from> <to>"))
 			}
-			if _, err := parseContractVersion("from", args[1]); err != nil {
+			if _, err := parseVersion("from", args[1], "node data-contract-history"); err != nil {
 				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError(err.Error()))
 			}
-			if _, err := parseContractVersion("to", args[2]); err != nil {
+			if _, err := parseVersion("to", args[2], "node data-contract-history"); err != nil {
 				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError(err.Error()))
 			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			from, _ := parseContractVersion("from", args[1])
-			to, _ := parseContractVersion("to", args[2])
+			from, _ := parseVersion("from", args[1], "node data-contract-history")
+			to, _ := parseVersion("to", args[2], "node data-contract-history")
 
 			ctx, cancel := context.WithTimeout(cmd.Context(), cfg.Timeout)
 			defer cancel()
@@ -105,13 +105,13 @@ Errors:
 	return cmd
 }
 
-// parseContractVersion reads a version positional as a whole number. Whether
-// it names a version the node has, and whether it is at least 1, is the
-// catalog component's to say.
-func parseContractVersion(name, arg string) (int64, error) {
+// parseVersion reads a version positional as a whole number; listedBy is the
+// command that lists the versions, for the error. Whether it names a version the
+// node has, and which numbers are allowed, is the catalog component's to say.
+func parseVersion(name, arg, listedBy string) (int64, error) {
 	n, err := strconv.ParseInt(arg, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("<%s> must be a whole number (a version from node data-contract-history); got %q", name, arg)
+		return 0, fmt.Errorf("<%s> must be a whole number (a version from %s); got %q", name, listedBy, arg)
 	}
 	return n, nil
 }
