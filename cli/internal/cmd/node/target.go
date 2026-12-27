@@ -1,7 +1,9 @@
 package node
 
 import (
+	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/carolsimone/continuo/cli/internal/output"
@@ -65,3 +67,25 @@ const sourceRunErrorsDoc = `  not_found  (exit 3)  the node is not in the releas
 
 // nodeRunExitCodes is the exit_codes annotation for node run, test, build and full_refresh.
 const nodeRunExitCodes = `[0,2,3,4,5,6,7]`
+
+// parseVersions reads the <from> and <to> positionals of a command that
+// compares two versions of a node, each a whole number. listedBy is the command
+// that lists the versions, for the error. Whether a number names a version the
+// node has, and which numbers are allowed, is the catalog component's to say.
+func parseVersions(fromArg, toArg, listedBy string) (from, to int64, err error) {
+	if from, err = parseVersion("from", fromArg, listedBy); err != nil {
+		return 0, 0, err
+	}
+	if to, err = parseVersion("to", toArg, listedBy); err != nil {
+		return 0, 0, err
+	}
+	return from, to, nil
+}
+
+func parseVersion(name, arg, listedBy string) (int64, error) {
+	n, err := strconv.ParseInt(arg, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("<%s> must be a whole number (a version from %s); got %q", name, listedBy, arg)
+	}
+	return n, nil
+}

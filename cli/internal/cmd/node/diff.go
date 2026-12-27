@@ -73,10 +73,7 @@ Errors:
 			if len(args) != 5 {
 				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError("diff requires exactly five arguments: <project> <schema> <table> <from> <to>"))
 			}
-			if _, err := parseVersion("from", args[3], "node versions"); err != nil {
-				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError(err.Error()))
-			}
-			if _, err := parseVersion("to", args[4], "node versions"); err != nil {
+			if _, _, err := parseVersions(args[3], args[4], "node versions"); err != nil {
 				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError(err.Error()))
 			}
 			return nil
@@ -84,8 +81,10 @@ Errors:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			schema, table := args[1], args[2]
 			uniqueID := schema + "." + table
-			from, _ := parseVersion("from", args[3], "node versions")
-			to, _ := parseVersion("to", args[4], "node versions")
+			from, to, err := parseVersions(args[3], args[4], "node versions")
+			if err != nil {
+				return emit(stdout, stderr, cfg.Human, output.NewUsageError(err.Error()))
+			}
 
 			ctx, cancel := context.WithTimeout(cmd.Context(), cfg.Timeout)
 			defer cancel()

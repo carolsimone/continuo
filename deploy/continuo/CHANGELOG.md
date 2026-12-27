@@ -14,7 +14,7 @@ shipped in those.
 
 ### Fixed
 
-- The chat can show what changed between two versions of a node. It offered the tool `node_diff`, but every call of it ended with the error `diff requires both --from and --to`: the two versions were flags, and the chat gives a command its arguments only. They are arguments now, `continuo node diff <project> <schema> <table> <from> <to>`, and the CLI no longer has the flags `--from` and `--to` of this command. A script that uses them must give the two versions as arguments. No value changes. PATCH.
+- The chat can show what changed between two versions of a node. It offered the tool `node_diff`, but every call of it ended with the error `diff requires both --from and --to`: the two versions were flags, and the chat gives a command its arguments and only the flags marked for the chat, which these were not. They are arguments now, `continuo node diff <project> <schema> <table> <from> <to>`, and the CLI no longer has the flags `--from` and `--to` of this command. A script that uses them must give the two versions as arguments. No value changes. PATCH.
 
 ## [0.28.0] - 2026-12-27
 

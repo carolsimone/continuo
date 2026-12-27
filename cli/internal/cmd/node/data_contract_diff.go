@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"strconv"
 
 	"github.com/carolsimone/continuo/cli/internal/config"
 	"github.com/carolsimone/continuo/cli/internal/output"
@@ -68,17 +67,16 @@ Errors:
 			if len(args) != 3 {
 				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError("data-contract-diff requires exactly three arguments: <unique_id> <from> <to>"))
 			}
-			if _, err := parseVersion("from", args[1], "node data-contract-history"); err != nil {
-				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError(err.Error()))
-			}
-			if _, err := parseVersion("to", args[2], "node data-contract-history"); err != nil {
+			if _, _, err := parseVersions(args[1], args[2], "node data-contract-history"); err != nil {
 				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError(err.Error()))
 			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			from, _ := parseVersion("from", args[1], "node data-contract-history")
-			to, _ := parseVersion("to", args[2], "node data-contract-history")
+			from, to, err := parseVersions(args[1], args[2], "node data-contract-history")
+			if err != nil {
+				return emit(stdout, stderr, cfg.Human, output.NewUsageError(err.Error()))
+			}
 
 			ctx, cancel := context.WithTimeout(cmd.Context(), cfg.Timeout)
 			defer cancel()
@@ -103,17 +101,6 @@ Errors:
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	return cmd
-}
-
-// parseVersion reads a version positional as a whole number; listedBy is the
-// command that lists the versions, for the error. Whether it names a version the
-// node has, and which numbers are allowed, is the catalog component's to say.
-func parseVersion(name, arg, listedBy string) (int64, error) {
-	n, err := strconv.ParseInt(arg, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("<%s> must be a whole number (a version from %s); got %q", name, listedBy, arg)
-	}
-	return n, nil
 }
 
 func toContractDiffPayload(changes []*catalogv1.ContractFieldChange) contractDiffPayload {
