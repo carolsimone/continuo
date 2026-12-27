@@ -189,8 +189,9 @@ worker:
   kubeClientQPS: 100
   kubeClientBurst: 200
   # Empty: requests 50m / 64Mi, limits 500m / 256Mi. The worker reads each
-  # container's log once as it prints, holding some tens of KiB per container
-  # (about 4.5 MiB at most, for lines over 1 MiB), and uploads it in parts: a
+  # container's log as it prints, and once more after the container ended,
+  # holding some tens of KiB per container (about 4.5 MiB at most, for lines
+  # over 1 MiB), and uploads it in parts: a
   # container that prints more than 8 MiB holds one 8 MiB part in the worker's
   # memory while it prints, one that prints less about what it printed. Raise
   # the memory limit for a worker that runs many loud Jobs at once. The worker

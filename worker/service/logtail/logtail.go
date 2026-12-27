@@ -10,7 +10,8 @@ import (
 	"io"
 )
 
-// Bytes is how many of the last bytes read a Tail keeps at most.
+// Bytes is how many of the last bytes read a Tail keeps at most, and how many
+// a rotated log's newest file must hold to show that it was read to its end.
 const Bytes = 4 << 10
 
 // Tail keeps the last bytes read of a log, which are written to it.
@@ -32,9 +33,10 @@ const (
 	// GoesOn: the log starts as what was read does, and what it holds past
 	// that is its next bytes.
 	GoesOn Standing = iota
-	// EndsTheSame: the log is shorter than what was read, and all it holds,
-	// at least one byte, reads as the last bytes read do. Kubernetes rotated
-	// it, and what was read goes to its end.
+	// EndsTheSame: the log is shorter than what was read, holds at least
+	// Bytes, and its last Bytes are the last ones read. Kubernetes rotated it,
+	// and what was read goes to its end. A shorter log could read the same by
+	// chance, as an empty line does, so it is Another.
 	EndsTheSame
 	// Another: the log is not the one that was read, or no longer shows it.
 	Another
@@ -42,14 +44,16 @@ const (
 
 // Stands reads log, just opened, past the first read bytes, whose last ones t
 // keeps, and returns how the log stands to them. Only a log that GoesOn can be
-// read on. An error is a read that failed, to try again on a log opened anew.
+// read on. A read can end before its log does and then stands as a rotated log
+// does, so only a second one that says the same is to be believed. An error is
+// a read that failed, to try again on a log opened anew.
 func (t *Tail) Stands(log io.Reader, read int64) (Standing, error) {
 	var got Tail
 	_, err := io.CopyN(&got, log, read)
 	switch {
 	case err == nil && bytes.Equal(got.kept, t.kept):
 		return GoesOn, nil
-	case errors.Is(err, io.EOF) && len(got.kept) > 0 && bytes.HasSuffix(t.kept, got.kept):
+	case errors.Is(err, io.EOF) && len(got.kept) == Bytes && bytes.Equal(got.kept, t.kept):
 		return EndsTheSame, nil
 	case err == nil || errors.Is(err, io.EOF):
 		return Another, nil

@@ -122,8 +122,8 @@ type FullLog struct {
 	// read the log to its end, and the bucket holds every byte it read.
 	Complete bool
 	// ReadToEnd is whether the pass read the log to its end: false for a log
-	// that was gone or rotated before it was read, or whose pass did not end
-	// in time.
+	// that was gone or rotated before it was read, whose last read went on
+	// failing, or whose pass did not end in time.
 	ReadToEnd bool
 	// Printed is what the pass found for the exit record; zero for a pass
 	// that did not end in time.

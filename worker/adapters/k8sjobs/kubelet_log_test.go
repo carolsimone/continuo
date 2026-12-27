@@ -49,6 +49,9 @@ type kubeletLog struct {
 	// the whole log drop the connection, each once it served readBreakAt
 	// bytes.
 	readBreaks, readBreakAt int
+	// readCuts is how many of the reads after those end as if the log did,
+	// each once it served readCutAt bytes.
+	readCuts, readCutAt int
 }
 
 func newKubeletLogs(t *testing.T) *kubeletLogs {
@@ -108,6 +111,10 @@ func (k *kubeletLogs) BreakReads(pod, container string, at, n int) {
 	k.change(pod, container, func(l *kubeletLog) { l.readBreakAt, l.readBreaks = at, n })
 }
 
+func (k *kubeletLogs) CutReads(pod, container string, at, n int) {
+	k.change(pod, container, func(l *kubeletLog) { l.readCutAt, l.readCuts = at, n })
+}
+
 func (k *kubeletLogs) serve(w http.ResponseWriter, r *http.Request) {
 	stop := func() bool { return r.Context().Err() != nil }
 	defer r.Body.Close() //nolint:errcheck // a GET has no body
@@ -123,6 +130,9 @@ func (k *kubeletLogs) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, data[:l.readBreakAt])
 			w.(http.Flusher).Flush()
 			panic(http.ErrAbortHandler)
+		} else if l.readCuts > 0 {
+			l.readCuts--
+			data = data[:l.readCutAt]
 		}
 		_, _ = io.WriteString(w, data)
 		return

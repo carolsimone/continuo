@@ -31,6 +31,9 @@ type Logs interface {
 	// BreakReads makes the next n reads of the pod's container without a
 	// follow break, each once it has read at bytes.
 	BreakReads(pod, container string, at, n int)
+	// CutReads makes the next n reads of the pod's container without a follow
+	// end as if the log did, each once it has read at bytes.
+	CutReads(pod, container string, at, n int)
 }
 
 // RunContract runs what the worker's services rely on in a ports.LogFollower
@@ -121,6 +124,19 @@ func RunContract(t *testing.T, open func(t *testing.T) Logs) {
 		assert.Equal(t, "one\n", got)
 		require.Error(t, err)
 		require.NotErrorIs(t, err, ports.ErrLogGone)
+		got, err = read(t, logs, pod, container)
+		require.NoError(t, err)
+		assert.Equal(t, "one\ntwo\n", got)
+	})
+
+	t.Run("a read that ends before the log looks like one that read it whole", func(t *testing.T) {
+		logs := open(t)
+		logs.Write(pod, container, "one\ntwo\n")
+		logs.Close(pod, container)
+		logs.CutReads(pod, container, len("one\n"), 1)
+		got, err := read(t, logs, pod, container)
+		require.NoError(t, err)
+		assert.Equal(t, "one\n", got)
 		got, err = read(t, logs, pod, container)
 		require.NoError(t, err)
 		assert.Equal(t, "one\ntwo\n", got)

@@ -815,19 +815,24 @@ const copyBytes = 32 << 10
 // read's end is the log's. The last bytes written must read the same in the
 // reopened log, else the log is no longer the one the copy holds (Kubernetes
 // rotated it, and serves only its newest file), and the copy ends there: whole
-// when the container ended and all the newest file holds reads as the copy's
-// last bytes do, else not whole. A last read that goes on failing for
-// LastReadWait ends the copy too, not whole, so the pass still gives the facts
-// of what was read.
+// when the container ended and the newest file ends as the copy does
+// (logtail.EndsTheSame), else not whole. A read that ended early looks the
+// same, so the log is opened once more, at once, before the copy ends on it. A
+// last read that goes on failing for LastReadWait ends the copy too, not whole,
+// so the pass still gives the facts of what was read.
 func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole bool) {
 	var written int64
 	var tail logtail.Tail
 	buf := make([]byte, copyBytes)
 	warned := false
+	// doubted is whether the read before this one found the log rotated.
+	doubted := false
 	// failing is when a read of the ended container's log first failed, zero
 	// while none did.
 	var failing time.Time
-	again := func(follows bool, err error) bool {
+	// waitToRetry waits before the log is opened again, and is false once the
+	// ended container's log went on failing for LastReadWait or ctx ended.
+	waitToRetry := func(follows bool, err error) bool {
 		if !follows && failing.IsZero() {
 			failing = time.Now()
 		}
@@ -849,22 +854,28 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			return false
 		}
 		if err == nil && written > 0 {
-			at, rerr := tail.Stands(log, written)
-			if rerr != nil || at != logtail.GoesOn {
+			var at logtail.Standing
+			at, err = tail.Stands(log, written)
+			if err != nil || at != logtail.GoesOn {
 				_ = log.Close()
-				if rerr == nil {
-					if at == logtail.EndsTheSame && !follows {
-						return true
-					}
-					s.logger.Warn("A container's log no longer starts as its copy does (Kubernetes rotated it); the copy ends here, not complete",
-						"location", s.bucket.Location(cp.key), "bytes", written)
-					return false
-				}
-				err = rerr
+			}
+			switch {
+			case err != nil:
+			case at == logtail.GoesOn:
+				doubted = false
+			case !doubted:
+				doubted = true
+				continue
+			case at == logtail.EndsTheSame && !follows:
+				return true
+			default:
+				s.logger.Warn("A container's log no longer starts as its copy does (Kubernetes rotated it); the copy ends here, not complete",
+					"location", s.bucket.Location(cp.key), "bytes", written)
+				return false
 			}
 		}
 		if err != nil {
-			if !again(follows, err) {
+			if !waitToRetry(follows, err) {
 				return false
 			}
 			continue
@@ -888,7 +899,7 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 				s.logger.Warn("Kubernetes stopped following a container's log early; the worker opens the log again until it holds all of it. The pod's machine may have no inotify instance left (fs.inotify.max_user_instances)",
 					"location", s.bucket.Location(cp.key), "pod", cp.pod)
 			}
-			if !again(follows, rerr) {
+			if !waitToRetry(follows, rerr) {
 				return false
 			}
 			break

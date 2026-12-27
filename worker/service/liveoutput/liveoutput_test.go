@@ -551,3 +551,37 @@ func TestALastReadThatBreaksIsTriedAgainAfterAWait(t *testing.T) {
 	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
 	assert.Equal(t, "one\ntwo\n", sender.output("a-1", "dbt-job"))
 }
+
+// A last read that ends before what was sent looks like a rotated log; the log
+// is read once more before the end is sent without the rest.
+func TestALastReadThatEndsBeforeWhatWasSentIsReadAgain(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := liveoutput.New(liveoutput.Config{RetryWait: time.Millisecond, RetryMaxWait: 5 * time.Millisecond, EndWait: time.Hour}, logs, sender,
+		slog.New(slog.DiscardHandler))
+	logs.CutReads("job-1-a", "dbt-job", len("on"), 1)
+	logs.Write("job-1-a", "dbt-job", "one\n")
+	logs.Cut("job-1-a", "dbt-job", len("one\n"))
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	logs.Write("job-1-a", "dbt-job", "two\n")
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, "one\ntwo\n", sender.output("a-1", "dbt-job"))
+}
+
+// The end of a container whose last reads go on failing is sent after
+// LastReadWait, so its watchers see that it ended.
+func TestTheEndOfAContainerWhoseLastReadsGoOnFailingIsSent(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := liveoutput.New(liveoutput.Config{RetryWait: 5 * time.Millisecond, RetryMaxWait: 5 * time.Millisecond, EndWait: time.Hour,
+		LastReadWait: 50 * time.Millisecond}, logs, sender, slog.New(slog.DiscardHandler))
+	logs.BreakReads("job-1-a", "dbt-job", len("on"), math.MaxInt)
+	logs.Write("job-1-a", "dbt-job", "one\n")
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 1, "Error")))
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, "one\n", sender.output("a-1", "dbt-job"))
+}
