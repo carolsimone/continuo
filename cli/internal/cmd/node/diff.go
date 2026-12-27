@@ -25,32 +25,30 @@ type versionDiffPayload struct {
 	Truncated         bool         `json:"truncated"`
 }
 
-// NewDiffCommand builds `continuo node diff <project> <schema> <table> --from <seq> --to <seq>`.
+// NewDiffCommand builds `continuo node diff <project> <schema> <table> <from> <to>`.
 func NewDiffCommand(factory CatalogClientFactory, cfg *config.Config, stdout, stderr io.Writer) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "diff <project> <schema> <table>",
+		Use:   "diff <project> <schema> <table> <from> <to>",
 		Short: "Render the diff between two recorded versions of one model node",
 		Long: `Render the diff between two recorded versions of one model node.
 
 Use when the user wants to see exactly what changed between two code versions
 of a dbt model: the raw source diff, the config diff, and which of source,
-shared code, and config actually changed.
+shared code, and config actually changed. Take the version numbers from
+"node versions".
 
 Arguments:
   <project>  The owning project name.
   <schema>   The schema name.
   <table>    The table (model) name.
+  <from>     The version_seq to diff from, a whole number. version_seq is a
+             stable per-node handle used to address a version: it is NOT a
+             chronological ordering, and <from> need not be the older version.
+  <to>       The version_seq to diff to. Same handle semantics as <from>.
 
 The node is addressed by its unique_id, "<schema>.<table>"; <project> is
 accepted for consistency with the other node subcommands but does not appear
 in the unique_id.
-
-Flags:
-  --from  Required. The version_seq to diff from. version_seq is a stable
-          per-node handle used to address a version — it is NOT a
-          chronological ordering, and --from need not be the older version.
-  --to    Required. The version_seq to diff to. Same handle semantics as
-          --from.
 
 Output (stdout, JSON):
   {"unique_id":string,
@@ -62,29 +60,31 @@ Output (stdout, JSON):
   truncated is set when either diff was cut to the server's per-diff 8 KiB cap.
 
 Errors:
-  usage      (exit 2)  wrong number of arguments, missing --from/--to, or --from equals --to
+  usage      (exit 2)  wrong number of arguments, a version that is not a whole number, or <from> equals <to>
   not_found  (exit 3)  the node's unique_id, or one of the two seqs, is not recorded
   unavailable(exit 5)  catalog is unreachable
   internal   (exit 6)  unexpected server error`,
-		Example: "  continuo node diff finance analytics orders --from 1 --to 3",
+		Example: "  continuo node diff finance analytics orders 1 3",
 		Annotations: map[string]string{
 			"output_schema": `{"unique_id":"string","from":"object","to":"object","raw_code_diff":"string","config_diff":"string","source_changed":"bool","shared_code_changed":"bool","config_changed":"bool","truncated":"bool"}`,
 			"exit_codes":    `[0,2,3,5,6]`,
 		},
 		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) != 3 {
-				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError("diff requires exactly three arguments: <project> <schema> <table>"))
+			if len(args) != 5 {
+				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError("diff requires exactly five arguments: <project> <schema> <table> <from> <to>"))
 			}
-			if !cmd.Flags().Changed("from") || !cmd.Flags().Changed("to") {
-				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError("diff requires both --from and --to"))
+			if _, _, err := parseVersions(args[3], args[4], "node versions"); err != nil {
+				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError(err.Error()))
 			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			schema, table := args[1], args[2]
 			uniqueID := schema + "." + table
-			from, _ := cmd.Flags().GetInt64("from")
-			to, _ := cmd.Flags().GetInt64("to")
+			from, to, err := parseVersions(args[3], args[4], "node versions")
+			if err != nil {
+				return emit(stdout, stderr, cfg.Human, output.NewUsageError(err.Error()))
+			}
 
 			ctx, cancel := context.WithTimeout(cmd.Context(), cfg.Timeout)
 			defer cancel()
@@ -106,8 +106,6 @@ Errors:
 			return output.EmitSuccess(stdout, toVersionDiffPayload(resp.GetDiff()))
 		},
 	}
-	cmd.Flags().Int64("from", 0, "Required. The version_seq to diff from (a stable handle, not a chronological position)")
-	cmd.Flags().Int64("to", 0, "Required. The version_seq to diff to (a stable handle, not a chronological position)")
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	return cmd

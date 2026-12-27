@@ -139,6 +139,22 @@ func TestCatalog_BracketedPositionalIsOptional(t *testing.T) {
 	assert.Equal(t, []string{"project", "schema", "table", "source-run-id"}, nodeRun.ParamOrder)
 }
 
+// The chat can only run node diff when the model can give both versions, so
+// they are required parameters, in the order of the command.
+func TestCatalog_NodeDiffTakesBothVersionsAsRequiredParameters(t *testing.T) {
+	c := loadCatalog(t)
+
+	diff, ok := c.Lookup("node_diff")
+	require.True(t, ok)
+	assert.Equal(t, []string{"node", "diff"}, diff.CLIPath)
+	assert.False(t, diff.Mutating, "node_diff is a read")
+	assert.Equal(t, []string{"project", "schema", "table", "from", "to"}, diff.ParamOrder)
+	require.Len(t, diff.Params, 5)
+	for _, p := range diff.Params {
+		assert.True(t, p.Required, "param %q must be required", p.Name)
+	}
+}
+
 // The dlq commands drive dead-letter-controller: redrive mutates and takes the
 // ids plus an audit reason, while list's filters are optional bracketed
 // positionals.

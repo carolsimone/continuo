@@ -330,6 +330,18 @@ func TestDescribe_ContractCommandsDocumentTheirPositionalArgsAndExitCodes(t *tes
 	}
 }
 
+// The two versions of node diff are positionals, so the chat can give them: it
+// sets no flag a command does not mark for it.
+func TestDescribe_NodeDiffTakesItsTwoVersionsAsArguments(t *testing.T) {
+	c := findCmd(t, runDescribe(t), "node diff")
+
+	assert.Equal(t, []string{"<project>", "<schema>", "<table>", "<from>", "<to>"}, c.Args)
+	assert.False(t, c.Mutating, "node diff only reads")
+	for _, f := range c.Flags {
+		assert.NotContains(t, []string{"from", "to"}, f.Name)
+	}
+}
+
 func TestDescribe_RunReadCommandsDocumentTheirArgsAndExitCodes(t *testing.T) {
 	p := runDescribe(t)
 

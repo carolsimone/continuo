@@ -52,7 +52,7 @@ func TestDiff_SuccessMapsAllFields(t *testing.T) {
 		Truncated:         false,
 	}}}
 
-	stdout, stderr, exit := runDiff(t, fake, []string{"finance", "analytics", "orders", "--from", "1", "--to", "3"}, false)
+	stdout, stderr, exit := runDiff(t, fake, []string{"finance", "analytics", "orders", "1", "3"}, false)
 
 	assert.Equal(t, 0, exit)
 	assert.Empty(t, stderr)
@@ -74,33 +74,40 @@ func TestDiff_SuccessMapsAllFields(t *testing.T) {
 	assert.Equal(t, false, payload["truncated"])
 }
 
-func TestDiff_MissingFromOrToFlagExits2(t *testing.T) {
-	fake := &fakeNodeCatalog{}
-	stdout, _, exit := runDiff(t, fake, []string{"finance", "analytics", "orders", "--to", "3"}, false)
-	assert.Equal(t, 2, exit)
-	var env map[string]output.CLIError
-	require.NoError(t, json.Unmarshal([]byte(stdout), &env))
-	assert.Equal(t, output.CodeUsage, env["error"].Code)
-}
-
-func TestDiff_WrongArgCountExits2(t *testing.T) {
-	fake := &fakeNodeCatalog{}
-	stdout, _, exit := runDiff(t, fake, []string{"finance", "analytics", "--from", "1", "--to", "2"}, false)
-	assert.Equal(t, 2, exit)
-	var env map[string]output.CLIError
-	require.NoError(t, json.Unmarshal([]byte(stdout), &env))
-	assert.Equal(t, output.CodeUsage, env["error"].Code)
+func TestDiff_UsageErrorsExit2WithoutCallingTheServer(t *testing.T) {
+	cases := map[string][]string{
+		"no arguments":           {},
+		"both versions missing":  {"finance", "analytics", "orders"},
+		"a missing to version":   {"finance", "analytics", "orders", "1"},
+		"too many arguments":     {"finance", "analytics", "orders", "1", "2", "3"},
+		"a from version of text": {"finance", "analytics", "orders", "one", "2"},
+		"a to version of text":   {"finance", "analytics", "orders", "1", "two"},
+		"a fractional version":   {"finance", "analytics", "orders", "1.5", "2"},
+		"an empty version":       {"finance", "analytics", "orders", "", "2"},
+		"a version beyond int64": {"finance", "analytics", "orders", "1", "9223372036854775808"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeNodeCatalog{}
+			stdout, _, exit := runDiff(t, fake, args, false)
+			assert.Equal(t, 2, exit)
+			var env map[string]output.CLIError
+			require.NoError(t, json.Unmarshal([]byte(stdout), &env))
+			assert.Equal(t, output.CodeUsage, env["error"].Code)
+			assert.Empty(t, fake.gotDiffUniqueID, "a usage error never reaches catalog")
+		})
+	}
 }
 
 func TestDiff_NotFoundExits3(t *testing.T) {
 	fake := &fakeNodeCatalog{diffErr: status.Error(codes.NotFound, "version not found")}
-	_, _, exit := runDiff(t, fake, []string{"finance", "analytics", "orders", "--from", "1", "--to", "2"}, false)
+	_, _, exit := runDiff(t, fake, []string{"finance", "analytics", "orders", "1", "2"}, false)
 	assert.Equal(t, 3, exit)
 }
 
 func TestDiff_UnavailableExits5(t *testing.T) {
 	fake := &fakeNodeCatalog{diffErr: status.Error(codes.Unavailable, "server down")}
-	_, _, exit := runDiff(t, fake, []string{"finance", "analytics", "orders", "--from", "1", "--to", "2"}, false)
+	_, _, exit := runDiff(t, fake, []string{"finance", "analytics", "orders", "1", "2"}, false)
 	assert.Equal(t, 5, exit)
 }
 
@@ -110,7 +117,7 @@ func TestDiff_FactoryErrorExits5(t *testing.T) {
 	cmd := NewDiffCommand(func(context.Context, string) (client.CatalogClient, error) {
 		return nil, status.Error(codes.Unavailable, "dial failed")
 	}, cfg, &outBuf, &errBuf)
-	cmd.SetArgs([]string{"finance", "analytics", "orders", "--from", "1", "--to", "2"})
+	cmd.SetArgs([]string{"finance", "analytics", "orders", "1", "2"})
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	err := cmd.Execute()
@@ -126,7 +133,7 @@ func TestDiff_HumanModeUsesStderr(t *testing.T) {
 		To:            &catalogv1.VersionView{VersionSeq: 3},
 		SourceChanged: true,
 	}}}
-	stdout, stderr, exit := runDiff(t, fake, []string{"finance", "analytics", "orders", "--from", "1", "--to", "3"}, true)
+	stdout, stderr, exit := runDiff(t, fake, []string{"finance", "analytics", "orders", "1", "3"}, true)
 	assert.Equal(t, 0, exit)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "analytics.orders")
