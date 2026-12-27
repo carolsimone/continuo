@@ -23,10 +23,12 @@ function jsonResp(body: unknown, status = 200) {
   return Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body } as Response);
 }
 
-function renderPage(from?: NodeDetailFrom, navOperation?: string) {
-  const state = from || navOperation ? { ...(from ? { from } : {}), ...(navOperation ? { operation: navOperation } : {}) } : null;
+// Opens the page from a place of the app (from), at an address that names an
+// operation or none, as a new tab does.
+function renderPage(from?: NodeDetailFrom, operation?: string) {
+  const search = operation ? `?operation=${operation}` : '';
   return render(
-    <MemoryRouter initialEntries={[{ pathname: '/node/svc.schema.tbl', state }]}>
+    <MemoryRouter initialEntries={[{ pathname: '/node/svc.schema.tbl', search, state: from ? { from } : null }]}>
       <Routes>
         <Route path="/" element={<div>NODES TAB</div>} />
         <Route path="/schedule/:name" element={<div>RUN MODE</div>} />
@@ -1017,8 +1019,8 @@ describe('NodeDetailPage back link', () => {
   });
 });
 
-describe('NodeDetailPage — operation carried from node list navigation', () => {
-  it('initializes the operation selector from location.state and fetches operation=test first', async () => {
+describe('NodeDetailPage — operation the address names', () => {
+  it('initializes the operation selector from the address and fetches operation=test first', async () => {
     mockFetch.mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/meta')) return jsonResp({});
@@ -1033,7 +1035,7 @@ describe('NodeDetailPage — operation carried from node list navigation', () =>
     });
   });
 
-  it('falls back to run when nav state carries a value outside run|test|build', async () => {
+  it('falls back to run when the address names an operation the page does not know', async () => {
     mockFetch.mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/meta')) return jsonResp({});

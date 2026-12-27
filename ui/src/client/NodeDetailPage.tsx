@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import PageHeader from './PageHeader';
 import Tabs, { useActiveTab } from './Tabs';
 import NodeDataContractPanel from './NodeDataContractPanel';
@@ -163,10 +163,11 @@ export default function NodeDetailPage() {
   const { fqn } = useParams<{ fqn: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const navState = location.state as { from?: NodeDetailFrom; operation?: string } | null;
-  const from = navState?.from;
-  const navOperation = navState?.operation;
-  const initialOperation: NodeOperation = isNodeOperation(navOperation) ? navOperation : 'run';
+  const from = (location.state as { from?: NodeDetailFrom } | null)?.from;
+  // The operation the page opens with, which the address names.
+  const [searchParams] = useSearchParams();
+  const addressOperation = searchParams.get('operation');
+  const initialOperation: NodeOperation = isNodeOperation(addressOperation) ? addressOperation : 'run';
 
   let backLabel = '← Back to Nodes';
   let backPath = '/?tab=nodes';
@@ -281,7 +282,7 @@ export default function NodeDetailPage() {
 
   const canFullRefresh = FULL_REFRESH_NODE_TYPES.has(nodeType);
 
-  // A full refresh selected via navigation state falls back to Run once the
+  // A full refresh the address names falls back to Run once the
   // node's type is known and does not support it.
   useEffect(() => {
     if (operation === 'full_refresh' && nodeType !== '' && !canFullRefresh) setOperation('run');

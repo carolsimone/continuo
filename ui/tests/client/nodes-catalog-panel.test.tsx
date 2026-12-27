@@ -112,7 +112,7 @@ describe('NodesCatalogPanel', () => {
     return pushed;
   }
   const FCT_ORDERS_PAGE = JSON.stringify({
-    fqn: 'service-1.an.fct_orders', state: { from: { type: 'nodes' }, operation: 'run' },
+    fqn: 'service-1.an.fct_orders', state: { from: { type: 'nodes' } },
   });
 
   it("opens the node's page with a click on any cell of its row, which stays a table row", async () => {
