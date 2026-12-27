@@ -8,8 +8,9 @@ export const RUNS_PAGE_SIZE = 10;
 // One page of the schedule's past runs, newest first. `runsTotal` is the
 // schedule's full run count (null until the first page arrives, and while the
 // answer carries none); `runsCount` falls back to the rows read. `newestPastRun`
-// is the first run of the first page, whichever page is shown: undefined until
-// that page is read, null when the schedule has no past run. A read that
+// is the first run of the first page as that page was last read, also while
+// another page is shown: undefined until it is read, null when the schedule has
+// no past run. A read that
 // fails keeps the page already shown and is made again until it lands. A new
 // refreshKey reads the page again.
 export function useScheduleRuns(name: string | undefined, refreshKey?: number): {

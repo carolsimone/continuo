@@ -312,6 +312,48 @@ describe('a schedule the schedule list does not name', () => {
     expect(button('↺ Rerun')).toBeEnabled();
   });
 
+  it('leads back to its active run from an older one chosen in Past runs, and follows it to its end', async () => {
+    add('first', 'failed');
+    add('second');
+    add('active', 'running');
+    await open(`${page}?run=active&panel=runs`);
+    // The rows: the current run, second, first.
+    await press(document.querySelectorAll<HTMLElement>('.run-row')[2]);
+    expect(address).toBe(`${page}?run=first&panel=runs`);
+    expect(button(/Start run/)).toBeDisabled();
+
+    await press(button('Return to live run'));
+    await press(screen.getByRole('tab', { name: /^Run$/ }));
+    expect(runShown()).toEqual(['node_of_active']);
+
+    server.end('active');
+    await nextPoll();
+    expect(pageStatus()).toBe('succeeded');
+    expect(screen.getByRole('tab', { name: /Past runs/ })).toHaveTextContent('3');
+  });
+
+  it('leads back to a run that ended while an older page of Past runs was open', async () => {
+    for (let i = 1; i <= 11; i += 1) add(`run-${i}`);
+    add('active', 'running');
+    await open(`${page}?run=active&panel=runs`);
+    await press(button('Older'));
+    server.end('active');
+    await nextPoll();
+    const rows = document.querySelectorAll<HTMLElement>('.run-row');
+    await press(rows[rows.length - 1]);
+    expect(address).toBe(`${page}?run=run-1&panel=runs`);
+
+    await press(button('Back to latest run'));
+    await press(screen.getByRole('tab', { name: /^Run$/ }));
+    expect(runShown()).toEqual(['node_of_active']);
+  });
+
+  it('has no graph on the page of the latest graph, which calls none of its ended runs active', async () => {
+    add('first');
+    await open(`${page}/latest`);
+    expect(screen.getByText('This schedule does not have a dependency graph yet.')).toBeInTheDocument();
+  });
+
   it('offers no rerun of a run before its past runs are read', async () => {
     add('first', 'failed');
     add('rerun');

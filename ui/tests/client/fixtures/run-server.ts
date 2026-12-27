@@ -62,9 +62,10 @@ export class RunServer {
     return { schedule_name: schedule, last_run_id: ids.at(-1) ?? null };
   }
 
-  // The graph of a schedule has the nodes of its newest run.
+  // The graph of a schedule has the nodes of its newest run, and none for a schedule that is not
+  // in the list.
   private scheduleGraph(schedule: string) {
-    const newest = this.runs.get(this.scheduleRow(schedule).last_run_id ?? '');
+    const newest = this.listed.has(schedule) ? this.runs.get(this.scheduleRow(schedule).last_run_id ?? '') : undefined;
     const nodes = (newest?.tasks ?? []).map(({ node, project = 'shop' }) => ({
       node_id: `${project}.marts.${node}`, node_type: 'dbt-model', schedule_name: schedule, dormant: false, last_run_at: null,
     }));

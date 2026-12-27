@@ -111,8 +111,8 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   // What the row of a run in Past runs says of it describes the run until, and unless, the
   // page reads the run itself.
   const handleSelectRun = (runId: string | null) => {
-    // The address goes on naming the newest run when the schedule list does not: Past runs, which
-    // the page would follow without it, have no active run.
+    // The address goes on naming the newest run when the schedule list does not: a reload without
+    // it would lose the run while it is active, as neither the list nor Past runs have it.
     if (runId === null && !lastRunId && newest.id === namedRunId) return;
     const chosen = runs.find((run) => run.run_id === runId);
     if (chosen) keepRun(chosen);

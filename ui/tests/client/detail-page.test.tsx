@@ -1793,7 +1793,7 @@ describe('DetailPage — arrival and teardown', () => {
         </Routes>
       </MemoryRouter>,
     );
-    // The page cannot tell that a never ran before its past runs are read.
+    // The page cannot tell that schedule a never ran before its past runs are read.
     await screen.findByText('Loading run…');
 
     fireEvent.click(screen.getByRole('button', { name: 'go' }));

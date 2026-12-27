@@ -17,9 +17,11 @@ export interface PageRun {
 // A run as it was last read, and whether the page has read it before its end.
 interface HeldRun { run: RunSummary; wasActive: boolean }
 
-// isOlder tells that run was created before other; false while either is not known.
-function isOlder(run: RunSummary | null, other: RunSummary | null | undefined): boolean {
-  return !!run?.created_at && !!other?.created_at && Date.parse(run.created_at) < Date.parse(other.created_at);
+const createdAt = (run: RunSummary) => Date.parse(run.created_at ?? '') || 0;
+
+// newestOf is the run created last, null of none.
+function newestOf(runs: RunSummary[]): RunSummary | null {
+  return runs.reduce<RunSummary | null>((newest, run) => (newest && createdAt(newest) >= createdAt(run) ? newest : run), null);
 }
 
 // The run a schedule's page shows, and the schedule's newest run beside it. namedRunId is
@@ -28,12 +30,12 @@ function isOlder(run: RunSummary | null, other: RunSummary | null | undefined): 
 // read, null when it names none for the schedule.
 //
 // The list names no run of a schedule it does not have, such as the one of a single-node run
-// (name is the schedule's). The newest run is then the newest of its past runs, or the named
-// one while no past run is known to be newer.
+// (name is the schedule's). The newest run is then the newest the page has read: of the past
+// runs, and of the runs it has shown, one of which can be active or have ended since.
 //
 // A named run stays on screen whichever run is the newest; isPast tells that another one is.
-// While the reads that tell the newest run are under way, a named run counts as it, and
-// isNewestKnown is false.
+// While the reads that tell the newest run are under way (isNewestKnown false), or the named
+// run itself is not read, the named run counts as the newest.
 //
 // The shown run is read every 5 s until it has ended (see useRunRows), and so is the status
 // of the newest run when it is another one. The status, the times and the graph read of a
@@ -45,7 +47,7 @@ function isOlder(run: RunSummary | null, other: RunSummary | null | undefined): 
 // no past run.
 //
 // pastRunsVersion rises each time the page sees a run end, the shown one or the newest, and
-// each time another run is the newest, which is when the schedule's past runs may have
+// each time the list names another run, which is when the schedule's past runs may have
 // changed.
 export function useShownRun({ name, lastRunId, namedRunId, mode }: {
   name: string | undefined;
@@ -73,10 +75,16 @@ export function useShownRun({ name, lastRunId, namedRunId, mode }: {
   const pastRuns = useScheduleRuns(name, pastRunsVersion);
   const { newestPastRun } = pastRuns;
 
-  // The newest run without the one the address names: undefined until it is known, null when
-  // the schedule has none.
-  const latestRunId = lastRunId === null ? newestPastRun && newestPastRun.run_id : lastRunId;
-  const shownRunId = namedRunId ?? latestRunId;
+  // The schedule's newest run, whatever the address names: undefined until it is known, null
+  // when the schedule has none.
+  const newestOfSchedule = (): string | null | undefined => {
+    if (lastRunId !== null) return lastRunId;
+    if (newestPastRun === undefined) return undefined;
+    const heldRuns = [...runs.values()].map(({ run }) => run).filter((run) => run.schedule_name === name);
+    return newestOf(newestPastRun ? [newestPastRun, ...heldRuns] : heldRuns)?.run_id ?? null;
+  };
+  const scheduleNewestId = newestOfSchedule();
+  const shownRunId = namedRunId ?? scheduleNewestId;
   const runOf = (runId: string | null | undefined) => {
     if (!runId) return null;
     return runs.get(runId)?.run ?? (newestPastRun?.run_id === runId ? newestPastRun : null);
@@ -98,9 +106,8 @@ export function useShownRun({ name, lastRunId, namedRunId, mode }: {
     runId: shownRunId, hasEnded: isTerminalStatus(shownRun?.status), statusOnly: mode === 'latest', onRun: keep,
   });
 
-  // Past runs hold no active run, so a named run can be newer than each of them.
-  const namedIsNewest = !!namedRunId && !lastRunId && !isUnknown && !(lastRunId === null && isOlder(shownRun, newestPastRun));
-  const newestRunId = namedIsNewest ? namedRunId : latestRunId;
+  const namedCountsAsNewest = !!namedRunId && !lastRunId && !isUnknown && (scheduleNewestId === undefined || shownRun === null);
+  const newestRunId = namedCountsAsNewest ? namedRunId : scheduleNewestId;
   const newestRun = runOf(newestRunId);
   const { readFailed: newestReadFailed } = useRunRows({
     runId: newestRunId === shownRunId ? null : newestRunId, hasEnded: isTerminalStatus(newestRun?.status), statusOnly: true, onRun: keep,
@@ -118,7 +125,7 @@ export function useShownRun({ name, lastRunId, namedRunId, mode }: {
   return {
     shown: { id: shownRunId, run: shownRun, graph: graphOf(shownRunId) },
     newest: { id: newestRunId, run: newestRun, graph: graphOf(newestRunId) },
-    isNewestKnown: latestRunId !== undefined,
+    isNewestKnown: scheduleNewestId !== undefined,
     isPast: !isUnknown && shownRunId !== newestRunId,
     isUnknown,
     tasks,

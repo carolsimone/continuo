@@ -48,7 +48,7 @@ export default function LatestView({
 
   const graphEmptyMessage = selectedRunId
     ? 'No graph is available for this run.'
-    : lastRunId
+    : pastRuns.liveRunId
       ? 'The run is active, but its graph is not available yet.'
       : 'This schedule does not have a dependency graph yet.';
   const graphErrorMessage = selectedRunId

@@ -123,6 +123,10 @@ describe.each([
     expect(graph.nodes[0]).toMatchObject({ node_id: expect.any(String), node_type: expect.any(String), schedule_name: 'daily', dormant: false });
   });
 
+  it('has an empty graph of a schedule that is not in the list', async () => {
+    expect(await read('/api/schedules/single-node-run-ab12/graph')).toMatchObject({ nodes: [], edges: [] });
+  });
+
   it('answers 404 for a run it does not have, whose tasks, attempts and graph are empty', async () => {
     expect((await subject.get(`/api/runs/${UNKNOWN_RUN}`)).status).toBe(404);
     expect(await read(`/api/runs/${UNKNOWN_RUN}/tasks`)).toMatchObject({ tasks: [], total_count: 0 });
@@ -148,6 +152,8 @@ describe.each([
     const all = await read('/api/schedules/daily/runs?limit=100&offset=0');
     expect(all.runs).toHaveLength(all.total_count);
     expect(all.runs[0].run_id).toBe(await newestRunOf('daily'));
+    const created = all.runs.map((run: any) => Date.parse(run.created_at));
+    for (let i = 1; i < created.length; i += 1) expect(created[i]).toBeLessThan(created[i - 1]);
     const second = await read('/api/schedules/daily/runs?limit=1&offset=1');
     expect(second).toMatchObject({ total_count: all.total_count, runs: [{ run_id: all.runs[1].run_id }] });
     expect(second.runs).toHaveLength(1);
