@@ -18,7 +18,8 @@ import (
 type LiveOutput interface {
 	// Seen hands over what a read of the attempt's Job showed: every
 	// container of the recipe that started is followed, once, until it
-	// ended and all it printed was sent, or the attempt is released.
+	// ended and all that could be read of its log was sent, or the attempt is
+	// released.
 	Seen(ctx context.Context, attemptID string, obs attempt.Observation)
 	// Release stops following the attempt's containers.
 	Release(attemptID string)
@@ -39,9 +40,10 @@ type LogFollower interface {
 	// log it cannot follow that holds nothing yet may fail to open instead.
 	FollowLog(ctx context.Context, pod, container string) (io.ReadCloser, error)
 	// ReadPodLog reads the log without following it: the reader ends
-	// (io.EOF) where the log ends at that moment. Kubernetes can serve it
-	// when it cannot follow the log, so it is the read for a container that
-	// has ended.
+	// (io.EOF) where the log ends at that moment. A connection between the
+	// API server and the kubelet that breaks can end it so earlier, which
+	// only a second read can tell. Kubernetes can serve it when it cannot
+	// follow the log, so it is the read for a container that has ended.
 	ReadPodLog(ctx context.Context, pod, container string) (io.ReadCloser, error)
 }
 

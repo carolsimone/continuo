@@ -585,3 +585,23 @@ func TestTheEndOfAContainerWhoseLastReadsGoOnFailingIsSent(t *testing.T) {
 	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
 	assert.Equal(t, "one\n", sender.output("a-1", "dbt-job"))
 }
+
+// A last read that sends more than the one before it starts LastReadWait anew:
+// the end is sent early only when the reads fail with nothing new in between.
+func TestALastReadThatGoesFurtherIsNotGivenUp(t *testing.T) {
+	logs, sender := logfollowertest.New(), newFakeSender()
+	s := liveoutput.New(liveoutput.Config{RetryWait: 200 * time.Millisecond, RetryMaxWait: 200 * time.Millisecond, EndWait: time.Hour,
+		LastReadWait: 50 * time.Millisecond}, logs, sender, slog.New(slog.DiscardHandler))
+	logs.BreakReads("job-1-a", "dbt-job", len("one\n"), 1)
+	logs.Write("job-1-a", "dbt-job", "one\n")
+	logs.Cut("job-1-a", "dbt-job", len("one\n"))
+	s.Seen(t.Context(), "a-1", podWith(nil, started("dbt-job")))
+	require.Eventually(t, func() bool { return sender.output("a-1", "dbt-job") == "one\n" }, wait, time.Millisecond)
+	logs.Write("job-1-a", "dbt-job", "two\nthree\n")
+	logs.Close("job-1-a", "dbt-job")
+	s.Seen(t.Context(), "a-1", podWith(nil, ended("dbt-job", 0, "Completed")))
+	require.Eventually(t, func() bool { return logs.Opens("job-1-a", "dbt-job") == 2 }, wait, time.Millisecond, "the first last read broke")
+	logs.BreakReads("job-1-a", "dbt-job", len("one\ntwo\n"), 1)
+	require.Eventually(t, func() bool { _, ok := sender.end("a-1", "dbt-job"); return ok }, wait, time.Millisecond)
+	assert.Equal(t, "one\ntwo\nthree\n", sender.output("a-1", "dbt-job"))
+}

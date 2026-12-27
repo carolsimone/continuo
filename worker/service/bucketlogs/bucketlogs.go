@@ -56,7 +56,7 @@ type Config struct {
 	// again. Default 5 seconds.
 	EndWait time.Duration
 	// LastReadWait is how long a copy goes on trying to read the log of an
-	// ended container after a read of it first failed, before it ends with
+	// ended container whose reads fail with nothing new, before it ends with
 	// what it holds, not complete: well within the time the attempt's record
 	// waits for the pass. Default 30 seconds.
 	LastReadWait time.Duration
@@ -825,10 +825,11 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 	var tail logtail.Tail
 	buf := make([]byte, copyBytes)
 	warned := false
-	// doubted is whether the read before this one found the log rotated.
+	// doubted is whether the last read that told how the log stands to the
+	// copy found it rotated.
 	doubted := false
-	// failing is when a read of the ended container's log first failed, zero
-	// while none did.
+	// failing is when a read of the ended container's log first failed since
+	// the last one that read something new, zero while none did.
 	var failing time.Time
 	// waitToRetry waits before the log is opened again, and is false once the
 	// ended container's log went on failing for LastReadWait or ctx ended.
@@ -863,10 +864,18 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			case err != nil:
 			case at == logtail.GoesOn:
 				doubted = false
+			case at == logtail.EndsTheSame && follows:
+				// The copy goes to the log's end so far; only a read of the
+				// ended container's log tells that nothing came after it.
+				doubted = true
+				if !s.pause(ctx, cp, follows) {
+					return false
+				}
+				continue
 			case !doubted:
 				doubted = true
 				continue
-			case at == logtail.EndsTheSame && !follows:
+			case at == logtail.EndsTheSame:
 				return true
 			default:
 				s.logger.Warn("A container's log no longer starts as its copy does (Kubernetes rotated it); the copy ends here, not complete",
@@ -885,6 +894,7 @@ func (s *Service) copyLog(ctx context.Context, cp *copyOf, out *copyOut) (whole 
 			if n > 0 {
 				out.write(ctx, buf[:n])
 				written += int64(n)
+				failing = time.Time{}
 				_, _ = tail.Write(buf[:n])
 			}
 			if rerr == nil {

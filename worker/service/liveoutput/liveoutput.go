@@ -44,7 +44,7 @@ type Config struct {
 	// for a read that shows its container ended before it opens the log again.
 	EndWait time.Duration
 	// LastReadWait is how long a follower goes on trying to read the log of an
-	// ended container after a read of it first failed, before it sends the
+	// ended container whose reads fail with nothing new, before it sends the
 	// container's end without what the log may still hold: within ReleaseWait,
 	// so the end is sent before the follower is stopped.
 	LastReadWait time.Duration
@@ -254,8 +254,8 @@ type position struct {
 	pending   []byte
 	pendingAt uint64
 	sent      uint64
-	// failing is when a read of the ended container's log first failed, zero
-	// while none did.
+	// failing is when a read of the ended container's log first failed since
+	// the last one that read something new, zero while none did.
 	failing time.Time
 }
 
@@ -320,7 +320,7 @@ func (s *Service) follow(ctx context.Context, fl *follower) {
 // read, and a log that breaks ends the call, so the next one opens it again: a
 // follow can end before the log does, whatever ended it, so the container's
 // end is sent only once a read showed the container ended and the log, opened
-// after that, was read to its end.
+// after that, was read to its end, or endOrGiveUp gave up on it.
 func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall, storedUpTo uint64, pos *position) error {
 	pending := pos.pending
 	pos.pending = nil
@@ -357,6 +357,7 @@ func (s *Service) send(ctx context.Context, fl *follower, call ports.OutputCall,
 			pos.pending, pos.pendingAt = append([]byte(nil), buf[:n]...), pos.read
 			pos.read += uint64(n)
 			_, _ = pos.tail.Write(buf[:n])
+			pos.failing = time.Time{}
 			if err := call.Send(pos.pendingAt, pos.pending); err != nil {
 				return err
 			}
