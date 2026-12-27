@@ -119,7 +119,8 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   // page reads the run itself.
   const handleSelectRun = (runId: string | null) => {
     if (runId === null) {
-      // On a schedule the list names no run for, a press on the newest run keeps it in the address.
+      // On a schedule the list names no run for, a press on the newest run, on screen already,
+      // changes nothing, whether it is active or has ended.
       if (lastRunId || newest.id !== namedRunId) returnToNewest();
       return;
     }

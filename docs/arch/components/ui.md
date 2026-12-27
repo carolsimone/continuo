@@ -935,7 +935,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     A named run stays on screen whichever run is the newest, is read every 5 s until it has ended as the newest one is, and has its status, its times and its release from its own `GET /api/runs/:id`.
     While the schedule list names no run for the schedule, which is always so for a single-node run, the newest run is the one created last among its past runs and the runs the page has shown, so an active run the address named stays the newest when an older one is chosen.
     A press on the row of such a newest run while it is on screen leaves it in the address.
-    The ways back to an active one (`Return to live run`, `Current run`) name it in the address, because neither the list nor Past runs have it, so a page opened without it would not find it.
+    Every way back to an active one (`Return to live run`, `Current run`, a press on the row of the older run on screen) names it in the address, because neither the list nor Past runs have it, so a page opened without it would not find it.
     Rerun and Rebase stay disabled until the page knows the newest run.
     When another run is the newest, the page reads the status of that newest run every 5 s until it has ended too, for the Start run button, the `Current run` row and Past runs, and, unless continuo does not have the named run, the strip `PastRunStrip` says that a past run is on screen, with a way back to the latest.
     A named run of another schedule leads to the page of its own schedule, with the rest of the address kept.
@@ -1083,7 +1083,8 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     Nothing is dragged or zoomed and there is no minimap: the view scrolls inside its card.
 - `PastRunsPanel`: lists one page of historical runs from `run-controller.ListRuns` (10 per page, `RUNS_PAGE_SIZE` in `DetailPage`).
   When the schedule has more runs than fit a page, a pager below the list shows `Newer` / `Older` buttons and the range (`11–20 of 50`); moving to another page refetches with the new `offset`.
-  A press on a run puts it in the page's address (`run`), and one on `Current run` or on the run on screen takes it out, unless the schedule list names no run to show instead.
+  A press on a run puts it in the page's address (`run`), and one on `Current run` or on the run on screen takes it out, so the page follows the newest run.
+  On a schedule the schedule list names no run for, an active newest run is put in the address instead, and a newest run that is on screen stays in it ("The run on screen").
   `DetailPage` keeps what the row said of the run, so the header describes the run at once, and it reads the status only of a run that has not ended.
   The pager is absent when the parent passes no paging props.
 - `LiveOutputPanel` (`src/client/live-output/`): the live output of one attempt, over `/ws/attempt-output` (`useAttemptOutput`).
