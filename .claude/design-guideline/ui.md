@@ -563,11 +563,12 @@ Rules:
   is absent, never an empty label or a dash; a row with no known fact
   has no facts line.
 - Past twelve rows, rows group under collapsible per-service headers,
-  sorted by service name and collapsed by default. The header reuses the
-  Grouped table rows header (`.nodes-group-header`: chevron, accent dot,
-  service name, `.nodes-group-count`). It is no table row and holds only
-  text, so the whole header is the button (`role="button"`, `tabIndex={0}`,
-  Enter/Space, `aria-expanded`). There is no rolled-up status pill: preview
+  sorted by service name and collapsed by default. The header is the
+  Grouped table rows header (`.nodes-group-header`: accent dot, service
+  name, `.nodes-group-count`) with a chevron of its own before the dot
+  (`.nodes-group-chevron`). It is no table row and holds only text, so the
+  whole header is the button (`role="button"`, `tabIndex={0}`, Enter/Space,
+  `aria-expanded`). There is no rolled-up status pill: preview
   rows carry no status.
 - Empty state: no section at all when an empty list would say nothing the
   counts above have not said; otherwise an `.info-strip--neutral`.
@@ -1178,10 +1179,10 @@ A `.nodes-table` may group its rows under collapsible per-group header rows:
 ```jsx
 <tr className="nodes-group-row" onClick={toggle}>
   <td colSpan={8}>
-    <RowToggle label="Nodes of service-1" isOpen={isExpanded} onToggle={toggle}>
+    <RowToggle label="Nodes of core" isOpen={isExpanded} onToggle={toggle}>
       <div className="nodes-group-header">
         <span className="nodes-group-dot" style={{ background: accent }} />
-        <span className="nodes-group-name">service-1</span>
+        <span className="nodes-group-name">core</span>
         <span className="nodes-group-count">8</span>
         <span className="pill-sm pill-sm--failed">failed</span>
       </div>
@@ -1194,14 +1195,15 @@ Rules:
 
 - The header row spans every column. A click anywhere on it, or Enter or Space
   on the button at its start, opens and closes its group.
-- **A row that acts stays a table row**, here and in every other table. The
+- **A row that acts stays a table row**, here and in every table a page draws. The
   `<tr>` has its `onClick` and no `role`, no `tabIndex` and no `onKeyDown`: with
   `role="button"` on a `<tr>` a screen reader finds neither the row nor its cells,
   and the row's links and buttons stand inside a button. The keyboard and the
   screen reader use a control in the row's first cell, which does what a click on
   the row does and keeps its own click to itself, so one press does one thing:
   - a row that opens the rows beneath it has a button there, `RowToggle`, whose
-    name says what it opens (`Nodes of service-1`);
+    name says what it opens (`Nodes of core`) and whose chevron darkens while the
+    pointer is on the row;
   - a row that opens a page has a `<Link>` there, on the name of what it opens
     (a node on the Nodes tab, a release on the Releases tab).
 - `.nodes-group-count` uses the same count-pill treatment as
@@ -1262,9 +1264,8 @@ Rules:
   `.remediation-subrow` sub-row: a 10px uppercase label followed by compact
   12px lines, each with its `.btn--secondary` link-out.
 - The expander is `RowToggle` in the first cell, before the release id: a 14px
-  chevron (`.remediation-chevron`) that rotates to point down while the group is
-  open and darkens on row hover, with the whole row as the click target (see
-  "Grouped table rows").
+  chevron (`.row-toggle__chevron`) that rotates to point down while the group is
+  open, with the whole row as the click target (see "Grouped table rows").
 - A try's row opens its card the same way, from a `RowToggle` before the try's
   name (`Details of round 2, try 1`).
 - Pull-request states are `.pr-chip` chips (`--merged` green, `--rejected`
@@ -1427,6 +1428,8 @@ function isActionable(p) {
 }
 
 const showCard = isActionable(p) || isSelected;
+// A card that is open because its item waits for a person has no toggle.
+const toggle = isActionable(p) ? undefined : () => onToggleTry(p);
 // Whichever row sits directly above its own card — auto-expanded or
 // manually selected — drops its border so it doesn't draw a hairline
 // against that card. The card row keeps its own border; that's what
@@ -1438,21 +1441,15 @@ const compactRowClass = [
 ].filter(Boolean).join(' ');
 
 <Fragment key={p.id}>
-  <tr
-    className={compactRowClass}
-    onClick={isActionable(p) ? undefined : toggle}
-    role={isActionable(p) ? undefined : 'button'}
-    tabIndex={isActionable(p) ? undefined : 0}
-    aria-expanded={isActionable(p) ? undefined : isSelected}
-    onKeyDown={isActionable(p) ? undefined : (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
-    }}
-  >
-    {/* compact cells, unchanged */}
+  <tr className={compactRowClass} onClick={toggle}>
+    <td className="nodes-try">
+      <RowToggle label={`Details of ${name}`} isOpen={showCard} onToggle={toggle}>{name}</RowToggle>
+    </td>
+    {/* the other compact cells, unchanged */}
   </tr>
   {showCard && (
     <tr className="nodes-row--static">
-      <td colSpan={5}>
+      <td colSpan={4}>
         <div className="detail-card">
           {/* rationale */}
           {isOperator && isActionable(p) && <button className="btn btn--secondary">{/* primary action */}</button>}

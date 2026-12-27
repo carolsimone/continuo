@@ -132,7 +132,7 @@ describe('NodesPanel project grouping', () => {
     ];
     const { container } = setup({ expandedProjects: new Set(['svc-b']), attempts, onNodeSelect });
     const row = screen.getByText('m1').closest('tr')!;
-    expect(row.querySelector('.remediation-chevron')).toBeNull();
+    expect(within(row).queryByRole('button')).toBeNull();
     fireEvent.click(row);
     expect(onNodeSelect).toHaveBeenCalledWith('svc-b.sch.m1');
     expect(container.querySelector('.run-attempts')).toBeNull();

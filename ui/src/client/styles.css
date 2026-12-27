@@ -1831,16 +1831,6 @@ a.release-author:hover { text-decoration: underline; }
    expander — a chevron that turns to point down while the group is open —
    and an open group tints its row and drops its divider, so the tries
    block below reads as the row's continuation rather than a new table. */
-.remediation-chevron {
-  display: inline-block;
-  font-size: 14px;
-  line-height: 1;
-  color: #64748b;
-  transition: transform 0.12s, color 0.1s;
-}
-.remediation-group:hover .remediation-chevron,
-.nodes-group-row:hover .remediation-chevron { color: #1e293b; }
-.remediation-chevron--open { transform: rotate(90deg); }
 .nodes-table tbody tr.remediation-group--open,
 .nodes-table tbody tr.remediation-group--open.nodes-row--static:hover { background: #f8fafc; }
 .nodes-table tbody tr.remediation-group--open:hover { background: #f1f5f9; }
@@ -1856,14 +1846,20 @@ a.release-author:hover { text-decoration: underline; }
 .remediation-group__count { background: #f1f3f5; color: #555; font-size: 11px;
                             padding: 1px 7px; border-radius: 999px; font-weight: 500; }
 
-/* The first cell of a row that can open the row beneath it: the chevron, as a
-   button, before the cell's own words. A row with nothing to open keeps a
-   chevron-wide space, so the words of the column start at the same x — on a
-   task's row, the attempts block's 34px indent. */
+/* The first cell of a row that can open the rows beneath it: the chevron, as a
+   button, before the cell's own words. A row with nothing to open, or one that
+   is always open, keeps a chevron-wide space, so the words of the column start
+   at the same x — on a task's and a release's row, the 34px indent of the block
+   beneath. The chevron darkens while the pointer is on its own row, not on a row
+   that holds a table with the row in it. */
 .row-toggle { display: flex; align-items: flex-start; gap: 8px; }
 .row-toggle__button, .row-toggle__space { flex: none; width: 12px; }
 .row-toggle__button { display: flex; justify-content: center; padding: 0; border: 0; background: none; cursor: pointer; }
 .row-toggle__button:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; border-radius: 2px; }
+.row-toggle__chevron { display: inline-block; font-size: 14px; line-height: 1; color: #64748b;
+                       transition: transform 0.12s, color 0.1s; }
+.row-toggle__chevron--open { transform: rotate(90deg); }
+tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 
 /* Tries block: the group's expansion row hosts one contained block —
    indented under the release id, tinted, with a left accent rail — so the
