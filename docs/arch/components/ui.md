@@ -878,7 +878,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     Page tabs (`Tabs variant="page" param="panel"`) are **Run** (default slug `run`), **Past runs** (`runs`, carrying the run-count badge) and **Performance** (`performance`).
     While its address names no run, the page follows the schedule's newest run: `useLastRun` reads `/api/schedules` every 5 s and right after a start or rerun the page sent, and moves to a newer `last_run_id` however that run started (the page, the assistant, a cron fire, another tab), emptying the old run's rows at once.
     A list that names no run leaves the run as it is, and an unanswered read shows the page's read notice and is retried.
-    The Past runs list is read again when the newest run starts or ends.
+    The Past runs list is read again when the page sees a run end, the one on screen or the newest, and when another run is the newest.
     The **Run** tab is status-first: a `.seg-toggle` List/Graph switch (List default) sits above `RunProgressHeader`; List renders `RunNodeTable` (task rows, plus the active run graph's `edges` for dependency ordering within a project); Graph renders `RunSwimlane` (the active run graph, tasks, project order, and per-lane collapse state).
     The switch, header and views render only when the resolved run has tasks: a schedule that has never run (no resolved run, no tasks, no run history) shows a "No runs yet." placeholder; a selected past run whose rows are still loading — or a live run whose tasks are still arriving — shows a "Loading run…" placeholder, or "Run unavailable" while the reads it waits for are failing; and a run whose tasks were read and are none (a cron fire recorded `failed` with `empty_selection` or `invalid_node_type`) shows "This run has no tasks.".
     The progress header never renders a fake "0 of 0 nodes complete / 0%" over an empty task list.
@@ -934,7 +934,9 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     A named run stays on screen whichever run is the newest, is read every 5 s until it has ended as the newest one is, and has its status, its times and its release from its own `GET /api/runs/:id`.
     It counts as the newest run itself while the schedule list names no run for the schedule, which is always so for a single-node run.
     While the list names none, a press on `Current run` or on the row of the run on screen leaves the run in the address, because the page has no other run to go to.
-    When the list names another run and continuo has the named one, the strip `PastRunStrip` says that a past run is on screen, with a way back to the latest, and the page reads the status of that newest run every 5 s until it has ended too, for the Start run button, the `Current run` row and Past runs.
+    When the list names another run, the page reads the status of that newest run every 5 s until it has ended too, for the Start run button, the `Current run` row and Past runs, and, unless continuo does not have the named run, the strip `PastRunStrip` says that a past run is on screen, with a way back to the latest.
+    A named run of another schedule leads to the page of its own schedule, with the rest of the address kept.
+    A dialog that is open for a run (Rerun, Rebase) closes when another run comes on screen.
     The status, the times and the graph read of a run are kept by the run's id, so the page has them at once when it comes back to the run, and an answer sent before a run's end does not overwrite the end.
     The tasks and attempts are those of the run on screen alone.
     When `GET /api/runs/:id` answers 404 or 400, the page stops reading that run, its status reads `not found`, the Run tab says `No run to show.`, and an error strip (`UnknownRunStrip`) says that continuo has no such run, with `Back to latest run`.

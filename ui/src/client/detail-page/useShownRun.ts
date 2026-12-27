@@ -13,6 +13,9 @@ export interface PageRun {
   graph: RunGraph | null;
 }
 
+// A run as it was last read, and whether the page has read it before its end.
+interface HeldRun { run: RunSummary; wasActive: boolean }
+
 // The run a schedule's page shows, and the schedule's newest run beside it. namedRunId is
 // the run the page's address names, null when it names none and the page follows the newest
 // one. lastRunId is the newest run the schedule list names: undefined until the list is
@@ -31,8 +34,9 @@ export interface PageRun {
 // isUnknown tells that run-controller has no such run, which ends its reads. Such a run is
 // no past run.
 //
-// pastRunsVersion rises each time the newest run starts or ends after its first status was
-// read, which is when the schedule's past runs may have changed.
+// pastRunsVersion rises each time the page sees a run end, the shown one or the newest, and
+// each time another run is the newest, which is when the schedule's past runs may have
+// changed.
 export function useShownRun({ lastRunId, namedRunId, mode }: {
   lastRunId: string | null | undefined;
   namedRunId: string | null;
@@ -49,13 +53,12 @@ export function useShownRun({ lastRunId, namedRunId, mode }: {
   keepRun: (run: RunSummary) => void;
   pastRunsVersion: number;
 } {
-  const [runs, setRuns] = useState<ReadonlyMap<string, RunSummary>>(new Map());
-  const [pastRunsVersion, setPastRunsVersion] = useState(0);
+  const [runs, setRuns] = useState<ReadonlyMap<string, HeldRun>>(new Map());
   const shownRunId = namedRunId ?? lastRunId;
   // Without a run in the list and in the address, lastRunId tells no run (null) from not
   // known yet (undefined).
   const newestRunId = lastRunId ?? namedRunId ?? lastRunId;
-  const runOf = (runId: string | null | undefined) => (runId ? runs.get(runId) : undefined) ?? null;
+  const runOf = (runId: string | null | undefined) => (runId ? runs.get(runId)?.run : undefined) ?? null;
   const shownRun = runOf(shownRunId);
   const newestRun = runOf(newestRunId);
 
@@ -64,7 +67,8 @@ export function useShownRun({ lastRunId, namedRunId, mode }: {
   const keep = useCallback((runId: string, run: RunSummary) => {
     setRuns((held) => {
       const known = held.get(runId);
-      return known && isTerminalStatus(known.status) ? held : new Map(held).set(runId, run);
+      if (known && isTerminalStatus(known.run.status)) return held;
+      return new Map(held).set(runId, { run, wasActive: known !== undefined || !isTerminalStatus(run.status) });
     });
   }, []);
   const keepRun = useCallback((run: RunSummary) => keep(run.run_id, run), [keep]);
@@ -78,14 +82,14 @@ export function useShownRun({ lastRunId, namedRunId, mode }: {
   const unlessUnknown = (runId: string | null | undefined) => (isUnknown && runId === shownRunId ? null : runId);
   const { graphOf, readFailed: graphReadFailed } = useRunGraphs(unlessUnknown(shownRunId), unlessUnknown(newestRunId));
 
-  const isNewestKnown = lastRunId !== undefined;
-  const newestState = isNewestKnown && newestRun ? `${newestRunId}:${isTerminalStatus(newestRun.status)}` : null;
-  const seenState = useRef<string | null>(null);
+  const endsSeen = [...runs.values()].filter(({ run, wasActive }) => wasActive && isTerminalStatus(run.status)).length;
+  const [newestChanges, setNewestChanges] = useState(0);
+  const seenNewest = useRef<string | null>(null);
   useEffect(() => {
-    if (newestState === null) return;
-    if (seenState.current !== null && seenState.current !== newestState) setPastRunsVersion((version) => version + 1);
-    seenState.current = newestState;
-  }, [newestState]);
+    if (!lastRunId) return;
+    if (seenNewest.current !== null && seenNewest.current !== lastRunId) setNewestChanges((changes) => changes + 1);
+    seenNewest.current = lastRunId;
+  }, [lastRunId]);
 
   return {
     shown: { id: shownRunId, run: shownRun, graph: graphOf(shownRunId) },
@@ -97,6 +101,6 @@ export function useShownRun({ lastRunId, namedRunId, mode }: {
     tasksRead,
     readFailed: rowsReadFailed || newestReadFailed || graphReadFailed,
     keepRun,
-    pastRunsVersion,
+    pastRunsVersion: endsSeen + newestChanges,
   };
 }

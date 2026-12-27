@@ -108,6 +108,20 @@ describe('a link to a run', () => {
     expect(readsOf('active')).toHaveLength(readsAtTheEnd);
   });
 
+  it.each([
+    ['the run page', '', 'node_of_hourly-run'],
+    ['the latest graph', '/latest', null],
+  ])('to a run of another schedule leads to the page of that schedule, on %s', async (_which, page, node) => {
+    server.listed.add('hourly');
+    server.add('hourly-run', 'failed', { schedule: 'hourly' });
+    server.add('hourly-newest', 'succeeded', { schedule: 'hourly' });
+    await open(`/schedule/daily${page}?run=hourly-run&status=failed`);
+    expect(address).toBe(`/schedule/hourly${page}?run=hourly-run&status=failed`);
+    expect(document.querySelector('.detail-scheduler-name')).toHaveTextContent('hourly');
+    expect(screen.getByText(PAST_RUN_STRIP)).toBeInTheDocument();
+    if (node) expect(runShown()).toEqual([node]);
+  });
+
   it('follows an active run to its end while a newer one runs', async () => {
     server.add('older', 'running');
     server.add('newest', 'running');
@@ -120,6 +134,8 @@ describe('a link to a run', () => {
     await nextPoll();
     expect(statusShown()).toBe('Status: failed');
     expect(runShown()).toEqual(['node_of_older']);
+    // Past runs are read again, as the run is one of them now.
+    expect(screen.getByRole('tab', { name: /Past runs/ })).toHaveTextContent('1');
   });
 
   it('shows the newest run as the newest, until a newer one starts', async () => {
@@ -279,6 +295,25 @@ describe('the run chosen in Past runs', () => {
     await openTab(/Past runs/);
     await press(pastRuns()[0]);
     expect(await seen()).toEqual([true, ['node_of_single']]);
+  });
+
+  it.each([
+    ['↺ Rerun', 'Rerun this run'],
+    ['↪ Rebase onto live release', 'Rebase onto live release'],
+  ])('closes the dialog of %s when the browser goes to another run, for good', async (action, title) => {
+    server.add('past', 'succeeded');
+    server.add('newest', 'failed');
+    server.livePromotionSeq = 2;
+    await open('/schedule/daily?panel=runs&run=past');
+    await press(button('Back to latest run'));
+    await press(button(action));
+    expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument();
+
+    await press(button('browser back'));
+    expect(address).toBe('/schedule/daily?panel=runs&run=past');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await press(button('Back to latest run'));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('adds no entry to the history of the browser with a press that changes nothing', async () => {

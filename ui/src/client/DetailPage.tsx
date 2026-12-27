@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import {
   DetailMode,
   isTerminalStatus,
@@ -81,7 +81,10 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   const readFailed = lastRunReadFailed || graphState === 'error' || runsReadFailed || runReadFailed || performance.readFailed;
   const [rerunState, setRerunState] = useState<'idle' | 'success'>('idle');
   const [rebaseState, setRebaseState] = useState<'idle' | 'success'>('idle');
-  const [openDialog, setOpenDialog] = useState<'rerun' | 'rebase' | null>(null);
+  // The open dialog and the run it was opened for. Another run on the page, which the
+  // browser's Back can bring, closes it: what the dialog says is of its own run.
+  const [openDialog, setOpenDialog] = useState<{ action: 'rerun' | 'rebase'; runId: string } | null>(null);
+  if (openDialog && openDialog.runId !== shown.id) setOpenDialog(null);
 
   const activeGraph = resolveActiveGraph({
     mode, scheduleGraph: graph, liveRunGraph: newest.graph, selectedRunGraph: shown.graph, selectedRunId: namedRunId,
@@ -143,6 +146,13 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
     onPageChange: setRunsPage,
   };
 
+  // The address can name a run of another schedule. The page of that schedule shows it.
+  const scheduleOfRun = namedRunId ? shown.run?.schedule_name : undefined;
+  if (scheduleOfRun && scheduleOfRun !== name) {
+    const page = `/schedule/${encodeURIComponent(scheduleOfRun)}${mode === 'latest' ? '/latest' : ''}`;
+    return <Navigate to={page + location.search} replace />;
+  }
+
   return (
     <div className="page">
       <DetailHeader
@@ -164,8 +174,8 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
           rebase={actions.rebase}
           rerunState={rerunState}
           rebaseState={rebaseState}
-          onOpenRerun={() => setOpenDialog('rerun')}
-          onOpenRebase={() => setOpenDialog('rebase')}
+          onOpenRerun={() => { if (shown.id) setOpenDialog({ action: 'rerun', runId: shown.id }); }}
+          onOpenRebase={() => { if (shown.id) setOpenDialog({ action: 'rebase', runId: shown.id }); }}
         />
 
         {readFailed && (
@@ -175,9 +185,9 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
           </div>
         )}
 
-        {openDialog === 'rerun' && runOnScreen && (
+        {openDialog?.action === 'rerun' && (
           <RerunDialog
-            runId={runOnScreen.run_id}
+            runId={openDialog.runId}
             releaseId={shown.run?.release_id}
             driftLabel={driftLabel}
             projectColors={tree.projectColors}
@@ -185,9 +195,9 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
             onSubmitted={handleRerunSubmitted}
           />
         )}
-        {openDialog === 'rebase' && runOnScreen && (
+        {openDialog?.action === 'rebase' && (
           <RebaseDialog
-            runId={runOnScreen.run_id}
+            runId={openDialog.runId}
             driftLabel={driftLabel}
             projectColors={tree.projectColors}
             onClose={closeDialog}

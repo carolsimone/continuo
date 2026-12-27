@@ -110,6 +110,13 @@ describe.each([
     });
   });
 
+  it('tells why an attempt failed', async () => {
+    const { runs } = await read('/api/schedules/daily/runs?limit=100&offset=0');
+    const failedRun = runs.find((run: any) => run.status === 'failed');
+    const { attempts } = await read(`/api/runs/${failedRun.run_id}/attempts`);
+    expect(attempts.find((attempt: any) => attempt.status === 'failed')).toMatchObject({ failure_class: 'task', failure_reason: 'exit_code' });
+  });
+
   it('has the graph of a schedule', async () => {
     const graph = await read('/api/schedules/daily/graph');
     expect(graph).toMatchObject({ edges: expect.any(Array), promotion_seq: expect.any(Number) });

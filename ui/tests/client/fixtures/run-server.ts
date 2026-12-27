@@ -30,6 +30,7 @@ const NO_HISTORY = {
 export class RunServer {
   readonly runs = new Map<string, RunOfServer>();
   readonly listed = new Set(['daily']);
+  livePromotionSeq = 1; // every run is of promotion 1
   reads: string[] = [];
 
   // add starts a run, which is the newest of its schedule. Each run has a node of its own
@@ -95,7 +96,8 @@ export class RunServer {
     if (part === 'tasks') return json({ tasks, total_count: tasks.length });
     if (part === 'attempts') {
       const attempts = tasks.filter(({ status }) => !['pending', 'skipped'].includes(status)).map(task => ({
-        task_id: task.task_id, attempt: 0, job_name: task.job_name, status: task.status, failure_class: null, failure_reason: null,
+        task_id: task.task_id, attempt: 0, job_name: task.job_name, status: task.status,
+        failure_class: task.status === 'failed' ? 'task' : null, failure_reason: task.status === 'failed' ? 'exit_code' : null,
         dispatched_at: '2026-09-01T10:00:01Z', queued_at: '2026-09-01T10:00:01Z', started_at: '2026-09-01T10:00:02Z',
         finished_at: task.status === 'running' ? null : '2026-09-01T10:04:00Z', execution_seconds: null,
         error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null, telemetry: null,
@@ -106,7 +108,7 @@ export class RunServer {
       nodes: tasks.map(task => ({
         node_id: `${task.project_name}.marts.${task.table_name}`, node_type: 'dbt-model', schedule_name: run!.schedule, status: task.status,
       })),
-      edges: [], run_promotion_seq: 1, latest_promotion_seq: 1,
+      edges: [], run_promotion_seq: 1, latest_promotion_seq: this.livePromotionSeq,
     });
   }
 }
