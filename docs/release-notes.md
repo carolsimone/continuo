@@ -17,6 +17,22 @@ app changes can still be a `PATCH`.
 
 ---
 
+## 0.28.0 · 2026-12-27 · `MAJOR`
+
+**TL;DR**
+
+- **You see where the time of a node goes.** Each attempt has a bar: how long it waited, how long it ran, and how much of that was continuo, Kubernetes, dbt or Python, and the warehouse. You also see its CPU time, its memory and its queries, but never their SQL. It is on the run page, on the node page, in the new **Performance** tab of a schedule, and in the CLI (`continuo run attempts`, `continuo run queries`). [Where a node's time goes](https://github.com/carolsimone/continuo/blob/main/docs/where-a-nodes-time-goes.md) explains the parts.
+- **A running node shows these numbers live,** about every second.
+- **Your own monitoring tool can get the same numbers,** as OpenTelemetry spans. This is off until you set it: see [node telemetry export](https://github.com/carolsimone/continuo/blob/main/docs/node-telemetry-export.md).
+- **A run and its nodes link to each other.** The address of a schedule's page says which run, view and filter it shows, so you can share it.
+- **The chat works again with Anthropic,** the default provider. It had answered every message with an error since 0.26.0.
+- **A node's log is no longer lost** on a machine that runs many pods.
+- Before the upgrade you must act in three cases: you install your own dbt-commands file, you run the chart `continuo-worker`, or you have network rules or pod rules of your own. The [upgrade steps](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0280---2026-12-27) say what to do.
+- On 0.25.0 or earlier, follow the [upgrade steps of 0.26.0](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0260---2026-12-21) first.
+- New values, all optional: `nodeTelemetry.queryListDays`, `worker.nodeTelemetryExport.endpoint` and `worker.nodeTelemetryExport.headersSecret`.
+
+[Changelog](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0280---2026-12-27) · [Release](https://github.com/carolsimone/continuo/releases/tag/v0.28.0)
+
 ## 0.27.0 · 2026-12-23 · `MINOR`
 
 **TL;DR**

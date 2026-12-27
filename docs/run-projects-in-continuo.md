@@ -503,7 +503,7 @@ networkPolicy:
 EOF
 
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.27.0 -n continuo --reuse-values -f continuo-values.yaml
+  --version 0.28.0 -n continuo --reuse-values -f continuo-values.yaml
 
 kubectl -n continuo rollout status deploy/worker
 ```
@@ -1220,14 +1220,14 @@ finds a project's source in its repository: a project it does not name gets no
 fix.
 
 This command, like every `helm upgrade --reuse-values` in this guide, is for an
-install already on chart 0.27.0. An install on an earlier chart upgrades first,
-by the [0.27.0 upgrade steps](../deploy/continuo/CHANGELOG.md#0270---2026-12-23):
-`--reuse-values` would carry the earlier chart's defaults, which 0.27.0
-refuses.
+install already on chart 0.28.0. An install on an earlier chart upgrades first,
+by the [0.28.0 upgrade steps](../deploy/continuo/CHANGELOG.md#0280---2026-12-27):
+`--reuse-values` would carry the earlier chart's defaults, which a newer chart
+can refuse.
 
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.27.0 -n continuo --reuse-values \
+  --version 0.28.0 -n continuo --reuse-values \
   --set-string projectRepos.core=projects/core \
   --set-string projectRepos.finance=projects/finance \
   --set-string projectRepos.marketing=projects/marketing \
@@ -1305,7 +1305,7 @@ file, not a flag value (a PEM has newlines that `--set` mangles), so pass it wit
 
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.27.0 -n continuo --reuse-values \
+  --version 0.28.0 -n continuo --reuse-values \
   --set-string github.appId='<app-id>' \
   --set-string github.installationId='<installation-id>' \
   --set-file github.appPrivateKey=/path/to/downloaded-key.pem
