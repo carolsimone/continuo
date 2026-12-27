@@ -12,7 +12,7 @@ import (
 func chat(t *testing.T, parameter string) *httptest.ResponseRecorder {
 	t.Helper()
 	body := `{"messages":[{"role":"user","content":"status of daily"}],
-		"tools":[{"type":"function","function":{"name":"erase_attempts",
+		"tools":[{"type":"function","function":{"name":"some_tool",
 		"parameters":{"type":"object","properties":{"` + parameter + `":{"type":"string"}}}}}]}`
 	rec := httptest.NewRecorder()
 	handleChatCompletions(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)))
@@ -28,7 +28,7 @@ func TestChatCompletions_RefusesAParameterNameAnthropicsAPIRefuses(t *testing.T)
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("parameter %q: status = %d, want 400", name, rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), "erase_attempts") {
+		if !strings.Contains(rec.Body.String(), "some_tool") {
 			t.Errorf("parameter %q: the error does not name the tool: %s", name, rec.Body.String())
 		}
 	}

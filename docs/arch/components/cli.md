@@ -334,10 +334,10 @@ For each runnable command it emits the path, `short`, `long`, positional `args`,
 A flag carries `"chat": true` when its command lists it in the `chat_flags` annotation (comma-separated flag names), which marks the flags the chat may set; only a command's own flags can be chat flags, and `--acknowledge` of `node full-refresh` and `node full-refresh-preview` is the only one.
 A flag that may be given more than once (a string array or slice) carries `"repeated": true`.
 A command carries `"mutating": true` when its `mutating` annotation is `"true"`, and `"not_for_chat": true` when its `not_for_chat` annotation is: the chat makes no tool of such a command.
-The three `erase` commands are the only ones not for the chat, which a test holds.
+The three `erase` commands are the only ones with this second mark, which a test holds.
 Each of these marks is omitted when false.
 A test fails a `chat_flags` name that is blank or is not a string or string-array flag of its own command (a string slice would split one approved name on its commas).
-The chat names a tool parameter after each argument, without its brackets, so another test fails an argument of a command for the chat that is not one `<name>`, `[name]` or `[<name>]` whose name matches `^[a-zA-Z0-9_.-]{1,64}$`, the names Anthropic's API accepts.
+Another test fails an argument of a command without the `not_for_chat` mark that is not one `<name>`, `[name]` or `[<name>]` with a name the chat can give a tool parameter (`components/agent-chat.md`, "Tool Execution").
 
 The catalog is derived from the command tree, not hand-maintained: a new command appears automatically.
 Cobra's auto-generated `help` and `completion` commands and any hidden commands are excluded.

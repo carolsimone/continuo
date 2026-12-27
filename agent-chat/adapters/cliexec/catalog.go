@@ -60,7 +60,8 @@ func LoadCatalog(ctx context.Context, cliPath string) (*Catalog, error) {
 // flag reaches the chat. A command describe marks "not_for_chat" is left out,
 // and so is `describe` itself: the catalog IS the menu, the model never needs
 // to re-read it. A parameter whose name does not match parameterName is an
-// error, so a chat that could answer no message does not start.
+// error, whatever the provider, so a chat that could answer no message with
+// Anthropic does not start.
 func NewCatalogFromDescribe(raw []byte) (*Catalog, error) {
 	var p describePayload
 	if err := json.Unmarshal(raw, &p); err != nil {

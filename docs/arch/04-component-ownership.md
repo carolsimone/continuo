@@ -770,7 +770,7 @@ The image owns no runtime state; it is only the packaging and entrypoint for tho
 - **Tool catalog from CLI self-description.**
   At boot, agent-chat runs `continuo describe` and builds its tool catalog from the output.
   Adding a CLI command makes it available to the agent automatically without changes to agent-chat, unless the command is marked `not_for_chat`, as the three `erase` commands are.
-  A command whose argument gives a tool parameter name the LLM provider would refuse stops agent-chat at boot (`components/agent-chat.md`, "Tool Execution").
+  A command whose argument gives a tool parameter name Anthropic's API would refuse stops agent-chat at boot, whatever the LLM provider (`components/agent-chat.md`, "Tool Execution").
 - **Direct argv exec, no shell.**
   CLI tools are executed by spawning the `continuo` binary directly via OS exec (no shell interposition).
   Arguments are validated against the catalog (membership check, schema check, no flag injection) before the process is created.
