@@ -141,6 +141,22 @@ describe('a link to a run', () => {
     expect(runShown()).toEqual(['node_of_newer']);
   });
 
+  it('follows the run that is started after it to its end', async () => {
+    server.add('linked', 'succeeded');
+    await open('/run/linked');
+    server.add('newer', 'running');
+    await nextPoll();
+    expect(button(/Start run/)).toBeDisabled();
+    expect(button('Return to live run')).toBeInTheDocument();
+
+    server.end('newer');
+    await nextPoll();
+    expect(button(/Start run/)).toBeEnabled();
+    expect(button('Back to latest run')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Past runs/ })).toHaveTextContent('2');
+    expect(runShown()).toEqual(['node_of_linked']);
+  });
+
   it('offers no rerun of a run before the page knows whether it is the newest', async () => {
     server.add('older', 'failed');
     server.add('newest', 'succeeded');
@@ -170,14 +186,10 @@ describe('a link to a run', () => {
   });
 
   it.each([
-    ['that run-controller does not have', 'gone', 404],
-    ['that is no run id', 'not/a run', 400],
-  ])('says that a run %s could not be opened, reads it once, and leads back to the latest run', async (_which, id, status) => {
+    ['that run-controller does not have', 'gone'],
+    ['that is no run id', 'not/a run'],
+  ])('says that a run %s could not be opened, reads it once, and leads back to the latest run', async (_which, id) => {
     server.add('newest', 'succeeded');
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-      const answer = await server.fetch(input);
-      return answer.status === 404 ? new Response('{}', { status }) : answer;
-    });
     await open(`/schedule/daily?run=${encodeURIComponent(id)}`);
     expect(screen.getByText(NOT_OPENED)).toHaveTextContent(id);
     expect(screen.queryByText(PAST_RUN_STRIP)).toBeNull();
@@ -193,6 +205,28 @@ describe('a link to a run', () => {
     expect(address).toBe('/schedule/daily');
     expect(screen.queryByText(NOT_OPENED)).toBeNull();
     expect(runShown()).toEqual(['node_of_newest']);
+  });
+
+  it('that is no run id is read once on the page of a schedule that never ran', async () => {
+    await open('/schedule/daily?run=not%2Fa%20run');
+    expect(screen.getByText(NOT_OPENED)).toBeInTheDocument();
+    const reads = readsOf('not').length;
+    await nextPoll();
+    expect(readsOf('not')).toHaveLength(reads);
+    expect(screen.queryByText(/Can.t read the latest data/)).toBeNull();
+
+    await press(button('Back to latest run'));
+    expect(screen.getByText('No runs yet.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['that run-controller does not have', 'gone'],
+    ['that is no run id', 'not/a run'],
+  ])('%s leaves the latest graph on screen', async (_which, id) => {
+    server.add('newest', 'succeeded');
+    await open(`/schedule/daily/latest?run=${encodeURIComponent(id)}`);
+    expect(screen.getByText(NOT_OPENED)).toHaveTextContent(id);
+    expect(document.querySelector('.detail-graph-card')).toHaveTextContent('shop');
   });
 });
 
@@ -230,6 +264,32 @@ describe('the run chosen in Past runs', () => {
     expect(address).toBe('/schedule/daily?panel=runs');
     await openTab(/^Run$/);
     expect(runShown()).toEqual(['node_of_current']);
+  });
+
+  it('stays in the address while the schedule list names no other run to go to', async () => {
+    server.add('single', 'running', { schedule: 'single-node-run-ab12' });
+    await open('/run/single');
+    const seen = async () => { await openTab(/^Run$/); return [address.includes('run=single'), runShown()]; };
+    await openTab(/Past runs/);
+    await press(pastRuns()[0]);
+    expect(await seen()).toEqual([true, ['node_of_single']]);
+
+    server.end('single');
+    await nextPoll();
+    await openTab(/Past runs/);
+    await press(pastRuns()[0]);
+    expect(await seen()).toEqual([true, ['node_of_single']]);
+  });
+
+  it('adds no entry to the history of the browser with a press that changes nothing', async () => {
+    server.add('past', 'succeeded');
+    server.add('current', 'running');
+    await open('/schedule/daily?panel=runs');
+    await press(pastRuns()[1]);
+    await press(pastRuns()[0]);
+    await press(pastRuns()[0]);
+    await press(button('browser back'));
+    expect(address).toBe('/schedule/daily?panel=runs&run=past');
   });
 
   it('is in the address of the latest graph too', async () => {

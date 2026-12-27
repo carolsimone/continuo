@@ -23,8 +23,7 @@ export default function RunView({
   pastRuns, performance,
 }: {
   schedule: string;
-  // 'unknown' while the page shows a run that run-controller does not have.
-  state: ReturnType<typeof runTabState> | 'unknown';
+  state: ReturnType<typeof runTabState>;
   selectedRunId: string | null;
   // The release the shown run executes on, null when unknown.
   releaseId?: string | null;

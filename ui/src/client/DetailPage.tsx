@@ -39,10 +39,10 @@ interface DetailPageProps {
 
 // A schedule's page. Its address says what it shows: the run (run), the open
 // tab (panel), and the view and the filter of the run's nodes (view, status,
-// search). Each schedule gets its own ScheduleDetail, so arriving
-// at another schedule starts from empty page state, while a navigation that
-// changes only the query string — a panel tab, another run — keeps it. The Start run
-// button's request id is held here, above that boundary: a press that got no
+// search). Each schedule gets its own ScheduleDetail, so arriving at another
+// schedule starts from empty page state, while a navigation to another tab, view
+// or filter keeps it. Another run in the address has its own tasks and attempts,
+// no selected node and every project closed. The Start run button's request id is held here, above that boundary: a press that got no
 // answer and is repeated after the page left the schedule and came back
 // still sends the same id. So is each dormant node's run request id, by node
 // id, which the latest graph's ▶ sends.
@@ -107,6 +107,9 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   // What the row of a run in Past runs says of it describes the run until, and unless, the
   // page reads the run itself.
   const handleSelectRun = (runId: string | null) => {
+    // The address goes on naming the newest run when the schedule list does not: without it
+    // the page has no run to show.
+    if (runId === null && !lastRunId) return;
     const chosen = runs.find((run) => run.run_id === runId);
     if (chosen) keepRun(chosen);
     setNamedRunId(runId);
@@ -194,7 +197,7 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
         {shown.id && isUnknown && (
           <UnknownRunStrip runId={shown.id} onReturn={namedRunId ? () => setNamedRunId(null) : undefined} />
         )}
-        {isPast && !isUnknown && (
+        {isPast && (
           <PastRunStrip
             run={shown.run ?? { completed_at: null, created_at: null, status: null }}
             liveRunExists={liveRunExists}
@@ -225,8 +228,8 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
             // The Run tab summarises a run's task set. With nothing yet to
             // summarise it must not render RunProgressHeader over an empty
             // list, which would read as a fake "0 of 0 nodes complete / 0%".
-            state={isUnknown ? 'unknown' : runTabState({
-              lastRunId: shown.id, runsCount, taskCount: tasks.length, tasksRead, selectedRunId: namedRunId, runGraph: shown.graph, readFailed,
+            state={runTabState({
+              isUnknown, lastRunId: shown.id, runsCount, taskCount: tasks.length, tasksRead, selectedRunId: namedRunId, runGraph: shown.graph, readFailed,
             })}
             selectedRunId={pastRunId}
             releaseId={shown.run?.release_id}

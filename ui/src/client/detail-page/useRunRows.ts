@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchAllPages } from '../fetch-all-pages';
-import { isTerminalStatus, runApiPath, type DetailMode } from '../detail-page-helpers';
+import { isTerminalStatus, runApiPath } from '../detail-page-helpers';
 import { readJson, ResponseError } from '../read-json';
 import type { RunSummary, Task, TaskAttempt } from '../types';
 
@@ -22,25 +22,25 @@ const NO_ROWS: RunRows = { runId: null, tasks: [], attempts: [], tasksRead: fals
 // a run.
 const NO_SUCH_RUN: ReadonlySet<number> = new Set([404, 400]);
 
-// The run a schedule's page shows has its rows read from run-controller, and again every 5 s
+// A run of a schedule's page has its rows read from run-controller, and again every 5 s
 // until it is terminal. A poll reads the rows alongside the run's status, so the poll that
 // first sees the run terminal may hold rows from before the run ended: once that poll's
 // reads have landed, the rows are read one last time. Each status goes to onRun. A run the
 // page knows to have ended when it arrives at it (hasEnded) has its rows read once and its
-// status not at all. Latest mode shows no rows: it reads only the status, until the run is
-// terminal.
+// status not at all. With statusOnly the rows are not read, only the status, until the run
+// is terminal.
 //
 // A read that fails leaves the rows and the status as they were, sets
 // readFailed, and is made again every 5 s until one lands, whichever read it
 // was. A read can outlast the 5 s, so reads overlap: once a read has seen the
 // run end, a status still in flight is dropped, and once the rows the run ended
 // with have landed, so is everything else. isUnknown tells that run-controller has no such
-// run, which ends the reads. The rows are those of the shown run and of no other: when it
-// changes they are empty at once.
-export function useRunRows({ runId, hasEnded, mode, onRun }: {
+// run, which ends the reads. The rows are those of the run runId names and of no other: when
+// it changes they are empty at once.
+export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
   runId: string | null | undefined;
   hasEnded: boolean;
-  mode: DetailMode;
+  statusOnly: boolean;
   onRun: (runId: string, run: RunSummary) => void;
 }): {
   tasks: Task[];
@@ -79,7 +79,7 @@ export function useRunRows({ runId, hasEnded, mode, onRun }: {
 
     // Resolves once both reads have settled, with whether both landed.
     const fetchRunRows = (): Promise<boolean> => {
-      if (mode === 'latest') return Promise.resolve(true);
+      if (statusOnly) return Promise.resolve(true);
       const taskRead = fetchAllPages<Task>(`${runApiPath(runId)}/tasks`, 'tasks', { signal: controller.signal })
         .then((tasks) => { keepRows({ tasks, tasksRead: true }); return true; })
         .catch(() => false);
@@ -142,7 +142,7 @@ export function useRunRows({ runId, hasEnded, mode, onRun }: {
     void read();
 
     return finish;
-  }, [runId, mode]);
+  }, [runId, statusOnly]);
 
   const { tasks, attempts, tasksRead } = held.runId === runId ? held : NO_ROWS;
   return { tasks, attempts, tasksRead, readFailed, isUnknown: unknownRunId !== null && unknownRunId === runId };

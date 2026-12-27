@@ -123,12 +123,17 @@ describe('graphCardState', () => {
 
 describe('runTabState', () => {
   const runGraph = { nodes: [], edges: [] } as unknown as RunGraph;
-  const base = { lastRunId: 'r' as string | null | undefined, runsCount: 0, taskCount: 1, tasksRead: false, selectedRunId: null as string | null, runGraph: null as RunGraph | null, readFailed: false };
+  const base = { isUnknown: false, lastRunId: 'r' as string | null | undefined, runsCount: 0, taskCount: 1, tasksRead: false, selectedRunId: null as string | null, runGraph: null as RunGraph | null, readFailed: false };
 
   it('is "unavailable" rather than "loading" while the reads it waits for are failing', () => {
     expect(runTabState({ ...base, lastRunId: undefined, taskCount: 0, readFailed: true })).toBe('unavailable');
     expect(runTabState({ ...base, taskCount: 0, readFailed: true })).toBe('unavailable');
     expect(runTabState({ ...base, taskCount: 0, selectedRunId: 'old', runGraph: null, readFailed: true })).toBe('unavailable');
+  });
+
+  it('is "unknown" for a run run-controller does not have, whatever else is read', () => {
+    expect(runTabState({ ...base, isUnknown: true, taskCount: 0, tasksRead: true, readFailed: true })).toBe('unknown');
+    expect(runTabState({ ...base, isUnknown: true, lastRunId: null, taskCount: 0 })).toBe('unknown');
   });
 
   it('stays "ready" while reads fail once there are tasks to show', () => {

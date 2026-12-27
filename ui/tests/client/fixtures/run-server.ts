@@ -8,11 +8,16 @@ interface RunOfServer { schedule: string; status: RunStatus; tasks: TaskOfRun[];
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
+// A test names its runs with short words, where run-controller's ids are UUIDs. A word with a
+// space or a slash in it is no id of a run.
+const RUN_ID = /^[\w-]+$/;
+
 // RunServer answers the ui's reads of runs from the runs it holds, as run-controller and the
-// ui server do: a run it does not hold is 404 with no tasks and no graph, Past runs are a page
-// of the runs of a schedule that ended, newest first, and the schedule list has the newest run of
-// each of the schedules in listed. A test changes runs and listed between two reads, and
-// finds in reads the path of every read the page made.
+// ui server do: a run it does not hold is 404 with no tasks and an empty graph, an id that is
+// no run id is 400, Past runs are a page of the runs of a schedule that ended, newest first,
+// and the schedule list has the newest run of each of the schedules in listed. A test changes
+// runs and listed between two reads, and finds in reads the path of every read the page made.
+// run-server.contract.test.ts holds these answers to those of the ui server.
 export class RunServer {
   readonly runs = new Map<string, RunOfServer>();
   readonly listed = new Set(['daily']);
@@ -35,6 +40,7 @@ export class RunServer {
     const [, , kind, name = '', part] = path.split('/').map(decodeURIComponent);
     if (kind === 'schedules' && !name) return json({ schedules: [...this.listed].map(schedule => this.scheduleRow(schedule)) });
     if (kind === 'schedules' && part === 'runs') return json(this.pastRuns(name, new URLSearchParams(query)));
+    if (kind === 'schedules' && part === 'graph') return json(this.scheduleGraph(name));
     if (kind === 'runs') return this.run(name, part);
     if (kind === 'nodes' && part) return json({ tasks: [] });
     return json({ nodes: [], edges: [] });
@@ -43,6 +49,15 @@ export class RunServer {
   private scheduleRow(schedule: string) {
     const ids = [...this.runs].filter(([, run]) => run.schedule === schedule).map(([id]) => id);
     return { schedule_name: schedule, last_run_id: ids.at(-1) ?? null };
+  }
+
+  // The graph of a schedule has the nodes of its newest run.
+  private scheduleGraph(schedule: string) {
+    const newest = this.runs.get(this.scheduleRow(schedule).last_run_id ?? '');
+    const nodes = (newest?.tasks ?? []).map(({ node, project = 'shop' }) => ({
+      node_id: `${project}.marts.${node}`, node_type: 'dbt-model', schedule_name: schedule, dormant: false, last_run_at: null,
+    }));
+    return { nodes, edges: [], promotion_seq: 1 };
   }
 
   private pastRuns(schedule: string, page: URLSearchParams) {
@@ -61,6 +76,7 @@ export class RunServer {
   }
 
   private run(id: string, part: string | undefined): Response {
+    if (!RUN_ID.test(id)) return json({ error: 'run_id must be a UUID' }, 400);
     const run = this.runs.get(id);
     if (!part) return run ? json(this.summary(id, run)) : json({ error: 'run not found' }, 404);
     if (part === 'attempts') return json({ attempts: [], total_count: 0 });

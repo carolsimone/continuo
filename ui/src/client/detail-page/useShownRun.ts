@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isTerminalStatus, runApiPath, type DetailMode } from '../detail-page-helpers';
+import { isTerminalStatus, type DetailMode } from '../detail-page-helpers';
 import type { RunGraph, RunSummary, Task, TaskAttempt } from '../types';
-import { useRetriedRead } from './useRetriedRead';
 import { useRunGraphs } from './useRunGraphs';
 import { useRunRows } from './useRunRows';
 
@@ -23,14 +22,17 @@ export interface PageRun {
 // itself while the list names no run, which is always so for a single-node run, whose
 // schedule is not in the list; isPast tells that the list names another one.
 //
-// The shown run is read every 5 s until it has ended (see useRunRows). The newest run, when
-// it is another one, is read once. What was read of a run is kept by its id, so the page
-// keeps what it shows when the list names another newest run, and has it at once when it
-// comes back to a run. keepRun adds what the page has read of a run elsewhere.
+// The shown run is read every 5 s until it has ended (see useRunRows), and so is the status
+// of the newest run when it is another one. The status, the times and the graph read of a
+// run are kept by its id, so the page has them at once when it comes back to a run; its
+// tasks and attempts are those of the shown run alone. keepRun adds what the page has read
+// of a run elsewhere.
 //
-// isUnknown tells that run-controller has no such run, and ends its reads. pastRunsVersion
-// rises each time the newest run starts or ends after its first status was read, which is
-// when the schedule's past runs may have changed.
+// isUnknown tells that run-controller has no such run, which ends its reads. Such a run is
+// no past run.
+//
+// pastRunsVersion rises each time the newest run starts or ends after its first status was
+// read, which is when the schedule's past runs may have changed.
 export function useShownRun({ lastRunId, namedRunId, mode }: {
   lastRunId: string | null | undefined;
   namedRunId: string | null;
@@ -50,6 +52,8 @@ export function useShownRun({ lastRunId, namedRunId, mode }: {
   const [runs, setRuns] = useState<ReadonlyMap<string, RunSummary>>(new Map());
   const [pastRunsVersion, setPastRunsVersion] = useState(0);
   const shownRunId = namedRunId ?? lastRunId;
+  // Without a run in the list and in the address, lastRunId tells no run (null) from not
+  // known yet (undefined).
   const newestRunId = lastRunId ?? namedRunId ?? lastRunId;
   const runOf = (runId: string | null | undefined) => (runId ? runs.get(runId) : undefined) ?? null;
   const shownRun = runOf(shownRunId);
@@ -66,13 +70,13 @@ export function useShownRun({ lastRunId, namedRunId, mode }: {
   const keepRun = useCallback((run: RunSummary) => keep(run.run_id, run), [keep]);
 
   const { tasks, attempts, tasksRead, readFailed: rowsReadFailed, isUnknown } = useRunRows({
-    runId: shownRunId, hasEnded: isTerminalStatus(shownRun?.status), mode, onRun: keep,
+    runId: shownRunId, hasEnded: isTerminalStatus(shownRun?.status), statusOnly: mode === 'latest', onRun: keep,
   });
-  const newestReadFailed = useRetriedRead<RunSummary>(
-    newestRunId && newestRunId !== shownRunId && !newestRun ? runApiPath(newestRunId) : null,
-    (run) => { if (newestRunId) keep(newestRunId, run); },
-  );
-  const { graphOf, readFailed: graphReadFailed } = useRunGraphs(isUnknown ? null : shownRunId, newestRunId);
+  const { readFailed: newestReadFailed } = useRunRows({
+    runId: newestRunId === shownRunId ? null : newestRunId, hasEnded: isTerminalStatus(newestRun?.status), statusOnly: true, onRun: keep,
+  });
+  const unlessUnknown = (runId: string | null | undefined) => (isUnknown && runId === shownRunId ? null : runId);
+  const { graphOf, readFailed: graphReadFailed } = useRunGraphs(unlessUnknown(shownRunId), unlessUnknown(newestRunId));
 
   const isNewestKnown = lastRunId !== undefined;
   const newestState = isNewestKnown && newestRun ? `${newestRunId}:${isTerminalStatus(newestRun.status)}` : null;
@@ -86,7 +90,7 @@ export function useShownRun({ lastRunId, namedRunId, mode }: {
   return {
     shown: { id: shownRunId, run: shownRun, graph: graphOf(shownRunId) },
     newest: { id: newestRunId, run: newestRun, graph: graphOf(newestRunId) },
-    isPast: shownRunId !== newestRunId,
+    isPast: !isUnknown && shownRunId !== newestRunId,
     isUnknown,
     tasks,
     attempts,

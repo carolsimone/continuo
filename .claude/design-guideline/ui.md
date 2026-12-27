@@ -1215,8 +1215,8 @@ Rules:
   and so does a run's row on the node page (attempts, the run by its date).
 - **A header that cannot close has no toggle.** The only project of a run is always
   open, and so is every project while the table is filtered or searched: the header
-  has no `RowToggle`, no `onClick` and the class `nodes-row--static`, which takes
-  away the pointer and the hover fill.
+  has no `onClick`, its `RowToggle` gets no `onToggle` and so draws no button, and
+  the class `nodes-row--static` takes away the pointer and the hover fill.
 - `.nodes-group-count` uses the same count-pill treatment as
   `.section-header__count` / `.tabs__count` (bare number, `#f1f3f5` pill).
 - The trailing status pill is the group's rolled-up status using the

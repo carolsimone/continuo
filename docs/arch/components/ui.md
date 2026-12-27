@@ -793,8 +793,8 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
 - **Lease wait**: a pending task whose node another run is writing carries `wait_reason` `node_lease`, `waiting_on_run_id` and `waiting_since` on `/api/runs/:id/tasks`, and the run graph's nodes carry the same three fields.
   `leaseWaitOf` reads them from a task or a graph node, and `resolveNodeWait` reads a graph node's wait the way `resolveNodeStatus` reads its status: from the node's task when the run's tasks hold it, else from the run graph.
 - **Latest mode** (`/schedule/:name/latest`): `DetailPage` is rendered with `mode="latest"`; `resolveActiveGraph` short-circuits to the topology graph (`/api/schedules/:name/graph`, polled every 5s).
-  `useRunRows` polls the status of the run the page shows every 5s until that run is terminal, and reads no tasks or attempts.
-  So the page's status follows the shown run to its end, and with the newest run shown so do the `Current run` row, the Start run button and Past Runs.
+  `useRunRows` polls the status of the run the page shows, and of the newest run when it is another one, every 5s until each is terminal, and reads no tasks or attempts.
+  So the page's status follows the shown run to its end, and the `Current run` row, the Start run button and Past Runs follow the newest one.
   A `promotion <N>` chip (`aria-label="live promotion seq"`) is rendered in the page header, where N is the live promotion seq (`run-controller`'s `live_release.promotion_seq`, delivered as `promotion_seq`).
   The run-centric drift chip (`source N releases behind latest`) is suppressed in this mode — it compares a selected run's promotion seq to the live one, which is meaningless when the graph already shows the latest topology.
   The chip remains active inside `RerunDialog` and `RebaseDialog`, where the user is acting on a specific run.
@@ -898,7 +898,8 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     A median that only some of those runs have a number for says how many, `6.400s (3 runs)`, and the median of a runtime with no breakdown stands on a line of its own, `41.000s (no breakdown, 2 runs)`.
     A node's name opens its page, whose way back leads to the tab with the same choice.
     Nothing marks a run or a node as slower than usual, and a schedule with no such run shows "No completed run yet.".
-    Page state (the resolved last run, its tasks and attempts, the graph, the run list, the selected node) is reset only when the schedule name changes; the dashboard card passes the schedule's `last_run_id` as navigation state so that arrival can skip the schedule-list lookup, and a navigation that changes only the query string, such as the tab bar's, leaves everything loaded in place.
+    Page state (the resolved last run, the schedule's graph, the run list and what was read of each run's status and graph) is reset only when the schedule name changes; the dashboard card passes the schedule's `last_run_id` as navigation state so that arrival can skip the schedule-list lookup, and a navigation to another tab, view or filter, which changes only the query string, leaves everything loaded in place.
+    Another run in the address empties the tasks and attempts until its own are read, drops the selected node and closes every project.
   - **Latest mode** (`/schedule/:name/latest`): a two-column layout — left column is a single `.detail-card.detail-graph-card` holding `ProjectRowsGraph`, the schedule's graph as project rows (catalog badge), which takes the width the right column leaves; the right column (`.detail-right-col`, 320 px) holds, while a node is selected, no past run is selected and the schedule has a last run, the `Selected node` card (`SelectedNodeCard`), then a `.detail-card` with a `.section-header` titled `Past Runs` (its count badge is the schedule's total run count) and a `Hide ›` button, followed by `PastRunsPanel`.
     The `Selected node` card's header has a `×` button that clears the selection; the card shows the node's type icon and the name its chip shows (`nodeLookOf`), `Depends on (<n>)` and `Required by (<n>)` with the focus role colours, each followed by up to 10 of those nodes in id order as buttons named as their chips are (a long name cut with an ellipsis) and titled with the full node id, then `+<n> more`, and an `Open node detail →` link with the schedule as the navigation state, which an `unknown-external` node does not get: it has no node page.
     A click on a listed node selects it, which opens its box and scrolls the graph to its chip.
@@ -926,14 +927,16 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     `panel` is the open tab and `runs` the choice of the Performance tab.
     `view=graph` is the Graph; `status=failed` and `status=running` are the List's filter, and `search=<text>` is the text of its search box.
     A default (the newest run, the List, `All`, an empty search) writes nothing, and a tab, view or filter the page does not know counts as the default.
-    Choosing a run adds an entry to the browser's history; a view, a filter or a search replaces the entry (`useAddressParam`).
+    Choosing a run keeps the tab, the view and the filter, and adds an entry to the browser's history; a view, a filter or a search replaces the entry, and a press that changes nothing adds none (`useAddressParam`).
     The search box keeps its own text and copies it to the address (`useAddressText`), because the router applies an address later than a key press and an input drawn from the address alone would lose letters typed in between.
-    Projects, attempts and graph lanes opened by hand are not in the address, so they are closed again after a way back from another page.
+    Projects and attempts opened by hand and graph lanes closed by hand are not in the address, so a way back from another page finds the projects and attempts closed and the lanes open.
   - **The run on screen** (`useShownRun`) is the run the address names, else the newest one.
     A named run stays on screen whichever run is the newest, is read every 5 s until it has ended as the newest one is, and has its status, its times and its release from its own `GET /api/runs/:id`.
     It counts as the newest run itself while the schedule list names no run for the schedule, which is always so for a single-node run.
-    When the list names another run, the strip `PastRunStrip` says that a past run is on screen, with a way back to the latest.
-    What the page read of a run is kept by the run's id, so a change of the newest run takes nothing off the screen, and a run that ended is not overwritten by an answer sent before its end.
+    While the list names none, a press on `Current run` or on the row of the run on screen leaves the run in the address, because the page has no other run to go to.
+    When the list names another run, the strip `PastRunStrip` says that a past run is on screen, with a way back to the latest, and the page reads the status of that newest run every 5 s until it has ended too, for the Start run button, the `Current run` row and Past runs.
+    The status, the times and the graph read of a run are kept by the run's id, so the page has them at once when it comes back to the run, and an answer sent before a run's end does not overwrite the end.
+    The tasks and attempts are those of the run on screen alone.
     When `GET /api/runs/:id` answers 404 or 400, the page stops reading that run, its status reads `not found`, the Run tab says `No run to show.`, and an error strip (`UnknownRunStrip`) says that continuo has no such run, with `Back to latest run`.
   - **Links between a run and its nodes**: a node's name in the Run List, the whole node box in the Run Graph, a node's name on the Performance tab and `Open node detail →` of the `Selected node` card are one component, `ScheduleNodeLink`.
     It leads to `/node/<project>.<schema>.<table>` (`nodePagePath`), with `?operation=test` or `?operation=build` when the task ran that operation, so the node's history opens on the runs that hold this one; a `run` and a `full_refresh` add nothing, because the history of `run` holds both.
@@ -1075,7 +1078,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     Nothing is dragged or zoomed and there is no minimap: the view scrolls inside its card.
 - `PastRunsPanel`: lists one page of historical runs from `run-controller.ListRuns` (10 per page, `RUNS_PAGE_SIZE` in `DetailPage`).
   When the schedule has more runs than fit a page, a pager below the list shows `Newer` / `Older` buttons and the range (`11–20 of 50`); moving to another page refetches with the new `offset`.
-  A press on a run puts it in the page's address (`run`), and one on `Current run` or on the run on screen takes it out.
+  A press on a run puts it in the page's address (`run`), and one on `Current run` or on the run on screen takes it out, unless the schedule list names no run to show instead.
   `DetailPage` keeps what the row said of the run, so the header describes the run at once, and it reads the status only of a run that has not ended.
   The pager is absent when the parent passes no paging props.
 - `LiveOutputPanel` (`src/client/live-output/`): the live output of one attempt, over `/ws/attempt-output` (`useAttemptOutput`).
