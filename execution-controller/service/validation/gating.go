@@ -52,8 +52,9 @@ func SettleNodeTerminal(
 	}
 	// A failed node's detail is what its Job said of the failure: its log's
 	// message, else what the worker said, such as a node file the stage-in
-	// step found no object for. The log's message is cut to its length when
-	// recorded; the worker's message is short.
+	// step found no object for, and, for a node stopped at its deadline, that
+	// it was, then its log's message. The log's message is cut to its length
+	// when recorded; the other message is short.
 	var detail string
 	if settled.Outcome() == "failed" {
 		detail = reports.FailureMessage(settled.Facts(), 0)

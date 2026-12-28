@@ -1392,9 +1392,11 @@ validation request that follows names each built seed with `validation_op`
 A validation result's `kind=node` row (`{kind, release_id, stage, node_id,
 status, dbt_log_uri?, run_results_uri?, attempt_id?, duration_ms?, detail?}`) of a node that
 failed carries `detail`, what the node's Job said of the failure (its result
-block's message, else its last lines), such as a seed check's refusal naming
-one CSV value, its column and its line; release-controller keeps it as the
-node's per-node result's `detail`.
+block's message, else its last lines, else what Kubernetes or the worker said),
+such as a seed check's refusal naming one CSV value, its column and its line;
+the `detail` of a node stopped at its Job's deadline starts with
+`stopped at its deadline`; release-controller keeps it as the node's per-node
+result's `detail`.
 A node of any leg's result whose attempt wrote its full log to the customer's
 bucket carries `attempt_id`, the attempt's id in execution-controller (a
 `kind=node` row, and each `per_node` entry of `seed.build.completed:v1`,

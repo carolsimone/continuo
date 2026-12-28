@@ -122,8 +122,10 @@ func (d *Deployment) MarkAccepted(now time.Time) bool {
 
 // RecordExit records the worker's exit record of the attempt: its ending,
 // its digest and the facts it shows (ExitRecord.Facts, judged against a stop
-// already asked for). It reports false, and records nothing, when an exit
-// record is already recorded. The attempt must await its result.
+// already asked for). The message of an attempt that failed at its deadline is
+// deadlineMessage, whatever its container or the worker said. It reports
+// false, and records nothing, when an exit record is already recorded. The
+// attempt must await its result.
 func (d *Deployment) RecordExit(r ExitRecord) (bool, error) {
 	if d.worker.exitDigest != "" {
 		return false, nil
@@ -133,7 +135,40 @@ func (d *Deployment) RecordExit(r ExitRecord) (bool, error) {
 	}
 	d.worker.exitEnding, d.worker.exitDigest = r.Ending, r.Digest
 	d.Observe(r.Facts(d.facts.StopRequestedAt != nil))
+	if Classify(d.facts).Reason == pkgmodel.FailureReasonDeadlineExceeded {
+		d.facts.Message = d.deadlineMessage()
+	}
 	return true, nil
+}
+
+// deadlineMessage says that the attempt was stopped at its Job's deadline. For
+// a task's attempt it names the task timeout and that the time its pod was
+// given to start came on top, so it agrees with an attempt that ran longer
+// than its timeout. Every other Job runs on the install's task timeout or a
+// limit of its own, and an attempt rebuilt from a cancel may know no timeout:
+// their message names none.
+func (d *Deployment) deadlineMessage() string {
+	const stopped = "stopped at its deadline"
+	if d.mode != ModeProduction || d.command.TimeoutSeconds <= 0 {
+		return stopped
+	}
+	return stopped + ": its timeout of " + wholeUnits(d.command.TimeoutSeconds) + ", plus the time its pod was given to start"
+}
+
+// wholeUnits tells seconds in the largest of hours, minutes and seconds that
+// holds it whole: "24 hours", "90 minutes", "1 minute".
+func wholeUnits(seconds int64) string {
+	n, unit := seconds, "second"
+	switch {
+	case seconds%3600 == 0:
+		n, unit = seconds/3600, "hour"
+	case seconds%60 == 0:
+		n, unit = seconds/60, "minute"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }
 
 // LoseJob records that the Job of an attempt the worker accepted is gone,

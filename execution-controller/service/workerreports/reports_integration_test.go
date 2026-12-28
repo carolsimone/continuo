@@ -490,6 +490,43 @@ func TestExit_FailedReportsTheLastLinesItCarries(t *testing.T) {
 	assert.Equal(t, strings.Join(rows, "\n"), f.load(t, d.ID()).Facts().LogMessage, "the attempt's facts keep the same message")
 }
 
+// An attempt Kubernetes stopped at its Job's deadline reports that it was, with
+// the task's timeout, then the last lines its log carried; one whose log is
+// not on the record reports the deadline alone. An attempt that exited
+// non-zero with no log reports its exit code.
+func TestExit_AnAttemptStoppedAtItsDeadlineSaysSoBeforeItsLog(t *testing.T) {
+	const deadline = "stopped at its deadline: its timeout of 1 minute, plus the time its pod was given to start"
+	for name, c := range map[string]struct {
+		ending    pkgmodel.WorkerEnding
+		exitCode  int32
+		lastLines string
+		reason    pkgmodel.FailureReason
+		message   string
+	}{
+		"with its log":                {pkgmodel.WorkerEndingDeadlineExceeded, 143, "1 of 1 START sql table model", pkgmodel.FailureReasonDeadlineExceeded, deadline + "\n1 of 1 START sql table model"},
+		"with no log":                 {pkgmodel.WorkerEndingDeadlineExceeded, 143, "", pkgmodel.FailureReasonDeadlineExceeded, deadline},
+		"its own exit code, no log":   {pkgmodel.WorkerEndingNone, 3, "", pkgmodel.FailureReasonExitCode, "exited with code 3"},
+		"its own exit code, with log": {pkgmodel.WorkerEndingNone, 3, "Database Error", pkgmodel.FailureReasonExitCode, "Database Error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			d := f.handedTask(t, command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
+				ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
+				JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1", TimeoutSeconds: 60})
+			rec := model.ExitRecord{Ending: c.ending, Digest: "sha256:late", LastLines: c.lastLines,
+				Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: c.exitCode, Reason: "Error"}}}
+
+			require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+
+			reports := f.reports(t)
+			require.Len(t, reports, 1)
+			assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+			assert.Equal(t, string(c.reason), reports[0].FailureReason)
+			assert.Equal(t, c.message, reports[0].ErrorMessage)
+		})
+	}
+}
+
 // A Python node's harness that finds its image does not hash to the content
 // hash its dispatch carried prints a result block naming
 // image_contract_mismatch, which the exit record carries: the attempt fails

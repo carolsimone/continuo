@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -192,7 +193,7 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 // non-zero, the failure reason the ending stands for (decided outright, or
 // read by Classify against a stop as Kubernetes' words are), and the message:
 // the record's platform text for an ending the worker decided outright, else
-// the deciding container's reason and message, else the record's platform
+// what the deciding container said (endMessage), else the record's platform
 // text. An ending execution-controller does not know leaves the reason to the
 // exit code. The parse cache's state is read from the record's files
 // (parseCacheFacts), and so are a required input the worker's stage-in step
@@ -337,7 +338,20 @@ func (c ContainerEnd) endFacts(f *AttemptFacts) {
 	exit := c.ExitCode
 	f.ExitCode, f.FinishedAt = &exit, c.FinishedAt
 	f.TerminationReason = c.Reason
-	f.Message = joinReason(c.Reason, c.Message)
+	f.Message = c.endMessage()
+}
+
+// reasonError is the termination reason Kubernetes gives a container that
+// exited non-zero when it knows nothing more of why.
+const reasonError = "Error"
+
+// endMessage is c's end in one line: its reason and its message, or, when all
+// it says is that it failed (reasonError and no message), its exit code.
+func (c ContainerEnd) endMessage() string {
+	if c.Reason == reasonError && c.Message == "" && c.ExitCode != 0 {
+		return fmt.Sprintf("exited with code %d", c.ExitCode)
+	}
+	return joinReason(c.Reason, c.Message)
 }
 
 // joinReason is a container's end in one line: its reason and its message,
