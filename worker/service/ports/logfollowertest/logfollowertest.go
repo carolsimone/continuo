@@ -44,6 +44,12 @@ type followedLog struct {
 	breakAt int
 	// cuts is how many of the next follows Kubernetes cuts.
 	cuts int
+	// readBreaks is how many of the next reads without a follow break, each
+	// once it has read readBreakAt bytes.
+	readBreaks, readBreakAt int
+	// readCuts are the next reads without a follow that end with io.EOF
+	// before the log does: after how many bytes each ends.
+	readCuts []int
 	// eofWithData makes a reader of the closed log return its last bytes
 	// and io.EOF from one Read, as a Go reader may.
 	eofWithData bool
@@ -96,6 +102,23 @@ func (l *Fake) BreakFollow(pod, container string, at int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.log(pod, container).breakAt = at
+}
+
+// BreakReads breaks the next n reads of the log without a follow, each once
+// it has read at bytes, as a connection that drops does.
+func (l *Fake) BreakReads(pod, container string, at, n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	lg := l.log(pod, container)
+	lg.readBreakAt, lg.readBreaks = at, n
+}
+
+// CutReads ends the next reads of the log without a follow with io.EOF though
+// the log goes on, one for each at, once it has read that many bytes.
+func (l *Fake) CutReads(pod, container string, at ...int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.log(pod, container).readCuts = at
 }
 
 // CutFollows makes the next n follows of the log end where its last whole
@@ -169,6 +192,14 @@ func (l *Fake) ReadPodLog(ctx context.Context, pod, container string) (io.ReadCl
 		return nil, err
 	}
 	r.end(len(r.log.data), io.EOF)
+	switch {
+	case r.log.readBreaks > 0:
+		r.log.readBreaks--
+		r.end(r.log.start+r.log.readBreakAt, io.ErrUnexpectedEOF)
+	case len(r.log.readCuts) > 0:
+		r.end(r.log.start+r.log.readCuts[0], io.EOF)
+		r.log.readCuts = r.log.readCuts[1:]
+	}
 	return r, nil
 }
 

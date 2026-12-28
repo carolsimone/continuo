@@ -20,7 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newBucket returns the worker's bucket copy service over the fake bucket,
+// newBucket returns the worker's bucket logs service over the fake bucket,
 // running until the test ends.
 func newBucket(t *testing.T, bucket *logbuckettest.Fake) *bucketlogs.Service {
 	t.Helper()

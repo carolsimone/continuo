@@ -18,7 +18,8 @@ import (
 type LiveOutput interface {
 	// Seen hands over what a read of the attempt's Job showed: every
 	// container of the recipe that started is followed, once, until it
-	// ended and all it printed was sent, or the attempt is released.
+	// ended and all that could be read of its log was sent, or the attempt is
+	// released.
 	Seen(ctx context.Context, attemptID string, obs attempt.Observation)
 	// Release stops following the attempt's containers.
 	Release(attemptID string)
@@ -31,15 +32,18 @@ type LiveOutput interface {
 type LogFollower interface {
 	// FollowLog follows the log: the reader returns what the container
 	// printed, then what it prints next as it prints it, and ends (io.EOF)
-	// once the container exited. The start of a line may wait for the
-	// line's end or the container's. The reader ends with ErrFollowCut when
-	// Kubernetes stopped following the log early; a log it cannot follow
-	// that holds nothing yet may fail to open instead.
+	// once the container exited. It can end so earlier too, as when the API
+	// server loses its connection to the kubelet, so its end says nothing of
+	// the log's: only ReadPodLog of a container that ended does. The start of
+	// a line may wait for the line's end or the container's. The reader ends
+	// with ErrFollowCut when Kubernetes stopped following the log early; a
+	// log it cannot follow that holds nothing yet may fail to open instead.
 	FollowLog(ctx context.Context, pod, container string) (io.ReadCloser, error)
 	// ReadPodLog reads the log without following it: the reader ends
-	// (io.EOF) where the log ends at that moment. Kubernetes can serve it
-	// when it cannot follow the log, so it is the read for a container that
-	// has ended.
+	// (io.EOF) where the log ends at that moment. A connection between the
+	// API server and the kubelet that breaks can end it so earlier, which
+	// only another read can tell. Kubernetes can serve it when it cannot
+	// follow the log, so it is the read for a container that has ended.
 	ReadPodLog(ctx context.Context, pod, container string) (io.ReadCloser, error)
 }
 

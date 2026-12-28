@@ -81,7 +81,7 @@ type SpoolFile interface {
 // (attempt.Printed) and writes its failed-log copy in the worker's file folder.
 // The follow writes each log into its log backup in the file folder too,
 // which is deleted once the bucket holds the log, so a log the bucket refuses
-// goes to it later from there and is never read a second time.
+// goes to it later from there and is never read again because of it.
 type LogCopies interface {
 	// Seen hands over what a read of the attempt's Job showed: every
 	// container of the recipe that started, the worker's own stage steps
@@ -95,7 +95,7 @@ type LogCopies interface {
 	// Copied waits until the pass over the log of the attempt's container
 	// ended and the bucket holds its full log, or ctx ends, and returns what
 	// the pass found and whether the bucket holds the full log whole: the
-	// follow read the log to its end, and the bucket holds every byte it read.
+	// pass read the log to its end, and the bucket holds every byte it read.
 	Copied(ctx context.Context, attemptID, container string) FullLog
 	// PassOver runs a pass over log, the log of a container of the
 	// attempt's Job that the worker does not follow (a stage step's), to
@@ -118,12 +118,12 @@ type FullLog struct {
 	// Location is the full log's address in the customer's bucket, empty for
 	// a container that has no pass.
 	Location string
-	// Complete is whether the bucket holds the full log whole: the follow
+	// Complete is whether the bucket holds the full log whole: the pass
 	// read the log to its end, and the bucket holds every byte it read.
 	Complete bool
 	// ReadToEnd is whether the pass read the log to its end: false for a log
-	// that was gone or rotated before it was read, or whose pass did not end
-	// in time.
+	// that was gone or rotated before it was read, whose last read went on
+	// failing, or whose pass did not end in time.
 	ReadToEnd bool
 	// Printed is what the pass found for the exit record; zero for a pass
 	// that did not end in time.

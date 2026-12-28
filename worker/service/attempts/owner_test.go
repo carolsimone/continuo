@@ -767,7 +767,7 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 	return rig{owner: o, jobs: jobs, files: files, record: record, policy: file, live: live, numbers: numbers, stop: cancel}
 }
 
-// newCopies returns the worker's bucket copy service over the container logs
+// newCopies returns the worker's bucket logs service over the container logs
 // jobs's reads print, bucket and the worker's file folder in memory, running
 // until ctx ends.
 func newCopies(ctx context.Context, jobs *fakeJobs, bucket ports.LogBucket) *bucketlogs.Service {

@@ -21,7 +21,9 @@ func (j *Jobs) ReadPodLog(ctx context.Context, pod, container string) (io.ReadCl
 }
 
 // FollowLog opens the log of the container of the pod and follows it as it
-// grows (ports.LogFollower): the stream ends once the container exited.
+// grows (ports.LogFollower): the stream ends once the container exited, or
+// earlier, with io.EOF too, when the API server loses its connection to the
+// kubelet.
 //
 // A kubelet that cannot go on following a log (its machine has no inotify
 // instance left, "failed to create fsnotify watcher: too many open files")

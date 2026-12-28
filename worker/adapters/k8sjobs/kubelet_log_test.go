@@ -45,6 +45,13 @@ type kubeletLog struct {
 	// breakAt, when set, drops the connection of the next follow once it
 	// served that many bytes.
 	breakAt int
+	// readBreaks is how many of the next reads that do not follow and ask for
+	// the whole log drop the connection, each once it served readBreakAt
+	// bytes.
+	readBreaks, readBreakAt int
+	// readCuts are the reads after those that end as if the log did: after how
+	// many bytes each ends.
+	readCuts []int
 }
 
 func newKubeletLogs(t *testing.T) *kubeletLogs {
@@ -100,6 +107,14 @@ func (k *kubeletLogs) BreakFollow(pod, container string, at int) {
 	k.change(pod, container, func(l *kubeletLog) { l.breakAt = at })
 }
 
+func (k *kubeletLogs) BreakReads(pod, container string, at, n int) {
+	k.change(pod, container, func(l *kubeletLog) { l.readBreakAt, l.readBreaks = at, n })
+}
+
+func (k *kubeletLogs) CutReads(pod, container string, at ...int) {
+	k.change(pod, container, func(l *kubeletLog) { l.readCuts = at })
+}
+
 func (k *kubeletLogs) serve(w http.ResponseWriter, r *http.Request) {
 	stop := func() bool { return r.Context().Err() != nil }
 	defer r.Body.Close() //nolint:errcheck // a GET has no body
@@ -110,6 +125,13 @@ func (k *kubeletLogs) serve(w http.ResponseWriter, r *http.Request) {
 		data := l.data
 		if n, err := strconv.Atoi(r.URL.Query().Get("tailLines")); err == nil {
 			data = lastEntries(data, n)
+		} else if l.readBreaks > 0 {
+			l.readBreaks--
+			_, _ = io.WriteString(w, data[:l.readBreakAt])
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		} else if len(l.readCuts) > 0 {
+			data, l.readCuts = data[:l.readCuts[0]], l.readCuts[1:]
 		}
 		_, _ = io.WriteString(w, data)
 		return

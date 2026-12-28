@@ -386,7 +386,7 @@ type notPaused struct{}
 func (notPaused) Paused() error            { return nil }
 func (notPaused) Changed() <-chan struct{} { return nil }
 
-// noLogCopies is the bucket copy service of an owner given none: it follows
+// noLogCopies is the bucket logs service of an owner given none: it follows
 // no log, so its records carry nothing of any log.
 type noLogCopies struct{}
 

@@ -21,7 +21,7 @@ import (
 )
 
 // bucketRig is the customer's bucket of these tests behind the worker's own
-// bucket copy service, which follows the container logs the reads of jobs
+// bucket logs service, which follows the container logs the reads of jobs
 // print.
 type bucketRig struct {
 	jobs   *fakeJobs
