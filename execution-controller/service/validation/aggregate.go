@@ -17,6 +17,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
@@ -277,10 +278,10 @@ func emitAggregate(
 		}
 		if cfg.mode == model.ModeTableCheck {
 			// A project's answer, table by table, and, for a Job that could not
-			// answer, its own message.
+			// answer, its failure message, as in a validation node's own row.
 			node["tables"] = tableAnswers(r.Facts().Tables)
-			if r.Outcome() != "ok" && r.Facts().LogMessage != "" {
-				node["error_detail"] = r.Facts().LogMessage
+			if message := reports.FailureMessage(r.Facts(), 0); r.Outcome() != "ok" && message != "" {
+				node["error_detail"] = message
 			}
 		}
 		perNode = append(perNode, node)

@@ -699,6 +699,10 @@ When the pod's node is lost, `kubectl delete pod --force --grace-period=0` on th
 **Facts only add.**
 What execution-controller records of an attempt adds to the row's attempt facts and replaces none that says how the attempt ended (`AttemptFacts.Merge`), so the first reason decided stands.
 A failed attempt's error message on its `failed` report is the log's (`reports.FailureMessage`) — a non-`success` result block's message, else the exit record's last lines — or, when the log gave none, the exit record's: the worker's own sentence for an ending it decided outright, else the deciding container's termination reason and message, else the record's platform text, or `the pod was gone before its main container terminated` for a `node_lost` nothing else explained (`model.FallbackMessage`).
+A deciding container that exited non-zero and of which Kubernetes says only `Error`, with no message, gives `exited with code <N>` instead of that word (`ContainerEnd.endMessage`).
+The exit record's message of an attempt that failed `deadline_exceeded` is execution-controller's own (`Deployment.RecordExit`), whatever the container or the worker said: a task's attempt says `stopped at its deadline: its timeout of 1 minute, plus the time its pod was given to start`, with the task timeout its dispatch carried in whole hours, minutes or seconds, since the Job's deadline is the start timeout plus the task timeout.
+That of a release check leg's node, a schema Job, a dependents drop and an attempt rebuilt from a cancel that named no timeout is `stopped at its deadline` alone.
+Every message `reports.FailureMessage` gives of such an attempt, a task's error message, a failed validation node's `detail` and a failed table check's `error_detail` among them, starts with that sentence even when its log gave a message, which then follows it on a new line.
 
 ## catalog: writes, backups and restores
 

@@ -108,14 +108,17 @@ func reportedMessage(f model.AttemptFacts) string {
 }
 
 // For every Kubernetes ending the worker handles, the table names the failure
-// reason and the message the attempt reports, and the worker's word, read by
-// execution-controller, gives them.
+// reason and the message the attempt reports, and the worker's word, recorded
+// on an attempt of a task whose timeout is one minute, gives them.
 func TestTheWorkersWordGivesTheTablesFailureReasonAndMessage(t *testing.T) {
 	table := readEndingsTable(t)
 	for _, c := range table.Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			require.NotNil(t, c.Message, "the table names the message of every case, empty for an attempt that succeeded")
-			facts := c.record().Facts(false)
+			d := taskWithTimeout(t, 60)
+			_, err := d.RecordExit(c.record())
+			require.NoError(t, err)
+			facts := d.Facts()
 			got := model.Classify(facts)
 			assert.Equal(t, model.Verdict{Succeeded: c.Succeeded, Reason: pkgmodel.FailureReason(c.FailureReason)}, got)
 			assert.Equal(t, c.FailedContainer, facts.FailedContainer)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -251,7 +252,7 @@ const (
 //	  timeout plus that minute
 //	→ Kubernetes stops the Job at that deadline (DeadlineExceeded)
 //	→ execution-controller reports attempt 0 failed (timeout,
-//	  deadline_exceeded)
+//	  deadline_exceeded), with a message that names the node's timeout
 //	→ run-controller fails the task without a retry, skips ftable_deadline_down and
 //	  fails the run.
 //
@@ -316,6 +317,8 @@ func TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry(t *testing.T) {
 		"the attempt fails once its pod has stopped after the deadline")
 
 	failed := waitForReport(t, ctx, reports, runID, model.AttemptStatusFailed)
+	assert.True(t, strings.HasPrefix(failed.ErrorMessage, "stopped at its deadline: its timeout of 1 minute, plus the time its pod was given to start"),
+		"the final report's message says first that the attempt was stopped at its deadline, and names the node's timeout: %q", failed.ErrorMessage)
 	require.NotNil(t, failed.NodeTelemetry, "the final report carries what the pod told until the deadline")
 	assert.NotNil(t, failed.NodeTelemetry.CPUTimeSeconds, "the main container's CPU time")
 	assert.NotNil(t, failed.NodeTelemetry.MemoryPeakBytes, "the main container's memory peak")

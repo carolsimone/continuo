@@ -418,3 +418,29 @@ func TestExit_AFailedTableCheckCarriesItsMessage(t *testing.T) {
 	assert.Equal(t, "warehouse_unreachable: connection refused", node["error_detail"])
 	assert.Empty(t, node["tables"])
 }
+
+// A release check leg's Job stopped at its deadline says so in the leg's
+// result, then what its log said: a table check's in its project's entry, a
+// validation's in its node's own row. It names no timeout, since no node's
+// timeout bounds it.
+func TestExit_ALegsJobStoppedAtItsDeadlineSaysSo(t *testing.T) {
+	stoppedAtDeadline := func(lastLines string) model.ExitRecord {
+		return model.ExitRecord{Ending: pkgmodel.WorkerEndingDeadlineExceeded, Digest: "sha256:late", LastLines: lastLines,
+			Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: 143, Reason: "Error"}}}
+	}
+	for name, c := range map[string]struct{ lastLines, want string }{
+		"with no log":  {"", "stopped at its deadline"},
+		"with its log": {"connecting to the warehouse", "stopped at its deadline\nconnecting to the warehouse"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			check := f.handedLeg(t, model.ModeTableCheck, time.Now().Add(15*time.Minute))
+			require.NoError(t, f.svc.Exit(context.Background(), acme, check.ID(), stoppedAtDeadline(c.lastLines)))
+			assert.Equal(t, c.want, perNode(t, f.legAggregate(t, model.ModeTableCheck, check.ReleaseID()))["error_detail"])
+
+			node := f.handedLeg(t, model.ModeValidation, time.Now().Add(15*time.Minute))
+			require.NoError(t, f.svc.Exit(context.Background(), acme, node.ID(), stoppedAtDeadline(c.lastLines)))
+			assert.Equal(t, c.want, f.legResultsOf(t, model.ModeValidation, node.ReleaseID())[0]["detail"])
+		})
+	}
+}

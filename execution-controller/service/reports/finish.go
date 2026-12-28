@@ -13,12 +13,18 @@ import (
 
 // FailureMessage is the message a failed attempt reports: the one its log
 // carried (its result block's message, else its last lines), else what
-// Kubernetes or the worker said, cut to maxLen (0 keeps it whole).
+// Kubernetes or the worker said, cut to maxLen (0 keeps it whole). An attempt
+// that failed at its deadline reports both, the deadline first, since its log
+// seldom tells that a limit was passed: the cut then falls in the log's part.
 func FailureMessage(f model.AttemptFacts, maxLen int) string {
-	if f.LogMessage != "" {
+	switch {
+	case f.LogMessage == "":
+		return TruncateMessage(f.Message, maxLen)
+	case f.Reason == pkgmodel.FailureReasonDeadlineExceeded:
+		return TruncateMessage(f.Message+"\n"+f.LogMessage, maxLen)
+	default:
 		return f.LogMessage
 	}
-	return TruncateMessage(f.Message, maxLen)
 }
 
 // Finish records how a task's attempt ended, by the verdict v, which
