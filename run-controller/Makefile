@@ -13,7 +13,12 @@ test-unit:
 # (`make test-go COMPONENT=run-controller` at the root starts both and sets
 # them). With either missing the tests fail. -count=1 runs them every time: go's
 # test cache does not see that a database changed.
+#
+# Some packages run code that deletes old rows of every tenant, so the first
+# command stops the target, before any package runs, at a database that holds
+# rows or that a running run-controller uses.
 test-integration:
+	REQUIRE_TEST_DEPS=1 go test -tags integration -count=1 -run '^TestCheckUnused_RefusesADatabaseThatHoldsRows$$' ./test -timeout 3m
 	REQUIRE_TEST_DEPS=1 go test -v -tags integration -count=1 ./... -timeout 5m
 
 # Run full test suite with coverage (used in CI)

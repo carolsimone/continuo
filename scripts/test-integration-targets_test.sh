@@ -9,6 +9,8 @@
 #     an old pass when only a database changed or stopped;
 #   * run one package at a time (-p 1) wherever make test-go does, because those
 #     packages share one database.
+# run-controller's must also stop, before any package runs, at a database that
+# holds rows: some of its packages delete old rows of every tenant.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "${HERE}/.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/test-integration-targets_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -20,6 +22,7 @@ cat > "$tmp/bin/go" <<'STUB'
 [ "$1" = test ] || exit 0
 printf 'go %s \n' "$*" >> "$STUB_LOG"
 printf 'REQUIRE_TEST_DEPS=%s\nGOFLAGS=%s\n' "${REQUIRE_TEST_DEPS:-}" "${GOFLAGS:-}" >> "$STUB_LOG"
+[ -z "${STUB_FAIL:-}" ] || [[ "$*" != *"$STUB_FAIL"* ]]
 STUB
 chmod +x "$tmp/bin/go"
 
@@ -30,8 +33,10 @@ mk(){
   env -u REQUIRE_TEST_DEPS -u GOFLAGS PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" make -s "$@" >"$tmp/out" 2>&1
   rc=$?
 }
-# ran WORDS: the go test call holds the words, whole.
-ran(){ grep '^go test ' "$tmp/log" | grep -qF -- " $1 "; }
+# suite: the go test calls that run every package of the component.
+suite(){ grep '^go test .* \./\.\.\. ' "$tmp/log"; }
+# ran WORDS: the call that runs every package holds the words, whole.
+ran(){ suite | grep -qF -- " $1 "; }
 
 printf 'include %s/Makefile\nprint-%%:\n\t@echo $($*)\n' "$ROOT" > "$tmp/print.mk"
 components="$(make -s -C "$ROOT" -f "$tmp/print.mk" DOCKER_COMPOSE=true print-GO_COMPONENTS)"
@@ -45,12 +50,11 @@ for c in $components; do
   one_at_a_time="$(grep -cx 'GOFLAGS=-p=1' "$tmp/log")"
 
   mk -C "$ROOT/$c" test-integration
-  assert "$c: test-integration makes one go test call and passes" "[ $rc -eq 0 ] && [ \"\$(grep -c '^go test ' '$tmp/log')\" -eq 1 ]"
-  assert "$c: it runs every package" "ran ./..."
+  assert "$c: test-integration runs every package, once, and passes" "[ $rc -eq 0 ] && [ \"\$(suite | wc -l)\" -eq 1 ]"
   assert "$c: it builds the tests tagged integration" "ran '-tags integration'"
   if grep -rqE 'testdeps\.|objectstoretest\.MinIO' --include='*.go' "$ROOT/$c"; then
     needing=$((needing + 1))
-    assert "$c: a missing dependency fails it" "grep -qx 'REQUIRE_TEST_DEPS=1' '$tmp/log'"
+    assert "$c: a missing dependency fails it" "grep -qx 'REQUIRE_TEST_DEPS=1' '$tmp/log' && ! grep -qx 'REQUIRE_TEST_DEPS=' '$tmp/log'"
     assert "$c: it never repeats a cached pass" "ran -count=1"
   fi
   if [ "$one_at_a_time" -gt 0 ]; then
@@ -60,5 +64,12 @@ for c in $components; do
 done
 assert "some component's tests need a live dependency" "[ $needing -gt 0 ]"
 assert "make test-go runs some component one package at a time" "[ $serial -gt 0 ]"
+
+# The test that refuses a database that holds rows, in run-controller/test.
+check=TestCheckUnused_RefusesADatabaseThatHoldsRows
+assert "run-controller has the test that refuses a database that holds rows" "grep -rqF 'func $check(' '$ROOT/run-controller/test'"
+STUB_FAIL="$check" mk -C "$ROOT/run-controller" test-integration
+assert "run-controller: a database that holds rows fails it" "[ $rc -ne 0 ] && grep -qF -- '-run ^$check\$ ./test ' '$tmp/log'"
+assert "run-controller: no package runs on a database that holds rows" "[ -z \"\$(suite)\" ]"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi
