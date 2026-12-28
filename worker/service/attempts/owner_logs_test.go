@@ -31,7 +31,16 @@ type bucketRig struct {
 
 func newBucketRig(t *testing.T) bucketRig {
 	t.Helper()
-	b := bucketRig{jobs: newFakeJobs(), bucket: logbuckettest.NewFake()}
+	return newBucketRigOn(t, logbuckettest.NewFake())
+}
+
+// newBucketRigOn is newBucketRig on bucket, for a test of the service's first
+// bucket check: that check runs as soon as the rig starts, and once it passes
+// it runs again only after a write fails or when it is asked to, so such a test
+// sets up its bucket before the rig.
+func newBucketRigOn(t *testing.T, bucket *logbuckettest.Fake) bucketRig {
+	t.Helper()
+	b := bucketRig{jobs: newFakeJobs(), bucket: bucket}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	b.copies = newCopies(ctx, b.jobs, b.bucket)
@@ -108,8 +117,9 @@ func TestACopyNotCompleteInTimeGoesAsIncomplete(t *testing.T) {
 // refuses every new Run as not_ready, naming the check and the problem, and
 // creates no Job.
 func TestARunIsRefusedNotReadyWhileTheBucketCannotBeWritten(t *testing.T) {
-	b := newBucketRig(t)
-	b.bucket.Break(errors.New("AccessDenied"))
+	bucket := logbuckettest.NewFake()
+	bucket.Break(errors.New("AccessDenied"))
+	b := newBucketRigOn(t, bucket)
 	require.Eventually(t, func() bool {
 		p := b.copies.Problem()
 		return p != nil && strings.Contains(p.Error(), "AccessDenied")

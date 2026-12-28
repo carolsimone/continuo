@@ -8,9 +8,14 @@ test:
 test-unit:
 	go test -v -short ./...
 
-# Run integration tests with testcontainers
+# Run integration tests against a real Kubernetes API server, which they start
+# themselves with testcontainers, so they need Docker, and helm, which renders
+# the chart's admission policy. With either missing the tests fail. On macOS with
+# colima set TESTCONTAINERS_RYUK_DISABLED=true, as `make test-go
+# COMPONENT=worker` at the root does itself. -count=1 runs them every time: go's
+# test cache does not see that Docker stopped.
 test-integration:
-	go test -v -tags integration ./... -timeout 5m
+	REQUIRE_TEST_DEPS=1 go test -v -tags integration -count=1 ./... -timeout 5m
 
 # Run full test suite with coverage (used in CI)
 test-ci:
