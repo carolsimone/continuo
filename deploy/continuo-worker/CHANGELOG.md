@@ -18,6 +18,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 ### Fixed
 
 - The last lines of a node's log are no longer lost when Kubernetes ends the worker's read of the log early, shortly before the container ends. The live output then showed the node's end without those lines, and the log in your bucket could miss them too and still count as complete, with the node's result missing. The worker now reads each log again after its container ended, until a read brings nothing new, before it calls the log complete. A long log that Kubernetes rotated, and that the worker had read whole, could also be reported as not complete; it now counts as complete, unless the newest log file holds less than 4 KiB, which is too little to tell. When that last read goes on failing for 30 seconds, the worker logs a warning, keeps what it read, reports the log as not complete, and the live output shows the node's end. PATCH.
+- The page of a running node lists the node's queries again a few seconds after its worker restarted, for example because of a `helm upgrade`. Until now it said that the list was lost, and showed it only once the node had ended. A node that was killed at once after such a restart, for example because it took too much memory, never got its query list, and now it does. The numbers per kind were always right. No value changes. PATCH.
 
 ## [0.28.0] - 2026-12-27
 

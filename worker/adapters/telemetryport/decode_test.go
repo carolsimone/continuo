@@ -100,7 +100,8 @@ func sent() (*tracepb.Span, *tracepb.Span) {
 	runtime := &tracepb.Span{Name: nodetelemetry.SpanRuntime, SpanId: []byte("runtime!"), StartTimeUnixNano: 1_000, EndTimeUnixNano: 9_000,
 		Attributes: []*commonpb.KeyValue{
 			double(nodetelemetry.AttrWarehouseTime, 1.5), double(nodetelemetry.AttrRuntimeStartTime, 0.25), double(nodetelemetry.AttrRuntimeWorkTime, 2),
-			text(nodetelemetry.AttrNodeRuntime, "dbt"), double(nodetelemetry.AttrMachineClockOffset, -0.5), boolean(nodetelemetry.AttrLastSend, true)},
+			text(nodetelemetry.AttrNodeRuntime, "dbt"), double(nodetelemetry.AttrMachineClockOffset, -0.5), boolean(nodetelemetry.AttrLastSend, true),
+			boolean(nodetelemetry.AttrWholeQueryList, true)},
 		Events: []*tracepb.Span_Event{
 			{Name: nodetelemetry.EventNodeCodeStart, TimeUnixNano: 4_000},
 			{Name: nodetelemetry.EventQueryTotals, TimeUnixNano: 9_000, Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "SELECT"),
@@ -118,7 +119,7 @@ func sent() (*tracepb.Span, *tracepb.Span) {
 
 func tells() telemetry.Request {
 	return telemetry.Request{Kind: telemetry.KindTraces,
-		Runtime: &telemetry.Runtime{Started: time.Unix(0, 1_000), Ended: time.Unix(0, 9_000), LastSend: true, ClockOffset: ptr(-500 * time.Millisecond),
+		Runtime: &telemetry.Runtime{Started: time.Unix(0, 1_000), Ended: time.Unix(0, 9_000), LastSend: true, WholeQueryList: true, ClockOffset: ptr(-500 * time.Millisecond),
 			Program: model.NodeRuntimeDbt, CodeStarted: ptr(time.Unix(0, 4_000)), WarehouseTime: ptr(1500 * time.Millisecond),
 			StartTime: ptr(250 * time.Millisecond), WorkTime: ptr(2 * time.Second),
 			Totals:  []model.QueryTotals{{Kind: "SELECT", Count: 12, Time: 1250 * time.Millisecond, Rows: ptr(int64(340))}},
@@ -182,7 +183,7 @@ func TestANumberThatIsNotThereIsMissing(t *testing.T) {
 		&tracepb.Span{Name: nodetelemetry.SpanRuntime, StartTimeUnixNano: math.MaxUint64, Attributes: []*commonpb.KeyValue{
 			text(nodetelemetry.AttrWarehouseTime, "2 seconds"), double(nodetelemetry.AttrRuntimeStartTime, math.NaN()),
 			double(nodetelemetry.AttrRuntimeWorkTime, -1), text(nodetelemetry.AttrNodeRuntime, "ruby"),
-			double(nodetelemetry.AttrMachineClockOffset, math.Inf(1)), text(nodetelemetry.AttrLastSend, "yes")},
+			double(nodetelemetry.AttrMachineClockOffset, math.Inf(1)), text(nodetelemetry.AttrLastSend, "yes"), whole(nodetelemetry.AttrWholeQueryList, 1)},
 			Events: []*tracepb.Span_Event{{Name: nodetelemetry.EventNodeCodeStart}}},
 		&tracepb.Span{SpanId: id, Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "SELECT 1"), whole(nodetelemetry.AttrDBCollectionName, 1),
 			whole(nodetelemetry.AttrDBResponseReturnedRows, -1), whole(nodetelemetry.AttrQueryPosition, -4)}})))
@@ -332,5 +333,5 @@ func TestTheWorkerReadsEveryNameOfTheSpanListThatIsForIt(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{nodetelemetry.SpanRuntime, "query"}, spans)
-	assert.Equal(t, 24, checked, "the names of the list that go to the worker, counted once for each span or event they are on")
+	assert.Equal(t, 25, checked, "the names of the list that go to the worker, counted once for each span or event they are on")
 }

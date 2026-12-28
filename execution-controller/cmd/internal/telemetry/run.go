@@ -57,8 +57,8 @@ func Run(args []string, tokenFile, cgroupRoot string) error {
 	}()
 	for running.Err() == nil {
 		next := time.NewTimer(pace)
-		// The next send has the numbers of this one too, so nothing is lost
-		// when the worker did not take it.
+		// The next send has the numbers of this one too, and every query of the
+		// attempt so far, so nothing is lost when the worker did not take it.
 		_ = s.send(running, time.Time{})
 		select {
 		case <-next.C:

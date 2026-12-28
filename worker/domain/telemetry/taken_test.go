@@ -53,6 +53,12 @@ func last(r telemetry.Request) telemetry.Request {
 	return r
 }
 
+// whole is r, with the queries of the whole attempt so far.
+func whole(r telemetry.Request) telemetry.Request {
+	r.Runtime.WholeQueryList = true
+	return r
+}
+
 // query is a SELECT, the attempt's query number position, sent and ended so many
 // seconds after the main container's start.
 func query(position int64, sent, ended float64) telemetry.Query {
@@ -125,9 +131,9 @@ func TestAKilledContainerKeepsTheNewestSendAndEveryQuery(t *testing.T) {
 // it takes lists fewer queries than its totals count, the others may be lost, and
 // the rest would pass for the slowest of the attempt. So an attempt that was then
 // killed at once has no query list. It has everything else, which every send tells
-// of the whole attempt so far, and totals that count every query. The last send
-// brings the queries back.
-func TestAWorkerThatLostQueriesByARestartNeedsTheLastSendForAQueryList(t *testing.T) {
+// of the whole attempt so far, and totals that count every query. A send with the
+// queries of the whole attempt brings them back, as the last send does.
+func TestAWorkerThatLostQueriesByARestartNeedsAWholeQueryList(t *testing.T) {
 	first, second, third := query(1, 0.25, 0.75), query(2, 1, 1.75), query(3, 2, 2.5)
 	afterARestart := func(requests ...telemetry.Request) *telemetry.Taken {
 		out := telemetry.Resumed()
@@ -150,6 +156,45 @@ func TestAWorkerThatLostQueriesByARestartNeedsTheLastSendForAQueryList(t *testin
 		"the pod had sent no query before the restart")
 	assert.Equal(t, []int64{3}, positions(taken(t, traces(after(3), 2.5, third)).Final(true).Queries),
 		"a worker that did not restart has lost nothing: a send of too many queries leaves the fastest out")
+}
+
+// After a restart the pod sends the queries of the whole attempt again and says so.
+// From then on the worker has a query list, also when the attempt sent more queries
+// than one send can have: the slowest 300 of the whole attempt, the queries that end
+// later included.
+func TestAWholeQueryListAfterARestartBringsTheQueriesBack(t *testing.T) {
+	var queries []telemetry.Query
+	for p := range int64(400) { // each one slower than the one before
+		queries = append(queries, query(p+1, float64(p), float64(2*p+1)))
+	}
+	attempt := telemetry.Resumed()
+	require.True(t, attempt.Take("job-1-x", traces(after(340), 2, queries[330:340]...)))
+	require.Empty(t, attempt.Live().SoFar.Queries, "this send does not say that its list is whole")
+
+	require.True(t, attempt.Take("job-1-x", whole(traces(after(350), 2.5, queries[50:350]...))))
+
+	list := positions(attempt.Live().SoFar.Queries)
+	require.Len(t, list, 300)
+	assert.Equal(t, []int64{51, 350}, []int64{list[0], list[299]})
+	assert.Equal(t, list, positions(attempt.Final(true).Queries), "killed at once")
+
+	require.True(t, attempt.Take("job-1-x", traces(after(400), 3, queries[350:]...)))
+	list = positions(attempt.Final(true).Queries)
+	require.Len(t, list, 300)
+	assert.Equal(t, []int64{101, 400}, []int64{list[0], list[299]})
+}
+
+// The pod gives a request up that got no answer in time, and the worker can read it
+// after the next one. Both have the queries of the whole attempt then, and the older
+// one, which the worker reads last, takes no query of the newer one away.
+func TestAnOlderWholeQueryListReadLateLosesNoQuery(t *testing.T) {
+	first, second, third := query(1, 0.25, 0.75), query(2, 1, 1.75), query(3, 2, 2.5)
+	attempt := telemetry.Resumed()
+	for _, send := range []telemetry.Request{whole(traces(after(3), 2.5, first, second, third)), whole(traces(after(2), 1.5, first, second))} {
+		require.True(t, attempt.Take("job-1-x", send))
+	}
+
+	assert.Equal(t, []int64{1, 2, 3}, positions(attempt.Live().SoFar.Queries))
 }
 
 // Two sends can wait for a worker that restarts, and it can read the newer one

@@ -69,11 +69,13 @@
 # worker took, and the queries of every send it took.
 #
 # The worker keeps what it takes in memory until the attempt ends. When it restarts
-# meanwhile, it loses that. The next send tells everything again but the queries the
-# worker had taken, and the last send tells those too. When the main container is
-# killed at once after a restart that may have lost queries, no query has a span,
-# while the numbers that count and add up the queries stay. An attempt that sent
-# nothing after the restart has none of these numbers.
+# meanwhile, it loses that. The pod sees that by a request the worker did not take, or
+# by the connection that is gone, and tells everything again, the queries of the whole
+# attempt so far included (`continuo.whole_query_list`). An attempt that sent nothing
+# after the restart has none of these numbers. A telemetry process that does not know
+# `continuo.whole_query_list` tells the queries the worker had taken again only with
+# its last send. When its main container is killed at once after such a restart, no
+# query has a span, while the numbers that count and add up the queries stay.
 #
 # The worker gets times on the clock of the pod's machine, and the tenant gets
 # them on the clock of the worker. When continuo did not see a moment itself, it
@@ -206,8 +208,9 @@ spans:
       none when the main container was killed before a send carried it, or when
       version 0.22.0 of the Python runtime exited while it waited. No query of an
       attempt has one when the main container was killed at once after the worker
-      restarted and may have lost some of them. An attempt that sent many queries
-      has only its slowest ones, at most the telemetry port's `query limit`.
+      restarted and no send told the queries of the whole attempt again. An attempt
+      that sent many queries has only its slowest ones, at most the telemetry
+      port's `query limit`.
       `continuo.query.count` says how many there were.
 
 # ----------------------------------------------------------------- attributes
@@ -567,6 +570,18 @@ attributes:
     meaning: True on the attempt's last send, false on every other.
     missing: Never.
 
+  - name: continuo.whole_query_list
+    to:
+      worker: [runtime]
+    type: boolean
+    meaning: >-
+      True when the query spans of the send are those of the whole attempt so far,
+      up to the query limit, the ones the worker already took included. False when
+      they are only the ones that ended since the last send the worker took. It is
+      true until the worker took a first request with the spans, again when the
+      worker may have restarted ("taken" below), and on the last send.
+    missing: When the queries are missing.
+
 # --------------------------------------------------------------------- events
 #
 # They are on the runtime span, and only the worker gets them.
@@ -657,7 +672,8 @@ port:
     meaning: >-
       Takes the spans: the runtime span with the attempt's numbers so far, and
       under it one query span for each query that ended since the last send the
-      worker took.
+      worker took, or for each query of the attempt so far when
+      `continuo.whole_query_list` is true.
 
   - name: query limit
     value: 300
@@ -693,12 +709,17 @@ port:
 
   - name: taken
     meaning: >-
-      The worker answers 200 with an empty body when it took a request. After any
-      other answer, or none, the next send carries the same queries again. A last
-      send is repeated instead, until the worker took it or mask exits, which is at
-      most 2 seconds after the node's runtime. All spans of an attempt have the
-      same trace id, and a query has the same span id in every send, so the worker
-      counts it once.
+      The worker answers 200 with an empty body when it took a request. It leaves the
+      connection open for the next one. After any other answer, or none, and after a
+      request that needed a new connection, the worker may have restarted and lost
+      what it took before. So the next request with the spans carries the queries of
+      the whole attempt so far, up to the query limit, and
+      `continuo.whole_query_list` is true on it. When the worker took a request over
+      a new connection that carried them already, they do not come again. A last send
+      is repeated instead, until the worker took it or mask exits, which is at most 2
+      seconds after the node's runtime. All spans of an attempt have the same trace
+      id, and a query has the same span id in every send, so the worker counts it
+      once.
 
   - name: order
     meaning: >-
