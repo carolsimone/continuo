@@ -8,6 +8,7 @@ import (
 
 	"github.com/carolsimone/continuo/agent-chat/domain/repository/repositorytest"
 
+	"github.com/carolsimone/continuo/agent-chat/adapters/cliexec"
 	"github.com/carolsimone/continuo/agent-chat/adapters/grpcserver"
 	"github.com/carolsimone/continuo/agent-chat/adapters/ratelimit"
 	"github.com/carolsimone/continuo/agent-chat/domain"
@@ -48,14 +49,14 @@ func dialServer(t *testing.T) agentchatv1.AgentChatClient {
 }
 
 func dialServerWithCap(t *testing.T, maxSessions int) agentchatv1.AgentChatClient {
-	return dialServerFor(t, fakeProvider{}, repositorytest.NewFakeThreadRepository(), maxSessions)
+	return dialServerFor(t, fakeProvider{}, emptyCatalog{}, repositorytest.NewFakeThreadRepository(), maxSessions)
 }
 
-func dialServerFor(t *testing.T, provider ports.LLMProvider, repo *repositorytest.FakeThreadRepository, maxSessions int) agentchatv1.AgentChatClient {
+func dialServerFor(t *testing.T, provider ports.LLMProvider, catalog ports.ToolCatalog, repo *repositorytest.FakeThreadRepository, maxSessions int) agentchatv1.AgentChatClient {
 	lis := bufconn.Listen(1024 * 1024)
 	srv := grpc.NewServer()
 	deps := chat.Deps{
-		Provider: provider, Catalog: emptyCatalog{}, Executor: noopExecutor{},
+		Provider: provider, Catalog: catalog, Executor: noopExecutor{},
 		Repo: repo, Limiter: ratelimit.NewMemory(100),
 		Cfg: chat.Config{SystemPrompt: "s", MaxIterations: 3, MaxTurnTokens: 100000, WindowTokens: 100000, ConfirmTTL: time.Second, CLIName: "continuo"},
 	}
@@ -156,7 +157,7 @@ func (refusingProvider) StreamTurn(_ context.Context, _ ports.TurnRequest, onDel
 
 // A Model refusal reaches the client as a model_refusal notice with its text.
 func TestChat_ARefusalSendsAModelRefusalNotice(t *testing.T) {
-	client := dialServerFor(t, refusingProvider{}, repositorytest.NewFakeThreadRepository(), 0)
+	client := dialServerFor(t, refusingProvider{}, emptyCatalog{}, repositorytest.NewFakeThreadRepository(), 0)
 	stream, err := client.Chat(context.Background())
 	require.NoError(t, err)
 	require.NoError(t, stream.Send(&agentchatv1.ClientEvent{Event: &agentchatv1.ClientEvent_Open{Open: &agentchatv1.Open{UserId: "alice"}}}))
@@ -196,7 +197,7 @@ func TestChat_HistoryReplaysNoticesAndNoThinkingRow(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	client := dialServerFor(t, fakeProvider{}, repo, 0)
+	client := dialServerFor(t, fakeProvider{}, emptyCatalog{}, repo, 0)
 	stream, err := client.Chat(context.Background())
 	require.NoError(t, err)
 	require.NoError(t, stream.Send(&agentchatv1.ClientEvent{Event: &agentchatv1.ClientEvent_Open{Open: &agentchatv1.Open{UserId: "alice", ThreadId: th.ID.String()}}}))
@@ -212,4 +213,32 @@ func TestChat_HistoryReplaysNoticesAndNoThinkingRow(t *testing.T) {
 	assert.Equal(t, "notice", got[2].GetRole())
 	assert.Equal(t, "cut_off", got[2].GetCode())
 	assert.Equal(t, domain.NewNotice(domain.NoticeCutOff).Text, got[2].GetText())
+}
+
+// A resumed thread's history shows a tool call as the command the CLI runs for
+// it, read from the catalog the CLI describes.
+func TestChat_HistoryReplaysAToolCallAsItsCommand(t *testing.T) {
+	catalog, err := cliexec.NewCatalogFromDescribe([]byte(`{"commands":[{"path":"schedule status","args":["<schedule-name>"]}]}`))
+	require.NoError(t, err)
+	repo := repositorytest.NewFakeThreadRepository()
+	ctx := context.Background()
+	th, err := repo.CreateThread(ctx, "alice")
+	require.NoError(t, err)
+	_, err = repo.AppendMessage(ctx, th.ID, domain.RoleToolCall,
+		domain.ToolCallContent{CallID: "c1", Tool: "schedule_status", Args: map[string]string{"schedule-name": "daily"}})
+	require.NoError(t, err)
+
+	client := dialServerFor(t, fakeProvider{}, catalog, repo, 0)
+	stream, err := client.Chat(ctx)
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(&agentchatv1.ClientEvent{Event: &agentchatv1.ClientEvent_Open{Open: &agentchatv1.Open{UserId: "alice", ThreadId: th.ID.String()}}}))
+	_, err = stream.Recv() // thread
+	require.NoError(t, err)
+	ev, err := stream.Recv()
+	require.NoError(t, err)
+
+	got := ev.GetHistory().GetMessages()
+	require.Len(t, got, 1)
+	assert.Equal(t, "tool", got[0].GetRole())
+	assert.Equal(t, "continuo schedule status daily", got[0].GetCommand())
 }

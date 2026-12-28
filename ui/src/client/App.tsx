@@ -6,6 +6,7 @@ import NodeDetailPage from './NodeDetailPage';
 import ReleaseDetailPage from './ReleaseDetailPage';
 import RouteErrorBoundary from './RouteErrorBoundary';
 import RunRedirect from './RunRedirect';
+import UnknownAddressPage from './UnknownAddressPage';
 import ReleaseCheckDetailPage from './ReleaseCheckDetailPage';
 import WorkersPage from './WorkersPage';
 import ChatContainer from './chat/ChatContainer';
@@ -58,6 +59,7 @@ export default function App() {
                 <Route path="/releases/:id" element={<ReleaseDetailPage />} />
                 <Route path="/release-checks/:id" element={<ReleaseCheckDetailPage />} />
                 <Route path="/workers" element={<WorkersPage />} />
+                <Route path="*" element={<UnknownAddressPage />} />
               </Routes>
             </RouteErrorBoundary>
           </div>
