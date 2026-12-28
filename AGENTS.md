@@ -241,6 +241,7 @@ All should be added to the `docker-compose.yml` file at the root of the project.
 * `scripts/setup.sh` builds the base image `continuo-base:latest` too; to build it alone: `DOCKER_BUILDKIT=1 docker build -t continuo-base:latest -f Dockerfile.base .`
 * Run `bash scripts/setup.sh`: this creates a `kind` cluster, builds every image of the stack (`continuo-base` included) with `docker buildx bake` from `docker-bake.hcl` on top of `docker-compose.yml`,
   and writes the kubeconfig into `kubeconfig/`, which docker-compose mounts into the containers that call the Kubernetes API.
+* `make guards`, `make test-deps-up` (so `make test-go` too) and `scripts/setup.sh` first run `scripts/docker-disk-check.sh <min GB>`, which fails when Docker's disk has less free space than that. Every stack on the machine shares the disk, so an agent removes only what its own run created and leaves the prune commands the message names to the owner.
 * You need to access the component's image using docker. Once you are in the container, you can run all the
   `tests`. Tests must pass successfully.
 * Abide by the Go coding standards.

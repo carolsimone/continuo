@@ -38,7 +38,14 @@ cat > "$tmp/bin/go" <<'STUB'
 env | grep -E '^(POSTGRES_PORT|REDIS_ADDR|NEO4J_URI|MINIO_TEST_ENDPOINT|RELEASE_TEST_PG_DSN|CGO_ENABLED|TESTCONTAINERS_RYUK_DISABLED)=' >> "$STUB_LOG"
 printf 'go %s\n' "$*" >> "$STUB_LOG"
 STUB
-chmod +x "$tmp/bin/compose" "$tmp/bin/go" "$tmp/bin/probe"
+# Docker's disk, which docker-disk-check.sh reads with a container that runs df:
+# $STUB_FREE_KB free, or 50 GB.
+cat > "$tmp/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf 'docker %s\n' "$*" >> "$STUB_LOG"
+[ "$1" != run ] || echo "overlay 102624184 50195384 ${STUB_FREE_KB:-52428800} 50% /"
+STUB
+chmod +x "$tmp/bin/compose" "$tmp/bin/go" "$tmp/bin/probe" "$tmp/bin/docker"
 
 # run ARGS...: runs make with the stubs, from a clean environment for every
 # variable under test; exit code in $rc, everything recorded in $tmp/log, the
@@ -161,6 +168,19 @@ run test-deps-up
 unset STUB_FAILING_JOB
 assert "a job that fails fails the target" "[ $rc -ne 0 ]"
 assert "a job that fails stops the jobs after it" "! grep -q 'streams-init' \"$tmp/log\""
+
+# test-deps-up, and test-go which runs it, stop before they start anything when
+# Docker's disk is nearly full (docker-disk-check.sh); a run that starts nothing
+# does not read the disk.
+export STUB_FREE_KB=851968
+run test-deps-up
+assert "test-deps-up fails on a nearly full Docker disk" "[ $rc -ne 0 ] && grep -q '0.8 GB free' \"$tmp/out\""
+assert "it starts nothing on a nearly full disk" "! grep -qE '^compose (up|rm)' \"$tmp/log\""
+run test-go COMPONENT=pkg
+assert "test-go runs no test on a nearly full Docker disk" "[ $rc -ne 0 ] && ! grep -q '^go ' \"$tmp/log\""
+run test-go COMPONENT=pkg SKIP_DEPS=1
+assert "a run that starts nothing does not read the disk" "[ $rc -eq 0 ] && ! grep -q '^docker run' \"$tmp/log\""
+unset STUB_FREE_KB
 
 # With no port named, nothing remembered and the defaults in use (another
 # worktree's stack holds them), test-deps-up picks free ports itself, starts the

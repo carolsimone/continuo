@@ -240,6 +240,8 @@ export PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT MINIO_H
 # localhost, at the host ports above.
 .PHONY: test-deps-up
 test-deps-up:
+	@# Every image it pulls and builds takes about 7 GB of Docker's disk.
+	@bash scripts/docker-disk-check.sh 10
 	$(DOCKER_COMPOSE) up -d postgres neo4j redis minio
 	@# Each migration job is removed before it is started. `compose up <job>`
 	@# attaches to an existing container and waits for it to exit, so a job left
@@ -409,6 +411,9 @@ test-topology:
 # check-ci-alignment.sh fails CI if the workflow ever re-inlines one of these
 # lines instead.
 #
+# docker-disk-check.sh comes first: a gate that starts a container fails on a
+# full Docker disk with an error far from the cause.
+#
 # The check scripts:
 # - check-component-names: no tracked file outside immutable history (Flyway
 #   migrations, the chart changelog, the release notes, the superpowers docs and
@@ -551,7 +556,8 @@ test-topology:
 # them when no port is named (free ones, in the same run as the tests that read
 # them) and remembers them for later runs, a stack of the worktree is reused, a
 # named port wins, no free port fails before anything starts, PKGS, RUN and
-# SKIP_DEPS narrow a run, and each one-shot job is rebuilt.
+# SKIP_DEPS narrow a run, each one-shot job is rebuilt, and nothing starts on a
+# nearly full Docker disk.
 # test-integration-targets_test.sh runs every Go component's test-integration
 # target with a stub go: it runs every package with -tags integration, and one
 # package at a time where test-go does; where a test needs a live dependency, it
@@ -638,6 +644,9 @@ test-topology:
 # started), ci-configure-docker_test.sh (the runner's Docker data folder and
 # image store) and install-host-tools_test.sh (kubectl at the kind cluster's
 # version, which every tracked mention of the kind node image must name).
+# docker-disk-check_test.sh runs the check of the free space on Docker's disk
+# against a stub docker: which free space passes, what the failure says, that
+# it removes nothing, and that setup.sh and this target run it first.
 # lint-go_test.sh runs lint-go.sh against a fixture repository with stub go
 # and golangci-lint: the linter is the binary `go tool -n` names in
 # tools/golangci-lint, resolved once with GOWORK=off and never taken from PATH;
@@ -702,6 +711,7 @@ test-topology:
 # differs from release-controller's only in its go_package line.
 .PHONY: guards
 guards:
+	bash scripts/docker-disk-check.sh 5
 	bash scripts/check-component-names.sh
 	bash scripts/check-component-names_test.sh
 	bash scripts/check-dead-go.sh
@@ -756,6 +766,7 @@ guards:
 	bash scripts/wait-for-pr_test.sh
 	bash scripts/wait-for-dev-deploy_test.sh
 	bash scripts/ci-disk-usage_test.sh
+	bash scripts/docker-disk-check_test.sh
 	bash scripts/run-with-deadline_test.sh
 	bash scripts/ci-configure-docker_test.sh
 	bash scripts/install-host-tools_test.sh

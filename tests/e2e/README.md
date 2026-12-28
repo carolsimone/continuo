@@ -552,7 +552,7 @@ The failure model `ftable_e` runs in the `service-2` Docker image but JOINs `pub
 
 **"No space left on device" / Redis MISCONF error:**
 
-This means Colima's virtual disk is full. Check usage with `docker system df`. To resolve:
+This means Colima's virtual disk is full. `scripts/setup.sh` checks it first and stops when less than 25 GB is free (`scripts/docker-disk-check.sh`), but a run can still fill it later. Check usage with `docker system df`. To resolve:
 ```bash
 # Free up unused images and build cache
 docker system prune -f

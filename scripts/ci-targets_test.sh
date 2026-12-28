@@ -26,7 +26,9 @@ cat > "$tmp/bin/docker" <<'STUB'
 printf 'docker %s\n' "$*" >> "$STUB_LOG"
 case "$1" in
   inspect) echo true ;;
-  exec|run) [ -n "${STUB_FAIL:-}" ] && [[ "$*" == *"$STUB_FAIL"* ]] && exit 1 ;;
+  exec|run) [ -n "${STUB_FAIL:-}" ] && [[ "$*" == *"$STUB_FAIL"* ]] && exit 1
+    # Docker's disk, which make test-go reads first, has 50 GB free.
+    [[ "$*" != *" df -Pk /" ]] || echo "overlay 102624184 50195384 52428800 50% /" ;;
 esac
 exit 0
 STUB
