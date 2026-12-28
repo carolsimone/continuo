@@ -221,7 +221,8 @@ func TestChat_HistoryReplaysAToolCallAsItsCommand(t *testing.T) {
 	catalog, err := cliexec.NewCatalogFromDescribe([]byte(`{"commands":[{"path":"schedule status","args":["<schedule-name>"]}]}`))
 	require.NoError(t, err)
 	repo := repositorytest.NewFakeThreadRepository()
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	th, err := repo.CreateThread(ctx, "alice")
 	require.NoError(t, err)
 	_, err = repo.AppendMessage(ctx, th.ID, domain.RoleToolCall,

@@ -9,9 +9,8 @@ import type { Task } from '../../src/client/types';
 import { anAttempt, EVERY_STAGE_KNOWN } from './fixtures/attempt-telemetry';
 import RunTable from './fixtures/RunTable';
 
-// The label of a sub-row stands apart from the row before it. A row with no edge that shows
-// lends it the space at its bottom. The colour of an open try's row and the divider under an
-// attempt are such an edge, so there the space has to be the sub-row's own.
+// The label of a sub-row stands apart from the row before it, whose colour (while it is open,
+// or while the mouse is on it) or divider reaches down to the sub-row.
 const stylesheet = readFileSync(join(import.meta.dirname, '../../src/client/styles.css'), 'utf8');
 
 const failedFix = {
@@ -37,17 +36,13 @@ afterEach(() => {
 
 const spaceAbove = (label: string) => getComputedStyle(screen.getByText(label).closest('td')!).paddingTop;
 
-it('puts a space above the release checks of a try while the try is open', async () => {
+it('puts a space above the release checks of a try, open or closed', async () => {
   render(<MemoryRouter><RemediationPanel /></MemoryRouter>);
   fireEvent.click(await screen.findByText('rel-abc'));
-  expect(spaceAbove('release check')).toBe('0px');
-
-  const toggle = screen.getByRole('button', { name: 'Details of round 1, try 1' });
-  fireEvent.click(toggle);
   expect(spaceAbove('release check')).toBe('7px');
 
-  fireEvent.click(toggle);
-  expect(spaceAbove('release check')).toBe('0px');
+  fireEvent.click(screen.getByRole('button', { name: 'Details of round 1, try 1' }));
+  expect(spaceAbove('release check')).toBe('7px');
 });
 
 it('puts a space above the outside objects of an attempt, open or closed', () => {

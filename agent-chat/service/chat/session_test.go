@@ -545,6 +545,7 @@ func TestSession_AReopenedThreadReplaysTheCommandOfTheLiveCall(t *testing.T) {
 	repo := repositorytest.NewFakeThreadRepository()
 	live, liveSink := startSession(t, repo, provider, &fakeExecutor{}, defs, "", time.Minute)
 	live.Enqueue("refresh customers")
+	waitFor(t, liveSink, "confirm:Run `"+command+"`?")
 	live.Confirm(<-liveSink.confirmIDs, true)
 	waitFor(t, liveSink, "final:Started.")
 	assert.Contains(t, liveSink.snapshot(), "tool:"+command)

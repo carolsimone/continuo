@@ -211,7 +211,7 @@ independent timer.
 | Type | Payload | Meaning |
 |---|---|---|
 | `thread` | `thread_id` | Thread UUID, emitted immediately after session creation or resume |
-| `history` | `messages` | Prior conversation messages on thread resume: each user and assistant message (`role`, `text`), tool call (`role: tool`, `command`: the CLI command as the `tool` event shows it, built from the stored tool and arguments, or the tool's name when the catalog has no such tool) and notice (`role: notice`, `code`, `text`), the messages of refused turns included; tool results and thinking rows are not replayed, so a tool call that did not run (its turn was interrupted or its answer cut off) is replayed like one that ran |
+| `history` | `messages` | Prior conversation messages on thread resume: each user and assistant message (`role`, `text`), tool call (`role: tool`, `command`: the CLI command as the `tool` event shows it, built from the stored tool and arguments, or the tool's name when the catalog has no such tool) and notice (`role: notice`, `code`, `text`), the messages of refused turns included; tool results and thinking rows are not replayed, so a tool call that did not run (the person declined it or let it expire, its turn was interrupted or its answer cut off) is replayed like one that ran |
 | `tool` | `command` | Human-readable CLI command string for an upcoming tool execution |
 | `text` | `text` | Streaming assistant text delta for the current turn |
 | `final` | `text` | Complete assistant response; marks the turn as done |
