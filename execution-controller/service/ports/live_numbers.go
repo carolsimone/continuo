@@ -17,9 +17,9 @@ type LiveNumbersStore interface {
 	// that leave out the query list (SameQueries) keep the list it holds; when it
 	// holds none, Keep takes nothing and returns ErrNoQueryList.
 	Keep(ctx context.Context, attempt uuid.UUID, numbers model.KeptNumbers) error
-	// Read returns the numbers it holds of the attempt, with their query list; found
-	// is false when it holds none.
-	Read(ctx context.Context, attempt uuid.UUID) (numbers model.KeptNumbers, found bool, err error)
+	// Read returns the numbers it holds of the attempts, with their query lists, by
+	// attempt. An attempt it holds none of is left out.
+	Read(ctx context.Context, attempts ...uuid.UUID) (map[uuid.UUID]model.KeptNumbers, error)
 }
 
 // ErrNoQueryList is the error of numbers that leave out a query list the store does

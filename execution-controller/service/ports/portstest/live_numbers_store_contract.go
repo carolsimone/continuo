@@ -35,10 +35,10 @@ func RunLiveNumbersStoreContract(t *testing.T, newStore func(t *testing.T) ports
 	ctx := context.Background()
 	read := func(t *testing.T, s ports.LiveNumbersStore, attempt uuid.UUID) model.KeptNumbers {
 		t.Helper()
-		got, found, err := s.Read(ctx, attempt)
+		held, err := s.Read(ctx, attempt)
 		require.NoError(t, err)
-		require.True(t, found, "it holds numbers of the attempt")
-		return got
+		require.Contains(t, held, attempt, "it holds numbers of the attempt")
+		return held[attempt]
 	}
 
 	t.Run("the numbers come back as they were given", func(t *testing.T) {
@@ -89,16 +89,34 @@ func RunLiveNumbersStoreContract(t *testing.T, newStore func(t *testing.T) ports
 		numbers := LiveNumbersExample()
 		numbers.SoFar.Queries, numbers.SameQueries = nil, true
 		assert.ErrorIs(t, s.Keep(ctx, attempt, numbers), ports.ErrNoQueryList)
-		_, found, err := s.Read(ctx, attempt)
+		held, err := s.Read(ctx, attempt)
 		require.NoError(t, err)
-		assert.False(t, found)
+		assert.Empty(t, held)
 	})
 
 	t.Run("each attempt is held on its own", func(t *testing.T) {
 		s, attempt := newStore(t), uuid.New()
 		require.NoError(t, s.Keep(ctx, attempt, LiveNumbersExample()))
-		_, found, err := s.Read(ctx, uuid.New())
+		held, err := s.Read(ctx, uuid.New())
 		require.NoError(t, err)
-		assert.False(t, found, "it holds nothing of an attempt it took no numbers of")
+		assert.Empty(t, held, "it holds nothing of an attempt it took no numbers of")
+	})
+
+	t.Run("one read answers several attempts, each with its own numbers", func(t *testing.T) {
+		s, first, second, unknown := newStore(t), uuid.New(), uuid.New(), uuid.New()
+		require.NoError(t, s.Keep(ctx, first, LiveNumbersExample()))
+		other := LiveNumbersExample()
+		other.MemoryBytes, other.SoFar.Queries = new(int64(9)), other.SoFar.Queries[:1]
+		require.NoError(t, s.Keep(ctx, second, other))
+		held, err := s.Read(ctx, second, unknown, first)
+		require.NoError(t, err)
+		assert.Equal(t, map[uuid.UUID]model.KeptNumbers{first: LiveNumbersExample(), second: other}, held,
+			"an attempt it holds no numbers of is left out")
+	})
+
+	t.Run("a read of no attempt answers none", func(t *testing.T) {
+		held, err := newStore(t).Read(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, held)
 	})
 }

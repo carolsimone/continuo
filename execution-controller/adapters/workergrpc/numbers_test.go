@@ -40,8 +40,9 @@ func numbersOf(t testing.TB, attempt uuid.UUID) (model.KeptNumbers, bool) {
 	const login = "continuo_execution_controller"
 	client := goredis.NewClient(&goredis.Options{Addr: os.Getenv("REDIS_ADDR"), Username: login, Password: "local-" + login})
 	defer func() { _ = client.Close() }()
-	numbers, found, err := ecredis.NewLiveNumbersStore(client, time.Minute).Read(context.Background(), attempt)
+	held, err := ecredis.NewLiveNumbersStore(client, time.Minute).Read(context.Background(), attempt)
 	require.NoError(t, err)
+	numbers, found := held[attempt]
 	return numbers, found
 }
 

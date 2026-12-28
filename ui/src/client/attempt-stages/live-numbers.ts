@@ -1,12 +1,14 @@
 import type { AttemptStage } from '../../server/generated/vocabulary.gen';
+import type { AttemptLiveNumbers } from '../../server/shared/live-numbers';
 import { isLiveAttempt } from '../detail-page-helpers';
 import type { LiveNews } from '../live-output/live-output';
 import type { AttemptQueries, AttemptTelemetry, LiveTelemetry, NodeRun, StageTime, TaskAttempt } from '../types';
 import { gotToRuntime, knownTime } from './stages';
 
-// LATE_MS is how much of the runtime's time the live numbers may leave out before the page
-// says that nobody told how it splits. The numbers come every second and the page asks
-// run-controller at least every five, so less than this is no sign that the numbers stay away.
+// LATE_MS is how much of the runtime's time the live numbers may leave out before a page
+// says that nobody told how it splits. A pod tells them every second, a page has the newest
+// ones at least every five, and it asks run-controller at least that often, so less than this
+// is no sign that the numbers stay away.
 const LATE_MS = 10_000;
 
 // withLiveNumbers is an attempt that runs with what its pod told last. run-controller tells
@@ -32,6 +34,37 @@ export function withLiveNumbers(attempt: TaskAttempt, live: LiveTelemetry): Task
       live: isRuntimeOver ? { ...live, waiting: null } : live,
     },
   };
+}
+
+// LiveByAttempt are the last live numbers of the attempts of a run, each under its keyOf.
+export type LiveByAttempt = ReadonlyMap<string, AttemptLiveNumbers>;
+
+function keyOf({ task_id, attempt }: { task_id: string; attempt: number }): string {
+  return `${task_id}/${attempt}`;
+}
+
+// addLiveNumbers adds what a read told of the attempts of a run (told) to what was known of
+// them. Of two numbers of one attempt the newer stay, as an answer can come after the one to a
+// later read. An attempt the answer leaves out keeps its last ones as long as it goes on in
+// attempts: its end reaches execution-controller before run-controller tells it.
+export function addLiveNumbers(known: LiveByAttempt, told: AttemptLiveNumbers[], attempts: TaskAttempt[]): LiveByAttempt {
+  const goOn = new Set(attempts.filter(isLiveAttempt).map(keyOf));
+  const newest = new Map([...known].filter(([key]) => goOn.has(key)));
+  for (const numbers of told) {
+    const before = known.get(keyOf(numbers));
+    const isOlder = before?.at && numbers.at && numbers.at < before.at;
+    newest.set(keyOf(numbers), isOlder ? before : numbers);
+  }
+  return newest;
+}
+
+// withLiveNumbersOf is attempts with the live numbers known of each (see withLiveNumbers). An
+// attempt nobody told any of stays as run-controller tells it.
+export function withLiveNumbersOf(attempts: TaskAttempt[], known: LiveByAttempt): TaskAttempt[] {
+  return attempts.map((attempt) => {
+    const live = known.get(keyOf(attempt));
+    return live ? withLiveNumbers(attempt, live) : attempt;
+  });
 }
 
 // Progress is how far an attempt has got.

@@ -165,6 +165,19 @@ describe('the mock of the ui API', () => {
     expect(inALongQuery.numbers[1].waiting.milliseconds).toBeGreaterThan(30_000);
   });
 
+  it('serves the live numbers of the attempts of a run that run in one read, as their live output tells them', async () => {
+    const runId = await runIdOf('hourly');
+    const { tasks } = (await request(app).get(`/api/runs/${runId}/tasks?limit=200&offset=0`)).body;
+    const running = tasks.filter((t: any) => t.status === 'running');
+    const { attempts } = (await request(app).get(`/api/runs/${runId}/live-numbers`)).body;
+    expect(attempts.map((a: any) => [a.task_id, a.attempt])).toEqual(running.map((t: any) => [t.task_id, t.attempt]));
+    const [oneAfterTheOther, inALongQuery] = attempts;
+    expect(oneAfterTheOther.queries.length).toBeGreaterThan(5);
+    expect(inALongQuery).toMatchObject({ stage: 'warehouse_time', waiting: { position: 4, kind: 'CREATE' }, at: expect.any(String) });
+    expect(inALongQuery.queries.map((q: any) => q.kind)).toEqual(['SELECT', 'SELECT', 'BEGIN']);
+    expect((await request(app).get(`/api/runs/${await runIdOf('daily')}/live-numbers`)).body).toEqual({ attempts: [] });
+  });
+
   it('serves a schedule graph in the execution order of its fixture', async () => {
     const res = await request(app).get('/api/schedules/crm/graph');
     expect(res.status).toBe(200);

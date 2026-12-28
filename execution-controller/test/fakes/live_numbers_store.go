@@ -41,9 +41,14 @@ func (s *FakeLiveNumbersStore) Keep(_ context.Context, attempt uuid.UUID, number
 	return nil
 }
 
-func (s *FakeLiveNumbersStore) Read(_ context.Context, attempt uuid.UUID) (model.KeptNumbers, bool, error) {
+func (s *FakeLiveNumbersStore) Read(_ context.Context, attempts ...uuid.UUID) (map[uuid.UUID]model.KeptNumbers, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	numbers, found := s.attempts[attempt]
-	return numbers, found, nil
+	held := map[uuid.UUID]model.KeptNumbers{}
+	for _, attempt := range attempts {
+		if numbers, found := s.attempts[attempt]; found {
+			held[attempt] = numbers
+		}
+	}
+	return held, nil
 }

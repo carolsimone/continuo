@@ -53,8 +53,8 @@ func TestLiveNumbersStore_TheKeyExpiresAfterTheLastNumbers(t *testing.T) {
 	short := redis.NewLiveNumbersStore(c, 50*time.Millisecond)
 	require.NoError(t, short.Keep(ctx, attempt, portstest.LiveNumbersExample()))
 	require.Eventually(t, func() bool {
-		_, found, err := short.Read(ctx, attempt)
-		return err == nil && !found
+		held, err := short.Read(ctx, attempt)
+		return err == nil && len(held) == 0
 	}, 5*time.Second, 10*time.Millisecond, "the numbers are gone once their time passed")
 }
 
@@ -71,7 +71,7 @@ func TestLiveNumbersStore_NoOtherLoginReachesTheNumbers(t *testing.T) {
 		t.Cleanup(func() { _ = other.Close() })
 		require.NoError(t, other.Ping(ctx).Err(), "%s logs in", login)
 		s := redis.NewLiveNumbersStore(other, time.Minute)
-		_, _, err := s.Read(ctx, attempt)
+		_, err := s.Read(ctx, attempt)
 		assert.ErrorContains(t, err, "NOPERM", "%s reads the numbers", login)
 		assert.ErrorContains(t, s.Keep(ctx, attempt, portstest.LiveNumbersExample()), "NOPERM", "%s writes the numbers", login)
 	}

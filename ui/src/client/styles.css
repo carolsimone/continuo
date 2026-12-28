@@ -2105,6 +2105,7 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 .system-swatch { flex: none; width: 14px; height: 8px; border-radius: 2px; }
 .system-name { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .system-name b { font-weight: 600; color: #1a1a1a; }
+.system-name__time { color: #64748b; }
 .systems-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 11.5px; color: #475569; }
 .nodes-table thead th.system-head { text-transform: none; letter-spacing: 0; white-space: nowrap; }
 .system-head .system-swatch { width: 12px; height: 7px; }
@@ -2133,6 +2134,8 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 .node-time__what b { font-weight: 600; color: #1a1a1a; }
 .node-time .stage-bar { height: 12px; }
 .node-time .systems-legend { gap: 6px 16px; font-size: 12.5px; color: #334155; }
+/* On a phone a system's time goes under its share where the two do not fit beside each other. */
+.node-time .system-name { flex-wrap: wrap; }
 .node-time__note { margin: 0; font-size: 12px; color: #64748b; }
 
 /* A chart of the last runs, of a node or of a schedule: one bar per run on one scale, whose

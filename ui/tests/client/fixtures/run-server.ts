@@ -1,4 +1,6 @@
+import type { LiveTelemetry } from '../../../src/client/types';
 import type { RunStatus } from '../../../src/server/generated/vocabulary.gen';
+import { IN_RUNTIME, LIVE_NUMBERS } from './attempt-telemetry';
 
 // A task of a run of the server below: the name of its node, which is of the project shop
 // unless another is given, and its status.
@@ -21,9 +23,10 @@ const NO_HISTORY = {
 // ui server do: a run it does not hold is 404 with no tasks and an empty graph, an id that is
 // no run id is 400, Past runs are a page of the runs of a schedule that ended, newest first,
 // and the schedule list has the newest run of each of the schedules in listed. Each task that
-// started has one attempt. It knows no history of a node, so every node's is the empty one of
+// started has one attempt, and one that runs is in its runtime and tells the live numbers in
+// live. It knows no history of a node, so every node's is the empty one of
 // a node with no runs, and what it does not serve is 404. Each run is created a minute after the
-// one added before it. A test changes runs and listed
+// one added before it. A test changes runs, listed and live
 // between two reads, and finds in reads the path of every read the page made.
 // run-server.contract.test.ts holds these answers to those of the ui server, behind which
 // stand the fake services of `npm run dev:mock`: run-controller is a Go process, which cannot
@@ -32,6 +35,7 @@ export class RunServer {
   readonly runs = new Map<string, RunOfServer>();
   readonly listed = new Set(['daily']);
   livePromotionSeq = 1; // every run is of promotion 1
+  live: LiveTelemetry | null = LIVE_NUMBERS; // null when no pod told any yet
   reads: string[] = [];
 
   // add starts a run, which is the newest of its schedule. Each run has a node of its own
@@ -104,9 +108,14 @@ export class RunServer {
         failure_class: task.status === 'failed' ? 'task' : null, failure_reason: task.status === 'failed' ? 'exit_code' : null,
         dispatched_at: '2026-09-01T10:00:01Z', queued_at: '2026-09-01T10:00:01Z', started_at: '2026-09-01T10:00:02Z',
         finished_at: task.status === 'running' ? null : '2026-09-01T10:04:00Z', execution_seconds: null,
-        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null, telemetry: null,
+        error_message: null, log_s3_key: null, run_results_uri: null, dependents_check: null,
+        telemetry: task.status === 'running' ? IN_RUNTIME : null,
       }));
       return json({ attempts, total_count: attempts.length });
+    }
+    if (part === 'live-numbers') {
+      const running = this.live ? tasks.filter(({ status }) => status === 'running') : [];
+      return json({ attempts: running.map(({ task_id, attempt }) => ({ task_id, attempt, ...this.live })) });
     }
     return json({
       nodes: tasks.map(task => ({

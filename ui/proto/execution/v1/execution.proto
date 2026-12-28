@@ -38,6 +38,16 @@ service WorkerQuery {
   // is no id or a cursor that is no entry id.
   rpc WatchOutput(WatchOutputRequest) returns (stream OutputEvent);
 
+  // ListLiveNumbers sends the live numbers execution-controller holds now of the
+  // production attempts the request names, each found by its task and attempt
+  // number: one message per attempt, then the call ends. It answers only
+  // attempts of the caller's tenant, and carries nothing a container printed. An
+  // attempt that sent no numbers, one execution-controller does not hold and one
+  // of another tenant get no message. An attempt that ended keeps its last
+  // numbers for up to an hour. It answers INVALID_ARGUMENT for a task id that is
+  // no id.
+  rpc ListLiveNumbers(ListLiveNumbersRequest) returns (stream AttemptLiveNumbers);
+
   // ReadLog sends the full log of one attempt, found by its task and attempt
   // number (a production attempt) or by its id (a production attempt, or a
   // node of a release check's leg, which has no task of its own), from the
@@ -265,6 +275,19 @@ message ListedQuery {
   optional int64 rows = 6;             // the rows the warehouse reported; unset when it reported none
   bool before_code_start = 7;          // it was sent before the node's code started
   bool failed = 8;                     // it failed
+}
+
+// ListLiveNumbersRequest names the attempts whose live numbers are read.
+message ListLiveNumbersRequest {
+  repeated AttemptRef attempts = 1;
+}
+
+// AttemptLiveNumbers are the newest live numbers of one attempt, with its query
+// list so far: what a WatchOutput call of the attempt sends as numbers and queries.
+message AttemptLiveNumbers {
+  AttemptRef attempt = 1;
+  LiveNumbers numbers = 2;
+  QueryList queries = 3;
 }
 
 // AttemptEnded is the last event of a WatchOutput call: the attempt's status,

@@ -24,6 +24,12 @@ export interface WatchOutputRequest {
   after: string;
 }
 
+// AttemptRef names a production attempt by its task and number.
+export interface AttemptRef {
+  task_id: string;
+  attempt: number;
+}
+
 // OutputWatch is one WatchOutput call: its events arrive as 'data', and it
 // ends with 'end' or 'error'.
 export interface OutputWatch {
@@ -57,15 +63,17 @@ export interface LogRead {
 // ExecutionClient reads execution-controller's internal port: its
 // WorkerQuery service, which lists each worker's connection and the last
 // result of each of its checks, asks a worker to run its checks again,
-// serves the live output of the attempts that run, and reads an attempt's
-// full log from the customer's bucket through its worker; and its
-// StoredFileQuery service, which reads a file continuo stores (a failed
-// attempt's log copy, a fix's edit or diff) as its text, opened with its
-// tenant's key when it is sealed, so the ui holds no key and no S3 client.
+// serves the live output of the attempts that run and the live numbers of many
+// of them at once, and reads an attempt's full log from the customer's bucket
+// through its worker; and its StoredFileQuery service, which reads a file
+// continuo stores (a failed attempt's log copy, a fix's edit or diff) as its
+// text, opened with its tenant's key when it is sealed, so the ui holds no key
+// and no S3 client.
 export interface ExecutionClient {
   listWorkers: (request: Record<string, never>) => Promise<any>;
   runWorkerChecks: (request: { tenant_id: string; worker_id: string }) => Promise<any>;
   watchOutput: (request: WatchOutputRequest) => OutputWatch;
+  listLiveNumbers: (request: { attempts: AttemptRef[] }, metadata: grpc.Metadata) => Promise<any[]>;
   readLog: (request: ReadLogRequest) => LogRead;
   readStoredFile: (key: string) => Promise<string>;
 }
@@ -74,6 +82,10 @@ export interface ExecutionClient {
 // workers page's 10-second poll, so a read execution-controller never answers
 // shows as an error before the next poll starts.
 const LIST_WORKERS_DEADLINE_MS = 5000;
+
+// LIST_LIVE_NUMBERS_DEADLINE_MS bounds one ListLiveNumbers call: a run's page asks again
+// every 5 seconds, so a read that takes longer is of no use any more.
+const LIST_LIVE_NUMBERS_DEADLINE_MS = 5000;
 
 // READ_STORED_FILE_DEADLINE_MS bounds one ReadStoredFile call: long enough for
 // the largest failed-log copy, short enough that a read execution-controller
@@ -100,17 +112,26 @@ export function createExecutionClient(address: string, deadlineMs = LIST_WORKERS
     // A watch has no deadline: it lasts while the attempt runs and the
     // viewer stays.
     watchOutput: (request) => stub.watchOutput(request) as OutputWatch,
+    // One message for each attempt that has live numbers.
+    listLiveNumbers: (request, metadata) =>
+      allMessages(stub.listLiveNumbers(request, metadata, { deadline: Date.now() + LIST_LIVE_NUMBERS_DEADLINE_MS })),
     // A read has no deadline of its own: execution-controller ends it when
     // the worker does not answer, and the route cancels it when the reader
     // leaves.
     readLog: (request) => stub.readLog(request) as LogRead,
-    readStoredFile: (key) =>
-      new Promise((resolve, reject) => {
-        const chunks: Buffer[] = [];
-        const call = files.readStoredFile({ key }, { deadline: Date.now() + READ_STORED_FILE_DEADLINE_MS });
-        call.on('data', (chunk: { data: Buffer }) => chunks.push(chunk.data));
-        call.on('error', reject);
-        call.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-      }),
+    readStoredFile: async (key) => {
+      const chunks = await allMessages(files.readStoredFile({ key }, { deadline: Date.now() + READ_STORED_FILE_DEADLINE_MS }));
+      return Buffer.concat(chunks.map(({ data }) => data)).toString('utf8');
+    },
   };
+}
+
+// allMessages reads a call that streams its answer to the end, and rejects when it fails.
+function allMessages(call: Pick<LogRead, 'on'>): Promise<any[]> {
+  return new Promise((resolve, reject) => {
+    const messages: any[] = [];
+    call.on('data', message => messages.push(message));
+    call.on('error', reject);
+    call.on('end', () => resolve(messages));
+  });
 }

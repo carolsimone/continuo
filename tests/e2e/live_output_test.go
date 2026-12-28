@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -200,10 +201,46 @@ func requireLiveNumbers(t *testing.T, frames []outputFrame) {
 	assert.Equal(t, ended+1, last.Waiting.Position, "the query that runs is the next one")
 }
 
+// requireRunPageNumbers requires that the read the run page makes of its run gives the live
+// numbers of the attempt a, the only one that runs: the same as the viewer's socket gives of
+// the same moment, with the queries of its last queries frame. frames is what the viewer read
+// so far, in the long query. The page reads right after each numbers frame, and both have the
+// same numbers unless the pod told new ones in between.
+func requireRunPageNumbers(t *testing.T, a runningAttempt, viewer *outputSocket, frames []outputFrame) {
+	t.Helper()
+	address := getEnv("UI_HTTP_BASE", "http://ui:8090") + "/api/runs/" + a.runID.String() + "/live-numbers"
+	fieldsOf := func(f outputFrame) map[string]any {
+		var fields map[string]any
+		require.NoError(t, json.Unmarshal([]byte(f.text), &fields))
+		return fields
+	}
+
+	var onPage, inFrame map[string]any
+	more := viewer.read(t, time.Minute, func(fs []outputFrame) bool {
+		if len(fs) == 0 || fs[len(fs)-1].Type != "numbers" {
+			return false
+		}
+		attempts, _ := mustGetJSON(t, address)["attempts"].([]any)
+		require.Len(t, attempts, 1, "the attempts of the run that run")
+		onPage, inFrame = attempts[0].(map[string]any), fieldsOf(fs[len(fs)-1])
+		return onPage["at"] == inFrame["at"]
+	})
+
+	want := map[string]any{"task_id": a.taskID.String(), "attempt": 0.0}
+	for _, f := range append(frames, more...) {
+		if f.Type == "queries" {
+			want["queries"] = fieldsOf(f)["queries"]
+		}
+	}
+	delete(inFrame, "type")
+	maps.Copy(want, inFrame)
+	assert.Equal(t, want, onPage)
+}
+
 // A running node's output reaches a viewer of the ui's live output socket
 // while it runs: the worker's acceptance, its container's start and the line
 // dbt prints as the model starts, and beside them the attempt's live numbers,
-// all before the attempt ends. A viewer that connects again from its last
+// all before the attempt ends. The run page reads the same numbers. A viewer that connects again from its last
 // cursor gets nothing it holds, and once the attempt ends the socket says how
 // its container and the attempt ended.
 func TestE2E_LiveOutput_ARunningNodesOutputReachesTheViewer(t *testing.T) {
@@ -219,7 +256,8 @@ func TestE2E_LiveOutput_ARunningNodesOutputReachesTheViewer(t *testing.T) {
 	verifyK8sAvailable(t, ctx)
 
 	a := startRunningAttempt(t, ctx, clients)
-	frames := openAttemptOutput(t, a.taskID.String(), 0, "").read(t, 3*time.Minute, func(fs []outputFrame) bool {
+	viewer := openAttemptOutput(t, a.taskID.String(), 0, "")
+	frames := viewer.read(t, 3*time.Minute, func(fs []outputFrame) bool {
 		return strings.Contains(printedText(t, fs, "dbt-job"), "START sql table model") && len(inTheLongQuery(fs)) >= 2
 	})
 	var accepted, started, up bool
@@ -233,6 +271,7 @@ func TestE2E_LiveOutput_ARunningNodesOutputReachesTheViewer(t *testing.T) {
 	require.True(t, up, "the worker's connection is up")
 	require.Contains(t, printedText(t, frames, "dbt-job"), deadlineTable, "the model's START line names it")
 	requireLiveNumbers(t, frames)
+	requireRunPageNumbers(t, a, viewer, frames)
 	var status string
 	require.NoError(t, clients.executionDB.GetContext(ctx, &status,
 		`SELECT status FROM deployments WHERE id = $1`, a.deployment))

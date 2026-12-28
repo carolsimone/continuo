@@ -63,11 +63,34 @@ export function gotToRuntime(stages: { stage: string }[]): boolean {
 // 1m 22.310s, 1h 2m 3.004s.
 export function formatMilliseconds(ms: number): string {
   if (ms < 1_000) return `${ms}ms`;
-  const seconds = `${((ms % 60_000) / 1_000).toFixed(3)}s`;
-  const minutes = Math.floor(ms / 60_000);
+  return afterMinutes(Math.floor(ms / 60_000), `${((ms % 60_000) / 1_000).toFixed(3)}s`);
+}
+
+// formatSeconds writes a duration to the second: 41s, 1m 22s, 1h 2m 3s. One under a second
+// has one decimal, 0.4s, and is never 0s unless it took no time.
+export function formatSeconds(ms: number): string {
+  const tenths = Math.round(ms / 100);
+  if (tenths === 0) return ms > 0 ? '<0.1s' : '0s';
+  if (tenths < 10) return `${tenths / 10}s`;
+  const seconds = Math.round(ms / 1_000);
+  return afterMinutes(Math.floor(seconds / 60), `${seconds % 60}s`);
+}
+
+// afterMinutes writes whole minutes, as hours and minutes from an hour on, ahead of the
+// seconds that come on top of them.
+function afterMinutes(minutes: number, seconds: string): string {
   if (minutes === 0) return seconds;
   if (minutes < 60) return `${minutes}m ${seconds}`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m ${seconds}`;
+}
+
+// formatShare writes how much of whole a part is: 39%, with one decimal below 10%, 1.3%. A
+// part that took some time is never 0%.
+function formatShare(part: number, whole: number): string {
+  const share = whole > 0 ? (100 * part) / whole : 0;
+  if (share > 0 && share < 0.1) return '<0.1%';
+  if (share === 0 || Math.round(share * 10) >= 100) return `${Math.round(share)}%`;
+  return `${share.toFixed(1)}%`;
 }
 
 // formatMemory writes an amount of memory in MiB: 393.8 MiB.
@@ -154,17 +177,26 @@ export function hasUnknown({ systems }: TimeSplit): boolean {
   return SYSTEMS.some(s => systems[s].unknown);
 }
 
+// TimeStyle is how the parts of a split are written: "exact" gives each its time to the
+// millisecond, and "shares" its share of the whole first and then its time to the second.
+export type TimeStyle = 'exact' | 'shares';
+
+const FORMAT_TIME: Readonly<Record<TimeStyle, (ms: number) => string>> = { exact: formatMilliseconds, shares: formatSeconds };
+
 // systemTimeText writes what one system spent, as a sum when nobody told all of it:
 // "6.400s + unknown". Time that has no breakdown counts as the runtime's, unless it stands
 // apart, as in a bar and its legend, and the warehouse says that some of it can be its. It is
 // null for a system with no time to tell of, which a page shows as "—", and "unknown" for
 // time of unknown length, so neither looks like a stage that took no time, which is "0ms".
-export function systemTimeText({ systems, noBreakdown }: TimeSplit, system: System, apart = false): string | null {
+export function systemTimeText(
+  { systems, noBreakdown }: TimeSplit, system: System, { apart = false, style = 'exact' as TimeStyle } = {},
+): string | null {
   const { milliseconds, unknown } = systems[system];
+  const format = FORMAT_TIME[style];
   const mark = noBreakdown && noBreakdownMark(noBreakdown.yet);
   return [
-    milliseconds !== null && formatMilliseconds(milliseconds),
-    noBreakdown && system === 'runtime' && !apart && `${formatMilliseconds(noBreakdown.milliseconds)} (${mark})`,
+    milliseconds !== null && format(milliseconds),
+    noBreakdown && system === 'runtime' && !apart && `${format(noBreakdown.milliseconds)} (${mark})`,
     system === 'warehouse' && mark,
     unknown && 'unknown',
   ].filter(Boolean).join(' + ') || null;
@@ -183,33 +215,51 @@ function noBreakdownName(runtime: RuntimeName, yet: boolean): string {
 }
 
 // SplitPart is one part of a split: the time of a system, or the time that has no
-// breakdown. time says how long it is, null when there is none to tell of.
+// breakdown. time says how long it is, null when there is none to tell of. share says how
+// much of the whole it is, null in the exact style and when nobody told a length.
 interface SplitPart {
   kind: System | 'no breakdown';
   name: string;
   milliseconds: number;
   time: string | null;
+  share: string | null;
 }
 
 // splitParts lists the parts of a split in the order in which a bar draws them and a legend
 // names them: the systems, and then the time that has no breakdown. When that is all there is
 // of the runtime, it stands in the runtime's place, so that the colours of Kubernetes and the
 // warehouse, which are hard to tell apart, are never side by side.
-export function splitParts(split: TimeSplit, runtime: RuntimeName): SplitPart[] {
+export function splitParts(split: TimeSplit, runtime: RuntimeName, style: TimeStyle = 'exact'): SplitPart[] {
   const { systems, noBreakdown } = split;
   const parts = SYSTEMS.map((system): SplitPart => ({
     kind: system,
     name: systemLabel(system, runtime),
     milliseconds: systems[system].milliseconds ?? 0,
-    time: systemTimeText(split, system, true),
+    time: systemTimeText(split, system, { apart: true, style }),
+    share: shareText(split, systems[system].milliseconds, style),
   }));
   if (!noBreakdown) return parts;
   const { milliseconds, yet } = noBreakdown;
   const apart: SplitPart = {
-    kind: 'no breakdown', name: noBreakdownName(runtime, yet), milliseconds, time: formatMilliseconds(milliseconds),
+    kind: 'no breakdown',
+    name: noBreakdownName(runtime, yet),
+    milliseconds,
+    time: FORMAT_TIME[style](milliseconds),
+    share: shareText(split, milliseconds, style),
   };
   const runtimeHasTime = parts.some(part => part.kind === 'runtime' && part.time !== null);
   return runtimeHasTime ? [...parts, apart] : parts.map(part => (part.kind === 'runtime' ? apart : part));
+}
+
+// unknownAmount is the time that went to stages of unknown length, written like a part of
+// split; null when they took no time that anybody knows of.
+export function unknownAmount(split: TimeSplit, style: TimeStyle = 'exact'): Pick<SplitPart, 'time' | 'share'> | null {
+  const { unknown } = split;
+  return unknown > 0 ? { time: FORMAT_TIME[style](unknown), share: shareText(split, unknown, style) } : null;
+}
+
+function shareText({ whole }: TimeSplit, milliseconds: number | null, style: TimeStyle): string | null {
+  return style === 'shares' && milliseconds !== null ? formatShare(milliseconds, whole) : null;
 }
 
 // PartKind is what a part of a bar shows: a part of a split, or time of which nobody told
@@ -274,21 +324,24 @@ export function partKindOf(stage: string): PartKind {
 
 // systemParts lays the time of a task's attempts out as the parts of its bar: every part of
 // their split that has a time, and then the time that went to stages of unknown length.
-// currentStage is the stage the task is in now, null when it is in none, and runtime names
-// the runtime of its node.
-export function systemParts(split: TimeSplit, currentStage: string | null, runtime: RuntimeName): BarPart[] {
-  const { unknown } = split;
+// currentStage is the stage the task is in now, null when it is in none, runtime names
+// the runtime of its node, and style says how the parts are written.
+export function systemParts(
+  split: TimeSplit, currentStage: string | null, runtime: RuntimeName, style: TimeStyle = 'exact',
+): BarPart[] {
   const currentKind = currentStage && partKindOf(currentStage);
   const part = (kind: PartKind, milliseconds: number, text: string): BarPart => {
     const current = kind === currentKind;
     return { kind, milliseconds, text: `${text}${current ? ' so far' : ''}`, current };
   };
-  const parts = splitParts(split, runtime)
+  const amountText = ({ share, time }: Pick<SplitPart, 'time' | 'share'>) => [share, time].filter(Boolean).join(' · ');
+  const parts = splitParts(split, runtime, style)
     .filter(({ time }) => time !== null)
-    .map(({ kind, name, milliseconds, time }) => part(kind, milliseconds, `${name} ${time}`));
+    .map(({ kind, name, milliseconds, ...amount }) => part(kind, milliseconds, `${name} ${amountText(amount)}`));
   if (hasUnknown(split)) {
-    const text = unknown > 0 ? `stages of unknown length ${formatMilliseconds(unknown)}` : 'a stage of unknown length';
-    parts.push(part('unknown', unknown, text));
+    const amount = unknownAmount(split, style);
+    const text = amount ? `stages of unknown length ${amountText(amount)}` : 'a stage of unknown length';
+    parts.push(part('unknown', split.unknown, text));
   }
   return parts;
 }
@@ -326,8 +379,8 @@ export function stageText(s: StageTime, live: boolean, runtime: RuntimeName): st
 // wholeTimeText writes the whole time of the attempts split adds up: "so far" while
 // the newest of them goes on, and "+ unknown" when it leaves a time out that nobody
 // recorded.
-export function wholeTimeText({ whole, wholeIncomplete }: TimeSplit, live: boolean): string {
-  return `${formatMilliseconds(whole)}${live ? ' so far' : ''}${wholeIncomplete ? ' + unknown' : ''}`;
+export function wholeTimeText({ whole, wholeIncomplete }: TimeSplit, live: boolean, style: TimeStyle = 'exact'): string {
+  return `${FORMAT_TIME[style](whole)}${live ? ' so far' : ''}${wholeIncomplete ? ' + unknown' : ''}`;
 }
 
 // Stretch is a part of an attempt's whole time, in milliseconds from its start.

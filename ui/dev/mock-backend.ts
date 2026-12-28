@@ -344,7 +344,8 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
     ListTasks: (call, callback) => {
       if (refuseRunId(call.request.run_id, callback, false, state)) return;
       const run = state.runs.get(call.request.run_id);
-      const tasks = run?.tasks ?? [];
+      const { status } = call.request;
+      const tasks = (run?.tasks ?? []).filter((t) => !status || t.status === status);
       callback(null, {
         tasks: page(tasks, call.request.page_size, call.request.page_offset, 200).map((t) => ({
           task_id: t.task_id,
@@ -532,20 +533,27 @@ const MOCK_OUTPUT_LINES = [
 const MOCK_OUTPUT_EVERY_MS = 700;
 const MOCK_NUMBERS_EVERY_MS = 1000;
 
+// numbersNow are the live numbers and the query list of an attempt as its pod tells them now,
+// with how many queries ended; null for an attempt that does not run. They go on from how long
+// the runtime ran when the state was built, startedAt being the moment the mock started.
+function numbersNow({ live, telemetry }: MockAttempt, startedAt: number) {
+  if (!live) return null;
+  const ranBefore = telemetry.stages.find((s) => s.stage === 'runtime')!.milliseconds;
+  const { ended, queries, numbers } = liveNumbersAt(live, ranBefore + (Date.now() - startedAt));
+  return { ended, queries: { queries }, numbers: { at: timestamp(new Date()), ...numbers } };
+}
+
 // tellNumbers sends the live numbers of an attempt that runs at once and then every
-// MOCK_NUMBERS_EVERY_MS, and ahead of them its query list when another query ended. They go
-// on from how long the runtime ran when the state was built, startedAt being the moment the
-// mock started. It gives back what stops it.
+// MOCK_NUMBERS_EVERY_MS, and ahead of them its query list when another query ended. It gives
+// back what stops it.
 function tellNumbers(call: grpc.ServerWritableStream<any, any>, attempt: MockAttempt, startedAt: number): () => void {
   if (!attempt.live) return () => {};
-  const how = attempt.live;
-  const ranBefore = attempt.telemetry.stages.find((s) => s.stage === 'runtime')!.milliseconds;
   let listed = -1;
   const tell = () => {
-    const { ended, queries, numbers } = liveNumbersAt(how, ranBefore + (Date.now() - startedAt));
-    if (ended !== listed) call.write({ queries: { queries } });
+    const { ended, queries, numbers } = numbersNow(attempt, startedAt)!;
+    if (ended !== listed) call.write({ queries });
     listed = ended;
-    call.write({ numbers: { at: timestamp(new Date()), ...numbers } });
+    call.write({ numbers });
   };
   tell();
   const timer = setInterval(tell, MOCK_NUMBERS_EVERY_MS);
@@ -584,13 +592,26 @@ const watchOutput = (state: MockState, startedAt: number) => (call: grpc.ServerW
   });
 };
 
+// listLiveNumbers serves a ListLiveNumbers call: one message for each attempt it names that
+// runs.
+const listLiveNumbers = (state: MockState, startedAt: number) => (call: grpc.ServerWritableStream<any, any>) => {
+  for (const named of call.request.attempts) {
+    const attempt = attemptOf(state, named.task_id, named.attempt);
+    const now = attempt && numbersNow(attempt, startedAt);
+    if (now) call.write({ attempt: named, numbers: now.numbers, queries: now.queries });
+  }
+  call.end();
+};
+
 // WorkerQuery answers the workers of the mock state, read at the moment the
 // state was built, runs a worker's checks again (each check it ran ends now,
 // with its last result), and serves every attempt's live output, with the live
-// numbers of the attempts that run.
+// numbers of the attempts that run, which it also tells many at once.
 function workerQueryHandlers(state: MockState): Record<string, Handler> {
+  const startedAt = Date.now();
   return {
-    WatchOutput: watchOutput(state, Date.now()) as unknown as Handler,
+    WatchOutput: watchOutput(state, startedAt) as unknown as Handler,
+    ListLiveNumbers: listLiveNumbers(state, startedAt) as unknown as Handler,
     RunWorkerChecks: (call, callback) => {
       const w = state.workers.find((x) => x.tenantId === call.request.tenant_id && x.workerId === call.request.worker_id);
       if (!w) {

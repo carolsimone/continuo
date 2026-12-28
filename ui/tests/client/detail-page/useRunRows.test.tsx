@@ -2,8 +2,9 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useRunRows } from '../../../src/client/detail-page/useRunRows';
-import type { RunSummary } from '../../../src/client/types';
-import { anAttempt } from '../fixtures/attempt-telemetry';
+import { useNodeHistory } from '../../../src/client/useNodeHistory';
+import type { LiveTelemetry, RunSummary, TaskAttempt } from '../../../src/client/types';
+import { anAttempt, EVERY_STAGE_KNOWN, IN_RUNTIME, LIVE_NUMBERS } from '../fixtures/attempt-telemetry';
 
 // Only the interval is faked, and the reads run through act: waitFor polls
 // through setInterval, so it cannot be used here.
@@ -202,6 +203,172 @@ describe('useRunRows', () => {
   });
 });
 
+describe('useRunRows and the live numbers', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }); });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const LIVE = '/api/runs/r1/live-numbers';
+  const running = (taskId: string, attempt = 0) => anAttempt({ task_id: taskId, attempt, status: 'running', telemetry: IN_RUNTIME });
+  const told = (taskId: string, over: Partial<LiveTelemetry> = {}, attempt = 0) => ({ task_id: taskId, attempt, ...LIVE_NUMBERS, ...over });
+
+  // The run r1, which goes on until a test says otherwise, with its attempts and what
+  // /live-numbers answers, which a test changes between two polls.
+  function serveRun(attempts: TaskAttempt[]) {
+    const run = { status: 'running', attempts, live: [] as unknown[], liveAnswer: null as (() => unknown) | null };
+    const fetchMock = stubFetch({
+      '/api/runs/r1': () => runAt('r1', run.status),
+      '/api/runs/r1/tasks': () => tasksOf('orders', run.status),
+      '/api/runs/r1/attempts': () => ({ total_count: run.attempts.length, attempts: run.attempts }),
+      [LIVE]: () => (run.liveAnswer ? run.liveAnswer() : { attempts: run.live }),
+    });
+    return { run, fetchMock };
+  }
+  const readRun = () => renderHook(() => useRunRows({ runId: 'r1', hasEnded: false, statusOnly: false, onRun: vi.fn() })).result;
+  const memoryOf = (attempts: TaskAttempt[]) => attempts.map(a => a.telemetry?.live?.memory_bytes ?? null);
+
+  it('gives each attempt that runs the numbers its pod told last, in one read for all of them', async () => {
+    const { run, fetchMock } = serveRun([
+      anAttempt({ task_id: 't1', status: 'failed', telemetry: EVERY_STAGE_KNOWN }), running('t1', 1), running('t2'), running('t3'),
+    ]);
+    run.live = [told('t1', { memory_bytes: 1 }, 1), told('t2', { memory_bytes: 2 })];
+    const rows = readRun();
+    await advance(0);
+    expect(memoryOf(rows.current.attempts)).toEqual([null, 1, 2, null]);
+    // The one that ended, and the one with no numbers yet, are as run-controller tells them.
+    expect(rows.current.attempts[0]).toEqual(run.attempts[0]);
+    expect(rows.current.attempts[3]).toEqual(run.attempts[3]);
+    expect(callsTo(fetchMock, LIVE)).toBe(1);
+
+    run.live = [told('t1', { memory_bytes: 11 }, 1), told('t2', { memory_bytes: 12 }), told('t3', { memory_bytes: 13 })];
+    await advance(5000);
+    expect(memoryOf(rows.current.attempts)).toEqual([null, 11, 12, 13]);
+    expect(callsTo(fetchMock, LIVE)).toBe(2);
+  });
+
+  it('gives an attempt the same numbers as the page of its node does', async () => {
+    const attempt = running('t1');
+    const { run } = serveRun([attempt]);
+    run.live = [told('t1')];
+    const rows = readRun();
+    await advance(0);
+
+    stubFetch({ '/api/nodes/svc/public/orders/runs': () => ({ tasks: [{ task_id: 't1', task_status: 'running', attempts: [attempt] }] }) });
+    const { result: node } = renderHook(() => useNodeHistory({ project: 'svc', schema: 'public', table: 'orders' }, 'run'));
+    await advance(0);
+    act(() => node.current.onNews({ taskId: 't1', attempt: 0, numbers: LIVE_NUMBERS, hasEnded: false }));
+    const onNodePage = node.current.runs[0].attempts![0];
+
+    expect(onNodePage.telemetry!.stages.map(({ stage }) => stage)).toContain('warehouse_time');
+    expect(rows.current.attempts[0].telemetry!.stages).toEqual(onNodePage.telemetry!.stages);
+    expect(rows.current.attempts[0].telemetry!.whole_milliseconds).toBe(onNodePage.telemetry!.whole_milliseconds);
+  });
+
+  it('keeps the last numbers of an attempt that an answer leaves out, until run-controller tells its end', async () => {
+    const { run } = serveRun([running('t1'), running('t2')]);
+    run.live = [told('t1', { memory_bytes: 1 }), told('t2', { memory_bytes: 2 })];
+    const rows = readRun();
+    await advance(0);
+    run.live = [told('t2', { memory_bytes: 3 })];
+    await advance(5000);
+    expect(memoryOf(rows.current.attempts)).toEqual([1, 3]);
+
+    const over = anAttempt({ task_id: 't1', telemetry: EVERY_STAGE_KNOWN });
+    run.attempts = [over, running('t2')];
+    await advance(5000);
+    expect(rows.current.attempts[0]).toEqual(over);
+  });
+
+  it('keeps the newer numbers when an older answer comes after them', async () => {
+    const { run } = serveRun([running('t1')]);
+    const slow = deferred<unknown>();
+    run.liveAnswer = () => slow.promise;
+    const rows = readRun();
+    await advance(0);
+    run.liveAnswer = null;
+    run.live = [told('t1', { memory_bytes: 2, at: '2026-12-26T06:09:15.000Z' })];
+    await advance(5000);
+    slow.resolve({ attempts: [told('t1', { memory_bytes: 1, at: '2026-12-26T06:09:10.000Z' })] });
+    await advance(0);
+    expect(memoryOf(rows.current.attempts)).toEqual([2]);
+  });
+
+  it('keeps the rows and the last numbers when the live numbers cannot be read, and says so until they can', async () => {
+    const { run } = serveRun([running('t1')]);
+    run.live = [told('t1', { memory_bytes: 1 })];
+    const rows = readRun();
+    await advance(0);
+    expect(rows.current.readFailed).toBe(false);
+
+    run.liveAnswer = () => { throw new TypeError('Failed to fetch'); };
+    run.attempts = [running('t1'), running('t2')];
+    await advance(5000);
+    expect(rows.current.readFailed).toBe(true);
+    expect(memoryOf(rows.current.attempts)).toEqual([1, null]);
+
+    run.liveAnswer = null;
+    await advance(5000);
+    expect(rows.current.readFailed).toBe(false);
+  });
+
+  it('reads the rows on time while the live numbers get no answer, and shows them once they do', async () => {
+    const { run, fetchMock } = serveRun([running('t1')]);
+    run.liveAnswer = () => new Promise(() => {});
+    const rows = readRun();
+    await advance(0);
+    expect(rows.current.attempts).toHaveLength(1);
+    await advance(5000);
+    expect(callsTo(fetchMock, '/api/runs/r1/attempts')).toBe(2);
+    run.liveAnswer = null;
+    run.live = [told('t1', { memory_bytes: 1 })];
+    await advance(5000);
+    expect(memoryOf(rows.current.attempts)).toEqual([1]);
+  });
+
+  it('says nothing of a failed read of live numbers once the run has ended', async () => {
+    const { run } = serveRun([running('t1')]);
+    const slow = deferred<unknown>();
+    run.liveAnswer = () => { throw new TypeError('Failed to fetch'); };
+    const rows = readRun();
+    await advance(0);
+    expect(rows.current.readFailed).toBe(true);
+    run.liveAnswer = async () => { await slow.promise; throw new TypeError('Failed to fetch'); };
+    run.status = 'succeeded';
+    await advance(5000);
+    expect(rows.current.readFailed).toBe(false);
+    slow.resolve(null);
+    await advance(5000);
+    expect(rows.current.readFailed).toBe(false);
+  });
+
+  it('asks for no live numbers once the run has ended, nor for a run whose rows are not asked for', async () => {
+    const { run, fetchMock } = serveRun([running('t1')]);
+    readRun();
+    await advance(0);
+    run.status = 'succeeded';
+    await advance(5000);
+    const read = callsTo(fetchMock, LIVE);
+    expect(read).toBe(2); // the poll that sees the run end asks alongside the run's status
+    renderHook(() => useRunRows({ runId: 'r1', hasEnded: true, statusOnly: false, onRun: vi.fn() }));
+    run.status = 'running';
+    renderHook(() => useRunRows({ runId: 'r1', hasEnded: false, statusOnly: true, onRun: vi.fn() }));
+    await advance(15000);
+    expect(callsTo(fetchMock, LIVE)).toBe(read);
+  });
+
+  it('gives the same attempts until a read tells something else', async () => {
+    const { run } = serveRun([running('t1')]);
+    run.live = [told('t1')];
+    const { result, rerender } = renderHook(() => useRunRows({ runId: 'r1', hasEnded: false, statusOnly: false, onRun: vi.fn() }));
+    await advance(0);
+    const before = result.current.attempts;
+    rerender();
+    expect(result.current.attempts).toBe(before);
+  });
+});
+
 describe('useRunRows when a read fails', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }); });
   afterEach(() => {
@@ -373,6 +540,7 @@ describe('useRunRows when a read fails', () => {
       const path = String(input).split('?')[0];
       if (path === '/api/runs/r1') return ok(runAt('r1', status));
       if (path.endsWith('/attempts')) return ok(attemptsOf('t-orders'));
+      if (path.endsWith('/live-numbers')) return ok({ attempts: [] });
       taskReads += 1;
       if (taskReads === 2) return slowTasks.promise;
       return ok(tasksOf('orders', status));
@@ -405,6 +573,7 @@ describe('useRunRows when a read fails', () => {
       const path = String(input).split('?')[0];
       if (path === '/api/runs/r1') return ok(runAt('r1', status));
       if (path.endsWith('/attempts')) return ok(attemptsOf('t-orders'));
+      if (path.endsWith('/live-numbers')) return ok({ attempts: [] });
       taskReads += 1;
       if (taskReads === 2) return slowTasks.promise;
       return ok(tasksOf('orders', status));

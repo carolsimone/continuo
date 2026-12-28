@@ -1,8 +1,11 @@
 import { Router } from 'express';
 import * as grpc from '@grpc/grpc-js';
+import type { AttemptRef, ExecutionClient } from '../clients/execution-client';
 import { GrpcClient, userMetadata } from '../clients/grpc-client';
+import type { TaskStatus } from '../generated/vocabulary.gen';
 import { executionOrderEdges } from './graph-edges';
 import { sendGrpcError } from './grpc-status';
+import { toAttemptLiveNumbers } from './live-numbers';
 import { parseLimit, parseOffset } from './paging';
 import { requireRequestId } from './request-id';
 import { toTaskAttempt } from './task-attempt';
@@ -100,11 +103,32 @@ function toRebasePreview(response: any) {
   };
 }
 
+// An attempt runs while its task is running, and while it is stopping, until its Job has
+// ended.
+const STATUSES_WITH_A_RUNNING_ATTEMPT: readonly TaskStatus[] = ['running', 'stopping'];
+
+// MAX_RUNNING_TASKS is more tasks than run at once in one run. ListTasks has no upper bound of
+// its own.
+const MAX_RUNNING_TASKS = 5000;
+
+// runningAttempts names the attempts of a run that run now: the current one of each task whose
+// attempt runs.
+async function runningAttempts(client: GrpcClient, runId: string): Promise<AttemptRef[]> {
+  const tasks = await Promise.all(STATUSES_WITH_A_RUNNING_ATTEMPT.map(status => new Promise<any[]>((resolve, reject) => {
+    client.listTasks({ run_id: runId, status, page_size: MAX_RUNNING_TASKS }, (err: any, response: any) => (
+      err ? reject(err) : resolve(response.tasks ?? [])
+    ));
+  })));
+  return tasks.flat().map(({ task_id, attempt }) => ({ task_id, attempt }));
+}
+
 // createRunsRouter serves a run, its tasks, attempts and graph, and the
-// commands on one run (rerun, rebase, cancel), all from RunService. A command
+// commands on one run (rerun, rebase, cancel), all from RunService, and the live
+// numbers of the attempts that run, which are execution-controller's (listLiveNumbers;
+// without it that route answers 503). A command
 // that creates a run takes the browser-minted request_id in its JSON body and
 // forwards it, so a repeat of the same action creates no second run.
-export function createRunsRouter(client: GrpcClient) {
+export function createRunsRouter(client: GrpcClient, listLiveNumbers?: ExecutionClient['listLiveNumbers']) {
   const router = Router();
 
   // GET /api/runs?release_id=&kind=&limit=&offset= — the runs a release
@@ -192,6 +216,21 @@ export function createRunsRouter(client: GrpcClient) {
         res.json({ total_count: Number(response.total_count ?? 0), attempts: (response.attempts || []).map(toTaskAttempt) });
       }
     );
+  });
+
+  // GET /api/runs/:id/live-numbers — what the pods of the run's attempts that run
+  // told last, in one read: the live numbers and the query list of each, and nothing
+  // it printed. An attempt with no live numbers yet is left out, and so is one of
+  // another tenant than the caller's.
+  router.get('/:id/live-numbers', async (req, res) => {
+    if (!listLiveNumbers) return res.status(503).json({ error: 'execution-controller is not configured' });
+    try {
+      const attempts = await runningAttempts(client, req.params.id);
+      const held = attempts.length > 0 ? await listLiveNumbers({ attempts }, userMetadata(req)) : [];
+      res.json({ attempts: held.map(toAttemptLiveNumbers) });
+    } catch (err) {
+      sendGrpcError(res, err);
+    }
   });
 
   // GET /api/runs/:id/graph — a run's tasks and dependencies from its own
