@@ -386,7 +386,7 @@ One row per query of an attempt's query list: its queries that ended, as its pod
 | `table_name` | `text` NULL | The table the query is about. NULL when the node's runtime does not name one. |
 | `sent_after_seconds`, `time_seconds` | `double precision` NOT NULL | How long after the start of the main container the query was sent, and how long the runtime then waited for the answer. |
 | `row_count` | `bigint` NULL | The rows the warehouse reported. NULL when it reported none. |
-| `before_code_start`, `failed` | `boolean` NOT NULL | Whether the query was sent before the node's code started, and whether it failed or still waited for its answer when dbt exited. |
+| `before_code_start`, `failed` | `boolean` NOT NULL | Whether the query was sent before the node's code started, and whether it failed or still waited for its answer when the node's runtime exited. |
 
 No column holds a query's text.
 `SaveAttempt` stores the list of the report that ends the attempt with one statement (`storeQueryList` in `run-controller/adapters/postgres/query_list_repository.go`), whatever the number of queries, and an attempt that was given a list keeps that one.

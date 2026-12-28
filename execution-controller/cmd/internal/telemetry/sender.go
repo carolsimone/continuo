@@ -83,9 +83,13 @@ func (s *sender) send(ctx context.Context, exited time.Time) error {
 }
 
 // readRuntime reads what the node's runtime wrote into the telemetry folder
-// since the last send. What cannot be read stays missing.
+// since the last send. What cannot be read stays missing. A last send that is made
+// again tells what the first one told, so nothing is read for it.
 func (s *sender) readRuntime(exited time.Time) {
 	b := &s.attempt.breakdown
+	if b.exited {
+		return
+	}
 	if s.dbt != nil {
 		at := s.machineClock.look(s.clock.now(), time.Now())
 		// A node has one runtime. What another one writes counts for nothing, such as

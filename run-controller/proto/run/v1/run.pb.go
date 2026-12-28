@@ -802,7 +802,7 @@ type ListedQuery struct {
 	Milliseconds          float64                `protobuf:"fixed64,5,opt,name=milliseconds,proto3" json:"milliseconds,omitempty"`                                                  // how long the node's runtime waited for the answer
 	Rows                  *int64                 `protobuf:"varint,6,opt,name=rows,proto3,oneof" json:"rows,omitempty"`                                                             // the rows the warehouse reported; unset when it reported none
 	BeforeCodeStart       bool                   `protobuf:"varint,7,opt,name=before_code_start,json=beforeCodeStart,proto3" json:"before_code_start,omitempty"`                    // it was sent before the node's code started
-	Failed                bool                   `protobuf:"varint,8,opt,name=failed,proto3" json:"failed,omitempty"`                                                               // it failed, or still waited for its answer when dbt exited
+	Failed                bool                   `protobuf:"varint,8,opt,name=failed,proto3" json:"failed,omitempty"`                                                               // it failed, or still waited for its answer when the node's runtime exited
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }

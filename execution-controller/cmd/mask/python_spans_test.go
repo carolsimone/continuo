@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"syscall"
@@ -229,6 +230,60 @@ func TestAQueryOfPythonHasItsPlaceAndItsTimeWhileItWaits(t *testing.T) {
 	ids := waiting.ids(t)
 	maps.Copy(ids, ended.ids(t))
 	assert.Equal(t, ids, last.ids(t), "a query has the same id in every send")
+}
+
+// Two threads of a script can send a query at nearly the same moment, and the one
+// that sent the later one can be first to write it down. Each query keeps the
+// place it got then, so no reader sees one change its number as the node ends.
+func TestAQueryOfPythonKeepsItsPlaceWhicheverThreadWasFirstToWrite(t *testing.T) {
+	t.Parallel()
+	python := startPython(t)
+	python.codeStart(5 * ms)
+	endUpdate := python.send("UPDATE", 20*ms)
+	python.write()
+	endInsert := python.send("INSERT", 19*ms)
+	endUpdate(5 * ms)
+	endInsert(8 * ms)
+	python.write()
+	first := python.firstWith(2)
+	last := python.end()
+
+	assert.Equal(t, []string{"1 UPDATE at 20ms for 5ms", "2 INSERT at 19ms for 8ms"}, first.queries(t, python.started))
+	assert.Equal(t, first.queries(t, python.started), last.queries(t, python.started))
+	assert.Equal(t, first.ids(t), last.ids(t))
+}
+
+// A process the script started can go on after the Python runtime has exited, and
+// write the end of its query down then. The query ended with the runtime, as
+// failed, and counts once, also when the worker takes the last send only later.
+func TestAQueryWhoseEndComesAfterTheRuntimeExitedCountsOnce(t *testing.T) {
+	t.Parallel()
+	written := make(chan struct{})
+	python := startPython(t, func(port *telemetryPort) {
+		port.status = func(r *sent) int {
+			if last := port.lastSends(); len(last) == 0 || r != last[0] {
+				return http.StatusOK
+			}
+			<-written
+			return http.StatusServiceUnavailable
+		}
+	})
+	python.codeStart(5 * ms)
+	end := python.send("SELECT", 10*ms)
+	python.write()
+	python.pod.touch("ended")
+	require.Eventually(t, func() bool { return len(python.port.lastSends()) > 0 }, 10*time.Second, 5*time.Millisecond)
+	end(20*ms, rows(3))
+	python.write()
+	close(written)
+	require.Equal(t, 0, python.wait())
+
+	sends := python.port.lastSends()
+	require.Greater(t, len(sends), 1, "the last send is made again")
+	queries := sends[len(sends)-1].queries(t, python.started)
+	require.Len(t, queries, 1)
+	assert.Regexp(t, `^1 SELECT at 10ms for \S+, failed$`, queries[0])
+	assert.Equal(t, sends[0].queries(t, python.started), queries)
 }
 
 // A Python runtime of version 0.22.0 writes a query down only once it has ended,

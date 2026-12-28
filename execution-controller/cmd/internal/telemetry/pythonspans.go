@@ -102,18 +102,37 @@ func (s *pythonSpan) addTo(b *breakdown, started, took time.Duration) bool {
 	if s.Start <= 0 || s.End < s.Start {
 		return false
 	}
-	if s.Name == pythonCodeStarts {
+	switch s.Name {
+	case pythonCodeStarts:
 		b.startCode(started)
 		return true
+	case pythonQuerySent:
+		q := s.query(pythonQueryKind, started)
+		// Without its trace id the end of the query could not be told from that of
+		// another one.
+		if q == nil || s.TraceID == "" {
+			return false
+		}
+		b.send(s.TraceID, q)
+		return true
 	}
-	kind := nodetelemetry.AttrDBOperationName
-	if s.Name == pythonQuerySent {
-		kind = pythonQueryKind
+	q := s.query(nodetelemetry.AttrDBOperationName, started)
+	if q == nil {
+		return false
 	}
-	q := &query{sent: started, failed: s.Status.Code == tracepb.Status_STATUS_CODE_ERROR}
+	if !b.endAfter(s.TraceID, took, q.rows, q.failed) {
+		b.addEnded(q, started+took)
+	}
+	return true
+}
+
+// query is the query the span tells of, sent at sent, with its kind in the
+// attribute kindKey. It is nil when the span has no kind, which every query has.
+func (s *pythonSpan) query(kindKey string, sent time.Duration) *query {
+	q := &query{sent: sent, failed: s.Status.Code == tracepb.Status_STATUS_CODE_ERROR}
 	for _, a := range s.Attributes {
 		switch a.Key {
-		case kind:
+		case kindKey:
 			q.kind = kindOf(a.Value.Text)
 		case nodetelemetry.AttrDBCollectionName:
 			if len(a.Value.Text) <= tableLimit {
@@ -123,25 +142,8 @@ func (s *pythonSpan) addTo(b *breakdown, started, took time.Duration) bool {
 			q.rows = a.Value.Number
 		}
 	}
-	// Every query has a kind.
 	if q.kind == "" {
-		return false
+		return nil
 	}
-	if s.Name == pythonQuerySent {
-		// Without its trace id the end of the query could not be told from that of
-		// another one.
-		if s.TraceID == "" {
-			return false
-		}
-		b.send(s.TraceID, q)
-		return true
-	}
-	if waiting := b.waiting[s.TraceID]; waiting != nil {
-		waiting.failed = q.failed
-		b.end(s.TraceID, waiting.sent+took, q.rows)
-		return true
-	}
-	b.number(q)
-	b.add(q, started+took)
-	return true
+	return q
 }

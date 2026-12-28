@@ -255,10 +255,10 @@ service RunService {
   // ListAttemptQueries returns the query list of one attempt: its queries that
   // ended, as its pod told them, never their text, or the slowest of them when
   // they are more than a list holds, with how many they are in all and their
-  // totals per kind. A query that still waited for its answer when dbt exited is
-  // one of them, as a failed one. run-controller deletes a list after the days the
-  // install keeps query lists (the chart's nodeTelemetry.queryListDays); state
-  // says when there is no list, and why.
+  // totals per kind. A query that still waited for its answer when the node's
+  // runtime exited is one of them, as a failed one. run-controller deletes a list
+  // after the days the install keeps query lists (the chart's
+  // nodeTelemetry.queryListDays); state says when there is no list, and why.
   // Errors:
   //   INVALID_ARGUMENT - task_id is empty or not a UUID, or attempt is negative.
   //   NOT_FOUND        - the tenant has no such attempt.
@@ -566,7 +566,7 @@ message ListedQuery {
   double milliseconds = 5;             // how long the node's runtime waited for the answer
   optional int64 rows = 6;             // the rows the warehouse reported; unset when it reported none
   bool before_code_start = 7;          // it was sent before the node's code started
-  bool failed = 8;                     // it failed, or still waited for its answer when dbt exited
+  bool failed = 8;                     // it failed, or still waited for its answer when the node's runtime exited
 }
 
 // AttemptStage is one part of an attempt's time, named after the system that

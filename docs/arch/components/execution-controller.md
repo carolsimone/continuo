@@ -754,9 +754,10 @@ The start of the node's code splits the runtime's time into runtime start and ru
 Each send has the queries that ended since the last send the worker took, and the last send has those of the whole attempt: at most 300, the slowest ones, and the totals of each kind over all of them.
 A query's position is its place in the order in which the queries were sent, and no two queries share one.
 Each send but the last also names the query that waits for its answer (`continuo.query.waiting`), by its kind, its position and when it was sent, and of several the one that has waited longest.
-Both runtimes write a query down when they send it, so their lines have that order, except that two threads of a Python script that send at the same moment can write theirs the other way round.
+Both runtimes write a query down when they send it, so a query has its place from then on and keeps it.
+Two threads of a Python script that send at nearly the same moment can write their queries down the other way round, and then these two have each other's places.
 Version 0.22.0 of the Python runtime writes a query down only once it has ended, so for a node on it no send names a waiting query, and until the command has ended its queries have their places in the order in which they ended.
-The last send gives each query of a Python node its final place.
+The last send of such a node gives each query its final place, in the order in which they were sent.
 The process sends times, numbers, words of the span list and names of tables, and no SQL and no message a runtime wrote.
 
 **From the Python runtime** (`pythonspans.go`) the process reads `python-runtime-spans.jsonl`.
@@ -774,6 +775,8 @@ The process passes over every other span, and over one whose start or end is mis
 The runtime creates the file before it sends a query, so an empty file says that it has sent none.
 A file with text but with none of these three spans says nothing, as if there were no file.
 A query that still waits counts as warehouse time so far, and when the command ends it failed at that moment.
+So does one whose end the runtime could not write, or that a process the script forked had sent when it was killed.
+What such a process writes after the first try of the last send counts for nothing.
 On version 0.22.0, which writes no `query sent`, a query that waits counts neither as a query nor as warehouse time, and one that waits when the runtime exits is missing.
 The runtime writes when it sent the query on the machine's clock, and measures how long it took apart from that clock, so the process counts with the setting the clock had when the query was sent.
 

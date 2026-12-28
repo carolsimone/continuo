@@ -337,7 +337,8 @@ continuo's worker, while the node runs and once more when it has ended:
 - when the node's code starts, and when the node's runtime ends
 - the kind, the time and the rows of each query, and its table when the runtime
   names it, but never the SQL
-- for a dbt node, the kind of the query that runs now, and when it was sent
+- the kind of the query that runs now, and when it was sent. On a Python node this
+  needs runtime 0.23.0 or later
 - the CPU time of the node's container, the memory it uses now and the highest
   memory. The memory is read once a second. So a short peak can be missed, and a
   node that runs for less than a second shows too little memory

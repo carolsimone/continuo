@@ -368,9 +368,10 @@ attributes:
     type: double
     unit: s
     meaning: >-
-      The time in which at least one query was waiting for its answer, a query of
-      dbt that still waits included. Every query counts, before and after the
-      node's code starts, and time that several queries share counts once.
+      The time in which at least one query was waiting for its answer, one that
+      still waits included, except with version 0.22.0 of the Python runtime. Every
+      query counts, before and after the node's code starts, and time that several
+      queries share counts once.
     missing: When the queries are missing.
 
   # Its queries.
@@ -472,8 +473,8 @@ attributes:
     meaning: >-
       The query's place among all queries of the attempt, in the order they were
       sent. The first one is 1, and no two queries share a place. On a Python node
-      two queries that were sent at the same moment can change places at the last
-      send. Version 0.22.0 of the Python runtime writes a query down when it ends,
+      two queries that threads sent at nearly the same moment can have each other's
+      places. Version 0.22.0 of the Python runtime writes a query down when it ends,
       so on a node of that version the queries are in the order they ended until the
       last send, and when the worker took none.
     missing: Never.

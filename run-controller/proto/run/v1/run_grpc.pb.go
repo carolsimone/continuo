@@ -288,10 +288,10 @@ type RunServiceClient interface {
 	// ListAttemptQueries returns the query list of one attempt: its queries that
 	// ended, as its pod told them, never their text, or the slowest of them when
 	// they are more than a list holds, with how many they are in all and their
-	// totals per kind. A query that still waited for its answer when dbt exited is
-	// one of them, as a failed one. run-controller deletes a list after the days the
-	// install keeps query lists (the chart's nodeTelemetry.queryListDays); state
-	// says when there is no list, and why.
+	// totals per kind. A query that still waited for its answer when the node's
+	// runtime exited is one of them, as a failed one. run-controller deletes a list
+	// after the days the install keeps query lists (the chart's
+	// nodeTelemetry.queryListDays); state says when there is no list, and why.
 	// Errors:
 	//
 	//	INVALID_ARGUMENT - task_id is empty or not a UUID, or attempt is negative.
@@ -934,10 +934,10 @@ type RunServiceServer interface {
 	// ListAttemptQueries returns the query list of one attempt: its queries that
 	// ended, as its pod told them, never their text, or the slowest of them when
 	// they are more than a list holds, with how many they are in all and their
-	// totals per kind. A query that still waited for its answer when dbt exited is
-	// one of them, as a failed one. run-controller deletes a list after the days the
-	// install keeps query lists (the chart's nodeTelemetry.queryListDays); state
-	// says when there is no list, and why.
+	// totals per kind. A query that still waited for its answer when the node's
+	// runtime exited is one of them, as a failed one. run-controller deletes a list
+	// after the days the install keeps query lists (the chart's
+	// nodeTelemetry.queryListDays); state says when there is no list, and why.
 	// Errors:
 	//
 	//	INVALID_ARGUMENT - task_id is empty or not a UUID, or attempt is negative.

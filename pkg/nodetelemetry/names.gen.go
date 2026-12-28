@@ -62,7 +62,7 @@ const (
 	AttrMemoryPeak = "continuo.memory.peak"
 	// AttrStageTime (double, s) — The stage's own time: the length of the span, less the warehouse time inside it. The stage times of an attempt and its `continuo.warehouse.time` add up to the length of the attempt span. Missing: Never.
 	AttrStageTime = "continuo.stage.time"
-	// AttrWarehouseTime (double, s) — The time in which at least one query was waiting for its answer, a query of dbt that still waits included. Every query counts, before and after the node's code starts, and time that several queries share counts once. Missing: When the queries are missing.
+	// AttrWarehouseTime (double, s) — The time in which at least one query was waiting for its answer, one that still waits included, except with version 0.22.0 of the Python runtime. Every query counts, before and after the node's code starts, and time that several queries share counts once. Missing: When the queries are missing.
 	AttrWarehouseTime = "continuo.warehouse.time"
 	// AttrDBSystemName (string) — The warehouse's engine. The worker adds it from its own settings. OpenTelemetry has no name for DuckDB, so `duckdb` is continuo's. Missing: Never.
 	AttrDBSystemName = "db.system.name"
@@ -74,7 +74,7 @@ const (
 	AttrDBResponseReturnedRows = "db.response.returned_rows"
 	// AttrErrorType (string) — The query failed. The status of its span is then ERROR, with no message. `_OTHER` is OpenTelemetry's value for an error without a type. Missing: When the query did not fail.
 	AttrErrorType = "error.type"
-	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1, and no two queries share a place. On a Python node two queries that were sent at the same moment can change places at the last send. Version 0.22.0 of the Python runtime writes a query down when it ends, so on a node of that version the queries are in the order they ended until the last send, and when the worker took none. Missing: Never.
+	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1, and no two queries share a place. On a Python node two queries that threads sent at nearly the same moment can have each other's places. Version 0.22.0 of the Python runtime writes a query down when it ends, so on a node of that version the queries are in the order they ended until the last send, and when the worker took none. Missing: Never.
 	AttrQueryPosition = "continuo.query.position"
 	// AttrQueryBeforeCodeStart (boolean) — True when the query was sent before the node's code started, and on every query when the code start is missing. Missing: Never.
 	AttrQueryBeforeCodeStart = "continuo.query.before_code_start"
