@@ -754,26 +754,27 @@ The start of the node's code splits the runtime's time into runtime start and ru
 Each send has the queries that ended since the last send the worker took, and the last send has those of the whole attempt: at most 300, the slowest ones, and the totals of each kind over all of them.
 A query's position is its place in the order in which the queries were sent, and no two queries share one.
 Each send but the last also names the query that waits for its answer (`continuo.query.waiting`), by its kind, its position and when it was sent, and of several the one that has waited longest.
-The Python runtime writes a query down only once it has ended, so for a Python node no send names one.
-dbt writes a query down when it sends it, so the lines of its log have that order.
-The Python runtime writes a query down only when it has ended, so that order is known once the command has ended.
-Until then a query of a Python node has its place in the order in which the queries ended, and the last send gives each one its final place.
+Both runtimes write a query down when they send it, so their lines have that order, except that two threads of a Python script that send at the same moment can write theirs the other way round.
+Version 0.22.0 of the Python runtime writes a query down only once it has ended, so for a node on it no send names a waiting query, and until the command has ended its queries have their places in the order in which they ended.
+The last send gives each query of a Python node its final place.
 The process sends times, numbers, words of the span list and names of tables, and no SQL and no message a runtime wrote.
 
 **From the Python runtime** (`pythonspans.go`) the process reads `python-runtime-spans.jsonl`.
 The runtime takes the folder from the same variable, and writes one line when a span ends: the span in OpenTelemetry's JSON.
-A line is about 700 bytes, and the file has no limit of its own, so a script that sends a million queries writes about 700 MB into the folder, which has the size limit of every scratch folder (`WORKER_SCRATCH_SIZE_LIMIT` in `components/worker.md`).
+A query has two lines, about 1,300 bytes together: one when the runtime sends it and one when it has ended.
+The file has no limit of its own, so a script that sends a million queries writes about 1.3 GB into the folder, which has the size limit of every scratch folder (`WORKER_SCRATCH_SIZE_LIMIT` in `components/worker.md`).
 
 | The runtime's span | What the process takes from it |
 |---|---|
 | `node code starts` | The node's code started. |
-| a span with `db.operation.name` | A query: when it was sent and how long it took, its kind, the rows the warehouse reported (`db.response.returned_rows`), its table (`db.collection.name`), and that it failed when the span's status is ERROR. A kind the span list does not name is `OTHER`. The runtime names no table for what the node's script reads, since such a query can join several. The process leaves out a name longer than 1 KiB, so that a send with 300 queries fits the port's body limit. |
+| `query sent` | The runtime sent a query: when, its kind (`continuo.query.kind`) and its table (`db.collection.name`). It waits for its answer until the span of the next row comes. |
+| a span with `db.operation.name` | A query that ended, the one whose `query sent` has the same trace id, or a new one when there is none, as with version 0.22.0: when it was sent and how long it took, its kind, the rows the warehouse reported (`db.response.returned_rows`), its table (`db.collection.name`), and that it failed when the span's status is ERROR. A kind the span list does not name is `OTHER`. The runtime names no table for what the node's script reads, since such a query can join several. The process leaves out a name longer than 1 KiB, so that a send with 300 queries fits the port's body limit. |
 
 The process passes over every other span, and over one whose start or end is missing.
 The runtime creates the file before it sends a query, so an empty file says that it has sent none.
-A file with text but with neither of these two spans says nothing, as if there were no file.
-A query is in the file only once it has ended.
-So one that still waits counts neither as a query nor as warehouse time, and one that waits when the runtime exits is missing.
+A file with text but with none of these three spans says nothing, as if there were no file.
+A query that still waits counts as warehouse time so far, and when the command ends it failed at that moment.
+On version 0.22.0, which writes no `query sent`, a query that waits counts neither as a query nor as warehouse time, and one that waits when the runtime exits is missing.
 The runtime writes when it sent the query on the machine's clock, and measures how long it took apart from that clock, so the process counts with the setting the clock had when the query was sent.
 
 **From dbt** (`dbtlog.go`) the process reads the log dbt v1 writes, `dbt.log`, when `DBT_LOG_PATH` names the folder, `DBT_LOG_FORMAT_FILE` is `json` and `DBT_LOG_LEVEL_FILE` is `debug`.
@@ -1053,7 +1054,7 @@ execution-controller reads no warehouse or storage Secret name, so an install se
   Env vars set on every validation container: `DBT_TARGET_SCHEMA` (= candidate schema), `TABLE_NAME` (the node's `relation_name` from `validation.requested:v1` when set, else its `table_name`, so every op builds or checks the relation dbt writes, while the seed-build Job and production tasks keep `dbt --select <table_name>`), `RELEASE_ID`, `NODE_ID`, `PROJECT_NAME`, `SCHEMA`, `JOB_NAME`, `VALIDATION_OP`, `PROD_SCHEMA`.
   The warehouse connection arrives through the `warehouse` role of the node's project, or the releasing project's `warehouse_verify` role for a node the fix changed (see "Secret roles").
   The runtime container of a staged op gets its file's path (`CANDIDATE_SQL_PATH` or `CANDIDATE_SPEC_PATH`) and `CANDIDATE_TABLES` (a JSON array of `[schema, relation]` pairs, `[]` when empty) and no storage keys; only a `python-csv` node's runtime container keeps them, after every plain value, to read its CSV file's header.
-  The chart's default `validation.imageTag` is continuo-python-runtime v0.22.0, and its floor is v0.20.0, the first runner that has the `check_seed` op a seed's check runs; v0.19.0 is the first that has the `tables_exist` op a table check runs, and v0.18.1 the first that reads a staged file, points its upstream tables at the candidate schema and finds a candidate schema that is there without creating it, which a fix's nodes need, since they run with the project's verify login, which may create no schema.
+  The chart's default `validation.imageTag` is continuo-python-runtime v0.23.0, and its floor is v0.20.0, the first runner that has the `check_seed` op a seed's check runs; v0.19.0 is the first that has the `tables_exist` op a table check runs, and v0.18.1 the first that reads a staged file, points its upstream tables at the candidate schema and finds a candidate schema that is there without creating it, which a fix's nodes need, since they run with the project's verify login, which may create no schema.
 
   **Table check** (`tableCheckPod`, `tableCheckParamsOf`): the pod's one container, `dbt-job`, runs `VALIDATION_IMAGE` under the `nonroot` profile with the explicit command `["continuo-runtime","validation-op"]` and the env `RELEASE_ID`, `NODE_ID` (the project), `PROJECT_NAME`, `JOB_NAME`, `VALIDATION_OP=tables_exist` and `TABLES`, a JSON array of the `<schema>.<table>` it asks about, in the order of `job_params.tables`.
   It names the `warehouse` role of the project whose tables it asks about (see "Secret roles"), no file, no scratch folder but its `/tmp` and no candidate schema; a table check whose row names no table is refused for good.

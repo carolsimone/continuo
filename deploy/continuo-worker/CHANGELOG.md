@@ -12,6 +12,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ### Changed
 
+- The default validation image is `v0.23.0` (`validation.imageTag`, was `v0.22.0`). The floor stays `v0.20.0`, so a tag you set keeps working. MINOR.
 - One attempt sends the cluster's API server about 15 requests instead of about 12: the worker reads each log again after its container ended, most often once. With short Jobs, keep `worker.kubeClientQPS` at least 2 times `worker.jobCapacity`, as the defaults do (100 and 50); it was 1.5 times. No value changes. PATCH.
 
 ### Fixed

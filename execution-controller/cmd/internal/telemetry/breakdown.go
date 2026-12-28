@@ -19,11 +19,12 @@ type breakdown struct {
 	// codeStart is when the node's code started, once codeStarted.
 	codeStart   time.Duration
 	codeStarted bool
-	// count is how many queries the runtime told of: dbt tells of a query when it
-	// sends it, and the Python runtime once it has ended.
+	// count is how many queries the runtime told of. A runtime tells of a query when
+	// it sends it, but version 0.22.0 of the Python runtime once it has ended.
 	count int64
-	// waiting are the queries without an answer yet, by the thread of the runtime
-	// that waits for it. Only dbt tells of them.
+	// waiting are the queries without an answer yet, by what the runtime tells them
+	// apart: dbt by the thread that waits, and the Python runtime by the query's
+	// trace id.
 	waiting map[string]*query
 	// waited has the time each query that ended was waiting.
 	waited periods
@@ -40,7 +41,7 @@ type query struct {
 	spanID []byte
 	// position is the query's place among all of the attempt's, from 1, in the
 	// order they were sent. Until the Python runtime exits, its queries are in the
-	// order they ended.
+	// order in which it told of them.
 	position int64
 	kind     string
 	// table is empty when the runtime names none.
@@ -76,22 +77,21 @@ func (b *breakdown) number(q *query) {
 	_, _ = rand.Read(q.spanID)
 }
 
-// send notes that thread sent a query of the kind at at. A query it still
-// waited for has failed.
-func (b *breakdown) send(thread, kind string, at time.Duration) {
-	b.fail(thread, at)
+// send notes that the runtime sent q, and waits for it under key. A query that
+// still waited under key has failed.
+func (b *breakdown) send(key string, q *query) {
+	b.fail(key, q.sent)
 	if b.waiting == nil {
 		b.waiting = map[string]*query{}
 	}
-	q := &query{kind: kind, sent: at}
 	b.number(q)
-	b.waiting[thread] = q
+	b.waiting[key] = q
 }
 
-// answer notes that the query thread waits for, if any, was answered at at, with
-// the rows the warehouse reported, and that the runtime says it took took.
-func (b *breakdown) answer(thread string, at, took time.Duration, rows *int64) {
-	q := b.waiting[thread]
+// answer notes that the query that waits under key, if any, was answered at at,
+// with the rows the warehouse reported, and that the runtime says it took took.
+func (b *breakdown) answer(key string, at, took time.Duration, rows *int64) {
+	q := b.waiting[key]
 	if q == nil {
 		return
 	}
@@ -100,23 +100,23 @@ func (b *breakdown) answer(thread string, at, took time.Duration, rows *int64) {
 		// The time from the query to its answer is the better one then.
 		at = q.sent + took
 	}
-	b.end(thread, at, rows)
+	b.end(key, at, rows)
 }
 
-// fail notes that the query thread waits for, if any, ended without an answer
+// fail notes that the query that waits under key, if any, ended without an answer
 // at at.
-func (b *breakdown) fail(thread string, at time.Duration) {
-	if q := b.waiting[thread]; q != nil {
+func (b *breakdown) fail(key string, at time.Duration) {
+	if q := b.waiting[key]; q != nil {
 		q.failed = true
-		b.end(thread, at, nil)
+		b.end(key, at, nil)
 	}
 }
 
 // failAll notes that every query that still waits ended without an answer at
 // at.
 func (b *breakdown) failAll(at time.Duration) {
-	for thread := range b.waiting {
-		b.fail(thread, at)
+	for key := range b.waiting {
+		b.fail(key, at)
 	}
 }
 
@@ -130,7 +130,9 @@ func (b *breakdown) exit(at time.Duration) {
 
 // numberBySent gives each query its place in the order they were sent. dbt writes
 // a query down when it sends it, so its queries have these places from the start.
-// The Python runtime writes one down once it has ended.
+// Version 0.22.0 of the Python runtime writes one down once it has ended, and a
+// later one can write two that its threads send at the same moment the other way
+// round.
 func (b *breakdown) numberBySent() {
 	slices.SortFunc(b.slowest, func(a, b *query) int {
 		return cmp.Or(cmp.Compare(a.sent, b.sent), cmp.Compare(a.position, b.position))
@@ -143,11 +145,11 @@ func (b *breakdown) numberBySent() {
 	}
 }
 
-// end notes that the query thread waits for ended at at, with the rows the
+// end notes that the query that waits under key ended at at, with the rows the
 // warehouse reported.
-func (b *breakdown) end(thread string, at time.Duration, rows *int64) {
-	q := b.waiting[thread]
-	delete(b.waiting, thread)
+func (b *breakdown) end(key string, at time.Duration, rows *int64) {
+	q := b.waiting[key]
+	delete(b.waiting, key)
 	q.rows = rows
 	b.add(q, at)
 }

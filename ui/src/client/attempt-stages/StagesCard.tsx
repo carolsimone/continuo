@@ -121,11 +121,6 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
           })}
         </ol>
       </div>
-      {liveNumbers && runtime === 'Python' && queryCount !== null && (
-        <p className="stages-card__note">
-          Python tells of a query once it has ended. Until then its time counts as Python work.
-        </p>
-      )}
       {split.unknown > 0 && (
         <p className="stages-card__note">
           {continuoLeaseWaitUnknown ? 'The other stages' : 'The stages'} marked unknown

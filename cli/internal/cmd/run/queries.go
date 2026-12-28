@@ -77,11 +77,11 @@ Output (stdout, JSON):
     deleted       the list was older than this install keeps query lists (90 days, unless
                   its admin set another number); the totals stay
   total_count counts the queries that ended, as the attempt's pod told them, and totals
-  adds them up per kind. A query that still waited for its answer when dbt exited counts
-  as one that failed. One that still ran when the Python runtime exited is in neither.
-  Nor are the last queries of a main container that was killed at once, such as for its
-  memory. When total_count exceeds the length of "queries", the list holds the slowest
-  ones, at most 300 of them.
+  adds them up per kind. A query that still waited for its answer when dbt or the Python
+  runtime exited counts as one that failed; with continuo-python-runtime 0.22.0 it is in
+  neither. Nor are the last queries of a main container that was killed at once, such as
+  for its memory. When total_count exceeds the length of "queries", the list holds the
+  slowest ones, at most 300 of them.
   The list is in the order the queries were sent. position is a query's place among all
   the attempt's queries, from 1. kind is its first SQL keyword, such as SELECT, or OTHER.
   table is the table it is about, omitted when the node's runtime named none: dbt never
@@ -90,7 +90,7 @@ Output (stdout, JSON):
   and milliseconds how long the attempt waited for its answer. rows is omitted when the
   warehouse reported none. before_code_start is true for a query sent before the node's
   code started, such as the ones dbt sends for itself. failed is true for one that failed,
-  or still waited for its answer when dbt exited.
+  or still waited for its answer when the node's runtime exited.
   continuo never keeps the text of a query.
 
 Errors:

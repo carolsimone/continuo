@@ -27,7 +27,7 @@ const (
 	SpanRuntime = "runtime"
 	// SpanContinuoEnd — The telemetry process sends what is left, and the worker seals the exit record and sends it. On continuo's own pages this stage is a little longer, because there it ends when run-controller has recorded the attempt's end. It starts when the node's runtime exits and ends when execution-controller has stored the attempt's exit record. Missing: When the attempt ended before this stage.
 	SpanContinuoEnd = "continuo end"
-	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. When dbt exits while a query waits, the query ends there, as failed. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing. A query has no span until it ends, so it has none when the main container was killed before a send carried it, or when the Python runtime exited while it waited. No query of an attempt has one when the main container was killed at once after the worker restarted and may have lost some of them. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`. `continuo.query.count` says how many there were.
+	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. When the runtime exits while a query waits, the query ends there, as failed. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing. A query has no span until it ends, so it has none when the main container was killed before a send carried it, or when version 0.22.0 of the Python runtime exited while it waited. No query of an attempt has one when the main container was killed at once after the worker restarted and may have lost some of them. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`. `continuo.query.count` says how many there were.
 )
 
 // The attributes.
@@ -74,7 +74,7 @@ const (
 	AttrDBResponseReturnedRows = "db.response.returned_rows"
 	// AttrErrorType (string) — The query failed. The status of its span is then ERROR, with no message. `_OTHER` is OpenTelemetry's value for an error without a type. Missing: When the query did not fail.
 	AttrErrorType = "error.type"
-	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1, and no two queries share a place. On a Python node this order is known only at the last send, because the Python runtime writes a query down when it ends. Until then, and when the worker took no last send, the queries are in the order they ended. Missing: Never.
+	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1, and no two queries share a place. On a Python node two queries that were sent at the same moment can change places at the last send. Version 0.22.0 of the Python runtime writes a query down when it ends, so on a node of that version the queries are in the order they ended until the last send, and when the worker took none. Missing: Never.
 	AttrQueryPosition = "continuo.query.position"
 	// AttrQueryBeforeCodeStart (boolean) — True when the query was sent before the node's code started, and on every query when the code start is missing. Missing: Never.
 	AttrQueryBeforeCodeStart = "continuo.query.before_code_start"
@@ -224,7 +224,7 @@ const (
 	EventNodeCodeStart = "continuo.node.code_start"
 	// EventQueryTotals — The queries of one kind that ended so far, added up, the ones with no query span included. Each kind has its own event, whose time is the time of the send. Missing: Until the attempt's first query ends, and when the queries are missing.
 	EventQueryTotals = "continuo.query.totals"
-	// EventQueryWaiting — The query that waits for its answer, with its kind and its place. Of several, the one that has waited longest. The event's time is when the query was sent. Missing: When no query waits, on the last send, and when the queries are missing. It is always missing on a Python node, because the Python runtime writes a query down when it ends.
+	// EventQueryWaiting — The query that waits for its answer, with its kind and its place. Of several, the one that has waited longest. The event's time is when the query was sent. Missing: When no query waits, on the last send, and when the queries are missing. It is always missing with version 0.22.0 of the Python runtime, which writes a query down when it ends.
 	EventQueryWaiting = "continuo.query.waiting"
 )
 

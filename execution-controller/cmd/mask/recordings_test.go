@@ -143,13 +143,15 @@ func TestTheLastSendTellsWhatRecordedSpansOfPythonHold(t *testing.T) {
 			// This holds for every engine and version, so -update cannot hide it.
 			queries := last.queries(t, from)
 			assert.Contains(t, told, "\ncode start at ")
-			assert.Len(t, queries, len(spans)-1, "every span but the one of the code start is a query")
+			ended := slices.DeleteFunc(slices.Clone(spans), func(span *tracepb.Span) bool { return span.GetKind() != tracepb.Span_SPAN_KIND_CLIENT })
+			assert.Len(t, spans, 1+2*len(ended), "the code start, and each query as it was sent and as it ended")
+			assert.Len(t, queries, len(ended))
 			assert.Len(t, having(queries, ", 3 rows"), 2, "the read and the write")
 			assert.Len(t, having(queries, " INSERT analytics.orders at "), 1)
 			require.Len(t, having(queries, ", failed"), 1)
 			assert.Regexp(t, `^\d+ SELECT at \S+ for \S+, failed$`, having(queries, ", failed")[0])
 			names := slices.Clone(namesOfTheSpanList)
-			for _, span := range spans {
+			for _, span := range ended {
 				if table := valueOf(span.GetAttributes(), nodetelemetry.AttrDBCollectionName); table != nil {
 					names = append(names, table.GetStringValue(), span.GetName())
 				}

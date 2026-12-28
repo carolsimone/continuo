@@ -235,14 +235,10 @@ describe('StagesCard', () => {
       expect(container.querySelector('.stages-card__live')).toBeNull();
     });
 
-    it('says of a Python node that its queries are told once they have ended', () => {
-      const { container, rerender } = render(card(live({ stage: 'runtime_work', waiting: null }), {}, 'Python'));
-      const note = () => container.querySelector('.stages-card__note')?.textContent;
-      expect(note()).toBe('Python tells of a query once it has ended. Until then its time counts as Python work.');
-      rerender(card(live(LIVE_NO_BREAKDOWN), {}, 'Python'));
-      expect(note()).toBeUndefined();
-      rerender(card(live()));
-      expect(note()).toBeUndefined();
+    it('names the query a Python node waits for, and has no note on it', () => {
+      const { container } = render(card(live(), {}, 'Python'));
+      expect(container.querySelector('.stages-card__waiting')?.textContent).toBe('query 2 (CREATE) running 9.800s');
+      expect(container.querySelector('.stages-card__note')).toBeNull();
     });
   });
 
