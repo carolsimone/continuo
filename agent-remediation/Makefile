@@ -8,9 +8,12 @@ test:
 test-unit:
 	go test -v -short ./...
 
-# Run integration tests against a clean, externally migrated POSTGRES_* database.
+# Run integration tests against a clean, externally migrated POSTGRES_* database
+# and the MinIO at MINIO_TEST_ENDPOINT (`make test-go COMPONENT=agent-remediation`
+# at the root starts both and sets them). -count=1 runs them every time: go's
+# test cache does not see that a database changed.
 test-integration:
-	REQUIRE_TEST_DEPS=1 go test -v -tags integration ./... -timeout 5m
+	REQUIRE_TEST_DEPS=1 go test -v -tags integration -count=1 ./... -timeout 5m
 
 # Run full test suite with coverage (used in CI)
 test-ci:

@@ -552,6 +552,10 @@ test-topology:
 # them) and remembers them for later runs, a stack of the worktree is reused, a
 # named port wins, no free port fails before anything starts, PKGS, RUN and
 # SKIP_DEPS narrow a run, and each one-shot job is rebuilt.
+# test-integration-targets_test.sh runs every Go component's test-integration
+# target with a stub go: it runs every package with -tags integration, and one
+# package at a time where test-go does; where a test needs a live dependency, it
+# fails without that dependency and never repeats a cached pass.
 # pick-test-ports_test.sh runs the script that chooses those ports with a stub
 # probe and compose: the defaults, else the ports remembered, else an offset of
 # the defaults that the worktree's name gives, each set whole; a named port is
@@ -702,6 +706,7 @@ guards:
 	bash scripts/check-dead-go.sh
 	bash scripts/check-dead-go_test.sh
 	bash scripts/test-go-env_test.sh
+	bash scripts/test-integration-targets_test.sh
 	bash scripts/pick-test-ports_test.sh
 	bash scripts/flake-check_test.sh
 	bash scripts/check-ci-alignment.sh

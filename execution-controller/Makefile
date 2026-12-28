@@ -20,10 +20,15 @@ test-unit:
 	@echo "Running the shared fakes' contract tests (no Docker required)..."
 	go test -v ./test/fakes/ -timeout 2m
 
-# Run integration tests against the externally migrated execution-controller database.
+# Run integration tests against the externally migrated execution-controller
+# database the POSTGRES_* settings name, the Redis that REDIS_ADDR and
+# REDIS_PASSWORD name and the MinIO at MINIO_TEST_ENDPOINT (`make test-go
+# COMPONENT=execution-controller` at the root starts them and sets them).
+# -count=1 runs them every time: go's test cache does not see that a database
+# changed.
 test-integration:
 	@echo "Running integration tests..."
-	REQUIRE_TEST_DEPS=1 go test -tags integration -v ./... -timeout 5m
+	REQUIRE_TEST_DEPS=1 go test -tags integration -count=1 -v ./... -timeout 5m
 
 # Format code
 fmt:

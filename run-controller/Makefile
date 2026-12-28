@@ -8,9 +8,13 @@ test:
 test-unit:
 	go test -v -short ./...
 
-# Run integration tests against the migrated run-controller database the POSTGRES_* settings name.
+# Run integration tests against the migrated run-controller database the
+# POSTGRES_* settings name and the Redis that REDIS_ADDR and REDIS_PASSWORD name
+# (`make test-go COMPONENT=run-controller` at the root starts both and sets
+# them). With either missing the tests fail. -count=1 runs them every time: go's
+# test cache does not see that a database changed.
 test-integration:
-	go test -v ./test/... -timeout 5m
+	REQUIRE_TEST_DEPS=1 go test -v -tags integration -count=1 ./... -timeout 5m
 
 # Run full test suite with coverage (used in CI)
 test-ci:

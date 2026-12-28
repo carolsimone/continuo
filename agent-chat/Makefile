@@ -10,9 +10,11 @@ test-unit:
 
 # Run integration tests against the Flyway-built agent-chat database.
 # Point POSTGRES_HOST/PORT/DB/USER/PASSWORD at it, or run `make test-go COMPONENT=agent-chat`
-# from the repository root, which starts and migrates it.
+# from the repository root, which starts and migrates it. With no database the
+# tests fail. -count=1 runs them every time: go's test cache does not see that a
+# database changed.
 test-integration:
-	go test -v -tags integration ./... -timeout 5m
+	REQUIRE_TEST_DEPS=1 go test -v -tags integration -count=1 ./... -timeout 5m
 
 # Run full test suite with coverage (used in CI)
 test-ci:
