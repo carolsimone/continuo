@@ -10,6 +10,10 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/registry.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/stack-images.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/kindnet.sh"
 
+# A cold setup takes about 21 GB of Docker's disk with every image pulled, and
+# more when it builds them.
+bash "$(dirname "${BASH_SOURCE[0]}")/docker-disk-check.sh" 25
+
 # Ensure 'docker compose' plugin is available (macOS/Colima ships only the
 # standalone docker-compose binary; CI runners ship only the plugin).
 if ! docker compose version &>/dev/null 2>&1; then
