@@ -43,11 +43,29 @@ type chatMessage struct {
 	Approved *bool  `json:"approved,omitempty"`
 	Code     string `json:"code,omitempty"`
 	Message  string `json:"message,omitempty"`
+	// Messages holds the replayed messages of a history frame.
+	Messages []chatHistoryMessage `json:"messages,omitempty"`
 }
 
-// dialChatWS opens a WebSocket connection to the ui /ws/chat endpoint.
-// UI_HTTP_BASE defaults to http://ui:8090 (compose DNS, matching other e2e tests).
+// chatHistoryMessage is one replayed message of a history frame.
+type chatHistoryMessage struct {
+	Role    string `json:"role"`
+	Text    string `json:"text,omitempty"`
+	Command string `json:"command,omitempty"`
+}
+
+// dialChatWS opens a WebSocket connection to the ui /ws/chat endpoint, which
+// starts a new thread.
 func dialChatWS(t *testing.T) *websocket.Conn {
+	t.Helper()
+	return dialChatThreadWS(t, "")
+}
+
+// dialChatThreadWS opens a WebSocket connection to the ui /ws/chat endpoint for
+// a stored thread, as a browser does after a reload. An empty threadID starts a
+// new thread.
+// UI_HTTP_BASE defaults to http://ui:8090 (compose DNS, matching other e2e tests).
+func dialChatThreadWS(t *testing.T, threadID string) *websocket.Conn {
 	t.Helper()
 	base := getEnv("UI_HTTP_BASE", "http://ui:8090")
 
@@ -62,6 +80,9 @@ func dialChatWS(t *testing.T) *websocket.Conn {
 		u.Scheme = "wss"
 	}
 	u.Path = "/ws/chat"
+	if threadID != "" {
+		u.RawQuery = url.Values{"threadId": {threadID}}.Encode()
+	}
 
 	// AUTH_MODE=dev: no Origin check, no cookie needed.
 	dialer := websocket.Dialer{
@@ -150,6 +171,39 @@ func TestChat_StatusQuestionAnswered(t *testing.T) {
 	final := expectFrame(t, conn, "final")
 	require.Contains(t, final.Text, "DONE",
 		"final text should contain 'DONE', got: %q", final.Text)
+}
+
+// TestChat_AReopenedThreadShowsTheCommandOfTheLiveCall verifies that a thread
+// opened again shows a tool call by the command the live call showed.
+//
+// Path: a status question runs one command → the socket closes → a second
+// socket names the thread → agent-chat reads it from Postgres → the ui relays
+// the history frame.
+func TestChat_AReopenedThreadShowsTheCommandOfTheLiveCall(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping E2E test in short mode")
+	}
+
+	question := fmt.Sprintf("how is %s", testScheduleName)
+	command := "continuo schedule status " + testScheduleName
+
+	conn := dialChatWS(t)
+	thread := expectFrame(t, conn, "thread")
+	require.NotEmpty(t, thread.ThreadID, "thread frame must carry a non-empty threadId")
+	sendJSON(t, conn, chatMessage{Type: "user_message", Text: question})
+	tool := expectFrame(t, conn, "tool")
+	require.Equal(t, command, tool.Command)
+	final := expectFrame(t, conn, "final")
+	require.NoError(t, conn.Close())
+
+	reopened := dialChatThreadWS(t, thread.ThreadID)
+	require.Equal(t, thread.ThreadID, expectFrame(t, reopened, "thread").ThreadID)
+	history := expectFrame(t, reopened, "history")
+	require.Equal(t, []chatHistoryMessage{
+		{Role: "user", Text: question},
+		{Role: "tool", Command: command},
+		{Role: "assistant", Text: final.Text},
+	}, history.Messages)
 }
 
 // TestChat_ScheduleRunRequiresConfirmAndRuns verifies that a request to start a

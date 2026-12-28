@@ -153,6 +153,18 @@ func waitFor(t *testing.T, sink *recordingSink, want string) {
 	t.Fatalf("event %q never emitted; got %v", want, sink.snapshot())
 }
 
+// waitForConfirmID returns the ID of the next confirmation the session asks for.
+func waitForConfirmID(t *testing.T, sink *recordingSink) uuid.UUID {
+	t.Helper()
+	select {
+	case id := <-sink.confirmIDs:
+		return id
+	case <-time.After(2 * time.Second):
+		t.Fatalf("no confirmation was asked for; got %v", sink.snapshot())
+		return uuid.Nil
+	}
+}
+
 func newTestSession(t *testing.T, provider *scriptedProvider, exec *fakeExecutor, defs map[string]ports.ToolDef) (*Session, *recordingSink, *repositorytest.FakeThreadRepository) {
 	repo := repositorytest.NewFakeThreadRepository()
 	s, sink := startSession(t, repo, provider, exec, defs, "", 50*time.Millisecond)
@@ -247,7 +259,7 @@ func TestSession_MutatingToolWaitsForApproval(t *testing.T) {
 	s, sink, _ := newTestSession(t, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef})
 
 	s.Enqueue("run daily")
-	id := <-sink.confirmIDs
+	id := waitForConfirmID(t, sink)
 	assert.Empty(t, exec.calls)
 	s.Confirm(id, true)
 	waitFor(t, sink, "final:Started.")
@@ -263,7 +275,7 @@ func TestSession_DenialFeedsRefusalToModel(t *testing.T) {
 	s, sink, _ := newTestSession(t, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef})
 
 	s.Enqueue("run daily")
-	id := <-sink.confirmIDs
+	id := waitForConfirmID(t, sink)
 	s.Confirm(id, false)
 	waitFor(t, sink, "final:Understood, not starting it.")
 	assert.Empty(t, exec.calls)
@@ -278,7 +290,7 @@ func TestSession_ConfirmExpiryCountsAsDenial(t *testing.T) {
 	s, sink, _ := newTestSession(t, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef})
 
 	s.Enqueue("run daily")
-	<-sink.confirmIDs
+	waitForConfirmID(t, sink)
 	waitFor(t, sink, "final:Request expired.")
 	assert.Empty(t, exec.calls)
 }
@@ -486,7 +498,7 @@ func TestSession_ResumeApprovalRunsToolAndContinues(t *testing.T) {
 	s, sink := startSession(t, repo, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef}, threadID.String(), 5*time.Minute)
 
 	// Resume re-offers the pending confirmation after replaying history.
-	id := <-sink.confirmIDs
+	id := waitForConfirmID(t, sink)
 	assert.Equal(t, actionID, id, "the resumed confirmation must reference the persisted action")
 	assert.Contains(t, sink.snapshot(), "history")
 	assert.Empty(t, exec.calls, "the tool must not run before approval")
@@ -522,7 +534,7 @@ func TestSession_ResumeDenialRecordsRefusalAndContinues(t *testing.T) {
 	exec := &fakeExecutor{}
 	s, sink := startSession(t, repo, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef}, threadID.String(), 5*time.Minute)
 
-	id := <-sink.confirmIDs
+	id := waitForConfirmID(t, sink)
 	require.Equal(t, actionID, id)
 
 	s.Confirm(id, false)
@@ -545,10 +557,9 @@ func TestSession_AReopenedThreadReplaysTheCommandOfTheLiveCall(t *testing.T) {
 	repo := repositorytest.NewFakeThreadRepository()
 	live, liveSink := startSession(t, repo, provider, &fakeExecutor{}, defs, "", time.Minute)
 	live.Enqueue("refresh customers")
-	waitFor(t, liveSink, "confirm:Run `"+command+"`?")
-	live.Confirm(<-liveSink.confirmIDs, true)
+	live.Confirm(waitForConfirmID(t, liveSink), true)
 	waitFor(t, liveSink, "final:Started.")
-	assert.Contains(t, liveSink.snapshot(), "tool:"+command)
+	assert.Subset(t, liveSink.snapshot(), []string{"confirm:Run `" + command + "`?", "tool:" + command})
 	live.Close()
 
 	_, sink := startSession(t, repo, &scriptedProvider{}, &fakeExecutor{}, defs, live.ThreadID().String(), time.Minute)
@@ -586,7 +597,7 @@ func TestSession_DisconnectLeavesPendingActionResumable(t *testing.T) {
 	s, sink := startSession(t, repo, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef}, "", 5*time.Minute)
 
 	s.Enqueue("run daily")
-	actionID := <-sink.confirmIDs
+	actionID := waitForConfirmID(t, sink)
 
 	// Close cancels the session ctx — exactly what a WebSocket/gRPC drop does.
 	s.Close()
