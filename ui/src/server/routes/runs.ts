@@ -107,18 +107,30 @@ function toRebasePreview(response: any) {
 // ended.
 const STATUSES_WITH_A_RUNNING_ATTEMPT: readonly TaskStatus[] = ['running', 'stopping'];
 
-// MAX_RUNNING_TASKS is more tasks than run at once in one run. ListTasks has no upper bound of
-// its own.
-const MAX_RUNNING_TASKS = 5000;
+// TASKS_PER_PAGE is far above the default Job capacity of an install, so one page almost
+// always has every task that runs.
+const TASKS_PER_PAGE = 5000;
+
+// allTasksWithStatus reads every task of a run that has status, page by page.
+async function allTasksWithStatus(client: GrpcClient, runId: string, status: TaskStatus): Promise<AttemptRef[]> {
+  const tasks: AttemptRef[] = [];
+  for (;;) {
+    const page = await new Promise<any>((resolve, reject) => {
+      client.listTasks(
+        { run_id: runId, status, page_size: TASKS_PER_PAGE, page_offset: tasks.length },
+        (err: any, response: any) => (err ? reject(err) : resolve(response)),
+      );
+    });
+    const found: AttemptRef[] = page.tasks ?? [];
+    tasks.push(...found);
+    if (found.length === 0 || tasks.length >= Number(page.total_count ?? 0)) return tasks;
+  }
+}
 
 // runningAttempts names the attempts of a run that run now: the current one of each task whose
 // attempt runs.
 async function runningAttempts(client: GrpcClient, runId: string): Promise<AttemptRef[]> {
-  const tasks = await Promise.all(STATUSES_WITH_A_RUNNING_ATTEMPT.map(status => new Promise<any[]>((resolve, reject) => {
-    client.listTasks({ run_id: runId, status, page_size: MAX_RUNNING_TASKS }, (err: any, response: any) => (
-      err ? reject(err) : resolve(response.tasks ?? [])
-    ));
-  })));
+  const tasks = await Promise.all(STATUSES_WITH_A_RUNNING_ATTEMPT.map(status => allTasksWithStatus(client, runId, status)));
   return tasks.flat().map(({ task_id, attempt }) => ({ task_id, attempt }));
 }
 

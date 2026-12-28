@@ -99,12 +99,12 @@ describe('routes/runs: GET /api/runs/:id/live-numbers', () => {
       .toEqual([{ task_id: 't-running', attempt: 1 }, { task_id: 't-stopping', attempt: 2 }]);
   });
 
-  it('answers hundreds of attempts that run at once with their numbers of one moment', async () => {
+  it('answers every attempt that runs, more than one page of tasks too, with their numbers of one moment', async () => {
     const backend = new Backend();
-    backend.tasks = Array.from({ length: 700 }, (_, i) => ({ task_id: `t-${i}`, attempt: 0, status: i % 2 ? 'running' : 'stopping' }));
+    backend.tasks = Array.from({ length: 10_100 }, (_, i) => ({ task_id: `t-${i}`, attempt: 0, status: i % 2 ? 'running' : 'stopping' }));
     backend.numbers = Object.fromEntries(backend.tasks.map(({ task_id }) => [`${task_id}/0`, NUMBERS]));
     const { attempts } = (await request(backend.app()).get('/api/runs/r1/live-numbers')).body;
-    expect(attempts).toHaveLength(700);
+    expect(attempts).toHaveLength(10_100);
     expect(new Set(attempts.map((a: { at: string }) => a.at))).toEqual(new Set(['2026-10-24T10:05:00.250Z']));
   });
 
