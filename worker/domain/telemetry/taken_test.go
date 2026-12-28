@@ -87,7 +87,8 @@ func positions(list []model.ListedQuery) []int64 {
 // The last send tells the attempt's numbers as a whole: the split of its
 // runtime, the totals of every query and each query with the time it was sent,
 // counted from the main container's start. Its queries take the place of the
-// ones sent before it, whose position was not final.
+// ones sent before it, whose position is not final with version 0.22.0 of the
+// Python runtime.
 func TestTheLastSendGivesTheFinalNumbers(t *testing.T) {
 	early := query(1, 2, 3)
 	early.ID = "the-insert"

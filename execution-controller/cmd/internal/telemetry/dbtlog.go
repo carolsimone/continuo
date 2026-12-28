@@ -79,7 +79,7 @@ func (e *dbtEvent) addTo(b *breakdown, at time.Duration) {
 			SQL string `json:"sql"`
 		}
 		_ = json.Unmarshal(e.Data, &data)
-		b.send(thread, kindOf(data.SQL), at)
+		b.send(thread, &query{kind: kindOf(data.SQL), sent: at})
 	case "SQLQueryStatus":
 		var data struct {
 			Status  string  `json:"status"`

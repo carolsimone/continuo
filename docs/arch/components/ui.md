@@ -1007,7 +1007,6 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   The warehouse time is listed from the first query on and the runtime's work from the start of the node's code, however short they are.
   A pod that tells no split, such as one that runs dbt v2, says which stage it is in but not for how long, so the page shows the stages of run-controller's last answer, with the runtime as one stage.
   The card of such an attempt has a line of its own: the memory its main container uses now, its memory peak so far and its CPU time so far, each `not measured` when nobody measured it, when execution-controller took these numbers, and the query that has waited longest, by its number and its kind, with how long it has waited.
-  Under the stages of a Python node a sentence says that Python tells of a query once it has ended, and that until then its time counts as Python work.
   When the numbers stay away for more than 10 s (`LATE_MS`), the time since the last ones is a part of its own, `dbt (no breakdown yet)`; less than that is no sign of it, since a page asks run-controller at least every 5 s, and has new numbers at least as often.
   Once run-controller tells that the runtime is over, such a shorter time counts as the stage the pod was in, so that no time is left out, and the card names no query that runs, also when the last numbers named one.
   Once a pod that tells its split says that the runtime exited, the time since then is the attempt's continuo end.

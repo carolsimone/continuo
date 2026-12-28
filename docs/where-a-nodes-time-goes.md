@@ -234,8 +234,9 @@ running node to see its stages, its live numbers and its output.
 
 Good to know:
 
-- **A Python node names no running query.** The Python runtime tells of a query
-  once it has ended. Until then the time of that query counts as **runtime work**.
+- **A Python node on runtime 0.22.0 names no running query.** That version tells
+  of a query once it has ended. Until then the time of that query counts as
+  **runtime work**. Runtime 0.23.0 or later names it.
 - **A node on dbt v2 shows its memory and its CPU time only.** The same is true for
   a Python runtime older than 0.22.0. Their runtime stays one part, marked
   `no breakdown yet`: see [no breakdown](#no-breakdown).
@@ -289,9 +290,10 @@ Good to know:
 - **The last queries of a node that was killed or stopped can be missing** from the
   list and from the numbers per kind. The pod sends its numbers to continuo once a
   second. When it is killed at once, for example because it took too much memory,
-  the queries after its last message are missing. When a Python node is stopped, the
-  query that ran at that moment is missing, and its time counts as **runtime work**.
-  When a dbt node is stopped, that query is in the list, marked `failed`.
+  the queries after its last message are missing. When a node is stopped, the query
+  that ran at that moment is in the list, marked `failed`. On a Python node this
+  needs runtime 0.23.0 or later: on 0.22.0 that query is missing, and its time
+  counts as **runtime work**.
 - **continuo never keeps the SQL.** The log of the attempt shows what dbt or your
   script prints of it.
 - **continuo keeps the list for 90 days** after the attempt ended. Then it deletes
@@ -340,7 +342,8 @@ continuo's worker, while the node runs and once more when it has ended:
 - when the node's code starts, and when the node's runtime ends
 - the kind, the time and the rows of each query, and its table when the runtime
   names it, but never the SQL
-- for a dbt node, the kind of the query that runs now, and when it was sent
+- the kind of the query that runs now, and when it was sent. On a Python node this
+  needs runtime 0.23.0 or later
 - the CPU time of the node's container, the memory it uses now and the highest
   memory. The memory is read once a second. So a short peak can be missed, and a
   node that runs for less than a second shows too little memory

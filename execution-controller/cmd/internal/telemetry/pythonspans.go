@@ -14,12 +14,21 @@ import (
 // a longer one, so that a send with all its queries fits the port's body limit.
 const tableLimit = 1 << 10
 
+// The names the Python runtime gives, beside those of OpenTelemetry, to the spans
+// it writes and to the kind of a query it sends.
+const (
+	pythonCodeStarts = "node code starts"
+	pythonQuerySent  = "query sent"
+	pythonQueryKind  = "continuo.query.kind"
+)
+
 // pythonSpans reads the spans the Python runtime writes into the telemetry
-// folder. Each line is one in OpenTelemetry's JSON: a query, written once it has
-// ended, or the moment the node's code starts.
+// folder. Each line is one in OpenTelemetry's JSON: a query it sends, a query that
+// has ended, or the moment the node's code starts. Version 0.22.0 writes a query
+// down only once it has ended.
 type pythonSpans struct {
 	lines follower
-	// recognized says that a line holds one of these two, so the file is the
+	// recognized says that a line holds one of these three, so the file is the
 	// Python runtime's.
 	recognized bool
 }
@@ -40,6 +49,8 @@ type spansLine struct {
 // pythonSpan is one span of a line. OpenTelemetry's JSON writes a 64-bit number
 // as a text.
 type pythonSpan struct {
+	// TraceID is the same in the two spans of a query, and no other query has it.
+	TraceID    string `json:"traceId"`
 	Name       string `json:"name"`
 	Start      int64  `json:"startTimeUnixNano,string"`
 	End        int64  `json:"endTimeUnixNano,string"`
@@ -91,14 +102,38 @@ func (s *pythonSpan) addTo(b *breakdown, started, took time.Duration) bool {
 	if s.Start <= 0 || s.End < s.Start {
 		return false
 	}
-	if s.Name == "node code starts" {
+	switch s.Name {
+	case pythonCodeStarts:
 		b.startCode(started)
 		return true
+	case pythonQuerySent:
+		q := s.query(pythonQueryKind, started)
+		// Without its trace id the end of the query could not be told from that of
+		// another one.
+		if q == nil || s.TraceID == "" {
+			return false
+		}
+		b.send(s.TraceID, q)
+		return true
 	}
-	q := &query{sent: started, failed: s.Status.Code == tracepb.Status_STATUS_CODE_ERROR}
+	q := s.query(nodetelemetry.AttrDBOperationName, started)
+	if q == nil {
+		return false
+	}
+	if !b.endAfter(s.TraceID, took, q.rows, q.failed) {
+		b.number(q)
+		b.add(q, started+took)
+	}
+	return true
+}
+
+// query is the query the span tells of, sent at sent, with its kind in the
+// attribute kindKey. It is nil when the span has no kind, which every query has.
+func (s *pythonSpan) query(kindKey string, sent time.Duration) *query {
+	q := &query{sent: sent, failed: s.Status.Code == tracepb.Status_STATUS_CODE_ERROR}
 	for _, a := range s.Attributes {
 		switch a.Key {
-		case nodetelemetry.AttrDBOperationName:
+		case kindKey:
 			q.kind = kindOf(a.Value.Text)
 		case nodetelemetry.AttrDBCollectionName:
 			if len(a.Value.Text) <= tableLimit {
@@ -108,11 +143,8 @@ func (s *pythonSpan) addTo(b *breakdown, started, took time.Duration) bool {
 			q.rows = a.Value.Number
 		}
 	}
-	// Every query has a kind.
 	if q.kind == "" {
-		return false
+		return nil
 	}
-	b.number(q)
-	b.add(q, started+took)
-	return true
+	return q
 }

@@ -441,7 +441,7 @@ The worker tells what each running attempt of a task does now, so a person watch
    They also say which query has waited longest for its answer, by its kind and its place among the attempt's queries, never its text, and how long it has waited.
    The stage is `warehouse_time` while a query waits, and otherwise `runtime_work` once the node's code started and `runtime_start` before that.
    It is `runtime` while the telemetry process finds nothing it can read this from, such as with dbt v2, and `continuo_end` once the runtime exited, which the last send tells.
-   The runtime of a Python node tells of a query only once it has ended, so the live numbers of a Python node name no waiting query, and the time of one counts as runtime work until it ends.
+   Version 0.22.0 of the Python runtime tells of a query only once it has ended, so the live numbers of a node on it name no waiting query, and the time of one counts as runtime work until it ends.
 2. **Sending.**
    Each attempt has one sender, which opens a Numbers call on the open connection (`Connector.OpenNumbers`, `grpccarrier` `Numbers`): the first message names the attempt, and `execution-controller` answers whether it takes the attempt's numbers.
    The sender sends at most one message a second (`pace`), and only the newest numbers: the ones told while a message is under way, or while no connection is open, take each other's place, so nothing piles up in the worker.

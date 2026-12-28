@@ -1927,10 +1927,8 @@ Rules:
   numbers. Its query list is open from the start, the slowest first. When the reader
   closes it or chooses its order, that holds for this attempt alone, so the list of the
   next attempt is open again. Under it stands that a query is listed once it has ended.
-  On a Python node a note says that Python tells of a query once it has ended, and that
-  its time counts as Python work until then. The run page has the same card, with
-  new numbers every 5 seconds, in the attempt's own row: its query list is closed until
-  the reader opens it, as on every other card there.
+  The run page has the same card, with new numbers every 5 seconds, in the attempt's own
+  row: its query list is closed until the reader opens it, as on every other card there.
 - **Where a running attempt has 780px or less** (`.live-attempt`), such as on a phone
   or with the assistant beside the page, each bar of its card stands under the name and
   the time of its stage, so that it keeps a length worth reading, and the median stands
