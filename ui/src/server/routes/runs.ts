@@ -111,27 +111,31 @@ const STATUSES_WITH_A_RUNNING_ATTEMPT: readonly TaskStatus[] = ['running', 'stop
 // always has every task that runs.
 const TASKS_PER_PAGE = 5000;
 
-// allTasksWithStatus reads every task of a run that has status, page by page.
-async function allTasksWithStatus(client: GrpcClient, runId: string, status: TaskStatus): Promise<AttemptRef[]> {
-  const tasks: AttemptRef[] = [];
+// currentAttemptsWithStatus names the current attempt of each task of a run that has status. It
+// reads the tasks page by page. A task that changes its status between two pages moves the
+// others, so one of them can be left out until the next read.
+async function currentAttemptsWithStatus(client: GrpcClient, runId: string, status: TaskStatus): Promise<AttemptRef[]> {
+  const attempts: AttemptRef[] = [];
   for (;;) {
     const page = await new Promise<any>((resolve, reject) => {
       client.listTasks(
-        { run_id: runId, status, page_size: TASKS_PER_PAGE, page_offset: tasks.length },
+        { run_id: runId, status, page_size: TASKS_PER_PAGE, page_offset: attempts.length },
         (err: any, response: any) => (err ? reject(err) : resolve(response)),
       );
     });
-    const found: AttemptRef[] = page.tasks ?? [];
-    tasks.push(...found);
-    if (found.length === 0 || tasks.length >= Number(page.total_count ?? 0)) return tasks;
+    const tasks: AttemptRef[] = page.tasks ?? [];
+    attempts.push(...tasks.map(({ task_id, attempt }) => ({ task_id, attempt })));
+    if (tasks.length === 0 || attempts.length >= Number(page.total_count ?? 0)) return attempts;
   }
 }
 
 // runningAttempts names the attempts of a run that run now: the current one of each task whose
 // attempt runs.
 async function runningAttempts(client: GrpcClient, runId: string): Promise<AttemptRef[]> {
-  const tasks = await Promise.all(STATUSES_WITH_A_RUNNING_ATTEMPT.map(status => allTasksWithStatus(client, runId, status)));
-  return tasks.flat().map(({ task_id, attempt }) => ({ task_id, attempt }));
+  const attempts = await Promise.all(
+    STATUSES_WITH_A_RUNNING_ATTEMPT.map(status => currentAttemptsWithStatus(client, runId, status)),
+  );
+  return attempts.flat();
 }
 
 // createRunsRouter serves a run, its tasks, attempts and graph, and the
