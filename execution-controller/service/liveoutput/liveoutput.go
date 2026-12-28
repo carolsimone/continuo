@@ -11,7 +11,8 @@
 // Watch serves a watch of a production attempt (adapters/internalgrpc): the
 // entries the buffer holds after a cursor, then each new one, beside the
 // attempt's newest live numbers, its acceptance, its worker's connection, and
-// its end.
+// its end. LiveNumbers answers the newest live numbers of many attempts at once,
+// for the page of a run.
 package liveoutput
 
 import (
@@ -19,7 +20,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -263,6 +266,29 @@ func (s *Service) Watch(ctx context.Context, taskID uuid.UUID, attempt int, afte
 	}
 }
 
+// LiveNumbers returns the newest live numbers, query lists included, of the tenant's
+// production attempts that named names, by name. An attempt that sent none, or whose
+// numbers the store forgot, one execution-controller does not hold and one of another
+// tenant are left out. An attempt that ended keeps its last numbers until the store
+// forgets them.
+func (s *Service) LiveNumbers(ctx context.Context, tenantID string, named []model.TaskAttempt) (map[model.TaskAttempt]model.KeptNumbers, error) {
+	ids, err := s.attempts.ProductionAttempts(ctx, tenantID, named)
+	if err != nil {
+		return nil, err
+	}
+	held, err := s.numbers.Read(ctx, slices.Collect(maps.Values(ids))...)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[model.TaskAttempt]model.KeptNumbers, len(held))
+	for name, id := range ids {
+		if numbers, found := held[id]; found {
+			out[name] = numbers
+		}
+	}
+	return out, nil
+}
+
 // watch is where one watch stands: the cursor of the last entry it sent,
 // whether it sent the acceptance, the connection state and the live numbers it
 // sent last, when it reads those numbers again, and when it first read the
@@ -279,10 +305,11 @@ type watch struct {
 // sendNumbers sends the attempt's live numbers, unless w sent them already. The
 // query list goes ahead of them, with the first ones and whenever it changed.
 func (s *Service) sendNumbers(ctx context.Context, attempt uuid.UUID, w *watch, send func(model.WatchEvent) error) error {
-	numbers, found, err := s.numbers.Read(ctx, attempt)
+	held, err := s.numbers.Read(ctx, attempt)
 	if err != nil {
 		return err
 	}
+	numbers, found := held[attempt]
 	if !found || w.sentNumbers != nil && reflect.DeepEqual(numbers, *w.sentNumbers) {
 		return nil
 	}

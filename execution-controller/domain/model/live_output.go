@@ -53,6 +53,13 @@ type OutputHeld struct {
 	Ended bool
 }
 
+// TaskAttempt names a production attempt: the task it is a try at, and its number,
+// 0 for the task's first.
+type TaskAttempt struct {
+	TaskID  uuid.UUID
+	Attempt int
+}
+
 // WatchedAttempt is what a watch of a production attempt's live output reads
 // of the attempt and of its worker's connection.
 type WatchedAttempt struct {

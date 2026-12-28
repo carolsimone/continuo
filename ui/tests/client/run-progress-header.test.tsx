@@ -5,7 +5,8 @@ import { MemoryRouter } from 'react-router';
 import RunProgressHeader from '../../src/client/RunProgressHeader';
 import type { Task, TaskAttempt } from '../../src/client/types';
 import {
-  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, NO_BREAKDOWN, NOTHING_KEPT,
+  anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, current, ended as endedStage, EVERY_STAGE_KNOWN, IN_KUBERNETES_START, NO_BREAKDOWN,
+  NOTHING_KEPT, telemetryOf,
 } from './fixtures/attempt-telemetry';
 
 const t = (status: string): Task => ({
@@ -110,14 +111,54 @@ describe('RunProgressHeader — node time', () => {
     };
   }
 
+  // splitOf is the split of a run whose nodes spent these milliseconds in each system.
+  function splitOf(continuo: number, kubernetes: number, runtime: number, warehouse: number) {
+    const stages = [
+      endedStage('continuo_wait', continuo), endedStage('kubernetes_start', kubernetes),
+      endedStage('runtime_work', runtime), endedStage('warehouse_time', warehouse),
+    ];
+    return nodeTime(ended, [anAttempt({ telemetry: telemetryOf(stages, continuo + kubernetes + runtime + warehouse) })]);
+  }
+
+  it('leads with the share of each system, and gives its time after it, to the second', () => {
+    const runs = [
+      endedStage('continuo_wait', 1_124_315), endedStage('kubernetes_start', 1_186_240),
+      endedStage('runtime_work', 1_493_708), endedStage('warehouse_time', 49_428),
+    ];
+    const shown = nodeTime(goingOn, [
+      anAttempt({ task_id: 't1', telemetry: telemetryOf(runs, 3_853_691) }),
+      anAttempt({ task_id: 't2', status: 'running', telemetry: telemetryOf([current('runtime', 7_055)], 7_055) }),
+    ]);
+    expect(shown).toEqual({
+      what: 'Node time 1h 4m 21s so far',
+      systems: [
+        'continuo 29% · 18m 44s', 'Kubernetes 31% · 19m 46s', 'runtime 39% · 24m 54s',
+        'warehouse 1.3% · 49s + no breakdown yet', 'runtime (no breakdown yet) 0.2% · 7s',
+      ],
+    });
+    expect(screen.getByRole('img').getAttribute('aria-label')).toBe(shown.systems.join('; '));
+    // The share stands out, and the time beside it does not.
+    expect(screen.getByText('29%').tagName).toBe('B');
+    expect(screen.getByText('· 18m 44s')).toHaveClass('system-name__time');
+  });
+
+  it.each([
+    ['a share below 0.1% is never 0%', [499_750, 499_750, 250, 250], ['50% · 8m 20s', '50% · 8m 20s', '<0.1% · 0.3s', '<0.1% · 0.3s']],
+    ['time under a second keeps one decimal', [400, 960, 40, 98_600], ['0.4% · 0.4s', '1.0% · 1s', '<0.1% · <0.1s', '99% · 1m 39s']],
+    ['a share that rounds to 10% has no decimal', [9_960, 9_940, 80_100, 0], ['10% · 10s', '9.9% · 10s', '80% · 1m 20s', '0% · 0s']],
+    ['a time that rounds to a minute is one', [59_600, 3_599_700, 0, 0], ['1.6% · 1m 0s', '98% · 1h 0m 0s', '0% · 0s', '0% · 0s']],
+  ])('%s', (_name, [continuo, kubernetes, runtime, warehouse], want) => {
+    expect(splitOf(continuo, kubernetes, runtime, warehouse).systems.map((text) => text!.replace(/^\w+ /, ''))).toEqual(want);
+  });
+
   it('says how long the run took, and what each system spent of the time of its nodes', () => {
     const shown = nodeTime(ended, [
       anAttempt({ task_id: 't1', telemetry: EVERY_STAGE_KNOWN }), anAttempt({ task_id: 't2', telemetry: EVERY_STAGE_KNOWN }),
     ]);
-    expect(shown.what).toBe('Run length 1m 10.500s · node time 1m 36.600s');
-    expect(shown.systems).toEqual(['continuo 5.840s', 'Kubernetes 6.760s', 'runtime 12.800s', 'warehouse 1m 11.200s']);
+    expect(shown.what).toBe('Run length 1m 11s · node time 1m 37s');
+    expect(shown.systems).toEqual(['continuo 6.0% · 6s', 'Kubernetes 7.0% · 7s', 'runtime 13% · 13s', 'warehouse 74% · 1m 11s']);
     expect(screen.getByRole('img').getAttribute('aria-label'))
-      .toBe('continuo 5.840s; Kubernetes 6.760s; runtime 12.800s; warehouse 1m 11.200s');
+      .toBe('continuo 6.0% · 6s; Kubernetes 7.0% · 7s; runtime 13% · 13s; warehouse 74% · 1m 11s');
     // Two nodes at once take longer together than the run did.
     expect(screen.getByText(/nodes run in parallel, so it can be longer than the run/i)).toBeInTheDocument();
   });
@@ -126,43 +167,43 @@ describe('RunProgressHeader — node time', () => {
     expect(nodeTime(goingOn, [
       anAttempt({ status: 'failed', telemetry: EVERY_STAGE_KNOWN }),
       anAttempt({ attempt: 1, status: 'queued', telemetry: IN_KUBERNETES_START }),
-    ]).what).toBe('Node time 57.300s so far');
+    ]).what).toBe('Node time 57s so far');
   });
 
   it('gives a run whose own times are not known no length', () => {
-    expect(nodeTime(null, [anAttempt({ telemetry: EVERY_STAGE_KNOWN })]).what).toBe('Node time 48.300s');
+    expect(nodeTime(null, [anAttempt({ telemetry: EVERY_STAGE_KNOWN })]).what).toBe('Node time 48s');
   });
 
   it('says what of the node time is unknown', () => {
     expect(nodeTime(ended, [anAttempt({ telemetry: CONTINUO_LEASE_WAIT_UNKNOWN })])).toEqual({
-      what: 'Run length 1m 10.500s · node time 46.800s + unknown',
-      systems: ['continuo 1.420s + unknown', 'Kubernetes 3.380s', 'runtime 6.400s', 'warehouse 35.600s', 'unknown'],
+      what: 'Run length 1m 11s · node time 47s + unknown',
+      systems: ['continuo 3.0% · 1s + unknown', 'Kubernetes 7.2% · 3s', 'runtime 14% · 6s', 'warehouse 76% · 36s', 'unknown'],
     });
   });
 
   it('gives a system no node has got to yet a dash', () => {
     expect(nodeTime(goingOn, [anAttempt({ status: 'queued', telemetry: IN_KUBERNETES_START })]).systems)
-      .toEqual(['continuo 90ms', 'Kubernetes 8.910s', 'runtime —', 'warehouse —']);
+      .toEqual(['continuo 1.0% · 0.1s', 'Kubernetes 99% · 9s', 'runtime —', 'warehouse —']);
   });
 
   it('gives the time that has no breakdown apart, and says that some of it can be the warehouse\'s', () => {
     const known = anAttempt({ task_id: 't1', telemetry: EVERY_STAGE_KNOWN });
     const notTold = anAttempt({ task_id: 't2', telemetry: NO_BREAKDOWN });
     expect(nodeTime(ended, [known, notTold]).systems).toEqual([
-      'continuo 5.840s', 'Kubernetes 6.760s', 'runtime 6.400s', 'warehouse 35.600s + no breakdown',
-      'runtime (no breakdown) 42.000s',
+      'continuo 6.0% · 6s', 'Kubernetes 7.0% · 7s', 'runtime 6.6% · 6s', 'warehouse 37% · 36s + no breakdown',
+      'runtime (no breakdown) 43% · 42s',
     ]);
     // When that is all there is of the runtime, it stands in the runtime's place: the colours of
     // Kubernetes and the warehouse are hard to tell apart side by side.
     expect(nodeTime(ended, [notTold]).systems).toEqual([
-      'continuo 2.920s', 'Kubernetes 3.380s', 'runtime (no breakdown) 42.000s', 'warehouse no breakdown',
+      'continuo 6.0% · 3s', 'Kubernetes 7.0% · 3s', 'runtime (no breakdown) 87% · 42s', 'warehouse no breakdown',
     ]);
   });
 
   it('gives the time that went to stages of unknown length', () => {
     expect(nodeTime(ended, [anAttempt({ telemetry: NOTHING_KEPT })]).systems).toEqual([
-      'continuo 1.300s + unknown', 'Kubernetes unknown', 'runtime (no breakdown) 42.000s', 'warehouse no breakdown',
-      'unknown 5.000s',
+      'continuo 2.7% · 1s + unknown', 'Kubernetes unknown', 'runtime (no breakdown) 87% · 42s', 'warehouse no breakdown',
+      'unknown 10% · 5s',
     ]);
   });
 

@@ -1,6 +1,6 @@
 import type { WireOperation } from '../server/shared/operation';
 import type { ListedQuery, QueryTotals } from '../server/shared/queries';
-import type { LiveNumbers } from '../server/ws/output-frame';
+import type { LiveNumbers } from '../server/shared/live-numbers';
 import type { ApproverSource, AttemptStage, AttemptStageState, AttemptStatus, DependentsDropOutcome, HandoverReason, QueryListState, RunStatus, TaskStatus, WorkerCheck } from '../server/generated/vocabulary.gen';
 
 // ScheduleSummary is one schedule name: its cron when it has one, how many
@@ -182,8 +182,8 @@ export interface AttemptTelemetry {
   // How many queries of the attempt ended, as its pod told; null when nothing is known of
   // its queries.
   query_count: number | null;
-  // What the attempt's pod tells while it runs, on the page that watches the attempt. The
-  // server's answer never has it.
+  // What the attempt's pod told last while it runs, on the page of its node and on the page of
+  // its run. No answer of run-controller has it: the page adds it (withLiveNumbers).
   live?: LiveTelemetry;
 }
 

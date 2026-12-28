@@ -12,8 +12,13 @@ shipped in those.
 
 ## [Unreleased]
 
+### Added
+
+- The run page shows how much of a running node's time was the warehouse's, while the node runs. Until now the time of dbt or Python and the time of the warehouse were one part there until the node ended, marked `no breakdown yet`, and only the page of the node told them apart. The bar of each running node, its stages and the run's node time now show the split every 5 seconds, with the same numbers as the page of the node, and a click on a running node also shows its memory, its CPU time and its queries so far. A node on dbt v2 stays one part, since dbt v2 does not tell the split. execution-controller answers the numbers of all the running attempts of a run in one call (`execution.v1.WorkerQuery.ListLiveNumbers`), which the ui's API serves at the new `GET /api/runs/:id/live-numbers`. No value changes. PATCH.
+
 ### Changed
 
+- The node time at the top of the run page says each system's share first, and its time after it: `Kubernetes 31% · 19m 46s`. The times there, and the length of the run, are to the second. All other times stay to the millisecond. No value changes. PATCH.
 - One attempt sends the cluster's API server about 15 requests instead of about 12: the worker reads each log again after its container ended, most often once. With short Jobs, keep `worker.kubeClientQPS` at least 2 times `worker.jobCapacity`, as the defaults do (100 and 50); it was 1.5 times. No value changes. PATCH.
 
 ### Fixed

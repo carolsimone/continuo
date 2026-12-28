@@ -503,7 +503,7 @@ query list, and travel as strings on gRPC calls, not on a stream:
   "The stages of an attempt" in `components/run-controller.md` says when each
   starts and ends.
   `ListRunAttempts` and `ListNodeTasks` carry it, with the next one.
-  The live numbers of a running attempt (`Numbers` and `WatchOutput`) use it for
+  The live numbers of a running attempt (`Numbers`, `WatchOutput` and `ListLiveNumbers`) use it for
   the stage the attempt is in.
 - **`attempt_stage_state`** (`model.AttemptStageState`) — what is known of the
   length of a stage: `ended`, `current` (the attempt is in it now) or `unknown`

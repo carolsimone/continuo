@@ -627,7 +627,7 @@ The three fields are empty on every task that waits for nothing, a dispatched ta
 The worker works out the stages too, for node telemetry export ("Node telemetry export" in `worker.md`, which says what it does with a moment nobody told).
 While every moment is known the two tell the same times, which the attempts of `pkg/nodetelemetry/testdata/attempt_stages.json` hold them to: a test of each side reads them.
 `service/runreads` calls it on each of these reads, over the times of `task_attempts` and `attempt_telemetry`; no stage is stored.
-While an attempt runs, `run-controller` is not told how the time of its runtime splits up: the node's page takes that from the live numbers of the attempt's pod ("Where an attempt's time went" in `ui.md`).
+While an attempt runs, `run-controller` is not told how the time of its runtime splits up: the node's page and the run's page take that from the live numbers of the attempt's pod ("Where an attempt's time went" in `ui.md`).
 
 | Stage | It starts when | It ends when |
 |---|---|---|

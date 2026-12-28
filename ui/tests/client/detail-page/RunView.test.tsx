@@ -166,10 +166,10 @@ describe('RunView', () => {
       edges: [], run_promotion_seq: 1, latest_promotion_seq: 2,
     };
     const { unmount } = renderRunView({ attemptsByTask, runGraph });
-    expect(runtimes()).toEqual(['runtime 6.400s', 'Python 6.400s']);
+    expect(runtimes()).toEqual(['runtime 13% · 6s', 'Python 6.400s']);
     unmount();
     renderRunView({ attemptsByTask, runGraph: null });
-    expect(runtimes()).toEqual(['runtime 6.400s', 'runtime 6.400s']);
+    expect(runtimes()).toEqual(['runtime 13% · 6s', 'runtime 6.400s']);
   });
 
   it('shows the past runs list on the Past runs tab, with the history size on the tab', () => {

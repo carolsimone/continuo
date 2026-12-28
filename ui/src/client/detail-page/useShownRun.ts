@@ -64,6 +64,7 @@ export function useShownRun({ name, lastRunId, namedRunId, mode }: {
   attempts: TaskAttempt[];
   tasksRead: boolean;
   readFailed: boolean;
+  liveReadFailed: boolean;
   keepRun: (run: RunSummary) => void;
   pastRunsVersion: number;
 } {
@@ -97,7 +98,7 @@ export function useShownRun({ name, lastRunId, namedRunId, mode }: {
   }, []);
   const keepRun = useCallback((run: RunSummary) => keep(run.run_id, run), [keep]);
 
-  const { tasks, attempts, tasksRead, readFailed: rowsReadFailed, isUnknown } = useRunRows({
+  const { tasks, attempts, tasksRead, readFailed: rowsReadFailed, liveReadFailed, isUnknown } = useRunRows({
     runId: shownRunId, hasEnded: isTerminalStatus(shownRun?.status), statusOnly: mode === 'latest', onRun: keep,
   });
 
@@ -129,6 +130,7 @@ export function useShownRun({ name, lastRunId, namedRunId, mode }: {
     attempts,
     tasksRead,
     readFailed: rowsReadFailed || newestReadFailed || graphReadFailed || newestPastRunReadFailed,
+    liveReadFailed,
     keepRun,
     pastRunsVersion: endsSeen + newestChanges,
   };

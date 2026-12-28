@@ -3,6 +3,7 @@ import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import path from 'path';
 import { createExecutionClient } from '../../src/server/clients/execution-client';
+import { USER_ID_METADATA_KEY } from '../../src/server/clients/grpc-client';
 
 describe('createExecutionClient', () => {
   it('constructs a client with a promise-returning listWorkers', () => {
@@ -158,6 +159,45 @@ describe('proto wire: execution.proto', () => {
       await expect(client.readStoredFile('tenants/default/logs/d1.log')).resolves.toBe('Database Error in model fct_orders\n');
       await expect(client.readStoredFile('tenants/default/logs/missing.log')).rejects.toMatchObject({ code: grpc.status.NOT_FOUND });
       expect(keys).toEqual(['tenants/default/logs/d1.log', 'tenants/default/logs/missing.log']);
+    } finally {
+      server.forceShutdown();
+    }
+  });
+
+  // The live numbers of many attempts come one message for each attempt, as they can be more
+  // than one message may hold, and reach the route as one list. The user the read is made for
+  // goes with the call, and a failed read rejects with the call's status.
+  it('reads the live numbers of several attempts as one list, for the user that asks', async () => {
+    const pkg = grpc.loadPackageDefinition(packageDefinition) as any;
+    const server = new grpc.Server();
+    const users: unknown[] = [];
+    server.addService(pkg.execution.v1.WorkerQuery.service, {
+      listLiveNumbers: (call: any) => {
+        users.push(call.metadata.get(USER_ID_METADATA_KEY)[0]);
+        if (call.request.attempts.length === 0) {
+          call.emit('error', { code: grpc.status.UNAVAILABLE, details: 'the live numbers cannot be read now' });
+          return;
+        }
+        for (const attempt of call.request.attempts) {
+          call.write({ attempt, numbers: { stage: 'warehouse_time', memory_bytes: 0 }, queries: { queries: [{ position: 1, kind: 'x'.repeat(3 << 20) }] } });
+        }
+        call.end();
+      },
+    });
+    const port = await new Promise<number>((resolve, reject) =>
+      server.bindAsync('127.0.0.1:0', grpc.ServerCredentials.createInsecure(), (err, p) => (err ? reject(err) : resolve(p))),
+    );
+    try {
+      const client = createExecutionClient(`127.0.0.1:${port}`);
+      const user = new grpc.Metadata();
+      user.set(USER_ID_METADATA_KEY, 'okta|alice');
+      const attempts = [{ task_id: 't1', attempt: 0 }, { task_id: 't2', attempt: 3 }];
+      const held = await client.listLiveNumbers({ attempts }, user);
+      expect(held.map(({ attempt }) => attempt)).toEqual(attempts);
+      expect(held[0].numbers).toMatchObject({ stage: 'warehouse_time', memory_bytes: '0' });
+      expect(held[0].numbers.memory_peak_bytes ?? null).toBeNull();
+      await expect(client.listLiveNumbers({ attempts: [] }, user)).rejects.toMatchObject({ code: grpc.status.UNAVAILABLE });
+      expect(users).toEqual(['okta|alice', 'okta|alice']);
     } finally {
       server.forceShutdown();
     }

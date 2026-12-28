@@ -37,11 +37,16 @@ type LiveOutputBuffer interface {
 var ErrInvalidCursor = errors.New("the cursor is no live output entry's")
 
 // AttemptWatchReader reads, without locking a row, what a watch of an
-// attempt's live output needs of the attempt and of its worker's lease.
+// attempt's live output needs of the attempt and of its worker's lease, and
+// which attempts a read of several attempts' live numbers names.
 type AttemptWatchReader interface {
 	// ProductionAttempt finds the production attempt of the task's attempt
 	// number; found is false when there is none.
 	ProductionAttempt(ctx context.Context, taskID uuid.UUID, attempt int) (a model.WatchedAttempt, found bool, err error)
+	// ProductionAttempts finds the ids of the tenant's production attempts that
+	// named names. One it does not hold, or that is another tenant's, is left
+	// out.
+	ProductionAttempts(ctx context.Context, tenantID string, named []model.TaskAttempt) (map[model.TaskAttempt]uuid.UUID, error)
 	// Attempt reads the attempt of the id, of any mode; found is false when
 	// there is none.
 	Attempt(ctx context.Context, id uuid.UUID) (a model.WatchedAttempt, found bool, err error)

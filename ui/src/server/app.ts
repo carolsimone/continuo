@@ -63,7 +63,7 @@ export function createApp(
   // guards so an unauthenticated caller still gets its 401.
   app.use('/api', maintenanceGate(maintenanceEnabled));
 
-  app.use('/api/runs', createRunsRouter(client));
+  app.use('/api/runs', createRunsRouter(client, executionClient?.listLiveNumbers));
   app.use('/api/nodes', createNodesRouter(client, graphClient));
   app.use('/api/schedules', createSchedulesRouter(client));
   app.use('/api/attempts', createAttemptsRouter(client, executionClient?.readLog, executionClient?.readStoredFile));

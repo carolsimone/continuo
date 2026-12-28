@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/server/app';
 import { buildAuth } from '../../src/server/auth';
+import { createExecutionClient } from '../../src/server/clients/execution-client';
 import { createGrpcClient } from '../../src/server/clients/grpc-client';
 import { createGrpcGraphClient } from '../../src/server/clients/grpc-graph-client';
 import { startMockBackend, type MockBackend } from '../../dev/mock-backend';
@@ -28,6 +29,8 @@ async function realServer(): Promise<Subject> {
     createGrpcGraphClient(`localhost:${backend.ports.catalog}`),
     auth.app,
     'config/cancel-config.json',
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    createExecutionClient(`localhost:${backend.ports.execution}`),
   );
   return { get: async (path) => { const { status, body } = await request(app).get(path); return { status, body }; } };
 }
@@ -110,6 +113,25 @@ describe.each([
     });
   });
 
+  it('tells the live numbers of the attempts of a run that run now, and none of a run that has ended', async () => {
+    const active = await newestRunOf('hourly');
+    const { attempts } = await read(`/api/runs/${active}/attempts`);
+    const running = attempts.filter((attempt: any) => attempt.status === 'running');
+    const told = (await read(`/api/runs/${active}/live-numbers`)).attempts;
+    expect(told.length).toBeGreaterThan(0);
+    for (const live of told) {
+      expect(running).toContainEqual(expect.objectContaining({ task_id: live.task_id, attempt: live.attempt }));
+      expect(live).toMatchObject({
+        at: expect.any(String), stage: expect.any(String), runtime_start_milliseconds: expect.any(Number),
+        warehouse_time_milliseconds: expect.any(Number), runtime_work_milliseconds: expect.any(Number),
+        query_totals: expect.any(Array), queries: expect.any(Array),
+      });
+      const { telemetry } = running.find((attempt: any) => attempt.task_id === live.task_id);
+      expect(telemetry.stages.at(-1)).toMatchObject({ stage: 'runtime', state: 'current' });
+    }
+    expect(await read(`/api/runs/${await newestRunOf('daily')}/live-numbers`)).toEqual({ attempts: [] });
+  });
+
   it('tells why an attempt failed', async () => {
     const { runs } = await read('/api/schedules/daily/runs?limit=100&offset=0');
     const failedRun = runs.find((run: any) => run.status === 'failed');
@@ -127,15 +149,16 @@ describe.each([
     expect(await read('/api/schedules/single-node-run-ab12/graph')).toMatchObject({ nodes: [], edges: [] });
   });
 
-  it('answers 404 for a run it does not have, whose tasks, attempts and graph are empty', async () => {
+  it('answers 404 for a run it does not have, whose tasks, attempts, live numbers and graph are empty', async () => {
     expect((await subject.get(`/api/runs/${UNKNOWN_RUN}`)).status).toBe(404);
     expect(await read(`/api/runs/${UNKNOWN_RUN}/tasks`)).toMatchObject({ tasks: [], total_count: 0 });
     expect(await read(`/api/runs/${UNKNOWN_RUN}/attempts`)).toMatchObject({ attempts: [], total_count: 0 });
+    expect(await read(`/api/runs/${UNKNOWN_RUN}/live-numbers`)).toEqual({ attempts: [] });
     expect(await read(`/api/runs/${UNKNOWN_RUN}/graph`)).toMatchObject({ nodes: [], edges: [] });
   });
 
   it('answers 400 to every read of an id that is no run id', async () => {
-    for (const part of ['', '/tasks', '/attempts', '/graph']) {
+    for (const part of ['', '/tasks', '/attempts', '/live-numbers', '/graph']) {
       expect((await subject.get(`/api/runs/${encodeURIComponent('not/a run')}${part}`)).status, part).toBe(400);
     }
   });

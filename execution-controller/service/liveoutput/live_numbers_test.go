@@ -41,10 +41,9 @@ func TestAWorkerSendsTheLiveNumbersOfItsOwnAttempt(t *testing.T) {
 		time.Sleep(time.Second)
 		require.NoError(t, r.svc.TakeNumbers(ctx, r.attempt.ID, numbersWith(2, "SELECT", "INSERT")))
 
-		held, found, err := r.numbers.Read(ctx, r.attempt.ID)
+		held, err := r.numbers.Read(ctx, r.attempt.ID)
 		require.NoError(t, err)
-		require.True(t, found)
-		assert.Equal(t, model.KeptNumbers{At: time.Now().UTC(), LiveNumbers: numbersWith(2, "SELECT", "INSERT")}, held)
+		assert.Equal(t, map[uuid.UUID]model.KeptNumbers{r.attempt.ID: {At: time.Now().UTC(), LiveNumbers: numbersWith(2, "SELECT", "INSERT")}}, held)
 	})
 }
 
@@ -75,9 +74,9 @@ func TestLiveNumbersOfNoStageAreMalformed(t *testing.T) {
 	numbers := numbersWith(1)
 	numbers.Stage = "lunch"
 	assert.ErrorIs(t, r.svc.TakeNumbers(t.Context(), r.attempt.ID, numbers), liveoutput.ErrMalformed)
-	_, found, err := r.numbers.Read(t.Context(), r.attempt.ID)
+	held, err := r.numbers.Read(t.Context(), r.attempt.ID)
 	require.NoError(t, err)
-	assert.False(t, found)
+	assert.Empty(t, held)
 }
 
 // told are the events of the live numbers among the ones w got, one text for each:
@@ -206,8 +205,8 @@ func TestAWatchSendsNoLiveNumbersOfAnAttemptThatEnded(t *testing.T) {
 type failingNumbers struct{ err error }
 
 func (f failingNumbers) Keep(context.Context, uuid.UUID, model.KeptNumbers) error { return f.err }
-func (f failingNumbers) Read(context.Context, uuid.UUID) (model.KeptNumbers, bool, error) {
-	return model.KeptNumbers{}, false, f.err
+func (f failingNumbers) Read(context.Context, ...uuid.UUID) (map[uuid.UUID]model.KeptNumbers, error) {
+	return nil, f.err
 }
 
 // A watch whose live numbers cannot be read ends with the error, as it does when the
@@ -218,5 +217,43 @@ func TestAWatchEndsWhenTheLiveNumbersCannotBeRead(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	err := r.svc.Watch(ctx, r.taskID, 0, "", func(model.WatchEvent) error { return nil })
+	assert.ErrorIs(t, err, assert.AnError)
+}
+
+// The live numbers of several attempts of a tenant come in one read, each under the
+// task and number that name it. An attempt with no numbers yet, one of another tenant
+// and one execution-controller does not hold are left out; one that ended keeps the
+// last numbers it sent.
+func TestTheLiveNumbersOfATenantsAttempts(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	put := func(tenant string, status pkgmodel.AttemptStatus, memory int64) model.TaskAttempt {
+		named := model.TaskAttempt{TaskID: uuid.New(), Attempt: 2}
+		a := model.WatchedAttempt{ID: uuid.New(), TenantID: tenant, WorkerID: "w1", Status: status}
+		r.attempts.Put(t, named.TaskID, named.Attempt, a)
+		if memory > 0 {
+			require.NoError(t, r.svc.TakeNumbers(ctx, a.ID, numbersWith(memory, "SELECT")))
+		}
+		return named
+	}
+	running := put("acme", pkgmodel.AttemptStatusRunning, 1)
+	ended := put("acme", pkgmodel.AttemptStatusSucceeded, 2)
+	silent := put("acme", pkgmodel.AttemptStatusRunning, 0)
+	foreign := put("globex", pkgmodel.AttemptStatusRunning, 3)
+
+	got, err := r.svc.LiveNumbers(ctx, "acme", []model.TaskAttempt{running, ended, silent, foreign, {TaskID: uuid.New()}})
+	require.NoError(t, err)
+	told := map[model.TaskAttempt]pkgmodel.LiveNumbers{}
+	for named, numbers := range got {
+		told[named] = numbers.LiveNumbers
+	}
+	assert.Equal(t, map[model.TaskAttempt]pkgmodel.LiveNumbers{running: numbersWith(1, "SELECT"), ended: numbersWith(2, "SELECT")}, told)
+}
+
+// A read of live numbers that fails says so, rather than leaving the attempts out.
+func TestAFailedReadOfLiveNumbersIsAnError(t *testing.T) {
+	r := newRig(t)
+	svc := liveoutput.New(liveoutput.Config{}, r.buffer, failingNumbers{assert.AnError}, r.attempts, slog.New(slog.DiscardHandler))
+	_, err := svc.LiveNumbers(t.Context(), worker.TenantID, []model.TaskAttempt{{TaskID: r.taskID}})
 	assert.ErrorIs(t, err, assert.AnError)
 }

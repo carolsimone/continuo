@@ -88,6 +88,42 @@ func RunAttemptWatchReaderContract(t *testing.T, newReader func(t *testing.T) Wa
 		assert.Equal(t, want, normalize(got))
 	})
 
+	t.Run("several production attempts of a tenant are found in one read, by their tasks and numbers", func(t *testing.T) {
+		r, orders, customers := newReader(t), uuid.New(), uuid.New()
+		first := model.WatchedAttempt{ID: uuid.New(), TenantID: "acme", WorkerID: "w1", Status: pkgmodel.AttemptStatusFailed}
+		again := model.WatchedAttempt{ID: uuid.New(), TenantID: "acme", WorkerID: "w1", Status: pkgmodel.AttemptStatusRunning}
+		waiting := model.WatchedAttempt{ID: uuid.New(), TenantID: "acme"}
+		r.Put(t, orders, 0, first)
+		r.Put(t, orders, 1, again)
+		r.Put(t, customers, 0, waiting)
+		r.PutLegNode(t, "rel-1", "e2e_schema.orders", model.WatchedAttempt{ID: uuid.New(), TenantID: "acme"})
+		got, err := r.ProductionAttempts(ctx, "acme", []model.TaskAttempt{{TaskID: orders, Attempt: 1}, {TaskID: customers, Attempt: 0},
+			{TaskID: customers, Attempt: 1}, {TaskID: uuid.New(), Attempt: 0}})
+		require.NoError(t, err)
+		assert.Equal(t, map[model.TaskAttempt]uuid.UUID{{TaskID: orders, Attempt: 1}: again.ID, {TaskID: customers, Attempt: 0}: waiting.ID}, got,
+			"only the attempts named, without the ones it does not hold")
+	})
+
+	t.Run("another tenant's attempts are left out of a read of several", func(t *testing.T) {
+		r, own, foreign := newReader(t), uuid.New(), uuid.New()
+		a := model.WatchedAttempt{ID: uuid.New(), TenantID: "acme"}
+		r.Put(t, own, 0, a)
+		r.Put(t, foreign, 0, model.WatchedAttempt{ID: uuid.New(), TenantID: "globex"})
+		both := []model.TaskAttempt{{TaskID: own, Attempt: 0}, {TaskID: foreign, Attempt: 0}}
+		got, err := r.ProductionAttempts(ctx, "acme", both)
+		require.NoError(t, err)
+		assert.Equal(t, map[model.TaskAttempt]uuid.UUID{both[0]: a.ID}, got)
+		got, err = r.ProductionAttempts(ctx, "", both)
+		require.NoError(t, err)
+		assert.Empty(t, got, "no tenant names no attempt")
+	})
+
+	t.Run("a read of no attempt finds none", func(t *testing.T) {
+		got, err := newReader(t).ProductionAttempts(ctx, "acme", nil)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
 	t.Run("an attempt it does not hold is not found", func(t *testing.T) {
 		r, taskID := newReader(t), uuid.New()
 		r.Put(t, taskID, 0, model.WatchedAttempt{ID: uuid.New(), TenantID: "acme"})

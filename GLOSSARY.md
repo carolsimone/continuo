@@ -303,7 +303,7 @@ The lines a running attempt's containers print, shown to users as they are print
 _Avoid_: live log, log stream, tail
 
 **Live numbers**:
-What a running attempt does now, shown to users about every second: the stage it is in and how long each took so far, its memory, its CPU time and its queries. continuo keeps only the newest ones. The final numbers come with the exit record.
+What a running attempt does now, told about every second and shown to users while it runs: the stage it is in and how long each took so far, its memory, its CPU time and its queries. continuo keeps only the newest ones. The final numbers come with the exit record.
 _Avoid_: fast numbers, live metrics, live stats
 
 **Masking**:
