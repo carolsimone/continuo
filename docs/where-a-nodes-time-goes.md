@@ -373,9 +373,10 @@ You can notice six things:
 None of this changes what your node does. When the telemetry process fails, or
 cannot reach the worker, the node runs on. Its output, its exit code and its
 result stay the same, and only the numbers are missing. They are missing too when
-the node ends while the worker restarts. In rare cases only the list of its
-queries is missing, for example when a node is killed after such a restart
-because it took too much memory. The page and `continuo run queries` then say so.
+the node ends while the worker restarts. A node that runs on after such a restart
+tells them again, and its page lists its queries again a few seconds after the
+worker is back. In rare cases only the list of its queries is missing. The page and
+`continuo run queries` then say so.
 
 This is the most we saw continuo's two processes use in the container of one
 node:

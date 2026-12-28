@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -289,35 +292,41 @@ func TestASendNamesTheQueryThatHasWaitedLongest(t *testing.T) {
 	assert.Empty(t, dbt.end().waiting(t, dbt.started))
 }
 
-// While the node runs, a query is in one send the worker took. The next send
-// after one the worker refused or did not answer has its queries again. The
-// last send has all of them, and a query has the same id in every send.
-func TestAQueryIsSentUntilTheWorkerTookItAndOnceMoreAtTheEnd(t *testing.T) {
+// While the node runs, each query is in one send, and a send lists those that ended
+// since the one before. A worker that did not take a send may have restarted and lost
+// the queries it had, so the next send lists all of them again and says that its list
+// is whole, until the worker took one. The last send has all of them too, and a query
+// has the same id in every send.
+func TestAfterASendTheWorkerDidNotTakeTheNextOneListsEveryQueryAgain(t *testing.T) {
 	t.Parallel()
-	// The worker refuses a send that ends with the first query, and does not
-	// answer one that ends with the second.
+	// The worker refuses a send that ends with the second query, and does not
+	// answer one that ends with the third.
 	last := func(s *sent) int64 { return slices.Max(append(s.positions(t), 0)) }
 	dbt := startDbt(t, func(port *telemetryPort) {
 		port.status = func(s *sent) int {
 			switch {
 			case s.path != nodetelemetry.PortTracesPath:
-			case last(s) == 1:
-				return 503
 			case last(s) == 2:
+				return 503
+			case last(s) == 3:
 				s.hang()
 			}
 			return 200
 		}
 	})
-	for position := range int64(4) {
+	for position := range int64(5) {
 		dbt.query("Thread-1", time.Duration(position+1)*10*ms, 5*ms, "select 1", "SELECT 1")
 		dbt.write()
 		dbt.firstWith(position + 1)
 	}
 	dbt.end()
 
+	type list struct {
+		positions []int64
+		whole     bool
+	}
 	ids := map[int64][]byte{}
-	var taken, others [][]int64
+	var taken, others []list
 	for _, s := range dbt.port.to(nodetelemetry.PortTracesPath) {
 		_, queries := s.allSpans(t)
 		for _, q := range queries {
@@ -327,15 +336,68 @@ func TestAQueryIsSentUntilTheWorkerTookItAndOnceMoreAtTheEnd(t *testing.T) {
 			}
 			assert.Equal(t, ids[position], q.GetSpanId(), "query %d", position)
 		}
-		if last(s) > 2 {
-			taken = append(taken, s.positions(t))
-		} else if last(s) > 0 {
-			others = append(others, s.positions(t))
+		switch sent := (list{s.positions(t), s.hasWholeList(t)}); last(s) {
+		case 0:
+		case 2, 3:
+			others = append(others, sent)
+		default:
+			taken = append(taken, sent)
 		}
 	}
-	assert.Len(t, ids, 4)
-	assert.Equal(t, [][]int64{{1, 2, 3}, {4}, {1, 2, 3, 4}}, taken)
-	assert.Equal(t, [][]int64{{1}, {1, 2}}, slices.CompactFunc(others, slices.Equal))
+	assert.Len(t, ids, 5)
+	assert.Equal(t, []list{{[]int64{1}, false}, {[]int64{1, 2, 3, 4}, true}, {[]int64{5}, false}, {[]int64{1, 2, 3, 4, 5}, true}}, taken)
+	assert.Equal(t, list{[]int64{2}, false}, others[0])
+	assert.Equal(t, list{[]int64{1, 2, 3}, true}, others[len(others)-1])
+}
+
+// A worker can restart and miss no whole send: it comes back between the two requests
+// of one, or before the next one goes out. The pod sees the first by the request that
+// failed and the second by the connection that is gone, and lists every query again.
+func TestAWorkerThatMayHaveRestartedGetsEveryQueryAgain(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		cgroupV1 bool
+		restart  func(port *telemetryPort, refuseMetrics *atomic.Bool)
+	}{
+		"between the two requests of a send": {
+			restart: func(_ *telemetryPort, refuseMetrics *atomic.Bool) { refuseMetrics.Store(true) },
+		},
+		"between two sends": {
+			restart: func(port *telemetryPort, _ *atomic.Bool) { port.closeConnections() },
+		},
+		"between two sends without metrics": {
+			cgroupV1: true,
+			restart:  func(port *telemetryPort, _ *atomic.Bool) { port.closeConnections() },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var refuseMetrics atomic.Bool
+			dbt := startDbt(t, func(port *telemetryPort) {
+				port.status = func(s *sent) int {
+					if s.path == nodetelemetry.PortMetricsPath && refuseMetrics.Load() {
+						return 503
+					}
+					return 200
+				}
+			})
+			if c.cgroupV1 {
+				require.NoError(t, os.RemoveAll(filepath.Join(dbt.pod.dir, cgroupForTest)))
+			}
+			dbt.query("Thread-1", 10*ms, 5*ms, "select 1", "SELECT 1")
+			dbt.write()
+			assert.False(t, dbt.firstWith(1).hasWholeList(t))
+			time.Sleep(200 * ms) // The worker's answer is there, and the next send is not due yet.
+
+			c.restart(dbt.port, &refuseMetrics)
+			again := dbt.port.first(func(s *sent) bool { return s.hasWholeList(t) })
+
+			assert.Equal(t, []int64{1}, again.positions(t))
+			assert.False(t, again.isLast(t))
+			refuseMetrics.Store(false)
+			dbt.end()
+		})
+	}
 }
 
 // A send has the slowest 300 queries, in the order dbt sent them, and of two

@@ -53,6 +53,10 @@ type Runtime struct {
 	// LastSend is true in the attempt's last send, where Ended is when the
 	// runtime exited.
 	LastSend bool
+	// WholeQueryList is true when the queries of the send are those of the whole
+	// attempt so far, the slowest when there are many. Otherwise they are those that
+	// ended since the last send the worker took.
+	WholeQueryList bool
 	// ClockOffset is the worker's clock less the clock of the pod's machine.
 	ClockOffset *time.Duration
 	// Program is the runtime that runs the node.
