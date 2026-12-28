@@ -41,8 +41,10 @@ type AttemptFacts struct {
 	TerminationReason string
 	// JobSucceeded is true once the Job reported success.
 	JobSucceeded bool
-	// Message is what Kubernetes said about a failure: a container's
-	// termination or waiting message, or the pod's status message.
+	// Message is what is known of a failure besides its log: what Kubernetes
+	// said (a container's reason and message, or the pod's status message), a
+	// container's exit code when it said only Error, the worker's sentence for
+	// an ending it decided, or that the attempt was stopped at its deadline.
 	Message string
 	// NothingToDo is true when the pod's log shows dbt matched no node.
 	NothingToDo bool

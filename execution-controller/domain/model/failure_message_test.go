@@ -35,7 +35,11 @@ func stoppedAtDeadline() model.ExitRecord {
 		Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: 143, Reason: "Error"}}}
 }
 
-const oneMinuteDeadline = "stopped at its deadline: its timeout of 1 minute, plus the time its pod was given to start"
+// deadlineOf is the message of a task's attempt stopped at its deadline, whose
+// timeout reads timeout.
+func deadlineOf(timeout string) string {
+	return "stopped at its deadline: its timeout of " + timeout + ", plus the time its pod was given to start"
+}
 
 // A task's attempt stopped at its deadline says so, with the task's timeout,
 // and that its pod's time to start came on top, since the attempt ran longer
@@ -55,7 +59,7 @@ func TestATaskStoppedAtItsDeadlineNamesItsTimeout(t *testing.T) {
 			_, err := d.RecordExit(rec)
 			require.NoError(t, err)
 			assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonDeadlineExceeded}, model.Classify(d.Facts()))
-			assert.Equal(t, oneMinuteDeadline, d.Facts().Message)
+			assert.Equal(t, deadlineOf("1 minute"), d.Facts().Message)
 		})
 	}
 }
@@ -73,7 +77,7 @@ func TestTheDeadlineMessageTellsTheTimeoutInWholeUnits(t *testing.T) {
 		d := taskWithTimeout(t, seconds)
 		_, err := d.RecordExit(stoppedAtDeadline())
 		require.NoError(t, err)
-		assert.Equal(t, "stopped at its deadline: its timeout of "+want+", plus the time its pod was given to start", d.Facts().Message)
+		assert.Equal(t, deadlineOf(want), d.Facts().Message)
 	}
 }
 
@@ -135,7 +139,7 @@ func TestOnlyAnAttemptThatFailedAtItsDeadlineSaysSo(t *testing.T) {
 	_, err = plain.RecordExit(named)
 	require.NoError(t, err)
 	assert.Equal(t, pkgmodel.FailureReasonDeadlineExceeded, model.Classify(plain.Facts()).Reason)
-	assert.Equal(t, oneMinuteDeadline, plain.Facts().Message)
+	assert.Equal(t, deadlineOf("1 minute"), plain.Facts().Message)
 }
 
 // A container that failed and of which Kubernetes says only Error gives its

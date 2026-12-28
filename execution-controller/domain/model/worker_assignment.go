@@ -144,20 +144,20 @@ func (d *Deployment) RecordExit(r ExitRecord) (bool, error) {
 // deadlineMessage says that the attempt was stopped at its Job's deadline. For
 // a task's attempt it names the task timeout and that the time its pod was
 // given to start came on top, so it agrees with an attempt that ran longer
-// than its timeout. Every other Job runs on the install's task timeout or a
-// limit of its own, and an attempt rebuilt from a cancel may know no timeout:
-// their message names none.
+// than its timeout. Only a task's command carries a timeout: every other Job
+// runs on the install's task timeout or a limit of its own, and an attempt
+// rebuilt from a cancel may know none, so their message names none.
 func (d *Deployment) deadlineMessage() string {
 	const stopped = "stopped at its deadline"
-	if d.mode != ModeProduction || d.command.TimeoutSeconds <= 0 {
+	if d.command.TimeoutSeconds <= 0 {
 		return stopped
 	}
-	return stopped + ": its timeout of " + wholeUnits(d.command.TimeoutSeconds) + ", plus the time its pod was given to start"
+	return stopped + ": its timeout of " + timeoutInWords(d.command.TimeoutSeconds) + ", plus the time its pod was given to start"
 }
 
-// wholeUnits tells seconds in the largest of hours, minutes and seconds that
-// holds it whole: "24 hours", "90 minutes", "1 minute".
-func wholeUnits(seconds int64) string {
+// timeoutInWords tells a timeout of seconds in the largest of hours, minutes
+// and seconds that holds it whole: "24 hours", "90 minutes", "1 minute".
+func timeoutInWords(seconds int64) string {
 	n, unit := seconds, "second"
 	switch {
 	case seconds%3600 == 0:
