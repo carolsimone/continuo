@@ -27,8 +27,9 @@ import (
 // the worker's (worker/adapters/telemetryport), whose tests read a recorded last
 // send of mask.
 type telemetryPort struct {
-	t   testing.TB
-	url string
+	t      testing.TB
+	url    string
+	server *httptest.Server
 	// closedFor is how long the port takes no connection at first, as the port
 	// of a worker that restarts does.
 	closedFor time.Duration
@@ -71,6 +72,7 @@ func newTelemetryPort(t testing.TB, change ...func(*telemetryPort)) *telemetryPo
 		c(port)
 	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(port.serve))
+	port.server = server
 	t.Cleanup(server.Close)
 	if port.closedFor == 0 {
 		server.Start()
@@ -129,6 +131,10 @@ func (port *telemetryPort) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(nodetelemetry.PortAnsweredAtHeader, strconv.FormatInt(time.Now().Add(port.ahead).UnixNano(), 10))
 	w.WriteHeader(status)
 }
+
+// closeConnections closes every connection to the port, as a worker that ends does.
+// The port takes new ones at once.
+func (port *telemetryPort) closeConnections() { port.server.CloseClientConnections() }
 
 // env asks mask for its telemetry process, which sends to the port.
 func (port *telemetryPort) env() string { return recipe.TelemetryURLEnv + "=" + port.url }
@@ -283,6 +289,13 @@ func (s *sent) isLast(t testing.TB) bool {
 	value := s.attribute(t, nodetelemetry.AttrLastSend)
 	assert.NotNil(t, value, "every send says whether it is the last")
 	return value.GetBoolValue()
+}
+
+// hasWholeList reports whether a request to the traces path says that its queries
+// are those of the whole attempt so far.
+func (s *sent) hasWholeList(t testing.TB) bool {
+	t.Helper()
+	return s.attribute(t, nodetelemetry.AttrWholeQueryList).GetBoolValue()
 }
 
 // hang leaves a request without an answer until the sender gives it up, and for

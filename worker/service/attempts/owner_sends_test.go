@@ -328,11 +328,11 @@ func TestAnAttemptWithoutALastSendKeepsItsQueriesOnlyWhenItWasKilledAtOnce(t *te
 }
 
 // The worker keeps what a pod sends in memory alone, so one that restarted has
-// lost it. The pod's next send tells all of it again but the queries the worker had
-// taken, which come again with the last send. When the main container is killed at
-// once after another send, the queries of that one are only a part, so the record
-// has no query list. A node that ended while no worker ran told nothing again.
-func TestARestartedWorkerNeedsTheLastSendForAQueryList(t *testing.T) {
+// lost it. The pod's next send tells all of it again, and so does the last send. From
+// a telemetry process that lists only the queries the worker had not taken, the record
+// of a main container that is killed at once has no query list: those are only a part.
+// A node that ended while no worker ran told nothing again.
+func TestARestartedWorkerNeedsAWholeQueryList(t *testing.T) {
 	const code = 1500 * time.Millisecond
 	for name, c := range map[string]struct {
 		taken     []telemetry.Request
@@ -344,7 +344,10 @@ func TestARestartedWorkerNeedsTheLastSendForAQueryList(t *testing.T) {
 		"the last send came to the restarted worker": {
 			[]telemetry.Request{used(5*time.Second, 4*time.Second, 900), lastSend(withCode(sentAt(5*time.Second), code))},
 			ended(0), new(4 * time.Second), true, 5},
-		"the node was killed at once after another send": {
+		"the node was killed at once after a send with every query": {
+			[]telemetry.Request{used(5*time.Second, 4*time.Second, 900), withCode(sentAt(5*time.Second), code)},
+			ended(137), new(4 * time.Second), true, 5},
+		"the node was killed at once after a send with the queries that ended since": {
 			[]telemetry.Request{used(5*time.Second, 4*time.Second, 900), withCode(sentSince(3*time.Second, 5*time.Second), code)},
 			ended(137), new(4 * time.Second), true, 0},
 		"the node ended while no worker ran": {nil, ended(0), nil, false, 0},

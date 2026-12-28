@@ -27,7 +27,7 @@ const (
 	SpanRuntime = "runtime"
 	// SpanContinuoEnd — The telemetry process sends what is left, and the worker seals the exit record and sends it. On continuo's own pages this stage is a little longer, because there it ends when run-controller has recorded the attempt's end. It starts when the node's runtime exits and ends when execution-controller has stored the attempt's exit record. Missing: When the attempt ended before this stage.
 	SpanContinuoEnd = "continuo end"
-	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. When dbt exits while a query waits, the query ends there, as failed. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing. A query has no span until it ends, so it has none when the main container was killed before a send carried it, or when the Python runtime exited while it waited. No query of an attempt has one when the main container was killed at once after the worker restarted and may have lost some of them. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`. `continuo.query.count` says how many there were.
+	// The query span has no constant, its name has a form: {db.operation.name} {db.collection.name}, or {db.operation.name} alone when the query has no db.collection.name. One query to the warehouse, timed by the node's runtime. The runtime's own queries count too, such as the ones with which dbt lists the warehouse's tables. When dbt exits while a query waits, the query ends there, as failed. Its names follow OpenTelemetry's conventions for databases. It starts when the node's runtime sends the query and ends when its whole answer is back, or it failed. Missing: When the queries are missing. A query has no span until it ends, so it has none when the main container was killed before a send carried it, or when the Python runtime exited while it waited. No query of an attempt has one when the main container was killed at once after the worker restarted and no send told the queries of the whole attempt again. An attempt that sent many queries has only its slowest ones, at most the telemetry port's `query limit`. `continuo.query.count` says how many there were.
 )
 
 // The attributes.
@@ -94,6 +94,8 @@ const (
 	AttrMachineClockOffset = "continuo.machine.clock_offset"
 	// AttrLastSend (boolean) — True on the attempt's last send, false on every other. Missing: Never.
 	AttrLastSend = "continuo.last_send"
+	// AttrWholeQueryList (boolean) — True when the query spans of the send are those of the whole attempt so far, up to the query limit, the ones the worker already took included. False when they are only the ones that ended since the last send the worker took. It is true until the worker took a first request with the spans, again when the worker may have restarted ("taken" below), and on the last send. Missing: When the queries are missing.
+	AttrWholeQueryList = "continuo.whole_query_list"
 )
 
 // The values of service.name.
@@ -244,7 +246,7 @@ const (
 	PortContentType = "application/x-protobuf"
 	// PortMetricsPath — Takes the three metrics, each with one value and the time it was read. A send has no such request when the machine uses cgroup v1.
 	PortMetricsPath = "/v1/metrics"
-	// PortTracesPath — Takes the spans: the runtime span with the attempt's numbers so far, and under it one query span for each query that ended since the last send the worker took.
+	// PortTracesPath — Takes the spans: the runtime span with the attempt's numbers so far, and under it one query span for each query that ended since the last send the worker took, or for each query of the attempt so far when `continuo.whole_query_list` is true.
 	PortTracesPath = "/v1/traces"
 	// PortQueryLimit — The most query spans one send can have. When there are more, the slowest are sent. They come in the order of their `continuo.query.position`. The totals count them all. The exit record has 16 KiB for the attempt's queries, and the worker cuts them to that when it seals the record.
 	PortQueryLimit = 300

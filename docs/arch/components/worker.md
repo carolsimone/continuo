@@ -451,7 +451,8 @@ The worker tells what each running attempt of a task does now, so a person watch
    A call that breaks is opened again after 1 second, doubling to 15 seconds and back to 1 second after a call that sent something, and the new call starts with all the numbers, the query list included.
    A call `execution-controller` refuses (an attempt not the worker's) is not opened again.
    A worker that started again sends numbers with the first send its telemetry port takes from the pod.
-   They hold no query list while the restart may have lost some of the attempt's queries (see "Telemetry port"), and the totals count them all.
+   That send, or the one after it, tells the queries of the whole attempt again, so the numbers have the query list too, a few seconds after the worker is ready.
+   They hold no query list while the restart may have lost some of the attempt's queries, as with a pod whose telemetry process is of an earlier version (see "Telemetry port"), and the totals count them all.
 4. **Release.**
    Once the attempt's exit record is sealed, the owner releases the attempt (`ports.LiveNumbers.Release`) and its sender stops: the record has the final numbers.
 
@@ -673,7 +674,11 @@ Requests can arrive in another order than the pod sent them in, so the worker ke
 It keeps each query once, by its span id, and of more than 300 the slowest 300.
 The last send holds the final numbers and the queries of the whole attempt, so it takes the place of everything before it, and nothing after it counts.
 The worker keeps this in memory alone, so a restart loses what it had taken.
-The next send of a pod that runs on tells all of it again but the queries the worker had taken, and the last send tells those too.
+A pod that runs on tells all of it again.
+It sees that the worker may have restarted when the worker did not take a request, or when a request needed a new connection, since the worker closes a pod's connection only when it ends or after a minute without a request.
+The pod's next request with the spans then carries the queries of the whole attempt so far, the slowest 300 when there are more, unless the worker took them with that request itself.
+Such a request says that its list is whole (`continuo.whole_query_list`), and the last send always does.
+The worker adds a whole list to the queries it has rather than putting it in their place: it can read an older whole list after a newer one, and the slowest 300 of both are those of the whole attempt either way.
 An attempt whose last send came before the restart, or that ended while no worker ran, has none of these numbers in its exit record.
 While the pod runs, people see what the worker keeps as the attempt's live numbers (see "Live numbers").
 
@@ -682,8 +687,9 @@ After a last send the record has the CPU time, the memory peak, the split, the t
 With no last send it depends on how the main container ended.
 When it was killed with no time for anything first (`Record.KilledAtOnce`: it ended with exit code 137, as one does that took too much memory, or nobody saw it end, as when its machine was lost), no last send could come: the record has the numbers of the newest send the worker took and the queries of every send it took.
 Otherwise the telemetry process ended before the node's runtime did, and nobody knows what the node did after that: the record has the CPU time and the memory peak of the newest send, and no split, no totals and no queries.
-The record of a container that was killed at once has no query list when a restart of the worker may have lost some of its queries, since the others would pass for the slowest of the attempt.
-None was lost when a send after the restart lists as many queries as its totals count (`telemetry.Resumed`); one that had more than 300 to list never does, so it leaves the question open.
+The record of a container that was killed at once has no query list while a restart of the worker may have lost some of its queries (`telemetry.Resumed`), since the others would pass for the slowest of the attempt.
+The question is settled by a send after the restart that says its list is whole, or that lists as many queries as its totals count.
+A telemetry process of an earlier version does not say so, and tells the queries the worker had taken again only with its last send.
 The split, the totals and the queries are missing too when the telemetry process found nothing it can read them from, such as with dbt v2.
 Without a split the record does not say when the node's code started either (`Record.Measured`), since that moment divides a time whose parts nobody knows.
 The query list has the slowest 300 queries at most, and the slowest that fit 16 KiB of the record (`attempt.MaxQueryListBytes`), in the order the node sent them: 300 queries that name no table, as dbt's do not, fit, and about 250 whose tables have names of 20 characters.

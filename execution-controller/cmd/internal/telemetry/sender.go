@@ -38,6 +38,11 @@ type sender struct {
 	python  *pythonSpans
 	dbt     *dbtLog
 	attempt attempt
+	// workerHasAll is true while the worker has every query of the sends before: it
+	// took every request since one with the whole list, all of them over one
+	// connection. A worker that restarts loses what it took, and its connections with
+	// it.
+	workerHasAll bool
 }
 
 func newSender(url, folder string, started time.Time, tokenFile, cgroupRoot string) *sender {
@@ -59,9 +64,10 @@ func newSender(url, folder string, started time.Time, tokenFile, cgroupRoot stri
 }
 
 // send makes one send: a request with the metrics, when the container's
-// counters can be read, then one with the runtime span and the queries. exited
-// is when the node's command ended, and zero while it runs. It returns why the
-// worker did not take one of the two.
+// counters can be read, then one with the runtime span and the queries: those of
+// the whole attempt in the last send and when the worker may lack some, otherwise
+// the ones that ended since the last send. exited is when the node's command ended,
+// and zero while it runs. It returns why the worker did not take one of the two.
 func (s *sender) send(ctx context.Context, exited time.Time) error {
 	raw, err := os.ReadFile(s.tokenFile)
 	if err != nil {
@@ -73,11 +79,15 @@ func (s *sender) send(ctx context.Context, exited time.Time) error {
 	// measured".
 	if usage, err := cgroup.Read(s.cgroupRoot); err == nil {
 		refused = s.post(ctx, nodetelemetry.PortMetricsPath, token, s.attempt.metrics(usage, s.clock.now()))
+		s.workerHasAll = s.workerHasAll && refused == nil
 	}
 	s.readRuntime(exited)
-	if err := s.post(ctx, nodetelemetry.PortTracesPath, token, s.attempt.spans(s.clock.now(), exited, &s.workerClock)); err != nil {
+	wholeList := !s.workerHasAll || !exited.IsZero()
+	if err := s.post(ctx, nodetelemetry.PortTracesPath, token, s.attempt.spans(s.clock.now(), exited, wholeList, &s.workerClock)); err != nil {
+		s.workerHasAll = false
 		return err
 	}
+	s.workerHasAll = s.workerHasAll || wholeList
 	s.attempt.breakdown.unsent = nil
 	return refused
 }
@@ -103,7 +113,8 @@ func (s *sender) readRuntime(exited time.Time) {
 }
 
 // post sends message to path and returns nil when the worker took it. Every
-// answer tells the worker's time.
+// answer tells the worker's time. A request that goes over a new connection can
+// reach another worker than the one before did, which lacks what that one took.
 func (s *sender) post(ctx context.Context, path, token string, message proto.Message) error {
 	body, err := proto.Marshal(message)
 	if err != nil {
@@ -111,7 +122,10 @@ func (s *sender) post(ctx context.Context, path, token string, message proto.Mes
 	}
 	var sent, got time.Time
 	ctx, cancel := context.WithTimeoutCause(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn:              func(httptrace.GotConnInfo) { sent = s.clock.now() },
+		GotConn: func(connection httptrace.GotConnInfo) {
+			sent = s.clock.now()
+			s.workerHasAll = s.workerHasAll && connection.Reused
+		},
 		GotFirstResponseByte: func() { got = s.clock.now() },
 	}), requestWait, errNoAnswer)
 	defer cancel()

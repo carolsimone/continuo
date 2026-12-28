@@ -66,14 +66,15 @@ type Taken struct {
 	// the last send once it was taken.
 	queries map[string]model.ListedQuery
 	// partial says that queries may lack some of the attempt's: the ones the worker
-	// took before it restarted.
+	// took before it restarted, until a send tells those of the whole attempt.
 	partial bool
 }
 
 // Resumed is what a worker has taken of an attempt whose Job it found again, as
 // after a restart: nothing, while it may have taken queries of the attempt before.
-// A pod sends a query twice only when the worker did not take it, or with its last
-// send.
+// The pod tells the queries of the whole attempt again once it sees that the worker
+// may have restarted, and in its last send. A telemetry process of an earlier version
+// tells them again only in its last send.
 func Resumed() Taken { return Taken{partial: true} }
 
 // Take adds what r, a request of the pod named pod, tells of the attempt, and
@@ -100,18 +101,20 @@ func (t *Taken) Take(pod string, r Request) bool {
 
 func (t *Taken) takeRuntime(r Runtime, queries []Query) {
 	if t.partial {
-		// A send lists the queries that ended since the last one the worker took, the
-		// slowest when there are many, and its totals count every query so far. So
-		// one that lists as many as they count shows that none was taken before.
+		// The totals of a send count every query so far. So one that lists as many as
+		// they count has the whole list too, also when it does not say so.
 		var ended int64
 		for _, totals := range r.Totals {
 			ended += totals.Count
 		}
-		t.partial = !r.LastSend && int64(len(queries)) < ended
+		t.partial = !r.LastSend && !r.WholeQueryList && int64(len(queries)) < ended
 	}
 	if t.runtime == nil || r.LastSend || r.Ended.After(t.runtime.Ended) {
 		t.runtime = &r
 	}
+	// Only the last send takes the place of the queries before it, whose positions
+	// were not final. A whole list adds to them: it can be older than another one the
+	// worker has read already.
 	if t.queries == nil || r.LastSend {
 		t.queries = make(map[string]model.ListedQuery, len(queries))
 	}
@@ -194,7 +197,7 @@ func (t *Taken) stage() model.AttemptStage {
 
 // soFar is what the attempt's node telemetry adds up to by its newest send, in the
 // whole microseconds the exit record on the Job has. Its queries are those of
-// every send, or none when a restart may have lost some: the others would pass for
+// every send, or none while a restart may have lost some: the others would pass for
 // the slowest of the attempt.
 func (t *Taken) soFar() model.NodeTelemetry {
 	out := t.used()

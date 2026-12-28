@@ -52,13 +52,13 @@ func (a *attempt) metrics(usage cgroup.Usage, at time.Time) *metricspb.MetricsDa
 }
 
 // spans is the message with the runtime span and, under it, a span for each
-// query that ended and that the worker has not taken yet. The runtime span ends
-// at exited, when the node's command ended, which makes the message the last
-// send's: that one has the queries of the whole attempt. Of more queries than a
-// send can have, both have the slowest. While the command runs, exited is zero
-// and the span ends at now. workerClock is the reading of the worker's clock,
-// which the span tells once there is one.
-func (a *attempt) spans(now, exited time.Time, workerClock *clockoffset.Estimate) *tracepb.TracesData {
+// query that ended: every one of the attempt with wholeList, and otherwise the ones
+// the worker has not taken yet. Of more queries than a send can have, both have the
+// slowest. The runtime span ends at exited, when the node's command ended, which makes
+// the message the last send's. While the command runs, exited is zero and the span
+// ends at now. workerClock is the reading of the worker's clock, which the span tells
+// once there is one.
+func (a *attempt) spans(now, exited time.Time, wholeList bool, workerClock *clockoffset.Estimate) *tracepb.TracesData {
 	last, end := !exited.IsZero(), now
 	if last {
 		end = exited
@@ -74,8 +74,9 @@ func (a *attempt) spans(now, exited time.Time, workerClock *clockoffset.Estimate
 	spans := []*tracepb.Span{runtime}
 	if a.breakdown.runtime != "" {
 		a.addBreakdown(runtime, now, end)
+		runtime.Attributes = append(runtime.Attributes, boolean(nodetelemetry.AttrWholeQueryList, wholeList))
 		ended := a.breakdown.unsent
-		if last {
+		if wholeList {
 			ended = a.breakdown.slowest
 		}
 		for _, q := range ended.forSend() {

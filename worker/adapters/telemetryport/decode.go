@@ -100,6 +100,8 @@ func runtimeOf(span *tracepb.Span) *telemetry.Runtime {
 		switch a.GetKey() {
 		case nodetelemetry.AttrLastSend:
 			out.LastSend = a.GetValue().GetBoolValue()
+		case nodetelemetry.AttrWholeQueryList:
+			out.WholeQueryList = a.GetValue().GetBoolValue()
 		case nodetelemetry.AttrMachineClockOffset:
 			out.ClockOffset = secondsOf(a)
 		case nodetelemetry.AttrNodeRuntime:

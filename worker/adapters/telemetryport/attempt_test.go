@@ -2,6 +2,7 @@ package telemetryport_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -16,8 +17,11 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/pkg/nodetelemetry"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
@@ -111,18 +115,36 @@ func (r *rig) tells(t *testing.T, is func(protocol.Outgoing) bool) protocol.Outg
 	}
 }
 
-// ends lets the pod of job-1 end with exit code 0, and its Job with it.
-func (r *rig) ends(t *testing.T) {
+// restarts puts a new worker in the place of the one that ran, which finds the
+// attempts of the cluster's Jobs again.
+func (r *rig) restarts(t *testing.T) {
 	t.Helper()
+	api, err := kubernetes.NewForConfig(&rest.Config{Host: r.cluster.URL})
+	require.NoError(t, err)
+	r.metrics = pkgmetrics.New("worker")
+	r.serve(t, telemetrysends.Config{}, api, r.jobs())
+	r.follow(t)
+}
+
+// ends lets the main container of job-1's pod end with the exit code, and the pod
+// and its Job with it.
+func (r *rig) ends(t *testing.T, code int32) {
+	t.Helper()
+	phase, status := corev1.PodSucceeded, batchv1.JobStatus{Succeeded: 1, Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}}
+	if code != 0 {
+		phase, status = corev1.PodFailed, batchv1.JobStatus{Failed: 1, Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}}
+	}
+	state := stateIn(phase)
+	state.Terminated.ExitCode = code
 	ctx := context.Background()
 	pod, err := r.kube.CoreV1().Pods(namespace).Get(ctx, "job-1-x", metav1.GetOptions{})
 	require.NoError(t, err)
-	pod.Status = corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: []corev1.ContainerStatus{{Name: "main", State: stateIn(corev1.PodSucceeded)}}}
+	pod.Status = corev1.PodStatus{Phase: phase, ContainerStatuses: []corev1.ContainerStatus{{Name: "main", State: state}}}
 	_, err = r.kube.CoreV1().Pods(namespace).UpdateStatus(ctx, pod, metav1.UpdateOptions{})
 	require.NoError(t, err)
 	job, err := r.kube.BatchV1().Jobs(namespace).Get(ctx, "job-1", metav1.GetOptions{})
 	require.NoError(t, err)
-	job.Status = batchv1.JobStatus{Succeeded: 1, Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}}
+	job.Status = status
 	_, err = r.kube.BatchV1().Jobs(namespace).UpdateStatus(ctx, job, metav1.UpdateOptions{})
 	require.NoError(t, err)
 }
@@ -144,7 +166,7 @@ func TestWhatAPodSendsReachesItsAttemptsProgressAndItsExitRecord(t *testing.T) {
 	assert.Equal(t, podStartedOnC.Add(1500*time.Millisecond), progress.Telemetry.CodeStartedAt)
 
 	r.sends(t, spent(3*time.Second, 300), trace(ran(3*time.Second, boolean(nodetelemetry.AttrLastSend, true)), inserted()))
-	r.ends(t)
+	r.ends(t, 0)
 
 	exit := r.tells(t, func(told protocol.Outgoing) bool { return told.Exit != nil }).Exit
 	assert.Equal(t, podStartedOnC, exit.Telemetry.MainContainerStartedAt)
@@ -222,6 +244,53 @@ func TestWhatAPodSendsReachesExecutionControllerAsLiveNumbers(t *testing.T) {
 			QueryTotals: []model.QueryTotals{{Kind: "INSERT", Count: 1, Time: 500 * time.Millisecond, Rows: new(int64(7))}},
 			Queries: []model.ListedQuery{{Position: 1, Kind: "INSERT", Table: "analytics.orders", SentAfter: 1500 * time.Millisecond, Time: 500 * time.Millisecond,
 				Rows: new(int64(7))}}}}}, sent)
+}
+
+// sentSelects is a traces request of a node that sent so many SELECTs, each a
+// millisecond slower than the one before. It lists those from the place from on.
+func sentSelects(ranFor time.Duration, count, from int64, more ...*commonpb.KeyValue) *tracepb.TracesData {
+	runs := ran(ranFor, more...)
+	runs.Events = []*tracepb.Span_Event{{Name: nodetelemetry.EventQueryTotals, Attributes: []*commonpb.KeyValue{
+		text(nodetelemetry.AttrDBOperationName, "SELECT"), whole(nodetelemetry.AttrQueryCount, count), double(nodetelemetry.AttrQueryTime, 0.5)}}}
+	spans := []*tracepb.Span{runs}
+	for position := from; position <= count; position++ {
+		sent := podStarted.Add(time.Duration(position) * time.Millisecond)
+		spans = append(spans, &tracepb.Span{Name: "SELECT", SpanId: fmt.Appendf(nil, "q%07d", position),
+			StartTimeUnixNano: nanosOf(sent), EndTimeUnixNano: nanosOf(sent.Add(time.Duration(position) * time.Millisecond)),
+			Attributes: []*commonpb.KeyValue{text(nodetelemetry.AttrDBOperationName, "SELECT"), whole(nodetelemetry.AttrQueryPosition, position)}})
+	}
+	return trace(spans...)
+}
+
+// A worker that restarts loses the queries it had. The pod's next send lists the
+// queries of the whole attempt again, and says so: of 350 it lists the slowest 300,
+// which alone could as well be those that ended last. So the page of the running node
+// has its query list again, and so has the exit record of a main container that is
+// killed at once after that.
+func TestAWholeQueryListAfterARestartReachesTheLiveNumbersAndTheExitRecord(t *testing.T) {
+	r := newRig(t, telemetrysends.Config{})
+	r.sends(t, spent(time.Second, 100), sentSelects(time.Second, 100, 1))
+	r.restarts(t)
+	got := make(numbersCalls, 10)
+	r.runOwner(t, livenumbers.New(t.Context(), got, slog.New(slog.DiscardHandler)))
+	listsTheSlowest := func(list []model.ListedQuery) {
+		t.Helper()
+		if assert.Len(t, list, 300) {
+			assert.Equal(t, []int64{51, 350}, []int64{list[0].Position, list[299].Position})
+		}
+	}
+
+	r.sends(t, spent(3*time.Second, 200), sentSelects(3*time.Second, 350, 51, boolean(nodetelemetry.AttrWholeQueryList, true)))
+
+	live := within(t, got, "execution-controller got no live numbers").numbers
+	assert.Equal(t, int64(350), live.SoFar.QueryTotals[0].Count)
+	listsTheSlowest(live.SoFar.Queries)
+
+	r.ends(t, 137)
+
+	exit := r.tells(t, func(told protocol.Outgoing) bool { return told.Exit != nil }).Exit
+	assert.Equal(t, int64(350), exit.NodeTelemetry.QueryTotals[0].Count)
+	listsTheSlowest(exit.NodeTelemetry.Queries)
 }
 
 // A send has at most as many queries as the list the worker keeps, so the last
