@@ -234,7 +234,9 @@ func TestAQueryOfPythonHasItsPlaceAndItsTimeWhileItWaits(t *testing.T) {
 
 // Two threads of a script can send a query at nearly the same moment, and the one
 // that sent the later one can be first to write it down. Each query keeps the
-// place it got then, so no reader sees one change its number as the node ends.
+// place it got then, so no reader sees one change its number as the node ends. That
+// holds too when the runtime could not write down that it sent one of them: that one
+// has the place in which its end came.
 func TestAQueryOfPythonKeepsItsPlaceWhicheverThreadWasFirstToWrite(t *testing.T) {
 	t.Parallel()
 	python := startPython(t)
@@ -244,11 +246,12 @@ func TestAQueryOfPythonKeepsItsPlaceWhicheverThreadWasFirstToWrite(t *testing.T)
 	endInsert := python.send("INSERT", 19*ms)
 	endUpdate(5 * ms)
 	endInsert(8 * ms)
+	python.add(querySpan("DELETE", python.nanos(18*ms), python.nanos(28*ms)))
 	python.write()
-	first := python.firstWith(2)
+	first := python.firstWith(3)
 	last := python.end()
 
-	assert.Equal(t, []string{"1 UPDATE at 20ms for 5ms", "2 INSERT at 19ms for 8ms"}, first.queries(t, python.started))
+	assert.Equal(t, []string{"1 UPDATE at 20ms for 5ms", "2 INSERT at 19ms for 8ms", "3 DELETE at 18ms for 10ms"}, first.queries(t, python.started))
 	assert.Equal(t, first.queries(t, python.started), last.queries(t, python.started))
 	assert.Equal(t, first.ids(t), last.ids(t))
 }
@@ -264,7 +267,10 @@ func TestAQueryWhoseEndComesAfterTheRuntimeExitedCountsOnce(t *testing.T) {
 			if last := port.lastSends(); len(last) == 0 || r != last[0] {
 				return http.StatusOK
 			}
-			<-written
+			select {
+			case <-written:
+			case <-time.After(10 * time.Second):
+			}
 			return http.StatusServiceUnavailable
 		}
 	})

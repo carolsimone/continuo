@@ -26,8 +26,8 @@ type breakdown struct {
 	// apart: dbt by the thread that waits, and the Python runtime by the query's
 	// trace id.
 	waiting map[string]*query
-	// toldAtEnd says that the runtime told of a query only once it had ended.
-	toldAtEnd bool
+	// toldWhenSent says that the runtime told of a query when it sent it.
+	toldWhenSent bool
 	// exited says that the runtime has exited, so no more queries come.
 	exited bool
 	// waited has the time each query that ended was waiting.
@@ -88,6 +88,7 @@ func (b *breakdown) send(key string, q *query) {
 	if b.waiting == nil {
 		b.waiting = map[string]*query{}
 	}
+	b.toldWhenSent = true
 	b.number(q)
 	b.waiting[key] = q
 }
@@ -145,7 +146,7 @@ func (b *breakdown) exit(at time.Duration) {
 	}
 	b.exited = true
 	b.failAll(at)
-	if b.toldAtEnd {
+	if !b.toldWhenSent {
 		b.numberBySent()
 	}
 }
@@ -171,14 +172,6 @@ func (b *breakdown) end(key string, at time.Duration, rows *int64) {
 	q := b.waiting[key]
 	delete(b.waiting, key)
 	q.rows = rows
-	b.add(q, at)
-}
-
-// addEnded counts q, which ended at at and of which the runtime did not tell
-// before.
-func (b *breakdown) addEnded(q *query, at time.Duration) {
-	b.toldAtEnd = true
-	b.number(q)
 	b.add(q, at)
 }
 

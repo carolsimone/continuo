@@ -121,7 +121,8 @@ func (s *pythonSpan) addTo(b *breakdown, started, took time.Duration) bool {
 		return false
 	}
 	if !b.endAfter(s.TraceID, took, q.rows, q.failed) {
-		b.addEnded(q, started+took)
+		b.number(q)
+		b.add(q, started+took)
 	}
 	return true
 }

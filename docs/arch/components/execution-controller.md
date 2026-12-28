@@ -747,7 +747,7 @@ The process reads the spans of the Python runtime or the log of dbt v1 there.
 A node has one runtime, so what another one writes counts for nothing, such as a dbt that the script of a Python node runs.
 The file the process finds first says which one the node has, and when it finds both at once it is the Python runtime's, since a script can run dbt and dbt runs no Python node.
 The queries and the start of the node's code are missing without a telemetry folder, and while the folder has no file of either runtime, as with dbt v2 and with a Python runtime older than 0.22.0.
-Before each request with the spans the process reads the lines the runtime has written since the last one.
+Before each request with the spans the process reads the lines the runtime has written since the last one, except when it makes the last send again, which tells what the first try told.
 It leaves a pipe with the name of such a file alone, since opening one waits until a program writes into it, and reading one takes the text away from the program that should get it.
 Of each text in a line, such as the SQL of a query in dbt's log, it keeps only the first 64 KiB, so a long one takes little of the pod's memory.
 It passes over a line that is still longer than 1 MiB, since no line it needs has that many texts, and over one it cannot read.
@@ -779,7 +779,7 @@ The runtime creates the file before it sends a query, so an empty file says that
 A file with text but with none of these three spans says nothing, as if there were no file.
 A query that still waits counts as warehouse time so far, and when the command ends it failed at that moment.
 So does one whose end the runtime could not write, or that a process the script forked had sent when it was killed.
-What such a process writes after the first try of the last send counts for nothing.
+What a process the script started writes after the first try of the last send counts for nothing.
 On version 0.22.0, which writes no `query sent`, a query that waits counts neither as a query nor as warehouse time, and one that waits when the runtime exits is missing.
 The runtime writes when it sent the query on the machine's clock, and measures how long it took apart from that clock, so the process counts with the setting the clock had when the query was sent.
 
