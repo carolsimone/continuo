@@ -421,7 +421,10 @@ a.pill-sm--waiting:hover { background: #e2e8f0; color: #334155; }
   font-size: 12px;
   line-height: 1.5;
   color: #64748b;
+  overflow-wrap: anywhere;
 }
+
+.graph-empty-state > .btn { margin-top: 12px; }
 
 /* ---- Focus role dots: the "depends on" and "required by" colours of the
    latest graph, beside the Selected node card's lists ---- */
@@ -1914,7 +1917,6 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 
 /* Sub-row lines: one compact labelled line per entry beneath its row (a
    try's release checks, a seed load's outside objects). */
-.remediation-tries__table > tbody > tr.remediation-subrow > td, .run-attempts__table > tbody > tr.remediation-subrow > td { padding-top: 0; }
 .remediation-subrow__lines { display: flex; flex-direction: column; gap: 4px; }
 .remediation-subrow__label {
   font-size: 10px;

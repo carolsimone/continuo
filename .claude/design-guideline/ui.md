@@ -1297,6 +1297,8 @@ Rules:
 - Per-item detail lines under a row (a release check, say) are a
   `.remediation-subrow` sub-row: a 10px uppercase label followed by compact
   12px lines, each with its `.btn--secondary` link-out.
+  The sub-row keeps the 7px a cell has at its top, so the label never touches the
+  colour of the row before it, open or under the mouse, or that row's divider.
 - The expander is `RowToggle` in the first cell, before the release id: a 14px
   chevron (`.row-toggle__chevron`) that rotates to point down while the group is
   open, with the whole row as the click target (see "Grouped table rows").
