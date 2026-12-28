@@ -102,28 +102,48 @@ func (s *LiveNumbersStore) Keep(ctx context.Context, attempt uuid.UUID, n model.
 	return nil
 }
 
-// Read implements ports.LiveNumbersStore.
-func (s *LiveNumbersStore) Read(ctx context.Context, attempt uuid.UUID) (model.KeptNumbers, bool, error) {
-	vals, err := s.client.HMGet(ctx, liveNumbersKey(attempt), "now", "queries").Result()
-	if err != nil {
-		return model.KeptNumbers{}, false, fmt.Errorf("read the live numbers of attempt %s: %w", attempt, err)
+// Read implements ports.LiveNumbersStore. However many attempts it reads, it is one
+// round trip to Redis.
+func (s *LiveNumbersStore) Read(ctx context.Context, attempts ...uuid.UUID) (map[uuid.UUID]model.KeptNumbers, error) {
+	hashes := make([]*goredis.SliceCmd, len(attempts))
+	if _, err := s.client.Pipelined(ctx, func(p goredis.Pipeliner) error {
+		for i, attempt := range attempts {
+			hashes[i] = p.HMGet(ctx, liveNumbersKey(attempt), "now", "queries")
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read the live numbers of %d attempts: %w", len(attempts), err)
 	}
-	now, _ := vals[0].(string)
-	queries, _ := vals[1].(string)
-	if now == "" || queries == "" {
-		return model.KeptNumbers{}, false, nil
+	out := make(map[uuid.UUID]model.KeptNumbers, len(attempts))
+	for i, attempt := range attempts {
+		vals := hashes[i].Val()
+		now, _ := vals[0].(string)
+		queries, _ := vals[1].(string)
+		if now == "" || queries == "" {
+			continue
+		}
+		numbers, err := numbersOf(now, queries)
+		if err != nil {
+			return nil, fmt.Errorf("read the live numbers of attempt %s: %w", attempt, err)
+		}
+		out[attempt] = numbers
 	}
+	return out, nil
+}
+
+// numbersOf reads the two fields of an attempt's hash.
+func numbersOf(now, queries string) (model.KeptNumbers, error) {
 	held := heldNumbers{SoFar: &events.NodeTelemetry{}}
 	if err := json.Unmarshal([]byte(now), &held); err != nil {
-		return model.KeptNumbers{}, false, fmt.Errorf("read the live numbers of attempt %s: %w", attempt, err)
+		return model.KeptNumbers{}, err
 	}
 	if err := json.Unmarshal([]byte(queries), &held.SoFar.Queries); err != nil {
-		return model.KeptNumbers{}, false, fmt.Errorf("read the queries of attempt %s: %w", attempt, err)
+		return model.KeptNumbers{}, fmt.Errorf("the query list: %w", err)
 	}
 	out := model.KeptNumbers{At: held.At, LiveNumbers: pkgmodel.LiveNumbers{Stage: pkgmodel.AttemptStage(held.Stage), MemoryBytes: held.MemoryBytes,
 		SoFar: *held.SoFar.ToDomain()}}
 	if q := held.Waiting; q != nil {
 		out.Waiting = &pkgmodel.WaitingQuery{Position: q.Position, Kind: q.Kind, Time: time.Duration(q.TimeMicroseconds) * time.Microsecond}
 	}
-	return out, true, nil
+	return out, nil
 }

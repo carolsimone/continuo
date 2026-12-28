@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
@@ -16,8 +17,9 @@ import (
 )
 
 // AttemptWatchReader reads an attempt and its worker's lease for a watch of
-// the attempt's live output, in one statement that locks no row: a watch
-// reads every few seconds while the worker's reports write the same rows.
+// the attempt's live output, and the ids of the attempts a read of live
+// numbers names, each in one statement that locks no row: both read every few
+// seconds while the worker's reports write the same rows.
 type AttemptWatchReader struct {
 	db *sqlx.DB
 }
@@ -55,6 +57,34 @@ type watchedRow struct {
 func (r *AttemptWatchReader) ProductionAttempt(ctx context.Context, taskID uuid.UUID, attempt int) (model.WatchedAttempt, bool, error) {
 	return r.read(ctx, watchedColumns+` WHERE d.task_id = $1 AND d.mode = $2 AND d.attempt = $3`,
 		taskID, string(model.ModeProduction), attempt)
+}
+
+// productionAttempts finds each named attempt through uq_deployments_task_attempt,
+// the unique index of the production attempts by task and number.
+const productionAttempts = `
+	SELECT d.id, d.task_id, d.attempt
+	FROM unnest($1::uuid[], $2::int[]) AS named(task_id, attempt)
+	JOIN deployments d ON d.task_id = named.task_id AND d.attempt = named.attempt
+	WHERE d.mode = '` + string(model.ModeProduction) + `' AND d.tenant_id = $3`
+
+func (r *AttemptWatchReader) ProductionAttempts(ctx context.Context, tenantID string, named []model.TaskAttempt) (map[model.TaskAttempt]uuid.UUID, error) {
+	tasks, numbers := make([]uuid.UUID, len(named)), make([]int, len(named))
+	for i, n := range named {
+		tasks[i], numbers[i] = n.TaskID, n.Attempt
+	}
+	var rows []struct {
+		ID      uuid.UUID `db:"id"`
+		TaskID  uuid.UUID `db:"task_id"`
+		Attempt int       `db:"attempt"`
+	}
+	if err := r.db.SelectContext(ctx, &rows, productionAttempts, pq.Array(tasks), pq.Array(numbers), tenantID); err != nil {
+		return nil, fmt.Errorf("read the production attempts of tenant %s: %w", tenantID, err)
+	}
+	found := make(map[model.TaskAttempt]uuid.UUID, len(rows))
+	for _, row := range rows {
+		found[model.TaskAttempt{TaskID: row.TaskID, Attempt: row.Attempt}] = row.ID
+	}
+	return found, nil
 }
 
 func (r *AttemptWatchReader) Attempt(ctx context.Context, id uuid.UUID) (model.WatchedAttempt, bool, error) {

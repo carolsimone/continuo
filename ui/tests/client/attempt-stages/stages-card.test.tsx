@@ -327,7 +327,7 @@ describe('StagesCard', () => {
       .toHaveAttribute('title', 'dbt and warehouse time together: nobody told how it splits');
     rerender(card({ status: 'running', telemetry: IN_RUNTIME }));
     expect(screen.getByText('dbt (no breakdown yet)', { selector: '.system-name' }))
-      .toHaveAttribute('title', 'dbt and warehouse time together: how it splits is told when the attempt ends');
+      .toHaveAttribute('title', 'dbt and warehouse time together: how it splits is not known yet');
     rerender(card({ telemetry: END_UNSEEN }));
     expect(legend()).toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse', 'unknown']);
   });

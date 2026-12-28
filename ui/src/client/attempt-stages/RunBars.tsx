@@ -58,7 +58,7 @@ export default function RunBars({ runs, label, median, focusable = false, tall =
             <>{' · '}<span className="run-chart__length-key" aria-hidden="true" />{lengthText(shown.length)}</>
           )}
         </span>
-        {shown.split && <SystemsLegend split={shown.split} runtime={shown.runtime} times />}
+        {shown.split && <SystemsLegend split={shown.split} runtime={shown.runtime} amounts="exact" />}
       </div>
       <div className="run-chart__plot" style={{ maxWidth: `calc(${Math.max(FEWEST_PLACES, runs.length)} * var(--run-place-width))` }}>
         <div aria-hidden="true">

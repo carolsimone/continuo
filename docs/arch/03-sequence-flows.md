@@ -2104,6 +2104,7 @@ Step by step:
 
 While a node runs, the worker sends what each of its containers prints, and a person on the node's page or in the run's view sees each line within a second.
 The worker also sends the attempt's live numbers, about once a second, and the node's page shows the stage the attempt is in, its memory, its CPU time and its queries so far.
+The run's page reads the live numbers of every running attempt of the run together, every 5 seconds.
 Both pass through Redis keys that only viewers read; neither the full log in the customer's bucket, nor a failed attempt's failed-log copy, nor the attempt's exit record depends on them.
 
 ```mermaid
@@ -2114,6 +2115,7 @@ sequenceDiagram
   participant EC as execution-controller (any instance)
   participant R as Redis
   participant PG as Postgres continuo_execution
+  participant RC as run-controller
   participant UI as ui
   participant B as browser
 
@@ -2147,6 +2149,15 @@ sequenceDiagram
   Note over EC: once the attempt's last report ended and its containers' ends are in (or 20 s passed), one more read
   EC-->>UI: ended(status), then the call ends
   UI-->>B: ended, then the socket closes
+  loop every 5 s, while a run's page shows a run that goes on
+    B->>UI: GET /api/runs/:id/live-numbers
+    UI->>RC: ListTasks(run, status running), ListTasks(run, status stopping)
+    UI->>EC: ListLiveNumbers(the current attempt of each task) on the internal port
+    EC->>PG: the ids of these attempts, of the caller's tenant (no lock)
+    EC->>R: HMGET the live numbers of each, in one round trip
+    EC-->>UI: AttemptLiveNumbers, one per attempt that has some
+    UI-->>B: the attempts with their live numbers
+  end
 ```
 
 Step by step:
@@ -2160,11 +2171,13 @@ Step by step:
 7. The telemetry process in the attempt's pod sends its node telemetry to the worker every second, and after each send the worker sends the attempt's live numbers on one `Numbers` call per attempt: at most one message a second, always the newest numbers, and the query list only when it changed (`components/worker.md`, "Live numbers").
 8. execution-controller keeps only the newest numbers of each attempt, for an hour after the last (`components/execution-controller.md`, "Live numbers").
 9. The watch reads them every second while the attempt runs and sends the ones that are newer than the last it sent, so a viewer that comes late has all the numbers at once, and its page shows them in the attempt's Stages card (`components/ui.md`, "Where an attempt's time went").
-10. Once the attempt ended, the page reads the numbers the exit record sealed from run-controller instead, with the attempt.
+10. The run's page opens no socket for the numbers: at each of its reads it asks for the ones of all the attempts of its run that run, and splits the runtime of each as the node's page does.
+11. Once the attempt ended, both pages read the numbers the exit record sealed from run-controller instead, with the attempt.
 
 - The worker reads a container's log only as fast as it sends it, and each `Output` call has its own flow control on the worker's connection, so a flood of output never holds back an intent.
-- Any execution-controller instance takes a worker's output and live numbers and serves a watch, since every instance reads the same Postgres and Redis.
+- Any execution-controller instance takes a worker's output and live numbers and serves a watch and a run's live numbers, since every instance reads the same Postgres and Redis.
 - An attempt whose pod sends no node telemetry has no live numbers, and its page shows its live output and the moments its worker told alone.
+- The run's page reads its rows and its live numbers apart, so it goes on showing its rows while execution-controller does not answer.
 
 ## 23. Someone Opens a Succeeded Attempt's Log
 

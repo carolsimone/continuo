@@ -107,6 +107,7 @@ func (c *fakeCatalog) Lookup(n string) (ports.ToolDef, bool) { d, ok := c.defs[n
 type recordingSink struct {
 	mu         sync.Mutex
 	events     []string
+	replayed   []ReplayedMessage
 	confirmIDs chan uuid.UUID
 }
 
@@ -116,12 +117,15 @@ func (s *recordingSink) add(e string) {
 	defer s.mu.Unlock()
 	s.events = append(s.events, e)
 }
-func (s *recordingSink) Thread(uuid.UUID)         { s.add("thread") }
-func (s *recordingSink) History([]domain.Message) { s.add("history") }
-func (s *recordingSink) Tool(cmd string)          { s.add("tool:" + cmd) }
-func (s *recordingSink) Text(t string)            { s.add("text:" + t) }
-func (s *recordingSink) Final(t string)           { s.add("final:" + t) }
-func (s *recordingSink) Error(code, _ string)     { s.add("error:" + code) }
+func (s *recordingSink) Thread(uuid.UUID) { s.add("thread") }
+func (s *recordingSink) History(msgs []ReplayedMessage) {
+	s.replayed = msgs
+	s.add("history")
+}
+func (s *recordingSink) Tool(cmd string)      { s.add("tool:" + cmd) }
+func (s *recordingSink) Text(t string)        { s.add("text:" + t) }
+func (s *recordingSink) Final(t string)       { s.add("final:" + t) }
+func (s *recordingSink) Error(code, _ string) { s.add("error:" + code) }
 func (s *recordingSink) Notice(n domain.NoticeContent) {
 	s.add("notice:" + string(n.Code))
 }
@@ -147,6 +151,18 @@ func waitFor(t *testing.T, sink *recordingSink, want string) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("event %q never emitted; got %v", want, sink.snapshot())
+}
+
+// waitForConfirmID returns the ID of the next confirmation the session asks for.
+func waitForConfirmID(t *testing.T, sink *recordingSink) uuid.UUID {
+	t.Helper()
+	select {
+	case id := <-sink.confirmIDs:
+		return id
+	case <-time.After(2 * time.Second):
+		t.Fatalf("no confirmation was asked for; got %v", sink.snapshot())
+		return uuid.Nil
+	}
 }
 
 func newTestSession(t *testing.T, provider *scriptedProvider, exec *fakeExecutor, defs map[string]ports.ToolDef) (*Session, *recordingSink, *repositorytest.FakeThreadRepository) {
@@ -204,6 +220,14 @@ var scheduleRunDef = ports.ToolDef{
 	Name: "schedule_run", Mutating: true, CLIPath: []string{"schedule", "run"},
 	Params: []ports.ToolParam{{Name: "schedule-name", Required: true}}, ParamOrder: []string{"schedule-name"},
 }
+var fullRefreshDef = ports.ToolDef{
+	Name: "node_full-refresh", Mutating: true, CLIPath: []string{"node", "full-refresh"},
+	Params: []ports.ToolParam{
+		{Name: "project", Required: true}, {Name: "schema", Required: true}, {Name: "table", Required: true},
+		{Name: "source-run-id"}, {Name: "acknowledge", Flag: true, Repeated: true},
+	},
+	ParamOrder: []string{"project", "schema", "table", "source-run-id"},
+}
 
 func TestSession_ReadToolLoopEndsInFinal(t *testing.T) {
 	provider := &scriptedProvider{results: []*ports.TurnResult{
@@ -235,7 +259,7 @@ func TestSession_MutatingToolWaitsForApproval(t *testing.T) {
 	s, sink, _ := newTestSession(t, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef})
 
 	s.Enqueue("run daily")
-	id := <-sink.confirmIDs
+	id := waitForConfirmID(t, sink)
 	assert.Empty(t, exec.calls)
 	s.Confirm(id, true)
 	waitFor(t, sink, "final:Started.")
@@ -251,7 +275,7 @@ func TestSession_DenialFeedsRefusalToModel(t *testing.T) {
 	s, sink, _ := newTestSession(t, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef})
 
 	s.Enqueue("run daily")
-	id := <-sink.confirmIDs
+	id := waitForConfirmID(t, sink)
 	s.Confirm(id, false)
 	waitFor(t, sink, "final:Understood, not starting it.")
 	assert.Empty(t, exec.calls)
@@ -266,7 +290,7 @@ func TestSession_ConfirmExpiryCountsAsDenial(t *testing.T) {
 	s, sink, _ := newTestSession(t, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef})
 
 	s.Enqueue("run daily")
-	<-sink.confirmIDs
+	waitForConfirmID(t, sink)
 	waitFor(t, sink, "final:Request expired.")
 	assert.Empty(t, exec.calls)
 }
@@ -474,7 +498,7 @@ func TestSession_ResumeApprovalRunsToolAndContinues(t *testing.T) {
 	s, sink := startSession(t, repo, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef}, threadID.String(), 5*time.Minute)
 
 	// Resume re-offers the pending confirmation after replaying history.
-	id := <-sink.confirmIDs
+	id := waitForConfirmID(t, sink)
 	assert.Equal(t, actionID, id, "the resumed confirmation must reference the persisted action")
 	assert.Contains(t, sink.snapshot(), "history")
 	assert.Empty(t, exec.calls, "the tool must not run before approval")
@@ -510,13 +534,57 @@ func TestSession_ResumeDenialRecordsRefusalAndContinues(t *testing.T) {
 	exec := &fakeExecutor{}
 	s, sink := startSession(t, repo, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef}, threadID.String(), 5*time.Minute)
 
-	id := <-sink.confirmIDs
+	id := waitForConfirmID(t, sink)
 	require.Equal(t, actionID, id)
 
 	s.Confirm(id, false)
 	waitFor(t, sink, "final:Understood, not starting it.")
 	assert.Empty(t, exec.calls, "a denied tool must not run on resume")
 	assert.Equal(t, domain.ActionDenied, repo.Action(actionID).Status)
+}
+
+// A thread opened again shows a tool call as the live call showed it, its
+// arguments and flags included.
+func TestSession_AReopenedThreadReplaysTheCommandOfTheLiveCall(t *testing.T) {
+	const command = "continuo node full-refresh finance raw customers --acknowledge bi.churn"
+	defs := map[string]ports.ToolDef{"node_full-refresh": fullRefreshDef}
+	provider := &scriptedProvider{results: []*ports.TurnResult{
+		answer("", ports.ToolCall{ID: "c1", Name: "node_full-refresh", Args: map[string]string{
+			"project": "finance", "schema": "raw", "table": "customers", "acknowledge": `["bi.churn"]`,
+		}}),
+		answer("Started."),
+	}}
+	repo := repositorytest.NewFakeThreadRepository()
+	live, liveSink := startSession(t, repo, provider, &fakeExecutor{}, defs, "", time.Minute)
+	live.Enqueue("refresh customers")
+	live.Confirm(waitForConfirmID(t, liveSink), true)
+	waitFor(t, liveSink, "final:Started.")
+	assert.Subset(t, liveSink.snapshot(), []string{"confirm:Run `" + command + "`?", "tool:" + command})
+	live.Close()
+
+	_, sink := startSession(t, repo, &scriptedProvider{}, &fakeExecutor{}, defs, live.ThreadID().String(), time.Minute)
+
+	var shown []string
+	for _, m := range sink.replayed {
+		shown = append(shown, m.Command)
+	}
+	assert.Equal(t, []string{"", command, "", ""}, shown, "the question, the call, its result and the answer")
+}
+
+// A stored call of a tool the catalog no longer has is shown by its name.
+func TestSession_AReopenedThreadReplaysTheNameOfAToolTheCatalogDoesNotHave(t *testing.T) {
+	repo := repositorytest.NewFakeThreadRepository()
+	ctx := context.Background()
+	thread, err := repo.CreateThread(ctx, "alice")
+	require.NoError(t, err)
+	_, err = repo.AppendMessage(ctx, thread.ID, domain.RoleToolCall,
+		domain.ToolCallContent{CallID: "c1", Tool: "node_forget", Args: map[string]string{"table": "orders"}})
+	require.NoError(t, err)
+
+	_, sink := startSession(t, repo, &scriptedProvider{}, &fakeExecutor{}, map[string]ports.ToolDef{"schedule_status": statusDef}, thread.ID.String(), time.Minute)
+
+	require.Len(t, sink.replayed, 1)
+	assert.Equal(t, "node_forget", sink.replayed[0].Command)
 }
 
 func TestSession_DisconnectLeavesPendingActionResumable(t *testing.T) {
@@ -529,7 +597,7 @@ func TestSession_DisconnectLeavesPendingActionResumable(t *testing.T) {
 	s, sink := startSession(t, repo, provider, exec, map[string]ports.ToolDef{"schedule_run": scheduleRunDef}, "", 5*time.Minute)
 
 	s.Enqueue("run daily")
-	actionID := <-sink.confirmIDs
+	actionID := waitForConfirmID(t, sink)
 
 	// Close cancels the session ctx — exactly what a WebSocket/gRPC drop does.
 	s.Close()
@@ -582,15 +650,7 @@ func TestCommandString_SkipsBlankOptionalPositional(t *testing.T) {
 // The confirm prompt of a seed's full refresh shows every object the operator
 // acknowledges, as the --acknowledge pairs the executor appends.
 func TestCommandString_ShowsEachItemOfAListFlagInConfirmPrompt(t *testing.T) {
-	def := ports.ToolDef{
-		Name: "node_full-refresh", Mutating: true, CLIPath: []string{"node", "full-refresh"},
-		Params: []ports.ToolParam{
-			{Name: "project", Required: true}, {Name: "schema", Required: true}, {Name: "table", Required: true},
-			{Name: "source-run-id"}, {Name: "acknowledge", Flag: true, Repeated: true},
-		},
-		ParamOrder: []string{"project", "schema", "table", "source-run-id"},
-	}
-	got := commandString("continuo", def, map[string]string{
+	got := commandString("continuo", fullRefreshDef, map[string]string{
 		"project": "finance", "schema": "raw", "table": "customers",
 		"acknowledge": `["bi.customer_report","bi.churn"]`,
 	})

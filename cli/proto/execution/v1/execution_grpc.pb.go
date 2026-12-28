@@ -22,6 +22,7 @@ const (
 	WorkerQuery_ListWorkers_FullMethodName     = "/execution.v1.WorkerQuery/ListWorkers"
 	WorkerQuery_RunWorkerChecks_FullMethodName = "/execution.v1.WorkerQuery/RunWorkerChecks"
 	WorkerQuery_WatchOutput_FullMethodName     = "/execution.v1.WorkerQuery/WatchOutput"
+	WorkerQuery_ListLiveNumbers_FullMethodName = "/execution.v1.WorkerQuery/ListLiveNumbers"
 	WorkerQuery_ReadLog_FullMethodName         = "/execution.v1.WorkerQuery/ReadLog"
 )
 
@@ -58,6 +59,15 @@ type WorkerQueryClient interface {
 	// holds no production attempt for, and INVALID_ARGUMENT for a task id that
 	// is no id or a cursor that is no entry id.
 	WatchOutput(ctx context.Context, in *WatchOutputRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[OutputEvent], error)
+	// ListLiveNumbers sends the live numbers execution-controller holds now of the
+	// production attempts the request names, each found by its task and attempt
+	// number: one message per attempt, then the call ends. It answers only
+	// attempts of the caller's tenant, and carries nothing a container printed. An
+	// attempt that sent no numbers, one execution-controller does not hold and one
+	// of another tenant get no message. An attempt that ended keeps its last
+	// numbers for up to an hour. It answers INVALID_ARGUMENT for a task id that is
+	// no id.
+	ListLiveNumbers(ctx context.Context, in *ListLiveNumbersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[AttemptLiveNumbers], error)
 	// ReadLog sends the full log of one attempt, found by its task and attempt
 	// number (a production attempt) or by its id (a production attempt, or a
 	// node of a release check's leg, which has no task of its own), from the
@@ -121,9 +131,28 @@ func (c *workerQueryClient) WatchOutput(ctx context.Context, in *WatchOutputRequ
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerQuery_WatchOutputClient = grpc.ServerStreamingClient[OutputEvent]
 
+func (c *workerQueryClient) ListLiveNumbers(ctx context.Context, in *ListLiveNumbersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[AttemptLiveNumbers], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &WorkerQuery_ServiceDesc.Streams[1], WorkerQuery_ListLiveNumbers_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ListLiveNumbersRequest, AttemptLiveNumbers]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerQuery_ListLiveNumbersClient = grpc.ServerStreamingClient[AttemptLiveNumbers]
+
 func (c *workerQueryClient) ReadLog(ctx context.Context, in *ReadLogRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadLogResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &WorkerQuery_ServiceDesc.Streams[1], WorkerQuery_ReadLog_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &WorkerQuery_ServiceDesc.Streams[2], WorkerQuery_ReadLog_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -173,6 +202,15 @@ type WorkerQueryServer interface {
 	// holds no production attempt for, and INVALID_ARGUMENT for a task id that
 	// is no id or a cursor that is no entry id.
 	WatchOutput(*WatchOutputRequest, grpc.ServerStreamingServer[OutputEvent]) error
+	// ListLiveNumbers sends the live numbers execution-controller holds now of the
+	// production attempts the request names, each found by its task and attempt
+	// number: one message per attempt, then the call ends. It answers only
+	// attempts of the caller's tenant, and carries nothing a container printed. An
+	// attempt that sent no numbers, one execution-controller does not hold and one
+	// of another tenant get no message. An attempt that ended keeps its last
+	// numbers for up to an hour. It answers INVALID_ARGUMENT for a task id that is
+	// no id.
+	ListLiveNumbers(*ListLiveNumbersRequest, grpc.ServerStreamingServer[AttemptLiveNumbers]) error
 	// ReadLog sends the full log of one attempt, found by its task and attempt
 	// number (a production attempt) or by its id (a production attempt, or a
 	// node of a release check's leg, which has no task of its own), from the
@@ -205,6 +243,9 @@ func (UnimplementedWorkerQueryServer) RunWorkerChecks(context.Context, *RunWorke
 }
 func (UnimplementedWorkerQueryServer) WatchOutput(*WatchOutputRequest, grpc.ServerStreamingServer[OutputEvent]) error {
 	return status.Error(codes.Unimplemented, "method WatchOutput not implemented")
+}
+func (UnimplementedWorkerQueryServer) ListLiveNumbers(*ListLiveNumbersRequest, grpc.ServerStreamingServer[AttemptLiveNumbers]) error {
+	return status.Error(codes.Unimplemented, "method ListLiveNumbers not implemented")
 }
 func (UnimplementedWorkerQueryServer) ReadLog(*ReadLogRequest, grpc.ServerStreamingServer[ReadLogResponse]) error {
 	return status.Error(codes.Unimplemented, "method ReadLog not implemented")
@@ -277,6 +318,17 @@ func _WorkerQuery_WatchOutput_Handler(srv interface{}, stream grpc.ServerStream)
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerQuery_WatchOutputServer = grpc.ServerStreamingServer[OutputEvent]
 
+func _WorkerQuery_ListLiveNumbers_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ListLiveNumbersRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(WorkerQueryServer).ListLiveNumbers(m, &grpc.GenericServerStream[ListLiveNumbersRequest, AttemptLiveNumbers]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerQuery_ListLiveNumbersServer = grpc.ServerStreamingServer[AttemptLiveNumbers]
+
 func _WorkerQuery_ReadLog_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(ReadLogRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -308,6 +360,11 @@ var WorkerQuery_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WatchOutput",
 			Handler:       _WorkerQuery_WatchOutput_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "ListLiveNumbers",
+			Handler:       _WorkerQuery_ListLiveNumbers_Handler,
 			ServerStreams: true,
 		},
 		{

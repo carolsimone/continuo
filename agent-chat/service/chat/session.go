@@ -22,7 +22,7 @@ type EventSink interface {
 	// Thread is emitted once on session start with the thread's UUID.
 	Thread(id uuid.UUID)
 	// History is emitted on resume with the existing messages.
-	History(msgs []domain.Message)
+	History(msgs []ReplayedMessage)
 	// Tool is emitted before a non-mutating tool call is executed, or after
 	// a mutating call is approved, with the human-readable CLI command.
 	Tool(command string)
@@ -39,6 +39,15 @@ type EventSink interface {
 	// text the person was shown and is followed by an empty Final, and a
 	// cut_off notice follows the Final of the answer it is about.
 	Notice(n domain.NoticeContent)
+}
+
+// ReplayedMessage is one stored message of a resumed thread. Command is what a
+// tool call shows in place of its tool and arguments: the CLI command Tool is
+// emitted with, or the tool's name when the catalog has no such tool. It is
+// empty for every other message.
+type ReplayedMessage struct {
+	domain.Message
+	Command string
 }
 
 // Config holds tunable parameters for a Session.
@@ -156,7 +165,7 @@ func NewSession(ctx context.Context, deps Deps, userID, threadID string, sink Ev
 			return nil, fmt.Errorf("list messages: %w", err)
 		}
 		if len(msgs) > 0 {
-			sink.History(msgs)
+			sink.History(replayed(deps, msgs))
 		}
 
 		// If a mutating tool confirmation was still pending (and not yet expired)
@@ -773,6 +782,22 @@ func (s *Session) danglingToolCalls() []ports.ToolCall {
 		if cc, ok := m.Content.(domain.ToolCallContent); ok && !resolved[cc.CallID] {
 			out = append(out, ports.ToolCallOf(cc))
 		}
+	}
+	return out
+}
+
+// replayed gives each stored tool call the command it shows.
+func replayed(deps Deps, msgs []domain.Message) []ReplayedMessage {
+	out := make([]ReplayedMessage, 0, len(msgs))
+	for _, m := range msgs {
+		r := ReplayedMessage{Message: m}
+		if cc, ok := m.Content.(domain.ToolCallContent); ok {
+			r.Command = cc.Tool
+			if def, ok := deps.Catalog.Lookup(cc.Tool); ok {
+				r.Command = commandString(deps.Cfg.CLIName, def, cc.Args)
+			}
+		}
+		out = append(out, r)
 	}
 	return out
 }

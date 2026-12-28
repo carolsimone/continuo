@@ -69,8 +69,8 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   // The run the address names; without one the page follows the newest run.
   const [namedRunId, setNamedRunId] = useAddressParam('run', 'push');
   const {
-    shown, newest, isNewestKnown, isPast, isUnknown, tasks, attempts, tasksRead, readFailed: runReadFailed, keepRun,
-    pastRunsVersion,
+    shown, newest, isNewestKnown, isPast, isUnknown, tasks, attempts, tasksRead, readFailed: runReadFailed, liveReadFailed,
+    keepRun, pastRunsVersion,
   } = useShownRun({ name, lastRunId, namedRunId, mode });
   const pastRunId = isPast ? namedRunId : null;
   const { graph, graphState, promotionSeq } = useScheduleGraph(name, mode);
@@ -78,7 +78,8 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   // The page of the latest graph has no tabs, so it reads no performance.
   const performance = useSchedulePerformance(mode === 'run' ? name : undefined, pastRunsVersion);
   const manualRun = useManualRun(name, lastRunId, requestId, refreshLastRun);
-  // Any read of this page is failing and being retried.
+  // A read of this page is failing and being retried. The one of the live numbers is told
+  // apart: the run and its rows are on the page without it.
   const readFailed = lastRunReadFailed || graphState === 'error' || runsReadFailed || runReadFailed || performance.readFailed;
   const [rerunState, setRerunState] = useState<'idle' | 'success'>('idle');
   const [rebaseState, setRebaseState] = useState<'idle' | 'success'>('idle');
@@ -188,7 +189,7 @@ function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
           onOpenRebase={() => { if (shown.id) setOpenDialog({ action: 'rebase', runId: shown.id }); }}
         />
 
-        {readFailed && (
+        {(readFailed || liveReadFailed) && (
           <div className="info-strip info-strip--warning" role="status">
             <span className="info-strip__icon">⚠</span>
             Can&apos;t read the latest data from the server. Retrying every 5 seconds.

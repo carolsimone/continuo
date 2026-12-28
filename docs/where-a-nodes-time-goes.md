@@ -36,8 +36,10 @@ so you can send the link to someone.
 
 - The top of the page shows the run's **node time**: the time of all its nodes
   added up, and how much of it each system took: continuo, Kubernetes, the nodes'
-  runtime and the warehouse. Nodes run in parallel, so the node time can be longer
-  than the run.
+  runtime and the warehouse. Each system has its share first, and its time after it:
+  `Kubernetes 31% · 19m 46s` means that 31% of the node time went to Kubernetes.
+  The times here are to the second. Nodes run in parallel, so the node time can be
+  longer than the run.
 - The list shows one bar per node, split by system. The legend above the list
   names the colours. All bars have the same scale, so the longest bar is the
   node that took longest.
@@ -67,12 +69,10 @@ container, and the node's queries added up per kind. `continuo run queries
 [the queries of an attempt](#the-queries-of-an-attempt).
 
 An attempt that still runs shows the stage it is in, and its time says
-`so far`. The node page shows the most while a node runs: see
-[while the node runs](#while-the-node-runs). On the run page and on the command
-line, the time of the node's runtime is one stage until the attempt has ended. The
-command line calls it **runtime**. The run page calls it by the runtime's name,
-such as `dbt (no breakdown yet)`. The three stages it is made of, and the queries,
-come there when the attempt has ended.
+`so far`. The run page and the node page also show how the time of its runtime
+splits up so far: see [while the node runs](#while-the-node-runs). On the command
+line that time is one stage, **runtime**, until the attempt has ended. The three
+stages it is made of, and the queries, come there when the attempt has ended.
 
 continuo does not mark a node as slower than before. It shows the numbers and the
 medians, and you judge them.
@@ -226,6 +226,11 @@ A line above the stages shows the attempt's **live numbers**:
 Under the line **warehouse time** is the list of queries. It is open, and a query
 comes into it when it has ended. The slowest are first. Choose **As sent** to see
 the newest query last.
+
+The run page shows the same numbers for every node that runs, and gets new ones
+every 5 seconds. So you see there too how much of the time went to the warehouse:
+in the bar of each running node, and in the run's **node time**. Click the row of a
+running node to see its stages, its live numbers and its output.
 
 Good to know:
 

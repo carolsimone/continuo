@@ -3,12 +3,52 @@ package internalgrpc
 import (
 	"time"
 
+	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/identity"
 )
+
+// ListLiveNumbers sends the live numbers execution-controller holds of the attempts the
+// request names, one message for each attempt of the caller's tenant that has some
+// (liveoutput.Service.LiveNumbers). It streams them because the query lists of many
+// attempts can be more than one message may hold. A task id that is no id is
+// INVALID_ARGUMENT, and a failed read UNAVAILABLE.
+func (s *Server) ListLiveNumbers(req *executionv1.ListLiveNumbersRequest, stream executionv1.WorkerQuery_ListLiveNumbersServer) error {
+	if s.output == nil {
+		return status.Error(codes.Unimplemented, "this port serves no live numbers")
+	}
+	named := make([]model.TaskAttempt, len(req.GetAttempts()))
+	for i, a := range req.GetAttempts() {
+		taskID, err := uuid.Parse(a.GetTaskId())
+		if err != nil {
+			return status.Errorf(codes.InvalidArgument, "the task id %q is no id", a.GetTaskId())
+		}
+		named[i] = model.TaskAttempt{TaskID: taskID, Attempt: int(a.GetAttempt())}
+	}
+	ctx := stream.Context()
+	held, err := s.output.LiveNumbers(ctx, identity.TenantFromContext(ctx), named)
+	if ctx.Err() != nil {
+		return status.FromContextError(ctx.Err()).Err()
+	}
+	if err != nil {
+		s.logger.Warn("Reading the live numbers of attempts failed", "attempts", len(named), "error", err)
+		return status.Error(codes.Unavailable, "the live numbers cannot be read now")
+	}
+	for name, numbers := range held {
+		if err := stream.Send(&executionv1.AttemptLiveNumbers{
+			Attempt: &executionv1.AttemptRef{TaskId: name.TaskID.String(), Attempt: int32(name.Attempt)}, //nolint:gosec // it came from an int32 of the request
+			Numbers: numbersToProto(numbers), Queries: queriesToProto(numbers.SoFar.Queries)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // numbersToProto is the wire form of an attempt's live numbers, without its query
 // list. A number that is missing stays unset.

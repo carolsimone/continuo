@@ -80,7 +80,8 @@ describe('a link to a run', () => {
     expect(address).toBe('/schedule/daily?run=older');
     // The run has ended, so each read of it is made once: the first one finds its schedule.
     expect(readsOf('older').sort()).toEqual([
-      '/api/runs/older', '/api/runs/older', '/api/runs/older/attempts', '/api/runs/older/graph', '/api/runs/older/tasks',
+      '/api/runs/older', '/api/runs/older', '/api/runs/older/attempts', '/api/runs/older/graph',
+      '/api/runs/older/live-numbers', '/api/runs/older/tasks',
     ]);
   });
 

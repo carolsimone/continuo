@@ -62,7 +62,7 @@ func (s *streamSink) Thread(id uuid.UUID) {
 }
 
 // History replays existing messages to the client on thread resume.
-func (s *streamSink) History(msgs []domain.Message) {
+func (s *streamSink) History(msgs []chat.ReplayedMessage) {
 	var hmsgs []*agentchatv1.HistoryMessage
 	for _, m := range msgs {
 		hm := toHistoryMessage(m)
@@ -135,12 +135,12 @@ func (s *streamSink) Notice(n domain.NoticeContent) {
 	})
 }
 
-// toHistoryMessage converts a domain.Message to its proto representation.
+// toHistoryMessage converts a replayed message to its proto representation.
 // RoleUser and RoleAssistant produce {role, text}; RoleToolCall produces
-// {role:"tool", command: tool name}; RoleNotice produces {role:"notice", code,
+// {role:"tool", command}; RoleNotice produces {role:"notice", code,
 // text}; RoleToolResult and RoleThinking are internal and return nil (callers
 // must skip nil results). A row of a refused turn is replayed like any other.
-func toHistoryMessage(m domain.Message) *agentchatv1.HistoryMessage {
+func toHistoryMessage(m chat.ReplayedMessage) *agentchatv1.HistoryMessage {
 	switch m.Role {
 	case domain.RoleUser, domain.RoleAssistant:
 		tc, ok := m.Content.(domain.TextContent)
@@ -149,11 +149,7 @@ func toHistoryMessage(m domain.Message) *agentchatv1.HistoryMessage {
 		}
 		return &agentchatv1.HistoryMessage{Role: string(m.Role), Text: tc.Text}
 	case domain.RoleToolCall:
-		cc, ok := m.Content.(domain.ToolCallContent)
-		if !ok {
-			return nil
-		}
-		return &agentchatv1.HistoryMessage{Role: "tool", Command: cc.Tool}
+		return &agentchatv1.HistoryMessage{Role: "tool", Command: m.Command}
 	case domain.RoleNotice:
 		n, ok := m.Content.(domain.NoticeContent)
 		if !ok {

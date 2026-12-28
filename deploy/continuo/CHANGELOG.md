@@ -12,9 +12,14 @@ shipped in those.
 
 ## [Unreleased]
 
+### Added
+
+- The run page shows how much of a running node's time was the warehouse's, while the node runs. Until now the time of dbt or Python and the time of the warehouse were one part there until the node ended, marked `no breakdown yet`, and only the page of the node told them apart. The bar of each running node, its stages and the run's node time now show the split every 5 seconds, with the same numbers as the page of the node, and a click on a running node also shows its memory, its CPU time and its queries so far. A node on dbt v2 stays one part, since dbt v2 does not tell the split. execution-controller answers the numbers of all the running attempts of a run in one call (`execution.v1.WorkerQuery.ListLiveNumbers`), which the ui's API serves at the new `GET /api/runs/:id/live-numbers`. No value changes. PATCH.
+
 ### Changed
 
 - The default validation image is `v0.23.0` (`validation.imageTag`, was `v0.22.0`), and agent-remediation packs a fix's Python contracts with `continuo-python-runtime` 0.23.0. The floor stays `v0.20.0`, so a tag you set keeps working. MINOR.
+- The node time at the top of the run page says each system's share first, and its time after it: `Kubernetes 31% · 19m 46s`. The times there, and the length of the run, are to the second. All other times stay to the millisecond. No value changes. PATCH.
 - One attempt sends the cluster's API server about 15 requests instead of about 12: the worker reads each log again after its container ended, most often once. With short Jobs, keep `worker.kubeClientQPS` at least 2 times `worker.jobCapacity`, as the defaults do (100 and 50); it was 1.5 times. No value changes. PATCH.
 
 ### Fixed
@@ -23,6 +28,9 @@ shipped in those.
 - The chat can show what changed between two versions of a node. It offered the tool `node_diff`, but every call of it ended with the error `diff requires both --from and --to`: the two versions were flags, and the chat gives a command its arguments and only the flags marked for the chat, which these were not. They are arguments now, `continuo node diff <project> <schema> <table> <from> <to>`, and the CLI no longer has the flags `--from` and `--to` of this command. A script that uses them must give the two versions as arguments. No value changes. PATCH.
 - The last lines of a node's log are no longer lost when Kubernetes ends the worker's read of the log early, shortly before the container ends. The live output then showed the node's end without those lines, and the log in your bucket could miss them too and still count as complete, with the node's result missing. The worker now reads each log again after its container ended, until a read brings nothing new, before it calls the log complete. A long log that Kubernetes rotated, and that the worker had read whole, could also be reported as not complete; it now counts as complete, unless the newest log file holds less than 4 KiB, which is too little to tell. When that last read goes on failing for 30 seconds, the worker logs a warning, keeps what it read, reports the log as not complete, and the live output shows the node's end. PATCH.
 - The page of a running node lists the node's queries again a few seconds after its worker restarted, for example because of a `helm upgrade`. Until now it said that the list was lost, and showed it only once the node had ended. A node that was killed at once after such a restart, for example because it took too much memory, never got its query list, and now it does. The numbers per kind were always right. No value changes. PATCH.
+- The chat shows each command it ran also after you reload the page, for example `continuo schedule status daily`. Until now it then showed only the name of the tool, `schedule_status`. No value changes. PATCH.
+- An address the UI has no page for, such as `/topology`, says that the page does not exist and links to the dashboard. Until now it showed an empty page. No value changes. PATCH.
+- Labels no longer touch the row above them: **RELEASE CHECK** under a try on the Remediation tab, and **OUTSIDE OBJECTS** and **NOT DROPPED** under a seed's attempt on the run page and the node page. No value changes. PATCH.
 
 ## [0.28.0] - 2026-12-27
 

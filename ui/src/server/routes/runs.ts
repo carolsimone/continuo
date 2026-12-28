@@ -1,8 +1,11 @@
 import { Router } from 'express';
 import * as grpc from '@grpc/grpc-js';
+import type { AttemptRef, ExecutionClient } from '../clients/execution-client';
 import { GrpcClient, userMetadata } from '../clients/grpc-client';
+import type { TaskStatus } from '../generated/vocabulary.gen';
 import { executionOrderEdges } from './graph-edges';
 import { sendGrpcError } from './grpc-status';
+import { toAttemptLiveNumbers } from './live-numbers';
 import { parseLimit, parseOffset } from './paging';
 import { requireRequestId } from './request-id';
 import { toTaskAttempt } from './task-attempt';
@@ -100,11 +103,48 @@ function toRebasePreview(response: any) {
   };
 }
 
+// An attempt runs while its task is running, and while it is stopping, until its Job has
+// ended.
+const STATUSES_WITH_A_RUNNING_ATTEMPT: readonly TaskStatus[] = ['running', 'stopping'];
+
+// TASKS_PER_PAGE is far above the default Job capacity of an install, so one page almost
+// always has every task that runs.
+const TASKS_PER_PAGE = 5000;
+
+// currentAttemptsWithStatus names the current attempt of each task of a run that has status. It
+// reads the tasks page by page. A task that changes its status between two pages moves the
+// others, so one of them can be left out until the next read.
+async function currentAttemptsWithStatus(client: GrpcClient, runId: string, status: TaskStatus): Promise<AttemptRef[]> {
+  const attempts: AttemptRef[] = [];
+  for (;;) {
+    const page = await new Promise<any>((resolve, reject) => {
+      client.listTasks(
+        { run_id: runId, status, page_size: TASKS_PER_PAGE, page_offset: attempts.length },
+        (err: any, response: any) => (err ? reject(err) : resolve(response)),
+      );
+    });
+    const tasks: AttemptRef[] = page.tasks ?? [];
+    attempts.push(...tasks.map(({ task_id, attempt }) => ({ task_id, attempt })));
+    if (tasks.length === 0 || attempts.length >= Number(page.total_count ?? 0)) return attempts;
+  }
+}
+
+// runningAttempts names the attempts of a run that run now: the current one of each task whose
+// attempt runs.
+async function runningAttempts(client: GrpcClient, runId: string): Promise<AttemptRef[]> {
+  const attempts = await Promise.all(
+    STATUSES_WITH_A_RUNNING_ATTEMPT.map(status => currentAttemptsWithStatus(client, runId, status)),
+  );
+  return attempts.flat();
+}
+
 // createRunsRouter serves a run, its tasks, attempts and graph, and the
-// commands on one run (rerun, rebase, cancel), all from RunService. A command
+// commands on one run (rerun, rebase, cancel), all from RunService, and the live
+// numbers of the attempts that run, which are execution-controller's (listLiveNumbers;
+// without it that route answers 503). A command
 // that creates a run takes the browser-minted request_id in its JSON body and
 // forwards it, so a repeat of the same action creates no second run.
-export function createRunsRouter(client: GrpcClient) {
+export function createRunsRouter(client: GrpcClient, listLiveNumbers?: ExecutionClient['listLiveNumbers']) {
   const router = Router();
 
   // GET /api/runs?release_id=&kind=&limit=&offset= — the runs a release
@@ -192,6 +232,21 @@ export function createRunsRouter(client: GrpcClient) {
         res.json({ total_count: Number(response.total_count ?? 0), attempts: (response.attempts || []).map(toTaskAttempt) });
       }
     );
+  });
+
+  // GET /api/runs/:id/live-numbers — what the pods of the run's attempts that run
+  // told last, in one read: the live numbers and the query list of each, and nothing
+  // it printed. An attempt with no live numbers yet is left out, and so is one of
+  // another tenant than the caller's.
+  router.get('/:id/live-numbers', async (req, res) => {
+    if (!listLiveNumbers) return res.status(503).json({ error: 'execution-controller is not configured' });
+    try {
+      const attempts = await runningAttempts(client, req.params.id);
+      const held = attempts.length > 0 ? await listLiveNumbers({ attempts }, userMetadata(req)) : [];
+      res.json({ attempts: held.map(toAttemptLiveNumbers) });
+    } catch (err) {
+      sendGrpcError(res, err);
+    }
   });
 
   // GET /api/runs/:id/graph — a run's tasks and dependencies from its own

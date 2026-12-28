@@ -1297,6 +1297,8 @@ Rules:
 - Per-item detail lines under a row (a release check, say) are a
   `.remediation-subrow` sub-row: a 10px uppercase label followed by compact
   12px lines, each with its `.btn--secondary` link-out.
+  The sub-row keeps the 7px a cell has at its top, so the label never touches the
+  colour of the row before it, open or under the mouse, or that row's divider.
 - The expander is `RowToggle` in the first cell, before the release id: a 14px
   chevron (`.row-toggle__chevron`) that rotates to point down while the group is
   open, with the whole row as the click target (see "Grouped table rows").
@@ -1855,6 +1857,11 @@ Rules:
 - **A time is written to the millisecond** (`formatMilliseconds`: `850ms`,
   `41.027s`, `1m 22.310s`) in tabular figures, always beside its bar. Where the
   column is narrow, the words go under the bar, in every row alike.
+- **The run's node time is an overview**, and the one place with shares. Its legend
+  leads with each system's share in bold and gives the time after it in the muted
+  grey (`.system-name__time`): `continuo 29% · 18m 44s`. A share has one decimal
+  below 10%, and never reads `0%` for time that was spent (`<0.1%`). Its times are to
+  the second (`formatSeconds`). No other bar, and no table, card or chart, shows a share.
 - **The runtime goes by its own name**, `dbt` or `Python` (`runtimeName`, from the
   node's type): in the legend, at the head of its column and in the names of its
   stages, `dbt start` and `Python work`. It reads `runtime` where one word stands
@@ -1862,9 +1869,8 @@ Rules:
   both) and for a node whose type is not known.
 - **Time with no breakdown looks like neither**: one part for the runtime and the
   warehouse together, a pale green with the runtime's green as its outline. While
-  the attempt goes on, only its live numbers tell the split, which the node page
-  shows and the run page does not. Without them the part reads `dbt (no breakdown
-  yet)`, and `dbt (no breakdown)` when the attempt has ended and nobody told the
+  the attempt goes on, only its live numbers tell the split. Without them, or when
+  they do not tell it, the part reads `dbt (no breakdown yet)`, and `dbt (no breakdown)` when the attempt has ended and nobody told the
   split (`noBreakdownName`): in the legend, on its line of the Stages card
   and in its hover text. In the columns, the runtime's cell reads
   `41.027s (no breakdown)` and the warehouse's `no breakdown`, or
@@ -1921,6 +1927,8 @@ Rules:
   numbers. Its query list is open from the start, the slowest first. When the reader
   closes it or chooses its order, that holds for this attempt alone, so the list of the
   next attempt is open again. Under it stands that a query is listed once it has ended.
+  The run page has the same card, with new numbers every 5 seconds, in the attempt's own
+  row: its query list is closed until the reader opens it, as on every other card there.
 - **Where a running attempt has 780px or less** (`.live-attempt`), such as on a phone
   or with the assistant beside the page, each bar of its card stands under the name and
   the time of its stage, so that it keeps a length worth reading, and the median stands
