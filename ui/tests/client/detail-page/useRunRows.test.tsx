@@ -300,17 +300,32 @@ describe('useRunRows and the live numbers', () => {
     run.live = [told('t1', { memory_bytes: 1 })];
     const rows = readRun();
     await advance(0);
-    expect(rows.current.readFailed).toBe(false);
+    expect(rows.current.liveReadFailed).toBe(false);
 
     run.liveAnswer = () => { throw new TypeError('Failed to fetch'); };
     run.attempts = [running('t1'), running('t2')];
     await advance(5000);
-    expect(rows.current.readFailed).toBe(true);
+    // The rows and the status were read all the same.
+    expect(rows.current).toMatchObject({ liveReadFailed: true, readFailed: false });
     expect(memoryOf(rows.current.attempts)).toEqual([1, null]);
 
     run.liveAnswer = null;
     await advance(5000);
-    expect(rows.current.readFailed).toBe(false);
+    expect(rows.current.liveReadFailed).toBe(false);
+  });
+
+  it('says nothing of a read of live numbers that fails after a later one was answered', async () => {
+    const { run } = serveRun([running('t1')]);
+    const slow = deferred<unknown>();
+    run.liveAnswer = async () => { await slow.promise; throw new TypeError('Failed to fetch'); };
+    const rows = readRun();
+    await advance(0);
+    run.liveAnswer = null;
+    run.live = [told('t1')];
+    await advance(5000);
+    slow.resolve(null);
+    await advance(0);
+    expect(rows.current.liveReadFailed).toBe(false);
   });
 
   it('reads the rows on time while the live numbers get no answer, and shows them once they do', async () => {
@@ -333,14 +348,14 @@ describe('useRunRows and the live numbers', () => {
     run.liveAnswer = () => { throw new TypeError('Failed to fetch'); };
     const rows = readRun();
     await advance(0);
-    expect(rows.current.readFailed).toBe(true);
+    expect(rows.current.liveReadFailed).toBe(true);
     run.liveAnswer = async () => { await slow.promise; throw new TypeError('Failed to fetch'); };
     run.status = 'succeeded';
     await advance(5000);
-    expect(rows.current.readFailed).toBe(false);
+    expect(rows.current.liveReadFailed).toBe(false);
     slow.resolve(null);
     await advance(5000);
-    expect(rows.current.readFailed).toBe(false);
+    expect(rows.current.liveReadFailed).toBe(false);
   });
 
   it('asks for no live numbers once the run has ended, nor for a run whose rows are not asked for', async () => {

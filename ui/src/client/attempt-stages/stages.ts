@@ -253,7 +253,7 @@ export function splitParts(split: TimeSplit, runtime: RuntimeName, style: TimeSt
 
 // unknownAmount is the time that went to stages of unknown length, written like a part of
 // split; null when they took no time that anybody knows of.
-export function unknownAmount(split: TimeSplit, style: TimeStyle = 'exact'): Pick<SplitPart, 'time' | 'share'> | null {
+export function unknownAmount(split: TimeSplit, style: TimeStyle): Pick<SplitPart, 'time' | 'share'> | null {
   const { unknown } = split;
   return unknown > 0 ? { time: FORMAT_TIME[style](unknown), share: shareText(split, unknown, style) } : null;
 }

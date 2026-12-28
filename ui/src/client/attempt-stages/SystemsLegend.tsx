@@ -22,28 +22,28 @@ export function SystemName({ kind, name, time, share, title }: {
 }
 
 // SystemsLegend says which colour is which part of split, and which is the unknown time when
-// split has some. times adds how much of split each took, written in that style.
-export default function SystemsLegend({ split, runtime, times }: {
+// split has some. amounts adds how much of split each took, written in that style.
+export default function SystemsLegend({ split, runtime, amounts }: {
   split: TimeSplit;
   runtime: RuntimeName;
-  times?: TimeStyle;
+  amounts?: TimeStyle;
 }) {
   const whyOnePart = `${runtime} and warehouse time together: `
     + (split.noBreakdown?.yet ? 'how it splits is not known yet' : 'nobody told how it splits');
   return (
     <div className="systems-legend">
-      {splitParts(split, runtime, times).map(({ kind, name, time, share }) => (
+      {splitParts(split, runtime, amounts).map(({ kind, name, time, share }) => (
         <SystemName
           key={kind}
           kind={kind}
           name={name}
-          time={times && (time ?? '—')}
-          share={times && share}
+          time={amounts && (time ?? '—')}
+          share={amounts && share}
           title={kind === 'no breakdown' ? whyOnePart : undefined}
         />
       ))}
       {hasUnknown(split) && (
-        <SystemName kind="unknown" name="unknown" {...(times && unknownAmount(split, times))} />
+        <SystemName kind="unknown" name="unknown" {...(amounts && unknownAmount(split, amounts))} />
       )}
     </div>
   );

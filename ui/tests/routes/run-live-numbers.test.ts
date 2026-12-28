@@ -19,13 +19,13 @@ const failure = (code: number, details: string) => Object.assign(new Error(`${co
 
 // Backend is run-controller and execution-controller in memory, as the route meets them: tasks
 // are the ones of run r1, listed by status and in pages as ListTasks does, and numbers the live
-// numbers execution-controller holds, each under <task>/<attempt>. asked has every
-// ListLiveNumbers request, with the user it was made for. The Go components cannot run in a test
+// numbers execution-controller holds, each under <task>/<attempt>. asked has the user of every
+// ListLiveNumbers call, which no answer shows, as the number of these calls. The Go components cannot run in a test
 // of the ui; the e2e test of the live output reads this route of the real ones.
 class Backend {
   tasks: { task_id: string; attempt: number; status: string }[] = [];
   numbers: Record<string, object> = {};
-  asked: { attempts: AttemptRef[]; user: string }[] = [];
+  asked: string[] = [];
   runControllerFails: Error | null = null;
   executionControllerFails: Error | null = null;
 
@@ -47,7 +47,7 @@ class Backend {
   };
 
   private listLiveNumbers: ExecutionClient['listLiveNumbers'] = async ({ attempts }, metadata) => {
-    this.asked.push({ attempts, user: String(metadata.get(USER_ID_METADATA_KEY)[0]) });
+    this.asked.push(String(metadata.get(USER_ID_METADATA_KEY)[0]));
     if (this.executionControllerFails) throw this.executionControllerFails;
     return attempts.flatMap((attempt) => {
       const numbers = this.numbers[`${attempt.task_id}/${attempt.attempt}`];
@@ -82,33 +82,35 @@ describe('routes/runs: GET /api/runs/:id/live-numbers', () => {
     }] });
   });
 
-  it('asks in one read, as the signed-in user, for the attempts that run and for no other', async () => {
+  it('answers the attempts that run and no other, also while execution-controller holds numbers of others', async () => {
     const backend = new Backend();
     backend.tasks = ['pending', 'dispatched', 'queued', 'running', 'stopping', 'succeeded', 'failed', 'cancelled', 'skipped']
-      .map((status, i) => ({ task_id: `t-${status}`, attempt: i % 3, status }));
+      .map((status, i) => ({ task_id: `t-${status}`, attempt: 1 + i % 3, status }));
+    backend.numbers = Object.fromEntries(backend.tasks.flatMap(({ task_id }) => (
+      [0, 1, 2, 3].map(attempt => [`${task_id}/${attempt}`, NUMBERS])
+    )));
 
-    await request(backend.app()).get('/api/runs/r1/live-numbers').expect(200, { attempts: [] });
+    const { attempts } = (await request(backend.app()).get('/api/runs/r1/live-numbers')).body;
 
-    expect(backend.asked).toEqual([{
-      attempts: [{ task_id: 't-running', attempt: 0 }, { task_id: 't-stopping', attempt: 1 }], user: 'okta|alice',
-    }]);
+    expect(attempts.map(({ task_id, attempt }: AttemptRef) => ({ task_id, attempt })))
+      .toEqual([{ task_id: 't-running', attempt: 1 }, { task_id: 't-stopping', attempt: 2 }]);
   });
 
-  it('answers every attempt of a run of which hundreds run at once', async () => {
+  it('answers hundreds of attempts that run at once with one call, made as the signed-in user', async () => {
     const backend = new Backend();
     backend.tasks = Array.from({ length: 700 }, (_, i) => ({ task_id: `t-${i}`, attempt: 0, status: 'running' }));
     backend.numbers = Object.fromEntries(backend.tasks.map(({ task_id }) => [`${task_id}/0`, NUMBERS]));
     const res = await request(backend.app()).get('/api/runs/r1/live-numbers');
     expect(res.body.attempts).toHaveLength(700);
-    expect(backend.asked).toHaveLength(1);
+    expect(backend.asked).toEqual(['okta|alice']);
   });
 
-  it('asks execution-controller nothing when no attempt runs, or the run is unknown', async () => {
+  it('needs no execution-controller when no attempt runs, or the run is unknown', async () => {
     const backend = new Backend();
+    backend.executionControllerFails = failure(grpc.status.UNAVAILABLE, 'not there');
     backend.tasks = [{ task_id: 't-orders', attempt: 0, status: 'succeeded' }];
     await request(backend.app()).get('/api/runs/r1/live-numbers').expect(200, { attempts: [] });
     await request(backend.app()).get('/api/runs/gone/live-numbers').expect(200, { attempts: [] });
-    expect(backend.asked).toEqual([]);
   });
 
   it('answers the failure of either component', async () => {

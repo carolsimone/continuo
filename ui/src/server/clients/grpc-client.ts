@@ -14,7 +14,7 @@ export const USER_ID_METADATA_KEY = 'x-continuo-user-id';
 // pkg/identity.SystemUserID.
 const SYSTEM_USER_ID = 'system';
 
-// userMetadata builds the outgoing gRPC metadata for a mutating call, stamping
+// userMetadata builds the outgoing gRPC metadata of a call made for a user, stamping
 // the authenticated user's id under USER_ID_METADATA_KEY. An unauthenticated
 // request (no req.user) falls back to the system sentinel so the backend
 // records provenance rather than failing.

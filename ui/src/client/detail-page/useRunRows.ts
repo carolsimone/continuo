@@ -36,7 +36,9 @@ const NO_SUCH_RUN: ReadonlySet<number> = new Set([404, 400]);
 //
 // While the run goes on, the live numbers of its attempts that run are read with the rows, in
 // one read for all of them, and each of these attempts has its last ones (see
-// withLiveNumbers). An attempt that ended is as run-controller tells it.
+// withLiveNumbers). An attempt that ended is as run-controller tells it. liveReadFailed tells
+// that the newest of these reads failed: the rows are read all the same, so it says
+// nothing of them.
 //
 // A read that fails leaves the rows and the status as they were, sets
 // readFailed, and is made again every 5 s until one lands, whichever read it
@@ -55,6 +57,7 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
   attempts: TaskAttempt[];
   tasksRead: boolean;
   readFailed: boolean;
+  liveReadFailed: boolean;
   isUnknown: boolean;
 } {
   const [held, setHeld] = useState<RunRows>(NO_ROWS);
@@ -68,13 +71,14 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
 
   useEffect(() => {
     setReadFailed(false);
-    setLiveReadFailed(false);
     if (!runId) return;
     // Set on cleanup and once every read the run needs has landed.
     let finished = false;
     let timer: number | undefined;
     // Once the run has ended, only its rows are left to read.
     let ended = hasEndedRef.current;
+    let liveReads = 0;
+    let lastAnsweredLiveRead = 0;
     const controller = new AbortController();
 
     const keepRows = (read: (rows: RunRows) => Partial<RunRows>) => {
@@ -87,6 +91,7 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
 
     const finish = () => {
       finished = true;
+      setLiveReadFailed(false);
       controller.abort();
       window.clearInterval(timer);
     };
@@ -108,6 +113,8 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
     // No read waits for this one, so the rows and the status are read on time also while
     // execution-controller, which has the live numbers, does not answer.
     const readLiveNumbers = async (): Promise<void> => {
+      liveReads += 1;
+      const thisRead = liveReads;
       let landed = true;
       try {
         const { attempts: told = [] } = await readJson<{ attempts?: AttemptLiveNumbers[] }>(
@@ -117,7 +124,9 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
       } catch {
         landed = false;
       }
-      if (!finished && !ended) setLiveReadFailed(!landed);
+      if (finished || ended || thisRead < lastAnsweredLiveRead) return;
+      lastAnsweredLiveRead = thisRead;
+      setLiveReadFailed(!landed);
     };
 
     // Resolves with whether the run's status landed.
@@ -134,7 +143,6 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
           if (!finished && error instanceof ResponseError && NO_SUCH_RUN.has(error.status)) {
             setUnknownRunId(runId);
             setReadFailed(false);
-            setLiveReadFailed(false);
             finish();
           }
           return false;
@@ -146,7 +154,6 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
 
     const read = async (): Promise<void> => {
       if (ended) {
-        setLiveReadFailed(false);
         const rowsLanded = await fetchRunRows();
         if (finished) return;
         setReadFailed(!rowsLanded);
@@ -167,7 +174,6 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
       }
       if (ended && rowsLanded) {
         // The page arrived at a run that had already ended.
-        setLiveReadFailed(false);
         finish();
         return;
       }
@@ -181,6 +187,6 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
   const { tasks, attempts: toldAttempts, live, tasksRead } = held.runId === runId ? held : NO_ROWS;
   const attempts = useMemo(() => withLiveNumbersOf(toldAttempts, live), [toldAttempts, live]);
   return {
-    tasks, attempts, tasksRead, readFailed: readFailed || liveReadFailed, isUnknown: unknownRunId !== null && unknownRunId === runId,
+    tasks, attempts, tasksRead, readFailed, liveReadFailed, isUnknown: unknownRunId !== null && unknownRunId === runId,
   };
 }

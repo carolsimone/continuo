@@ -26,7 +26,7 @@ export default function NodeTime({ run, attempts }: {
         {length === null ? 'Node time' : 'node time'} <b>{wholeTimeText(split, goesOn, 'shares')}</b>
       </div>
       <StageBar parts={systemParts(split, null, 'runtime', 'shares')} width="100%" />
-      <SystemsLegend split={split} runtime="runtime" times="shares" />
+      <SystemsLegend split={split} runtime="runtime" amounts="shares" />
       <p className="node-time__note">
         Node time adds up the time of every node. Nodes run in parallel, so it can be longer than the run.
       </p>

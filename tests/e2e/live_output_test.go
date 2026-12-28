@@ -204,8 +204,9 @@ func requireLiveNumbers(t *testing.T, frames []outputFrame) {
 // requireRunPageNumbers requires that the read the run page makes of its run gives the live
 // numbers of the attempt a, the only one that runs: the same as the viewer's socket gives of
 // the same moment, with the queries of its last queries frame. frames is what the viewer read
-// so far, in the long query. The page reads right after each numbers frame, and both have the
-// same numbers unless the pod told new ones in between.
+// so far, in the long query. The page reads right after each numbers frame until both have the
+// numbers of one moment: the pod can tell new ones in between, and run-controller, which says
+// which attempts of a run run, can learn it after execution-controller.
 func requireRunPageNumbers(t *testing.T, a runningAttempt, viewer *outputSocket, frames []outputFrame) {
 	t.Helper()
 	address := getEnv("UI_HTTP_BASE", "http://ui:8090") + "/api/runs/" + a.runID.String() + "/live-numbers"
@@ -221,7 +222,9 @@ func requireRunPageNumbers(t *testing.T, a runningAttempt, viewer *outputSocket,
 			return false
 		}
 		attempts, _ := mustGetJSON(t, address)["attempts"].([]any)
-		require.Len(t, attempts, 1, "the attempts of the run that run")
+		if len(attempts) != 1 {
+			return false
+		}
 		onPage, inFrame = attempts[0].(map[string]any), fieldsOf(fs[len(fs)-1])
 		return onPage["at"] == inFrame["at"]
 	})

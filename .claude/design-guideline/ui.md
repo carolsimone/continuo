@@ -1859,7 +1859,7 @@ Rules:
   leads with each system's share in bold and gives the time after it in the muted
   grey (`.system-name__time`): `continuo 29% · 18m 44s`. A share has one decimal
   below 10%, and never reads `0%` for time that was spent (`<0.1%`). Its times are to
-  the second (`formatSeconds`). No bar, table, card or chart shows a share.
+  the second (`formatSeconds`). No other bar, and no table, card or chart, shows a share.
 - **The runtime goes by its own name**, `dbt` or `Python` (`runtimeName`, from the
   node's type): in the legend, at the head of its column and in the names of its
   stages, `dbt start` and `Python work`. It reads `runtime` where one word stands

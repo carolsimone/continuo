@@ -69,4 +69,22 @@ describe('the run page while a node runs', () => {
     expect(barOf('orders')).toContain('dbt 3.949s; warehouse 10.051s');
     expect(nodeTime().systems).toContain('warehouse 44% · 10s');
   });
+
+  it('shows the rows, and that something cannot be read, while execution-controller does not answer', async () => {
+    let answerTasks = () => {};
+    const tasksRead = new Promise<void>((resolve) => { answerTasks = resolve; });
+    vi.stubGlobal('fetch', async (input: string) => {
+      if (input.endsWith('/live-numbers')) return new Response('{"error":"14 UNAVAILABLE"}', { status: 500 });
+      if (input.includes('/tasks')) await tasksRead;
+      return server.fetch(input);
+    });
+    await openRunPage();
+    // The run is still loading: a failed read of its live numbers does not make it unavailable.
+    expect(screen.getByText('Loading run…')).toBeInTheDocument();
+
+    answerTasks();
+    await settle();
+    expect(barOf('orders')).toContain('dbt (no breakdown yet) 12.000s');
+    expect(screen.getByRole('status')).toHaveTextContent("Can't read the latest data from the server.");
+  });
 });
