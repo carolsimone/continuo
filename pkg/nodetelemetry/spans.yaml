@@ -573,8 +573,8 @@ attributes:
       True when the query spans of the send are those of the whole attempt so far,
       up to the query limit, the ones the worker already took included. False when
       they are only the ones that ended since the last send the worker took. It is
-      true until the worker took such a send, again when the worker may have
-      restarted ("taken" below), and on the last send.
+      true until the worker took a first request with the spans, again when the
+      worker may have restarted ("taken" below), and on the last send.
     missing: When the queries are missing.
 
 # --------------------------------------------------------------------- events
@@ -709,10 +709,12 @@ port:
       request that needed a new connection, the worker may have restarted and lost
       what it took before. So the next request with the spans carries the queries of
       the whole attempt so far, up to the query limit, and
-      `continuo.whole_query_list` is true on it. A last send is repeated instead,
-      until the worker took it or mask exits, which is at most 2 seconds after the
-      node's runtime. All spans of an attempt have the same trace id, and a query has
-      the same span id in every send, so the worker counts it once.
+      `continuo.whole_query_list` is true on it. When the worker took a request over
+      a new connection that carried them already, they do not come again. A last send
+      is repeated instead, until the worker took it or mask exits, which is at most 2
+      seconds after the node's runtime. All spans of an attempt have the same trace
+      id, and a query has the same span id in every send, so the worker counts it
+      once.
 
   - name: order
     meaning: >-

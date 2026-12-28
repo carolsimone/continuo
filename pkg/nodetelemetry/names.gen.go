@@ -94,7 +94,7 @@ const (
 	AttrMachineClockOffset = "continuo.machine.clock_offset"
 	// AttrLastSend (boolean) — True on the attempt's last send, false on every other. Missing: Never.
 	AttrLastSend = "continuo.last_send"
-	// AttrWholeQueryList (boolean) — True when the query spans of the send are those of the whole attempt so far, up to the query limit, the ones the worker already took included. False when they are only the ones that ended since the last send the worker took. It is true until the worker took such a send, again when the worker may have restarted ("taken" below), and on the last send. Missing: When the queries are missing.
+	// AttrWholeQueryList (boolean) — True when the query spans of the send are those of the whole attempt so far, up to the query limit, the ones the worker already took included. False when they are only the ones that ended since the last send the worker took. It is true until the worker took a first request with the spans, again when the worker may have restarted ("taken" below), and on the last send. Missing: When the queries are missing.
 	AttrWholeQueryList = "continuo.whole_query_list"
 )
 

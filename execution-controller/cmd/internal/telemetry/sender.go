@@ -38,10 +38,11 @@ type sender struct {
 	python  *pythonSpans
 	dbt     *dbtLog
 	attempt attempt
-	// told is true while the worker has every query of the sends before: it took
-	// every request since one with the whole list, all of them over one connection. A
-	// worker that restarts loses what it took, and its connections with it.
-	told bool
+	// workerHasAll is true while the worker has every query of the sends before: it
+	// took every request since one with the whole list, all of them over one
+	// connection. A worker that restarts loses what it took, and its connections with
+	// it.
+	workerHasAll bool
 }
 
 func newSender(url, folder string, started time.Time, tokenFile, cgroupRoot string) *sender {
@@ -78,15 +79,15 @@ func (s *sender) send(ctx context.Context, exited time.Time) error {
 	// measured".
 	if usage, err := cgroup.Read(s.cgroupRoot); err == nil {
 		refused = s.post(ctx, nodetelemetry.PortMetricsPath, token, s.attempt.metrics(usage, s.clock.now()))
-		s.told = s.told && refused == nil
+		s.workerHasAll = s.workerHasAll && refused == nil
 	}
 	s.readRuntime(exited)
-	wholeList := !s.told || !exited.IsZero()
+	wholeList := !s.workerHasAll || !exited.IsZero()
 	if err := s.post(ctx, nodetelemetry.PortTracesPath, token, s.attempt.spans(s.clock.now(), exited, wholeList, &s.workerClock)); err != nil {
-		s.told = false
+		s.workerHasAll = false
 		return err
 	}
-	s.told = s.told || wholeList
+	s.workerHasAll = s.workerHasAll || wholeList
 	s.attempt.breakdown.unsent = nil
 	return refused
 }
@@ -123,7 +124,7 @@ func (s *sender) post(ctx context.Context, path, token string, message proto.Mes
 	ctx, cancel := context.WithTimeoutCause(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(connection httptrace.GotConnInfo) {
 			sent = s.clock.now()
-			s.told = s.told && connection.Reused
+			s.workerHasAll = s.workerHasAll && connection.Reused
 		},
 		GotFirstResponseByte: func() { got = s.clock.now() },
 	}), requestWait, errNoAnswer)

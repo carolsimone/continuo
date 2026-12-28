@@ -15,7 +15,7 @@
 // attempt it holds in a snapshot (Snapshot) and keeps the worker's "done up to"
 // (attempt.Ledger). What it must remember lives on the Jobs, so a restarted
 // worker finds it again (Restore). Only the node telemetry it had taken is lost:
-// the next send of a pod that runs on tells all of it again, and the exit record of
+// the next sends of a pod that runs on tell all of it again, and the exit record of
 // an attempt whose last send came before the restart, or while no worker ran, goes
 // without it.
 package attempts

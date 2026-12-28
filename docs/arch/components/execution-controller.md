@@ -726,7 +726,7 @@ It sends at most once a second, reads the pod token's file again for each send, 
 A send the worker did not take is not repeated, since the next one has its numbers and its queries too.
 The worker may have restarted, and lost the queries it had, when it did not take a request, or when a request needed a new connection: a restart can be so quick that every request is taken.
 The next request with the spans then carries the queries of the whole attempt so far and says so (`continuo.whole_query_list`), in the same send when the metrics request showed it.
-The process goes on that way until the worker took such a request, and lists only the new queries after that.
+The process goes on that way until the worker took such a request, which can be the one that needed the new connection, and lists only the new queries after that.
 From the worker's two times in each answer it measures how far the worker's clock is off the machine's (`pkg/clockoffset`), and sends that offset with the moments.
 Once the command ended, `mask` tells the process when, and the process makes the last send at once and repeats it until the worker took it.
 `mask` waits for that at most 2 seconds after the command's end (`telemetry.EndWait`), the same 2 seconds in which it waits for a process the command started that still holds its output, and then kills the telemetry process.

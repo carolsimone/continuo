@@ -451,7 +451,7 @@ The worker tells what each running attempt of a task does now, so a person watch
    A call that breaks is opened again after 1 second, doubling to 15 seconds and back to 1 second after a call that sent something, and the new call starts with all the numbers, the query list included.
    A call `execution-controller` refuses (an attempt not the worker's) is not opened again.
    A worker that started again sends numbers with the first send its telemetry port takes from the pod.
-   That send tells the queries of the whole attempt again, so the numbers have the query list too, a few seconds after the worker is ready.
+   That send, or the one after it, tells the queries of the whole attempt again, so the numbers have the query list too, a few seconds after the worker is ready.
    They hold no query list while the restart may have lost some of the attempt's queries, as with a pod whose telemetry process is of an earlier version (see "Telemetry port"), and the totals count them all.
 4. **Release.**
    Once the attempt's exit record is sealed, the owner releases the attempt (`ports.LiveNumbers.Release`) and its sender stops: the record has the final numbers.
@@ -675,8 +675,8 @@ It keeps each query once, by its span id, and of more than 300 the slowest 300.
 The last send holds the final numbers and the queries of the whole attempt, so it takes the place of everything before it, and nothing after it counts.
 The worker keeps this in memory alone, so a restart loses what it had taken.
 A pod that runs on tells all of it again.
-It sees that the worker may have restarted when the worker did not take a request, or when a request needed a new connection, since the worker keeps a pod's connection open for as long as it runs.
-The pod's next request with the spans then carries the queries of the whole attempt so far, the slowest 300 when there are more.
+It sees that the worker may have restarted when the worker did not take a request, or when a request needed a new connection, since the worker closes a pod's connection only when it ends or after a minute without a request.
+The pod's next request with the spans then carries the queries of the whole attempt so far, the slowest 300 when there are more, unless the worker took them with that request itself.
 Such a request says that its list is whole (`continuo.whole_query_list`), and the last send always does.
 The worker adds a whole list to the queries it has rather than putting it in their place: it can read an older whole list after a newer one, and the slowest 300 of both are those of the whole attempt either way.
 An attempt whose last send came before the restart, or that ended while no worker ran, has none of these numbers in its exit record.
