@@ -40,9 +40,9 @@ const NO_SUCH_RUN: ReadonlySet<number> = new Set([404, 400]);
 //
 // A read that fails leaves the rows, the numbers and the status as they were,
 // and is made again every 5 s until one lands. readFailed tells that a read of
-// the rows or the status failed. liveReadFailed tells that the newest read of
-// the live numbers failed: the rows are read all the same, so it says nothing of
-// them. A read can outlast the 5 s, so reads overlap: once a read has seen the
+// the rows or the status failed. liveReadFailed tells, while the run goes on,
+// that the newest read of the live numbers failed: the rows are read all the
+// same, so it says nothing of them. A read can outlast the 5 s, so reads overlap: once a read has seen the
 // run end, a status still in flight is dropped, and once the rows the run ended
 // with have landed, so is everything else. isUnknown tells that run-controller has no such
 // run, which ends the reads. The rows are those of the run runId names and of no other: when

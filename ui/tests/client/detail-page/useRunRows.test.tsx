@@ -215,12 +215,13 @@ describe('useRunRows and the live numbers', () => {
   const told = (taskId: string, over: Partial<LiveTelemetry> = {}, attempt = 0) => ({ task_id: taskId, attempt, ...LIVE_NUMBERS, ...over });
 
   // The run r1, which goes on until a test says otherwise, with its attempts and what
-  // /live-numbers answers, which a test changes between two polls.
+  // /live-numbers answers, which a test changes between two polls. lastRows holds the answer
+  // of the tasks back once the run has ended.
   function serveRun(attempts: TaskAttempt[]) {
-    const run = { status: 'running', attempts, live: [] as unknown[], liveAnswer: null as (() => unknown) | null };
+    const run = { status: 'running', attempts, live: [] as unknown[], liveAnswer: null as (() => unknown) | null, lastRows: null as Promise<void> | null };
     const fetchMock = stubFetch({
       '/api/runs/r1': () => runAt('r1', run.status),
-      '/api/runs/r1/tasks': () => tasksOf('orders', run.status),
+      '/api/runs/r1/tasks': async () => { await run.lastRows; return tasksOf('orders', run.status); },
       '/api/runs/r1/attempts': () => ({ total_count: run.attempts.length, attempts: run.attempts }),
       [LIVE]: () => (run.liveAnswer ? run.liveAnswer() : { attempts: run.live }),
     });
@@ -359,31 +360,28 @@ describe('useRunRows and the live numbers', () => {
   });
 
   it('says nothing of a failed read of live numbers while the rows the run ended with are read', async () => {
-    const lastRows = deferred<ReturnType<typeof tasksOf>>();
-    let status = 'running';
-    let taskReads = 0;
-    stubFetch({
-      '/api/runs/r1': () => runAt('r1', status),
-      '/api/runs/r1/tasks': () => {
-        taskReads += 1;
-        return taskReads < 3 ? tasksOf('orders') : lastRows.promise;
-      },
-      '/api/runs/r1/attempts': () => attemptsOf('t-orders'),
-      [LIVE]: () => { throw new TypeError('network down'); },
-    });
-    const { result } = renderHook(() => useRunRows({ runId: 'r1', hasEnded: false, statusOnly: false, onRun: vi.fn() }));
+    const { run } = serveRun([running('t1')]);
+    const lastRows = deferred<void>();
+    const slow = deferred<void>();
+    const fail = () => { throw new TypeError('Failed to fetch'); };
+    run.liveAnswer = fail;
+    const rows = readRun();
     await advance(0);
-    expect(result.current.liveReadFailed).toBe(true);
+    expect(rows.current.liveReadFailed).toBe(true);
 
-    status = 'succeeded';
+    run.liveAnswer = async () => { await slow.promise; fail(); };
+    run.status = 'succeeded';
+    run.lastRows = lastRows.promise;
     await advance(5000);
-    expect(result.current.tasks[0].status).toBe('running');
-    expect(result.current.liveReadFailed).toBe(false);
-
-    lastRows.resolve(tasksOf('orders', 'succeeded'));
+    expect(rows.current.liveReadFailed).toBe(false);
+    slow.resolve();
     await advance(0);
-    expect(result.current.tasks[0].status).toBe('succeeded');
-    expect(result.current.liveReadFailed).toBe(false);
+    expect(rows.current.liveReadFailed).toBe(false);
+
+    lastRows.resolve();
+    await advance(0);
+    expect(rows.current.tasks[0].status).toBe('succeeded');
+    expect(rows.current.liveReadFailed).toBe(false);
   });
 
   it('asks for no live numbers once the run has ended, nor for a run whose rows are not asked for', async () => {

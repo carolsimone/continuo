@@ -970,7 +970,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   A read that fails leaves what the page already holds on screen (the status, the rows, the graph, the run list) and is made again every 5 s until one lands: the one-shot reads through `useRetriedRead`, the shown run's rows, live numbers and status, and the newest run's status beside it, through the poll of `useRunRows`, which starts even when the first read fails, and the newest past run of a schedule the schedule list names no run for, through the poll of `useNewestPastRun`.
   While any read is failing the page shows a warning strip, "Can't read the latest data from the server.
   Retrying every 5 seconds.", and a status pill with no status to show reads `unavailable`.
-  A failed read of the live numbers shows the strip alone (`liveReadFailed`): the run, its status and its rows are read without it, so none of them reads `unavailable` for it.
+  A failed read of the live numbers shows the strip alone (`liveReadFailed`): the run, its status and its rows are read without it, so none of them reads `unavailable` for it, and the strip goes once the page learns that the run ended.
   While the schedule list cannot be read the last run stays unresolved, which is not a schedule that never ran.
   A status the page does not know does not disable Start run: only a status it read as active does.
   This is what a reader sees while `run-controller` is down, which every deploy causes briefly (one pod rolling with `Recreate`), and the page recovers without a reload.

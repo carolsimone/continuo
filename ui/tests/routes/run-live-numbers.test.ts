@@ -20,14 +20,14 @@ const failure = (code: number, details: string) => Object.assign(new Error(`${co
 
 // Backend is run-controller and execution-controller in memory, as the route meets them: tasks
 // are the ones of run r1, listed by status and in pages as ListTasks does, and numbers the live
-// numbers execution-controller holds, each under <task>/<attempt>. They are USER's to read, and
-// nobody else's. The pods tell new numbers all the time, so each ListLiveNumbers answers the
+// numbers execution-controller holds, each under <task>/<attempt>. They are those of USER's
+// tenant, so a user of another tenant gets none. The pods tell new numbers all the time, so each ListLiveNumbers answers the
 // ones of a second later. The Go components cannot run in a test of the ui; the e2e test of the
 // live output reads this route of the real ones.
 class Backend {
   tasks: { task_id: string; attempt: number; status: string }[] = [];
   numbers: Record<string, object> = {};
-  second = Number(at.seconds);
+  nextSecond = Number(at.seconds);
   runControllerFails: Error | null = null;
   executionControllerFails: Error | null = null;
 
@@ -51,7 +51,7 @@ class Backend {
   private listLiveNumbers: ExecutionClient['listLiveNumbers'] = async ({ attempts }, metadata) => {
     if (this.executionControllerFails) throw this.executionControllerFails;
     if (metadata.get(USER_ID_METADATA_KEY)[0] !== USER) return [];
-    const now = { ...at, seconds: String(this.second++) };
+    const now = { ...at, seconds: String(this.nextSecond++) };
     return attempts.flatMap((attempt) => {
       const numbers = this.numbers[`${attempt.task_id}/${attempt.attempt}`];
       return numbers ? [{ attempt, numbers: { ...numbers, at: now }, queries: { queries: [SHOW] } }] : [];
@@ -101,18 +101,18 @@ describe('routes/runs: GET /api/runs/:id/live-numbers', () => {
 
   it('answers hundreds of attempts that run at once with their numbers of one moment', async () => {
     const backend = new Backend();
-    backend.tasks = Array.from({ length: 700 }, (_, i) => ({ task_id: `t-${i}`, attempt: 0, status: 'running' }));
+    backend.tasks = Array.from({ length: 700 }, (_, i) => ({ task_id: `t-${i}`, attempt: 0, status: i % 2 ? 'running' : 'stopping' }));
     backend.numbers = Object.fromEntries(backend.tasks.map(({ task_id }) => [`${task_id}/0`, NUMBERS]));
     const { attempts } = (await request(backend.app()).get('/api/runs/r1/live-numbers')).body;
     expect(attempts).toHaveLength(700);
     expect(new Set(attempts.map((a: { at: string }) => a.at))).toEqual(new Set(['2026-10-24T10:05:00.250Z']));
   });
 
-  it('reads the numbers as the signed-in user', async () => {
+  it('reads the numbers as the signed-in user, so nobody gets those of another tenant', async () => {
     const backend = new Backend();
     backend.tasks = [{ task_id: 't-orders', attempt: 0, status: 'running' }];
     backend.numbers = { 't-orders/0': NUMBERS };
-    await request(backend.app({ user: 'okta|bob' })).get('/api/runs/r1/live-numbers').expect(200, { attempts: [] });
+    await request(backend.app({ user: 'okta|bob-of-another-tenant' })).get('/api/runs/r1/live-numbers').expect(200, { attempts: [] });
     expect((await request(backend.app()).get('/api/runs/r1/live-numbers')).body.attempts).toHaveLength(1);
   });
 
