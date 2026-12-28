@@ -174,7 +174,7 @@ assert "a job that fails stops the jobs after it" "! grep -q 'streams-init' \"$t
 # does not read the disk.
 export STUB_FREE_KB=851968
 run test-deps-up
-assert "test-deps-up fails on a nearly full Docker disk" "[ $rc -ne 0 ] && grep -q '0.8 GB free' \"$tmp/out\""
+assert "test-deps-up fails on a nearly full Docker disk, naming its minimum" "[ $rc -ne 0 ] && grep -q '0.8 GB free, and this command needs 10 GB' \"$tmp/out\""
 assert "it starts nothing on a nearly full disk" "! grep -qE '^compose (up|rm)' \"$tmp/log\""
 run test-go COMPONENT=pkg
 assert "test-go runs no test on a nearly full Docker disk" "[ $rc -ne 0 ] && ! grep -q '^go ' \"$tmp/log\""

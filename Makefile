@@ -412,7 +412,8 @@ test-topology:
 # lines instead.
 #
 # docker-disk-check.sh comes first: a gate that starts a container fails on a
-# full Docker disk with an error far from the cause.
+# full Docker disk with an error far from the cause. 5 GB leaves room for the
+# largest image a gate pulls, Prometheus (0.4 GB), and for the containers.
 #
 # The check scripts:
 # - check-component-names: no tracked file outside immutable history (Flyway

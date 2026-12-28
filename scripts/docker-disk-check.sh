@@ -4,8 +4,8 @@
 # with "no space left on device", far from the cause. The message gives the
 # free space, what Docker could free, and the commands that free it.
 #
-# It only reads: it removes no image, volume or container, because every stack
-# on the machine shares the disk.
+# It removes no image, volume or container, because every stack on the machine
+# shares the disk. All it leaves there is the small alpine image it runs.
 #
 # On macOS Docker runs in a virtual machine (colima, Docker Desktop) whose disk
 # is not the Mac's, so the script asks a container: the root file system of a
@@ -16,6 +16,8 @@
 # Exit status: 0 enough room, 1 too little, 2 wrong usage or free space that
 # cannot be read.
 set -uo pipefail
+# A decimal point in the message, whatever the language of the shell.
+export LC_ALL=C
 
 ALPINE_IMAGE="alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
 
@@ -48,7 +50,7 @@ if [ "$free_kb" -ge $((min_gb * 1048576)) ]; then
 fi
 
 {
-  echo "ERROR: Docker's disk has ${free_gb} GB free, and this command needs ${min_gb} GB. Nothing was started."
+  echo "ERROR: Docker's disk has ${free_gb} GB free, and this command needs ${min_gb} GB."
   echo
   echo "What Docker could free (docker system df):"
   docker system df

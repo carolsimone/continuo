@@ -67,10 +67,10 @@ them unreadable until the baseline is loaded and each project released again. Th
 script never replaces a key the `.env` already holds.
 
 `scripts/setup.sh`, `make test-deps-up` and `make guards` first check the free space on
-Docker's disk (`scripts/docker-disk-check.sh <min GB>`): they need 25 GB, 10 GB and 5 GB.
-On macOS that is the disk of the virtual machine Docker runs in, not the Mac's. With less
-free, the command stops before it starts anything and prints the free space, what Docker
-could free and the commands that free it. The check removes nothing itself.
+Docker's disk (`scripts/docker-disk-check.sh <min GB>`; each names its own minimum). On
+macOS that is the disk of the virtual machine Docker runs in, not the Mac's. With less
+free, the command stops before it starts anything and prints the free space, the minimum,
+what Docker could free and the commands that free it. The check removes nothing itself.
 
 Run a component's tests inside its container, for example:
 

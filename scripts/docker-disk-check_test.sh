@@ -106,13 +106,13 @@ setup(){
   (cd "$tmp/repo" && HOME="$tmp" PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" bash scripts/setup.sh) >"$tmp/out" 2>&1; rc=$?
 }
 STUB_FREE_KB=851968 setup
-assert "setup.sh fails on a full disk" "[ $rc -ne 0 ] && said '0.8 GB free'"
-assert "setup.sh starts nothing on a full disk" "[ -s '$tmp/log' ] && only_reads '$tmp/log'"
+assert "setup.sh fails on a nearly full disk, naming its minimum" "[ $rc -ne 0 ] && said '0.8 GB free, and this command needs 25 GB'"
+assert "setup.sh starts nothing on a nearly full disk" "[ -s '$tmp/log' ] && only_reads '$tmp/log'"
 STUB_FREE_KB=35574316 setup
 assert "setup.sh goes on when the disk has room" "said 'GB needed' && grep -qx 'docker compose version' '$tmp/log'"
 
 # make guards runs the check first. -n prints its commands and runs none.
 make -n --no-print-directory -s -C "$ROOT" DOCKER_COMPOSE=true guards 2>&1 | sed -n 1p >"$tmp/out"
-assert "the first command of make guards is the check" "grep -qxE 'bash scripts/docker-disk-check.sh [0-9]+' '$tmp/out'"
+assert "the first command of make guards is the check, with its minimum" "grep -qx 'bash scripts/docker-disk-check.sh 5' '$tmp/out'"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi
