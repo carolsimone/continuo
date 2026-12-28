@@ -36,13 +36,13 @@ const NO_SUCH_RUN: ReadonlySet<number> = new Set([404, 400]);
 //
 // While the run goes on, the live numbers of its attempts that run are read with the rows, in
 // one read for all of them, and each of these attempts has its last ones (see
-// withLiveNumbers). An attempt that ended is as run-controller tells it. liveReadFailed tells
-// that the newest of these reads failed: the rows are read all the same, so it says
-// nothing of them.
+// withLiveNumbers). An attempt that ended is as run-controller tells it.
 //
-// A read that fails leaves the rows and the status as they were, sets
-// readFailed, and is made again every 5 s until one lands, whichever read it
-// was. A read can outlast the 5 s, so reads overlap: once a read has seen the
+// A read that fails leaves the rows, the numbers and the status as they were,
+// and is made again every 5 s until one lands. readFailed tells that a read of
+// the rows or the status failed. liveReadFailed tells that the newest read of
+// the live numbers failed: the rows are read all the same, so it says nothing of
+// them. A read can outlast the 5 s, so reads overlap: once a read has seen the
 // run end, a status still in flight is dropped, and once the rows the run ended
 // with have landed, so is everything else. isUnknown tells that run-controller has no such
 // run, which ends the reads. The rows are those of the run runId names and of no other: when
@@ -136,6 +136,7 @@ export function useRunRows({ runId, hasEnded, statusOnly, onRun }: {
           if (!finished && !ended) {
             onRunRef.current(runId, run);
             ended = isTerminalStatus(run.status);
+            if (ended) setLiveReadFailed(false);
           }
           return true;
         })

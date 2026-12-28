@@ -6,9 +6,10 @@ import { createRunsRouter } from '../../src/server/routes/runs';
 import { USER_ID_METADATA_KEY, type GrpcClient } from '../../src/server/clients/grpc-client';
 import type { AttemptRef, ExecutionClient } from '../../src/server/clients/execution-client';
 
+const USER = 'okta|alice';
 const at = { seconds: '1792836300', nanos: 250_000_000 };
 const NUMBERS = {
-  at, stage: 'warehouse_time', memory_bytes: '671088640', cpu_time_milliseconds: '70000',
+  stage: 'warehouse_time', memory_bytes: '671088640', cpu_time_milliseconds: '70000',
   runtime_start_milliseconds: '1250', warehouse_time_milliseconds: '12000', runtime_work_milliseconds: '0',
   waiting: { position: '3', kind: 'INSERT', milliseconds: 10000.25 },
   query_totals: [{ kind: 'SHOW', count: '1', milliseconds: 750 }],
@@ -19,20 +20,21 @@ const failure = (code: number, details: string) => Object.assign(new Error(`${co
 
 // Backend is run-controller and execution-controller in memory, as the route meets them: tasks
 // are the ones of run r1, listed by status and in pages as ListTasks does, and numbers the live
-// numbers execution-controller holds, each under <task>/<attempt>. asked has the user of every
-// ListLiveNumbers call, which no answer shows, as the number of these calls. The Go components cannot run in a test
-// of the ui; the e2e test of the live output reads this route of the real ones.
+// numbers execution-controller holds, each under <task>/<attempt>. They are USER's to read, and
+// nobody else's. The pods tell new numbers all the time, so each ListLiveNumbers answers the
+// ones of a second later. The Go components cannot run in a test of the ui; the e2e test of the
+// live output reads this route of the real ones.
 class Backend {
   tasks: { task_id: string; attempt: number; status: string }[] = [];
   numbers: Record<string, object> = {};
-  asked: string[] = [];
+  second = Number(at.seconds);
   runControllerFails: Error | null = null;
   executionControllerFails: Error | null = null;
 
-  app({ hasExecutionController = true } = {}) {
+  app({ hasExecutionController = true, user = USER } = {}) {
     const app = express();
     app.use((req, _res, next) => {
-      req.user = { userId: 'okta|alice', email: 'a@x', name: 'A', role: 'viewer' };
+      req.user = { userId: user, email: 'a@x', name: 'A', role: 'viewer' };
       next();
     });
     const client = { listTasks: this.listTasks } as unknown as GrpcClient;
@@ -47,11 +49,12 @@ class Backend {
   };
 
   private listLiveNumbers: ExecutionClient['listLiveNumbers'] = async ({ attempts }, metadata) => {
-    this.asked.push(String(metadata.get(USER_ID_METADATA_KEY)[0]));
     if (this.executionControllerFails) throw this.executionControllerFails;
+    if (metadata.get(USER_ID_METADATA_KEY)[0] !== USER) return [];
+    const now = { ...at, seconds: String(this.second++) };
     return attempts.flatMap((attempt) => {
       const numbers = this.numbers[`${attempt.task_id}/${attempt.attempt}`];
-      return numbers ? [{ attempt, numbers, queries: { queries: [SHOW] } }] : [];
+      return numbers ? [{ attempt, numbers: { ...numbers, at: now }, queries: { queries: [SHOW] } }] : [];
     });
   };
 }
@@ -96,13 +99,21 @@ describe('routes/runs: GET /api/runs/:id/live-numbers', () => {
       .toEqual([{ task_id: 't-running', attempt: 1 }, { task_id: 't-stopping', attempt: 2 }]);
   });
 
-  it('answers hundreds of attempts that run at once with one call, made as the signed-in user', async () => {
+  it('answers hundreds of attempts that run at once with their numbers of one moment', async () => {
     const backend = new Backend();
     backend.tasks = Array.from({ length: 700 }, (_, i) => ({ task_id: `t-${i}`, attempt: 0, status: 'running' }));
     backend.numbers = Object.fromEntries(backend.tasks.map(({ task_id }) => [`${task_id}/0`, NUMBERS]));
-    const res = await request(backend.app()).get('/api/runs/r1/live-numbers');
-    expect(res.body.attempts).toHaveLength(700);
-    expect(backend.asked).toEqual(['okta|alice']);
+    const { attempts } = (await request(backend.app()).get('/api/runs/r1/live-numbers')).body;
+    expect(attempts).toHaveLength(700);
+    expect(new Set(attempts.map((a: { at: string }) => a.at))).toEqual(new Set(['2026-10-24T10:05:00.250Z']));
+  });
+
+  it('reads the numbers as the signed-in user', async () => {
+    const backend = new Backend();
+    backend.tasks = [{ task_id: 't-orders', attempt: 0, status: 'running' }];
+    backend.numbers = { 't-orders/0': NUMBERS };
+    await request(backend.app({ user: 'okta|bob' })).get('/api/runs/r1/live-numbers').expect(200, { attempts: [] });
+    expect((await request(backend.app()).get('/api/runs/r1/live-numbers')).body.attempts).toHaveLength(1);
   });
 
   it('needs no execution-controller when no attempt runs, or the run is unknown', async () => {
