@@ -477,9 +477,11 @@ attributes:
       The query's place among all queries of the attempt, in the order they were
       sent. The first one is 1, and no two queries share a place. On a Python node
       two queries that threads sent at nearly the same moment can have each other's
-      places. Version 0.22.0 of the Python runtime writes a query down when it ends,
-      so on a node of that version the queries are in the order they ended until the
-      last send, and when the worker took none.
+      places, and a query of which the runtime could not write down that it sent it
+      has its place among the ones that were sent when it ended. Version 0.22.0 of
+      the Python runtime writes a query down when it ends, so on a node of that
+      version the queries are in the order they ended until the last send, and when
+      the worker took none.
     missing: Never.
 
   - name: continuo.query.before_code_start

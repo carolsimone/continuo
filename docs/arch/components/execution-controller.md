@@ -759,6 +759,7 @@ A query's position is its place in the order in which the queries were sent, and
 Each send but the last also names the query that waits for its answer (`continuo.query.waiting`), by its kind, its position and when it was sent, and of several the one that has waited longest.
 Both runtimes write a query down when they send it, so a query has its place from then on and keeps it.
 Two threads of a Python script that send at nearly the same moment can write their queries down the other way round, and then these two have each other's places.
+A query of which the runtime could not write down that it sent it gets the next place when the process reads its end.
 Version 0.22.0 of the Python runtime writes a query down only once it has ended, so for a node on it no send names a waiting query, and until the command has ended its queries have their places in the order in which they ended.
 The last send of such a node gives each query its final place, in the order in which they were sent.
 The process sends times, numbers, words of the span list and names of tables, and no SQL and no message a runtime wrote.

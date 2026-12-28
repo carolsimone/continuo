@@ -74,7 +74,7 @@ const (
 	AttrDBResponseReturnedRows = "db.response.returned_rows"
 	// AttrErrorType (string) — The query failed. The status of its span is then ERROR, with no message. `_OTHER` is OpenTelemetry's value for an error without a type. Missing: When the query did not fail.
 	AttrErrorType = "error.type"
-	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1, and no two queries share a place. On a Python node two queries that threads sent at nearly the same moment can have each other's places. Version 0.22.0 of the Python runtime writes a query down when it ends, so on a node of that version the queries are in the order they ended until the last send, and when the worker took none. Missing: Never.
+	// AttrQueryPosition (int) — The query's place among all queries of the attempt, in the order they were sent. The first one is 1, and no two queries share a place. On a Python node two queries that threads sent at nearly the same moment can have each other's places, and a query of which the runtime could not write down that it sent it has its place among the ones that were sent when it ended. Version 0.22.0 of the Python runtime writes a query down when it ends, so on a node of that version the queries are in the order they ended until the last send, and when the worker took none. Missing: Never.
 	AttrQueryPosition = "continuo.query.position"
 	// AttrQueryBeforeCodeStart (boolean) — True when the query was sent before the node's code started, and on every query when the code start is missing. Missing: Never.
 	AttrQueryBeforeCodeStart = "continuo.query.before_code_start"

@@ -112,8 +112,8 @@ func (t *Taken) takeRuntime(r Runtime, queries []Query) {
 	if t.runtime == nil || r.LastSend || r.Ended.After(t.runtime.Ended) {
 		t.runtime = &r
 	}
-	// Only the last send takes the place of the queries before it, whose positions
-	// were not final. A whole list adds to them: it can be older than another one the
+	// Only the last send takes the place of the queries before it, whose positions are
+	// not final with version 0.22.0 of the Python runtime. A whole list adds to them: it can be older than another one the
 	// worker has read already.
 	if t.queries == nil || r.LastSend {
 		t.queries = make(map[string]model.ListedQuery, len(queries))
