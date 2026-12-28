@@ -72,7 +72,7 @@ A test cleans up only the rows it wrote.
 The tests of `run-controller/test` count rows and pass over every tenant, so each of them requires empty tables, which makes every row written until it ends its own, and `ownTables` deletes them all.
 That package refuses a database that holds rows or that a running `run-controller` uses, says why, and deletes nothing in it.
 The other packages do not check the database, and some of their tests run code that deletes old rows of every tenant, so run them only on a database whose rows nobody needs.
-`make test-integration` in `run-controller` runs one test of `run-controller/test` before every package, so it stops at such a database and deletes nothing in it.
+`make test-integration` in `run-controller` runs one test of `run-controller/test` before every package, so it stops at a database that holds rows or that a running `run-controller` uses, and deletes nothing in it.
 A test run that is killed can leave its rows behind: `make test-deps-down` deletes the databases of the checkout, and the next `make test-go` starts new ones.
 
 ## Ports

@@ -555,7 +555,8 @@ test-topology:
 # test-integration-targets_test.sh runs every Go component's test-integration
 # target with a stub go: it runs every package with -tags integration, and one
 # package at a time where test-go does; where a test needs a live dependency, it
-# fails without that dependency and never repeats a cached pass.
+# fails without that dependency and never repeats a cached pass; and
+# run-controller's stops at a database that holds rows.
 # pick-test-ports_test.sh runs the script that chooses those ports with a stub
 # probe and compose: the defaults, else the ports remembered, else an offset of
 # the defaults that the worktree's name gives, each set whole; a named port is

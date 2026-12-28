@@ -55,7 +55,7 @@ for c in $components; do
   if grep -rqE 'testdeps\.|objectstoretest\.MinIO' --include='*.go' "$ROOT/$c"; then
     needing=$((needing + 1))
     assert "$c: a missing dependency fails it" "grep -qx 'REQUIRE_TEST_DEPS=1' '$tmp/log' && ! grep -qx 'REQUIRE_TEST_DEPS=' '$tmp/log'"
-    assert "$c: it never repeats a cached pass" "ran -count=1"
+    assert "$c: it never repeats a cached pass" "ran -count=1 && ! grep '^go test ' '$tmp/log' | grep -qvF -- ' -count=1 '"
   fi
   if [ "$one_at_a_time" -gt 0 ]; then
     serial=$((serial + 1))
