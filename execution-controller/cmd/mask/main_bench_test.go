@@ -23,8 +23,8 @@ import (
 // every line does ("lines"). The others write the file of a runtime into the
 // telemetry folder: a recorded log of dbt ("log"), one of 10 MiB, the size at
 // which dbt starts a new file ("full-log"), recorded spans of the Python runtime
-// ("spans"), and its spans of 1,000 and of 10,000 queries ("spans-1k" and
-// "spans-10k"). "pod-token" is mask in a pod with a pod token, the main container
+// ("spans"), and its spans of 1,000 and of 10,000 queries, two for each query
+// ("spans-1k" and "spans-10k"). "pod-token" is mask in a pod with a pod token, the main container
 // of a task's Job, and "telemetry" the same with the telemetry process, which
 // reads that file in its last send, and a port that takes every send. Run it on
 // Linux, where Job pods run:
@@ -51,7 +51,9 @@ func BenchmarkMaskRun(b *testing.B) {
 		var text []byte
 		for i := range queries {
 			sent := uint64(time.Now().Add(time.Duration(i) * 10 * ms).UnixNano()) //nolint:gosec // G115: a time of today
-			text = append(text, spanLine(b, querySpan("INSERT analytics.orders", sent, sent+uint64(5*ms), rows(1000)))...)
+			query := querySpan("INSERT analytics.orders", sent, sent+uint64(5*ms), rows(1000))
+			text = append(text, spanLine(b, sentSpan(query))...)
+			text = append(text, spanLine(b, query)...)
 		}
 		return text
 	}

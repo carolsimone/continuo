@@ -75,7 +75,7 @@ func TestAWrittenTimeCountsFromTheStartThoughTheClockWasSetBeforeTheFirstLook(t 
 		assert.Equal(t, 200*ms, at(started.Add(200*ms), 0), name)
 		assert.Equal(t, 450*ms, at(started.Add(450*ms+set), 0), name)
 
-		// The Python runtime writes a query down once it has ended, here after 3 seconds.
+		// The Python runtime writes a query's end down once it has ended, here after 3 seconds.
 		lookAt(&clock, 2500*ms, set)
 		at = lookAt(&clock, 3500*ms, set)
 
@@ -83,8 +83,8 @@ func TestAWrittenTimeCountsFromTheStartThoughTheClockWasSetBeforeTheFirstLook(t 
 	}
 }
 
-// The Python runtime writes a query down a little after it ended, so a look can
-// come between the two. Here both queries ended 5 ms before the look at 6 seconds,
+// The Python runtime writes a query's end down a little after it ended, so a look
+// can come between the two. Here both queries ended 5 ms before the look at 6 seconds,
 // and the machine set its clock 5.5 seconds after mask started.
 func TestAQueryKeepsItsTimeThoughALookComesBeforeItsLine(t *testing.T) {
 	t.Parallel()

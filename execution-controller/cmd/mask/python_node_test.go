@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"crypto/rand"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +24,9 @@ const spansFile = "python-runtime-spans.jsonl"
 // runtime's spans.
 type pythonNode struct {
 	*runtimeNode
+	// onlyEnded makes the runtime one of version 0.22.0, which writes a query down
+	// only once it has ended.
+	onlyEnded bool
 	// spans are the ones the file does not have yet.
 	spans []*tracepb.Span
 }
@@ -43,9 +47,24 @@ func (n *pythonNode) codeStart(at time.Duration) {
 
 // query has the runtime write down a query that it sent at at and that took
 // that long. name is the query's kind, with its table when the runtime knows it.
-// change can alter the span.
+// change can alter the span of the query that ended.
 func (n *pythonNode) query(name string, at, took time.Duration, change ...func(*tracepb.Span)) {
-	n.add(querySpan(name, n.nanos(at), n.nanos(at+took), change...))
+	n.send(name, at)(took, change...)
+}
+
+// send has the runtime write down that it sends a query at at. The query waits
+// until the test calls what send returns, which has the runtime write down that it
+// took that long.
+func (n *pythonNode) send(name string, at time.Duration) (end func(took time.Duration, change ...func(*tracepb.Span))) {
+	sent := querySpan(name, n.nanos(at), n.nanos(at))
+	if !n.onlyEnded {
+		n.add(sentSpan(sent))
+	}
+	return func(took time.Duration, change ...func(*tracepb.Span)) {
+		n.add(querySpan(name, n.nanos(at), n.nanos(at+took), append([]func(*tracepb.Span){func(span *tracepb.Span) {
+			span.TraceId, span.SpanId = sent.GetTraceId(), sent.GetSpanId()
+		}}, change...)...))
+	}
 }
 
 func (n *pythonNode) add(span *tracepb.Span) {
@@ -88,6 +107,7 @@ func (n *pythonNode) end() *sent {
 func querySpan(name string, sent, ended uint64, change ...func(*tracepb.Span)) *tracepb.Span {
 	kind, table, _ := strings.Cut(name, " ")
 	span := &tracepb.Span{
+		TraceId: randomID(16), SpanId: randomID(8),
 		Name: name, Kind: tracepb.Span_SPAN_KIND_CLIENT, StartTimeUnixNano: sent, EndTimeUnixNano: ended,
 		Attributes: []*commonpb.KeyValue{textAttribute(nodetelemetry.AttrDBSystemName, "postgresql"), textAttribute(nodetelemetry.AttrDBOperationName, kind)},
 	}
@@ -98,6 +118,28 @@ func querySpan(name string, sent, ended uint64, change ...func(*tracepb.Span)) *
 		c(span)
 	}
 	return span
+}
+
+// sentSpan is the span the Python runtime writes when it sends query, a span of
+// querySpan. The two are in one trace, and no other query is.
+func sentSpan(query *tracepb.Span) *tracepb.Span {
+	kind, table, _ := strings.Cut(query.GetName(), " ")
+	span := &tracepb.Span{
+		TraceId: query.GetTraceId(), SpanId: randomID(8), ParentSpanId: query.GetSpanId(),
+		Name: "query sent", Kind: tracepb.Span_SPAN_KIND_INTERNAL, StartTimeUnixNano: query.GetStartTimeUnixNano(), EndTimeUnixNano: query.GetStartTimeUnixNano(),
+		Attributes: []*commonpb.KeyValue{textAttribute("continuo.query.kind", kind)},
+	}
+	if table != "" {
+		span.Attributes = append(span.Attributes, textAttribute(nodetelemetry.AttrDBCollectionName, table))
+	}
+	return span
+}
+
+// randomID is an id of a trace or a span.
+func randomID(length int) []byte {
+	id := make([]byte, length)
+	_, _ = rand.Read(id)
+	return id
 }
 
 // rows makes a query's span tell the rows the warehouse reported.

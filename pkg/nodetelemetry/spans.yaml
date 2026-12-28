@@ -45,9 +45,10 @@
 # the attempt's end, and the later stages are missing.
 #
 # The telemetry process learns what happens inside the runtime from the files
-# the node's runtime writes. dbt v1 writes a query down when it sends it and again
-# when it is answered, the Python runtime only when it has ended. So a query that
-# still waits is known on a node of dbt v1 alone. Two things can be missing:
+# the node's runtime writes. dbt v1 and the Python runtime write a query down when
+# they send it and again when it has ended. Version 0.22.0 of the Python runtime
+# writes it down only when it has ended, so no query that still waits is known on
+# a node of that version. Two things can be missing:
 #
 #   the code start   The moment the node's code starts. It is missing when the
 #                    code never started, such as after a compile error. When the
@@ -199,15 +200,17 @@ spans:
     meaning: >-
       One query to the warehouse, timed by the node's runtime. The runtime's own
       queries count too, such as the ones with which dbt lists the warehouse's
-      tables. When dbt exits while a query waits, the query ends there, as failed.
+      tables. When the runtime exits while a query waits, the query ends there, as
+      failed.
       Its names follow OpenTelemetry's conventions for databases.
     missing: >-
       When the queries are missing. A query has no span until it ends, so it has
       none when the main container was killed before a send carried it, or when
-      the Python runtime exited while it waited. No query of an attempt has one
-      when the main container was killed at once after the worker restarted and
-      no send told the queries of the whole attempt again. An attempt that sent many
-      queries has only its slowest ones, at most the telemetry port's `query limit`.
+      version 0.22.0 of the Python runtime exited while it waited. No query of an
+      attempt has one when the main container was killed at once after the worker
+      restarted and no send told the queries of the whole attempt again. An attempt
+      that sent many queries has only its slowest ones, at most the telemetry
+      port's `query limit`.
       `continuo.query.count` says how many there were.
 
 # ----------------------------------------------------------------- attributes
@@ -368,9 +371,10 @@ attributes:
     type: double
     unit: s
     meaning: >-
-      The time in which at least one query was waiting for its answer, a query of
-      dbt that still waits included. Every query counts, before and after the
-      node's code starts, and time that several queries share counts once.
+      The time in which at least one query was waiting for its answer, one that
+      still waits included, except with version 0.22.0 of the Python runtime. Every
+      query counts, before and after the node's code starts, and time that several
+      queries share counts once.
     missing: When the queries are missing.
 
   # Its queries.
@@ -472,9 +476,12 @@ attributes:
     meaning: >-
       The query's place among all queries of the attempt, in the order they were
       sent. The first one is 1, and no two queries share a place. On a Python node
-      this order is known only at the last send, because the Python runtime writes a
-      query down when it ends. Until then, and when the worker took no last send,
-      the queries are in the order they ended.
+      two queries that threads sent at nearly the same moment can have each other's
+      places, and a query of which the runtime could not write down that it sent it
+      has its place among the ones that were sent when it ended. Version 0.22.0 of
+      the Python runtime writes a query down when it ends, so on a node of that
+      version the queries are in the order they ended until the last send, and when
+      the worker took none.
     missing: Never.
 
   - name: continuo.query.before_code_start
@@ -602,7 +609,7 @@ events:
       the one that has waited longest. The event's time is when the query was sent.
     missing: >-
       When no query waits, on the last send, and when the queries are missing. It is
-      always missing on a Python node, because the Python runtime writes a query
+      always missing with version 0.22.0 of the Python runtime, which writes a query
       down when it ends.
 
 # -------------------------------------------------------------------- metrics

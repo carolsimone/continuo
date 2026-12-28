@@ -14,10 +14,14 @@ import (
 )
 
 // otherSpans is a line with spans, none of which the Python runtime writes: it
-// gives each query its kind, and each span its start and its end.
+// gives each query its kind, each span its start and its end, and a query it sends
+// the trace id its end has too.
 const otherSpans = `{"resourceSpans": [{"scopeSpans": [{"spans": [null, {}, ` +
 	`{"name": "SELECT", "startTimeUnixNano": "1766570400000000000", "endTimeUnixNano": "1766570401000000000"}, ` +
 	`{"name": "SELECT", "attributes": [{"key": "db.operation.name", "value": {"stringValue": "SELECT"}}]}, ` +
+	`{"name": "query sent", "startTimeUnixNano": "1766570400000000000", "endTimeUnixNano": "1766570400000000000", ` +
+	`"attributes": [{"key": "continuo.query.kind", "value": {"stringValue": "SELECT"}}]}, ` +
+	`{"name": "query sent", "traceId": "5b8efff798038103d269b633813fc60c", "startTimeUnixNano": "1766570400000000000", "endTimeUnixNano": "1766570400000000000"}, ` +
 	`{"name": "node code starts"}, ` +
 	`{"name": "node code starts", "startTimeUnixNano": "1766570400000000000"}]}]}]}` + "\n"
 

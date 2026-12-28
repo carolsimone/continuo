@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,36 +21,104 @@ import (
 // The last send tells when the node's code started, how the time splits up and
 // what each query did. The Python runtime can send a query before it runs the
 // node's script. The script reads from two threads here, which wait from 60 ms to
-// 110 ms: 50 ms of warehouse time for 80 ms of queries.
+// 110 ms: 50 ms of warehouse time for 80 ms of queries. The runtime writes each
+// query down when it sends it and once it has ended, which makes one query. A
+// runtime of version 0.22.0 writes only the second line, and that is enough.
 func TestTheLastSendTellsWhatPythonDidWithTheTime(t *testing.T) {
 	t.Parallel()
+	for name, onlyEnded := range map[string]bool{"sent and ended": false, "only ended": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			python := startPython(t)
+			python.onlyEnded = onlyEnded
+			python.query("SELECT", 10*ms, 20*ms, rows(1))
+			python.codeStart(40 * ms)
+			python.query("SELECT", 60*ms, 40*ms, rows(3))
+			python.query("SELECT", 70*ms, 40*ms, rows(5))
+			python.query("SELECT", 115*ms, 5*ms, failed)
+			python.query("CREATE analytics.orders", 120*ms, 5*ms, worked)
+			python.query("INSERT analytics.orders", 130*ms, 10*ms, rows(8))
+
+			last := python.end()
+
+			assert.Equal(t, []string{
+				"python",
+				"code start at 40ms",
+				"runtime start 20ms",
+				"warehouse time 90ms",
+				"runtime work 30ms",
+				"CREATE: 1 queries, 5ms",
+				"INSERT: 1 queries, 10ms, 8 rows",
+				"SELECT: 4 queries, 105ms, 9 rows",
+				"1 SELECT at 10ms for 20ms, 1 rows, before the code start",
+				"2 SELECT at 60ms for 40ms, 3 rows",
+				"3 SELECT at 70ms for 40ms, 5 rows",
+				"4 SELECT at 115ms for 5ms, failed",
+				"5 CREATE analytics.orders at 120ms for 5ms",
+				"6 INSERT analytics.orders at 130ms for 10ms, 8 rows",
+			}, python.told(last))
+		})
+	}
+}
+
+// Kubernetes stops a pod with SIGTERM, and that ends the Python runtime at once:
+// it writes nothing more. The query it waited for then ended there, as failed, and
+// its time is warehouse time.
+func TestAPythonNodeStoppedWhileAQueryWaitsHasThatQueryAsFailed(t *testing.T) {
+	t.Parallel()
 	python := startPython(t)
-	python.query("SELECT", 10*ms, 20*ms, rows(1))
-	python.codeStart(40 * ms)
-	python.query("SELECT", 60*ms, 40*ms, rows(3))
-	python.query("SELECT", 70*ms, 40*ms, rows(5))
-	python.query("SELECT", 115*ms, 5*ms, failed)
-	python.query("CREATE analytics.orders", 120*ms, 5*ms, worked)
-	python.query("INSERT analytics.orders", 130*ms, 10*ms, rows(8))
+	python.codeStart(5 * ms)
+	python.query("SELECT", 10*ms, 5*ms, rows(3))
+	python.send("INSERT analytics.orders", 40*ms)
+	python.write()
 
-	last := python.end()
+	require.NoError(t, python.cmd.Process.Signal(syscall.SIGTERM))
+	require.Equal(t, 128+int(syscall.SIGTERM), python.wait())
 
+	last := python.port.lastSends()[0]
+	runtime, queries := last.allSpans(t)
+	require.Len(t, queries, 2)
+	assert.Equal(t, runtime.GetEndTimeUnixNano(), queries[1].GetEndTimeUnixNano())
+	waited := lengthOf(queries[1])
 	assert.Equal(t, []string{
 		"python",
-		"code start at 40ms",
-		"runtime start 20ms",
-		"warehouse time 90ms",
+		"code start at 5ms",
+		"runtime start 5ms",
+		"warehouse time " + short(5*ms+waited),
 		"runtime work 30ms",
-		"CREATE: 1 queries, 5ms",
-		"INSERT: 1 queries, 10ms, 8 rows",
-		"SELECT: 4 queries, 105ms, 9 rows",
-		"1 SELECT at 10ms for 20ms, 1 rows, before the code start",
-		"2 SELECT at 60ms for 40ms, 3 rows",
-		"3 SELECT at 70ms for 40ms, 5 rows",
-		"4 SELECT at 115ms for 5ms, failed",
-		"5 CREATE analytics.orders at 120ms for 5ms",
-		"6 INSERT analytics.orders at 130ms for 10ms, 8 rows",
-	}, python.told(last))
+		"INSERT: 1 queries, " + short(waited),
+		"SELECT: 1 queries, 5ms, 3 rows",
+		"1 SELECT at 10ms for 5ms, 3 rows",
+		"2 INSERT analytics.orders at 40ms for " + short(waited) + ", failed",
+	}, last.told(t, python.started, timeOf(runtime.GetEndTimeUnixNano())))
+	assert.Empty(t, last.waiting(t, python.started), "no query waits once the runtime has exited")
+	python.port.gotOnly(append(slices.Clone(namesOfTheSpanList), "analytics.orders", "INSERT analytics.orders"))
+}
+
+// The first query can be the one that connects to the warehouse, before the node's
+// code starts. The line that tells of it is then the only one in the file, and
+// enough to say how the time splits up.
+func TestAPythonNodeStoppedInItsFirstQueryHasThatQueryAsFailed(t *testing.T) {
+	t.Parallel()
+	python := startPython(t)
+	python.send("SELECT", 10*ms)
+	python.write()
+	python.port.first(func(s *sent) bool { return s.waiting(t, python.started) == "1 SELECT since 10ms" })
+
+	require.NoError(t, python.cmd.Process.Signal(syscall.SIGTERM))
+	require.Equal(t, 128+int(syscall.SIGTERM), python.wait())
+
+	last := python.port.lastSends()[0]
+	runtime, queries := last.allSpans(t)
+	require.Len(t, queries, 1)
+	waited := lengthOf(queries[0])
+	assert.Equal(t, []string{
+		"python",
+		"runtime start 10ms",
+		"warehouse time " + short(waited),
+		"SELECT: 1 queries, " + short(waited),
+		"1 SELECT at 10ms for " + short(waited) + ", failed, before the code start",
+	}, last.told(t, python.started, timeOf(runtime.GetEndTimeUnixNano())))
 }
 
 // A script can fail before it runs, such as on a package its image does not have.
@@ -105,25 +175,131 @@ func TestNoSQLInASpanReachesTheWorker(t *testing.T) {
 		span.Events = []*tracepb.Span_Event{{Name: sql, Attributes: []*commonpb.KeyValue{textAttribute("exception.message", sql)}}}
 	})
 	python.query("card_number", 20*ms, 5*ms)
-	python.query("", 30*ms, 5*ms, func(span *tracepb.Span) { span.Name, span.Attributes = sql, nil })
+	python.add(querySpan(sql, python.nanos(30*ms), python.nanos(35*ms), func(span *tracepb.Span) { span.Attributes = nil }))
+	waits := sentSpan(querySpan("card_number", python.nanos(40*ms), python.nanos(40*ms)))
+	waits.Attributes = append(waits.Attributes, textAttribute("db.query.text", sql))
+	python.add(waits)
+	python.write()
+	python.port.first(func(s *sent) bool { return s.waiting(t, python.started) == "3 OTHER since 40ms" })
 
 	last := python.end()
 
+	queries := last.queries(t, python.started)
+	require.Len(t, queries, 3)
 	assert.Equal(t, []string{
 		"1 SELECT analytics.orders at 10ms for 5ms, failed, before the code start",
 		"2 OTHER at 20ms for 5ms, before the code start",
-	}, last.queries(t, python.started))
-	assert.Equal(t, []string{"OTHER: 1 queries, 5ms", "SELECT: 1 queries, 5ms"}, last.totals(t))
+	}, queries[:2])
+	assert.Regexp(t, `^3 OTHER at 40ms for \S+, failed, before the code start$`, queries[2])
 	python.port.gotOnly(append(slices.Clone(namesOfTheSpanList), "analytics.orders", "SELECT analytics.orders"))
 }
 
-// The Python runtime writes a query down when it ends, and the threads of a
-// script can send others meanwhile. While the node runs, a query has its place in
-// the order they ended, so it keeps it and no other has the same one. The last
-// send has all queries in the order they were sent.
-func TestTheLastSendNumbersTheQueriesOfPythonInTheOrderTheyWereSent(t *testing.T) {
+// The Python runtime writes a query down when it sends it, and the threads of a
+// script can send others meanwhile. So a query has its place in that order from
+// the start, a send names the one that waits, and its time is warehouse time
+// already.
+func TestAQueryOfPythonHasItsPlaceAndItsTimeWhileItWaits(t *testing.T) {
 	t.Parallel()
 	python := startPython(t)
+	python.codeStart(5 * ms)
+	python.query("INSERT", 10*ms, 5*ms)
+	end := python.send("DELETE analytics.orders", 20*ms)
+	python.query("UPDATE", 30*ms, 5*ms)
+	python.write()
+	waiting := python.firstWith(3)
+	end(1200*ms, rows(4))
+	python.write()
+	ended := python.firstWith(2)
+	last := python.end()
+
+	assert.Equal(t, "2 DELETE since 20ms", waiting.waiting(t, python.started))
+	assert.Equal(t, []string{"1 INSERT at 10ms for 5ms", "3 UPDATE at 30ms for 5ms"}, waiting.queries(t, python.started))
+	assert.Equal(t, []string{"INSERT: 1 queries, 5ms", "UPDATE: 1 queries, 5ms"}, waiting.totals(t))
+	split := waiting.split(t)
+	assert.Equal(t, "5ms", short(*split.start))
+	assert.Equal(t, "10ms", short(*split.work))
+	assert.InDelta(t, waiting.length(t)-15*ms, *split.warehouse, float64(time.Microsecond))
+
+	assert.Empty(t, ended.waiting(t, python.started))
+	assert.Equal(t, []string{"2 DELETE analytics.orders at 20ms for 1.2s, 4 rows"}, ended.queries(t, python.started))
+	assert.Equal(t, []string{
+		"1 INSERT at 10ms for 5ms",
+		"2 DELETE analytics.orders at 20ms for 1.2s, 4 rows",
+		"3 UPDATE at 30ms for 5ms",
+	}, last.queries(t, python.started))
+	ids := waiting.ids(t)
+	maps.Copy(ids, ended.ids(t))
+	assert.Equal(t, ids, last.ids(t), "a query has the same id in every send")
+}
+
+// Two threads of a script can send a query at nearly the same moment, and the one
+// that sent the later one can be first to write it down. Each query keeps the
+// place it got then, so no reader sees one change its number as the node ends. That
+// holds too when the runtime could not write down that it sent one of them: that one
+// has the place in which its end came.
+func TestAQueryOfPythonKeepsItsPlaceWhicheverThreadWasFirstToWrite(t *testing.T) {
+	t.Parallel()
+	python := startPython(t)
+	python.codeStart(5 * ms)
+	endUpdate := python.send("UPDATE", 20*ms)
+	python.write()
+	endInsert := python.send("INSERT", 19*ms)
+	endUpdate(5 * ms)
+	endInsert(8 * ms)
+	python.add(querySpan("DELETE", python.nanos(18*ms), python.nanos(28*ms)))
+	python.write()
+	first := python.firstWith(3)
+	last := python.end()
+
+	assert.Equal(t, []string{"1 UPDATE at 20ms for 5ms", "2 INSERT at 19ms for 8ms", "3 DELETE at 18ms for 10ms"}, first.queries(t, python.started))
+	assert.Equal(t, first.queries(t, python.started), last.queries(t, python.started))
+	assert.Equal(t, first.ids(t), last.ids(t))
+}
+
+// A process the script started can go on after the Python runtime has exited, and
+// write the end of its query down then. The query ended with the runtime, as
+// failed, and counts once, also when the worker takes the last send only later.
+func TestAQueryWhoseEndComesAfterTheRuntimeExitedCountsOnce(t *testing.T) {
+	t.Parallel()
+	written := make(chan struct{})
+	python := startPython(t, func(port *telemetryPort) {
+		port.status = func(r *sent) int {
+			if last := port.lastSends(); len(last) == 0 || r != last[0] {
+				return http.StatusOK
+			}
+			select {
+			case <-written:
+			case <-time.After(10 * time.Second):
+			}
+			return http.StatusServiceUnavailable
+		}
+	})
+	python.codeStart(5 * ms)
+	end := python.send("SELECT", 10*ms)
+	python.write()
+	python.pod.touch("ended")
+	require.Eventually(t, func() bool { return len(python.port.lastSends()) > 0 }, 10*time.Second, 5*time.Millisecond)
+	end(20*ms, rows(3))
+	python.write()
+	close(written)
+	require.Equal(t, 0, python.wait())
+
+	sends := python.port.lastSends()
+	require.Greater(t, len(sends), 1, "the last send is made again")
+	queries := sends[len(sends)-1].queries(t, python.started)
+	require.Len(t, queries, 1)
+	assert.Regexp(t, `^1 SELECT at 10ms for \S+, failed$`, queries[0])
+	assert.Equal(t, sends[0].queries(t, python.started), queries)
+}
+
+// A Python runtime of version 0.22.0 writes a query down only once it has ended,
+// and the threads of a script can send others meanwhile. While the node runs, a
+// query has its place in the order they ended, so it keeps it and no other has the
+// same one. The last send has all queries in the order they were sent.
+func TestTheLastSendNumbersTheQueriesOfAnOlderPythonInTheOrderTheyWereSent(t *testing.T) {
+	t.Parallel()
+	python := startPython(t)
+	python.onlyEnded = true
 	python.codeStart(5 * ms)
 	python.query("INSERT", 10*ms, 5*ms)
 	python.query("UPDATE", 30*ms, 5*ms)
