@@ -1,3 +1,7 @@
+# The image agent-remediation's packaging tests run in (the
+# agent-remediation-tests service of docker-compose.yml, make
+# test-agent-remediation-packaging): the continuo-runtime command they run, the
+# Go toolchain and the source. The component runs from Dockerfile.prod.
 FROM continuo-base:latest
 
 WORKDIR /app
@@ -55,17 +59,8 @@ RUN go mod download
 COPY pkg/ ./pkg/
 COPY catalog/ ./catalog/
 COPY agent-remediation/ ./agent-remediation/
-# Integration tests read production backfill expressions as SELECT fixtures.
-COPY db/migration/agent_remediation/ ./db/migration/agent_remediation/
 
 WORKDIR /app/agent-remediation
 
-# Pre-compile the binary for faster startup in docker-compose.
-RUN go build -o /app/agent-remediation/bin/agent-remediation main.go
-
-# remediation-check, the command that checks the remediation files.
-RUN go build -o /usr/local/bin/remediation-check ./cmd/remediation-check
-
-EXPOSE 8092
-
-CMD ["tail", "-f", "/dev/null"]
+# Compiles the tests without running one, so the container starts them at once.
+RUN go test -tags integration -run '^$' ./adapters/packaging/...

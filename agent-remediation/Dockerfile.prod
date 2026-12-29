@@ -38,13 +38,13 @@ COPY agent-remediation/ ./agent-remediation/
 # Build static binary
 WORKDIR /app/agent-remediation
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -a -installsuffix cgo -o /app/bin/agent-remediation .
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -o /app/bin/agent-remediation .
 
 # remediation-check, the command that checks the remediation files: an install
 # runs `remediation-check files <dir>` in this image on its own files, and the
 # repository's test TestFiles_BuiltinDirPasses runs it on the built-in ones.
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -a -installsuffix cgo -o /app/bin/remediation-check ./cmd/remediation-check
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -o /app/bin/remediation-check ./cmd/remediation-check
 
 # Runtime stage. Debian slim, not alpine: the packaging toolchain below pulls
 # in pyarrow, which ships manylinux wheels only — alpine's musl libc would

@@ -15,8 +15,8 @@ name: ci-sharded
 #   - e2e: the e2e suite in shards, each shard on its own runner with its own
 #     stack (compose, kind, registry), since tests share and clean global
 #     state and cannot run side by side on one stack. Each shard pulls the
-#     images job's images. The first shard also runs the tests that run inside
-#     the stack's containers.
+#     images job's images. The first shard also runs the container tests
+#     (make test-containers).
 # The ci-sharded job at the end fails unless every job above passed, so it
 # stands as the one required check.
 #
@@ -317,12 +317,15 @@ jobs:
 
   images:
     # Builds every image of docker-bake.hcl's e2e group (the build services of
-    # docker-compose.yml and the images a Job or the kind cluster runs) once
-    # per run, and pushes each to ghcr.io/<owner>/continuo-ci-images as
+    # docker-compose.yml, each component's from its Dockerfile.prod, and the
+    # images a Job or the kind cluster runs) and of its container-tests group
+    # (the test images of make test-containers) once per run, and pushes each to
+    # ghcr.io/<owner>/continuo-ci-images as
     # <target>-run-<run id>, labelled with the run. The build cache is a
     # registry cache too, ghcr.io/<owner>/continuo-ci-cache:<target>
-    # (mode=max). Every e2e shard pulls the images in scripts/setup.sh, while
-    # its kind cluster is created. The builder runs at most four build steps
+    # (mode=max). Every e2e shard pulls the e2e group in scripts/setup.sh, while
+    # its kind cluster is created, and the first shard pulls the container-tests
+    # group for its container tests. The builder runs at most four build steps
     # at once, one per CPU of the runner.
     #
     # A pull request from a fork, and any run Dependabot starts, gets a
@@ -397,7 +400,9 @@ jobs:
           files: |
             docker-compose.yml
             docker-bake.hcl
-          targets: e2e
+          targets: |
+            e2e
+            container-tests
           push: true
           provenance: false
 
@@ -516,7 +521,7 @@ jobs:
             exit 1
           fi
 
-      - name: Start components for e2e
+      - name: Start the e2e runner and wait for every component
         run: bash tests/e2e/start-components.sh
 
       - name: Disk usage (before e2e)
@@ -535,7 +540,7 @@ jobs:
           docker compose up -d ui
           wait_for_http_host "http://localhost:8090/api/schedules"
           bash tests/e2e/deploy-worker.sh
-          docker exec -e UI_HTTP_BASE=http://ui:8090 catalog \
+          docker exec e2e-runner \
             go test -v -timeout 100m -run "${E2E_RUN}" /app/tests/e2e/... | tee "${RUNNER_TEMP}/e2e.log"
 
       - name: Record test durations

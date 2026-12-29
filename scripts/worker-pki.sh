@@ -11,7 +11,7 @@
 #     Writes ca.crt, ca.key, tls.crt, tls.key and token into <dir>, unless they
 #     are all there already, and token.<tenant> for each tenant named, unless
 #     it is there already. execution-controller reads the folder as its
-#     WORKER_PKI_DIR, when its process starts.
+#     WORKER_PKI_DIR, when it starts.
 #
 #   bash scripts/worker-pki.sh apply <dir> <namespace> [tenant...]
 #     Creates, in the current kubectl context, the Secrets of the worker
@@ -26,6 +26,11 @@
 #       worker-identity                  empty; the worker writes its key and
 #                                        certificate into it
 #
+# Both leave <dir> and its files readable by any user of the machine, the private
+# keys included: execution-controller's container reads the folder as its image's
+# user (65532), which no file of the checkout belongs to. The authority and the
+# tokens are this checkout's own and open nothing but its local stack.
+#
 # The worker of another tenant gets token.<tenant> and ca.crt of <dir> as its
 # registration: tests/e2e/deploy-worker.sh installs the e2e suite's second
 # tenant's worker with the chart continuo-worker, which writes them into its
@@ -38,6 +43,12 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 # and its Service in the namespace the e2e suite uses.
 SERVER_NAMES="DNS:execution-controller,DNS:execution-controller.default,DNS:execution-controller.default.svc,DNS:execution-controller.default.svc.cluster.local,DNS:localhost,IP:127.0.0.1"
 
+# make_readable lets every user list <dir> and read its files.
+make_readable() {
+  chmod a+rx "$1"
+  chmod a+r "$1"/*
+}
+
 # generate_tenant_tokens writes token.<tenant> into <dir> for each tenant
 # named that has none.
 generate_tenant_tokens() {
@@ -47,7 +58,6 @@ generate_tenant_tokens() {
     if [ ! -s "$dir/token.$tenant" ]; then
       log_info "worker PKI: generating the standing token of tenant ${tenant} into ${dir}"
       openssl rand -hex 32 | tr -d '\n' > "$dir/token.$tenant"
-      chmod 600 "$dir/token.$tenant"
     fi
   done
 }
@@ -59,6 +69,7 @@ generate() {
   if [ -s "$dir/ca.crt" ] && [ -s "$dir/ca.key" ] && [ -s "$dir/tls.crt" ] && [ -s "$dir/tls.key" ] && [ -s "$dir/token" ]; then
     log_info "worker PKI: ${dir} already holds every file"
     generate_tenant_tokens "$dir" "$@"
+    make_readable "$dir"
     return 0
   fi
   log_info "worker PKI: generating into ${dir}"
@@ -75,9 +86,9 @@ generate() {
     -set_serial "0x$(openssl rand -hex 16)" -days 3650 -sha256 -extfile "$work/ext.cnf" -out "$work/tls.crt"
   openssl rand -hex 32 | tr -d '\n' > "$work/token"
   for f in ca.crt ca.key tls.crt tls.key token; do cp "$work/$f" "$dir/$f"; done
-  chmod 600 "$dir/ca.key" "$dir/tls.key" "$dir/token"
   rm -rf "$work"
   generate_tenant_tokens "$dir" "$@"
+  make_readable "$dir"
 }
 
 apply() {
@@ -93,7 +104,6 @@ apply() {
     for f in ca.crt ca.key tls.crt tls.key token; do
       kubectl get secret execution-controller-worker-pki -n "$ns" -o "jsonpath={.data.${f//./\\.}}" | base64 -d > "$dir/$f"
     done
-    chmod 600 "$dir/ca.key" "$dir/tls.key" "$dir/token"
     # A tenant's token the kept Secret holds is written into <dir>; one it
     # lacks is generated into <dir> and added to it.
     for tenant in "$@"; do
@@ -101,7 +111,6 @@ apply() {
       kept="$(kubectl get secret execution-controller-worker-pki -n "$ns" -o "jsonpath={.data.token\\.${tenant}}")"
       if [ -n "$kept" ]; then
         printf '%s' "$kept" | base64 -d > "$dir/token.$tenant"
-        chmod 600 "$dir/token.$tenant"
       else
         rm -f "$dir/token.$tenant"
         generate_tenant_tokens "$dir" "$tenant"
@@ -109,6 +118,7 @@ apply() {
           -p "{\"data\":{\"token.${tenant}\":\"$(base64 < "$dir/token.$tenant" | tr -d '\n')\"}}"
       fi
     done
+    make_readable "$dir"
   else
     generate "$dir" "$@"
     local tenant_files=()

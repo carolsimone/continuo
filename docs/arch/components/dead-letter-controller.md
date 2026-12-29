@@ -139,7 +139,7 @@ Where it runs:
 - **Helm, `perComponent` (either Redis)**: the Job sets `REDIS_USERNAME`, `REDIS_PASSWORD` from the `streams-init` login's Secret and, when at least one login's password is in a Secret, `REDIS_LOGINS_DIR=/var/run/secrets/continuo/redis-logins`, a projected volume of the Redis password key of every component in `continuo.redis.clientComponents`, each file named after the login's username.
   A login whose password reaches its component only as a company file (`credentials.files`) is not mounted; that component's own start checks it.
   The Job reads no ConfigMap of the release, so it sets `REDIS_ACL_MODE` itself, from `credentials.redis.mode`, and the command checks its own login's reach as every component does.
-- **docker-compose**: the one-shot `streams-init` service (`go run ./cmd/streams-init` from this component's `Dockerfile.dev`), which `make test-deps-up` also runs, signed in as `continuo_redis_migrate` with `REDIS_ACL_MODE=perComponent` and no `REDIS_LOGINS_DIR`.
+- **docker-compose**: the one-shot `streams-init` service (`/streams-init` of this component's production image), which `make test-deps-up` also runs, signed in as `continuo_redis_migrate` with `REDIS_ACL_MODE=perComponent` and no `REDIS_LOGINS_DIR`.
   The kind e2e stack gets its streams through this compose Redis.
 
 No component depends on it for starting: consumers wait up to five minutes for their groups, and producers retry a missing stream.

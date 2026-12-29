@@ -58,13 +58,13 @@ const topologyControllerContainer = "topology-controller"
 // leaves in the container, so a wedged docker exec cannot hang the test's end.
 const workDirCleanupTimeout = 30 * time.Second
 
-// contentHashTool is the script, in the topology-controller image, that parses the
-// manifest.json in the directory named by its one argument, with the
-// compile-extras.json beside it when there is one, through topology-controller's own
-// parser, and prints {unique_id: content_hash} of every node the parser yields as
-// JSON, its only stdout line (topology-controller/tools/content_hash.py, which the
-// component's own tests run).
-const contentHashTool = "tools/content_hash.py"
+// contentHashTool is the script that parses the manifest.json in the directory
+// named by its one argument, with the compile-extras.json beside it when there is
+// one, through topology-controller's own parser, and prints {unique_id:
+// content_hash} of every node the parser yields as JSON, its only stdout line.
+// topology-controller's own tests run it. Its image holds no such script, so the
+// checkout's copy goes into the container with the manifest.
+const contentHashTool = "../../topology-controller/tools/content_hash.py"
 
 var (
 	contentHashCacheMu sync.Mutex
@@ -76,11 +76,10 @@ var (
 // compile-extras.json (nil when the compile wrote none), keyed by unique_id.
 // A manifest it yields no node from fails the test.
 // topology-controller's parser is the one implementation of the formula, so
-// the harness asks it rather than keeping a copy: both files are copied into
-// the topology-controller container and its content-hash script runs
-// parse_manifest over them with the container's installed environment
-// (`uv run --no-sync`, so the running component's venv is never re-synced).
-// Results are kept for the life of the process,
+// the harness asks it rather than keeping a copy: both files and the
+// content-hash script are copied into the topology-controller container, where
+// the script runs parse_manifest over them with the component's own code and
+// Python packages. Results are kept for the life of the process,
 // keyed by the SHA-256 of both inputs, since every test seeds production from
 // the same baseline manifests.
 func contentHashesOf(t *testing.T, ctx context.Context, project string, manifest, extras []byte) map[string]string {
@@ -112,18 +111,18 @@ func contentHashesOf(t *testing.T, ctx context.Context, project string, manifest
 		}
 	}()
 
-	names := []string{"manifest.json"}
+	files := []string{contentHashTool, filepath.Join(local, "manifest.json")}
 	if extras != nil {
-		names = append(names, "compile-extras.json")
+		files = append(files, filepath.Join(local, "compile-extras.json"))
 	}
-	for _, name := range names {
-		dst := topologyControllerContainer + ":" + remote + "/" + name
-		out, err := exec.CommandContext(ctx, "docker", "cp", filepath.Join(local, name), dst).CombinedOutput() //nolint:gosec // fixed container, paths the test created
+	for _, file := range files {
+		dst := topologyControllerContainer + ":" + remote + "/" + filepath.Base(file)
+		out, err := exec.CommandContext(ctx, "docker", "cp", file, dst).CombinedOutput() //nolint:gosec // fixed container and script, files the test created
 		require.NoError(t, err, "docker cp %s: %s", dst, out)
 	}
 
 	out, err = exec.CommandContext(ctx, "docker", "exec", "-w", "/app", "-e", "PYTHONPATH=/app:/app/proto", //nolint:gosec // fixed script, directory mktemp named
-		topologyControllerContainer, "uv", "run", "--no-sync", "python", contentHashTool, remote).Output()
+		topologyControllerContainer, "python", remote+"/"+filepath.Base(contentHashTool), remote).Output()
 	require.NoError(t, err, "hash the manifest with topology-controller's parser: %s", exitStderr(err))
 
 	var hashes map[string]string

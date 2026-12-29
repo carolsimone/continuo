@@ -1,7 +1,7 @@
 """Guard: the production image installs the dependencies uv.lock resolves.
 
 pyproject.toml and uv.lock are the declared dependency set, and CI tests against
-them — the dev image runs `uv sync --frozen`. If Dockerfile.prod names its own
+them — the test image runs `uv sync --frozen`. If Dockerfile.prod names its own
 versions instead, the two drift apart silently: dependabot updates the lockfile,
 CI goes green against the new versions, and the deployed image keeps installing
 the old ones. Nothing fails, so nothing tells you.

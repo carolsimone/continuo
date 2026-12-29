@@ -202,7 +202,7 @@ def _command_output(command: list[str]) -> str | None:
 
 def _git_state() -> tuple[str | None, bool | None]:
     """The checkout's commit and whether it has uncommitted changes; both None
-    where there is no git or no checkout (the dev image has neither)."""
+    where there is no git or no checkout (the test image has neither)."""
     commit = _command_output(["git", "rev-parse", "HEAD"])
     status = _command_output(["git", "status", "--porcelain"])
     if not commit or status is None:

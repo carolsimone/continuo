@@ -23,10 +23,13 @@ import (
 )
 
 const (
-	// catalogSourceDir is where the catalog container mounts catalog's source.
-	// The bind mount hides any binary the image built under it, so the command
-	// runs from source.
-	catalogSourceDir = "/app/catalog"
+	// catalogContainer is the compose container catalog runs in. Its image holds
+	// the catalog-backup command beside the component.
+	catalogContainer = "catalog"
+
+	// backupSkippedExit is the exit status of a catalog-backup that backed
+	// nothing up because another backup or a restore holds the tenant's lease.
+	backupSkippedExit = 3
 
 	// defaultBackupPrefix is where the default tenant's backups are stored.
 	defaultBackupPrefix = "tenants/default/backups/catalog/"
@@ -76,9 +79,8 @@ type backupFileHeader struct {
 }
 
 // TestCatalogBackupTakeWritesAnObjectAndMetric takes a backup of the
-// default tenant's graph with the operator command, from source as the compose
-// stack runs it (`go run ./cmd/catalog-backup` in the catalog container), and
-// checks what it leaves behind:
+// default tenant's graph with the operator command of catalog's image
+// (`docker exec catalog catalog-backup take`), and checks what it leaves behind:
 //
 //   - the command exits 0 and prints one JSON line naming the stored object;
 //   - the bucket holds that object, new, under the tenant's backup prefix; it
@@ -106,14 +108,14 @@ func TestCatalogBackupTakeWritesAnObjectAndMetric(t *testing.T) {
 		t.Skip("Skipping E2E test in short mode")
 	}
 
-	// Building the command (twice, cold), the backup, and the gauge's wait
+	// The backup, the waits for a held lease (twice 20s) and the gauge's wait
 	// (90s), with headroom.
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 
 	clients := setupClients(t, ctx)
 	// The command stores the object in the bucket of catalog's own settings,
-	// which the test process shares with the catalog container.
+	// which the e2e runner has too.
 	bucket := getEnv("S3_BUCKET", e2eS3Bucket)
 
 	known := storedBackupObjects(t, ctx, clients, bucket)
@@ -204,10 +206,9 @@ func backUpDefaultTenant(t *testing.T, ctx context.Context) printedBackup {
 		if err == nil {
 			return decodePrintedBackup(t, stdout)
 		}
-		// `go run` reports a command that exited non-zero as status 1 and
-		// prints the command's own status on stderr; the command exits 3 when
-		// a lease is held.
-		if attempt < backupSkippedAttempts && strings.Contains(stderr, "exit status 3") {
+		// docker exec ends with the command's own exit status.
+		var exit *exec.ExitError
+		if attempt < backupSkippedAttempts && errors.As(err, &exit) && exit.ExitCode() == backupSkippedExit {
 			t.Logf("the backup was skipped: another backup or a restore holds the tenant's lease; running it again in %s", backupSkippedPause)
 			select {
 			case <-ctx.Done():
@@ -243,12 +244,10 @@ func listBackups(t *testing.T, ctx context.Context) []printedListing {
 	return listing
 }
 
-// runCatalogBackup runs the operator command from catalog's source with the
-// environment of this process, which is the catalog container's: the Neo4j and
-// object-store settings the component itself reads.
+// runCatalogBackup runs the operator command inside the catalog container, with
+// the Neo4j and object-store settings the component itself reads there.
 func runCatalogBackup(ctx context.Context, args ...string) (stdout, stderr string, err error) {
-	cmd := exec.CommandContext(ctx, "go", append([]string{"run", "./cmd/catalog-backup"}, args...)...) //nolint:gosec // fixed command; the arguments are literals of the test
-	cmd.Dir = catalogSourceDir
+	cmd := exec.CommandContext(ctx, "docker", append([]string{"exec", catalogContainer, "catalog-backup"}, args...)...) //nolint:gosec // fixed container and command; the arguments are literals of the test
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err = cmd.Run()

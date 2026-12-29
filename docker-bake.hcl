@@ -11,6 +11,10 @@
 #     (stack_build_images in scripts/lib/stack-images.sh).
 #   - stack: e2e and the base images the others build on. scripts/setup.sh
 #     builds and loads it.
+#   - container-tests: the test images of the two services of docker-compose.yml's
+#     profile of that name, which only `make test-containers` runs. ci-sharded's
+#     images job builds and pushes it too, and the first e2e shard, the one that
+#     runs those tests, pulls it.
 #
 # An image built on another target names it as a build context
 # (`contexts = { continuo-base = "target:continuo-base" }`), so a
@@ -90,14 +94,20 @@ group "provision" {
   ]
 }
 
+group "container-tests" {
+  targets = ["agent-remediation-tests", "topology-controller-tests"]
+}
+
 group "e2e" {
   targets = [
-    # The build services of docker-compose.yml.
+    # The build services of docker-compose.yml, each component from its
+    # Dockerfile.prod, and the container the suite runs in.
     "agent-chat",
     "agent-remediation",
     "catalog",
     "dbt-compile-and-load",
     "dead-letter-controller",
+    "e2e-runner",
     "egress-proxy",
     "execution-controller",
     "migrations",
@@ -145,7 +155,9 @@ target "dbt-base" {
   cache-to   = cache_to("dbt-base")
 }
 
-# The Go component images, each FROM continuo-base:latest.
+# The images built FROM continuo-base:latest: the Go components, whose
+# Dockerfile.prod takes it as BASE_IMAGE from docker-compose.yml's build args,
+# the e2e runner and agent-remediation's test image.
 target "_on-continuo-base" {
   inherits = ["_run-label"]
   contexts = { continuo-base = "target:continuo-base" }
@@ -165,6 +177,14 @@ target "agent-remediation" {
   tags       = tags("agent-remediation", "${STACK_PROJECT}-agent-remediation")
   cache-from = cache_from("agent-remediation")
   cache-to   = cache_to("agent-remediation")
+}
+
+# The image of agent-remediation's packaging tests, not of the component.
+target "agent-remediation-tests" {
+  inherits   = ["_on-continuo-base"]
+  tags       = tags("agent-remediation-tests", "${STACK_PROJECT}-agent-remediation-tests")
+  cache-from = cache_from("agent-remediation-tests")
+  cache-to   = cache_to("agent-remediation-tests")
 }
 
 target "catalog" {
@@ -192,6 +212,14 @@ target "dead-letter-controller" {
   tags       = tags("dead-letter-controller", "${STACK_PROJECT}-dead-letter-controller")
   cache-from = cache_from("dead-letter-controller")
   cache-to   = cache_to("dead-letter-controller")
+}
+
+# The container the e2e suite runs in (tests/e2e/Dockerfile).
+target "e2e-runner" {
+  inherits   = ["_on-continuo-base"]
+  tags       = tags("e2e-runner", "${STACK_PROJECT}-e2e-runner")
+  cache-from = cache_from("e2e-runner")
+  cache-to   = cache_to("e2e-runner")
 }
 
 target "egress-proxy" {
@@ -271,6 +299,14 @@ target "topology-controller" {
   tags       = tags("topology-controller", "${STACK_PROJECT}-topology-controller")
   cache-from = cache_from("topology-controller")
   cache-to   = cache_to("topology-controller")
+}
+
+# The image of topology-controller's tests, not of the component.
+target "topology-controller-tests" {
+  inherits   = ["_run-label"]
+  tags       = tags("topology-controller-tests", "${STACK_PROJECT}-topology-controller-tests")
+  cache-from = cache_from("topology-controller-tests")
+  cache-to   = cache_to("topology-controller-tests")
 }
 
 target "ui" {

@@ -78,7 +78,7 @@ names:
   - pattern: 'check-service-names\w*|check_service_names'
     use: check-component-names
   - pattern: 'start-services|e2e-start-services|start_go_service|GO_SERVICES|build-service|build-prod-service|\w*SERVICE=\w+'
-    use: start-components, e2e-start-components, start_go_component, GO_COMPONENTS, build-component, COMPONENT=
+    use: start-components, e2e-start-components, GO_COMPONENTS, build-component, COMPONENT=
   - pattern: '(?i)microservices?'
     use: component
   # Project group: the code a team releases as one unit is a project.

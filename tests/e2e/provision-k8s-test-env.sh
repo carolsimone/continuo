@@ -68,8 +68,8 @@ registry_compose_env "${REPO_ROOT}/tests/e2e/.image-digests" "${REPO_ROOT}/.env"
 log_info "Images built, loaded and pushed successfully"
 
 # Regenerate kubeconfig with the current kind API server address so that the
-# containers that mount kubeconfig/ (catalog, where the e2e suite runs) can
-# reach the cluster.
+# containers that mount kubeconfig/ (e2e-runner, where the e2e suite runs, and
+# the worker of the worker-dev profile) can reach the cluster.
 log_info "Regenerating kubeconfig for component containers..."
 CLUSTER_NAME="continuo"
 KUBE_IP=$(docker exec ${CLUSTER_NAME}-control-plane kubectl get endpoints kubernetes -n default -o jsonpath='{.subsets[0].addresses[0].ip}')

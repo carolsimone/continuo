@@ -92,7 +92,7 @@ func setupClients(t *testing.T, ctx context.Context) *testClients {
 
 	// Setup Redis client. The harness signs in as Redis's default user, which
 	// reads every stream (compose/redis-users.acl); E2E_REDIS_PASSWORD, not
-	// REDIS_PASSWORD, which inside the catalog container is catalog's login.
+	// REDIS_PASSWORD, which is the name a component reads its own login under.
 	redisClient := goredis.NewClient(&goredis.Options{
 		Addr:     fmt.Sprintf("%s:6379", redisHost),
 		Password: getEnv("E2E_REDIS_PASSWORD", "continuo"),

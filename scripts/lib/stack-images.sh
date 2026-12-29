@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The images of the local stack, as docker-bake.hcl defines them on top of the
 # build services of docker-compose.yml. Sourced by scripts/setup.sh,
-# tests/e2e/provision-k8s-test-env.sh and scripts/check-stack-images.sh. It
-# needs jq.
+# tests/e2e/provision-k8s-test-env.sh, scripts/check-stack-images.sh and the
+# Makefile's container tests. It needs jq.
 #
-# docker-bake.hcl has three groups:
+# docker-bake.hcl has four groups:
 #   - e2e: every image the running stack and its e2e suite use. ci-sharded's
 #     images job pushes this group to the GitHub Container Registry, and each
 #     e2e shard pulls it (stack_build_images in pull mode).
@@ -12,6 +12,9 @@
 #     dbt-base), which scripts/setup.sh builds and loads.
 #   - provision: the images tests/e2e/provision-k8s-test-env.sh builds, loads
 #     into kind and pushes to the local registry.
+#   - container-tests: the test images of the compose profile of that name,
+#     which `make test-containers` runs (stack_test_images). ci-sharded's
+#     images job pushes this group too.
 #
 # Each target has one tag. With STACK_REGISTRY empty it is the image's local
 # name, the one compose, kind and the local registry look up. With
@@ -77,7 +80,7 @@ stack_build_images() {
   fi
   if [ -n "${STACK_PULL_REGISTRY:-}" ]; then
     [ -n "${STACK_PULL_TAG:-}" ] || { echo "stack_build_images: STACK_PULL_REGISTRY is set but STACK_PULL_TAG is not" >&2; return 1; }
-    stack_pull_images "$dir" "$STACK_PULL_REGISTRY" "$STACK_PULL_TAG" || return 1
+    stack_pull_images "$dir" "$STACK_PULL_REGISTRY" "$STACK_PULL_TAG" e2e || return 1
   elif [ "${SKIP_IMAGE_BUILD:-}" = 1 ]; then
     echo "SKIP_IMAGE_BUILD=1: building no image."
   else
@@ -89,17 +92,43 @@ stack_build_images() {
     fi
     return 0
   fi
-  local def missing
-  def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" e2e)" || return 1
-  missing="$(jq -r '.group.e2e.targets[] as $t | .target[$t].tags[0]' <<<"$def" | while read -r image; do
+  stack_require_images "$dir" e2e
+}
+
+# stack_test_images <repo dir>: puts the images of the container-tests group
+# into the image store, in the mode stack_build_images would use. By default it
+# builds and loads them, with the base image they build on. With
+# STACK_PULL_REGISTRY and STACK_PULL_TAG set it pulls them, and with
+# SKIP_IMAGE_BUILD=1 it does neither; in both it then checks that each one is
+# there.
+stack_test_images() {
+  local dir="$1"
+  if [ -n "${STACK_PULL_REGISTRY:-}" ]; then
+    [ -n "${STACK_PULL_TAG:-}" ] || { echo "stack_test_images: STACK_PULL_REGISTRY is set but STACK_PULL_TAG is not" >&2; return 1; }
+    stack_pull_images "$dir" "$STACK_PULL_REGISTRY" "$STACK_PULL_TAG" container-tests || return 1
+  elif [ "${SKIP_IMAGE_BUILD:-}" = 1 ]; then
+    echo "SKIP_IMAGE_BUILD=1: building no test image."
+  else
+    stack_bake "$dir" --load container-tests
+    return
+  fi
+  stack_require_images "$dir" container-tests
+}
+
+# stack_require_images <repo dir> <group>: fails unless every image of <group>
+# is in the image store under its local name, listing those that are not.
+stack_require_images() {
+  local dir="$1" group="$2" def missing
+  def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" "$group")" || return 1
+  missing="$(jq -r --arg g "$group" '.group[$g].targets[] as $t | .target[$t].tags[0]' <<<"$def" | while read -r image; do
     docker image inspect "$image" >/dev/null 2>&1 || echo "$image"
   done)"
   if [ -n "$missing" ]; then
-    echo "stack_build_images: these images are not in the image store:" >&2
+    echo "stack_require_images: these images of the ${group} group are not in the image store:" >&2
     sed 's/^/  /' <<<"$missing" >&2
     return 1
   fi
-  echo "Every image of the e2e group is in the image store."
+  echo "Every image of the ${group} group is in the image store."
 }
 
 # stack_build_batches <repo dir> <batch size>: builds and loads every target of
@@ -138,20 +167,20 @@ stack_compose_only_services() {
     | select(any($d.group.e2e.targets[]; . == $s) | not) | $s'
 }
 
-# stack_pull_images <repo dir> <registry> <tag>: pulls each image of the e2e
-# group from <registry>:<target>-<tag>, up to four at once, each with
+# stack_pull_images <repo dir> <registry> <tag> <group>: pulls each image of
+# <group> from <registry>:<target>-<tag>, up to four at once, each with
 # stack_pull_one, and tags it with its local name. Fails before it tags any,
 # naming each image it could not pull with its tries and docker's last error,
 # and then each image the registry does not hold, which may have expired. It
 # fails too when xargs could not run a pull, naming xargs' exit code.
 stack_pull_images() {
-  local dir="$1" registry="$2" tag="$3" registry_def local_def pairs failed missing image name rc=0
-  registry_def="$(STACK_REGISTRY="$registry" STACK_TAG="$tag" STACK_CACHE='' stack_print "$dir" e2e)" || return 1
-  local_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" e2e)" || return 1
-  pairs="$(jq -nr --argjson r "$registry_def" --argjson l "$local_def" '
-    $r.group.e2e.targets[] as $t
+  local dir="$1" registry="$2" tag="$3" group="$4" registry_def local_def pairs failed missing image name rc=0
+  registry_def="$(STACK_REGISTRY="$registry" STACK_TAG="$tag" STACK_CACHE='' stack_print "$dir" "$group")" || return 1
+  local_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" "$group")" || return 1
+  pairs="$(jq -nr --arg g "$group" --argjson r "$registry_def" --argjson l "$local_def" '
+    $r.group[$g].targets[] as $t
     | "\($r.target[$t].tags[0]) \($l.target[$t].tags[0])"')" || return 1
-  [ -n "$pairs" ] || { echo "stack_pull_images: docker-bake.hcl's e2e group names no image" >&2; return 1; }
+  [ -n "$pairs" ] || { echo "stack_pull_images: docker-bake.hcl's ${group} group names no image" >&2; return 1; }
   echo "Pulling $(wc -l <<<"$pairs" | tr -d ' ') images from ${registry} (tag suffix ${tag})..."
   # shellcheck disable=SC2016 # $1 expands in the bash xargs starts.
   failed="$(export -f stack_pull_one stack_pull_error_kind

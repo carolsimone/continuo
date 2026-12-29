@@ -6,29 +6,46 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/common_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 fail=0; assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; fi; }
 
-# Each stub appends its arguments to $STUB_LOG and exits with $STUB_RC.
+# Each stub appends its arguments to $STUB_LOG and exits with $STUB_RC. A call
+# whose arguments hold $STUB_DOWN fails whatever STUB_RC says, and one that
+# holds $STUB_LATE fails the first time only.
 for cmd in docker curl; do
-  printf '#!/usr/bin/env bash\necho "%s $*" >> "$STUB_LOG"\nexit "${STUB_RC:-1}"\n' "$cmd" > "$tmp/$cmd"
+  cat > "$tmp/$cmd" <<STUB
+#!/usr/bin/env bash
+echo "$cmd \$*" >> "\$STUB_LOG"
+[ -z "\${STUB_DOWN:-}" ] || [[ "\$*" != *"\$STUB_DOWN"* ]] || exit 1
+if [ -n "\${STUB_LATE:-}" ] && [[ "\$*" == *"\$STUB_LATE"* ]]; then
+  [ "\$(grep -cF -- "\$STUB_LATE" "\$STUB_LOG")" -gt 1 ] || exit 1
+fi
+exit "\${STUB_RC:-1}"
+STUB
   chmod +x "$tmp/$cmd"
 done
 export PATH="$tmp:$PATH" STUB_LOG="$tmp/log"
 
 source "${HERE}/common.sh"
-for fn in log_info log_warn log_error wait_for_tcp_port wait_for_http_host \
-          wait_for_container_running check_container_health start_go_component; do
+for fn in log_info log_warn log_error wait_for_http_host \
+          wait_for_container_running wait_for_endpoints; do
   assert "$fn is a function" "declare -F $fn >/dev/null"
 done
 
+health=http://api.example:8080/ready port=tcp://api.example:50051
 : > "$STUB_LOG"
-STUB_RC=1 wait_for_tcp_port "no-such-xyz" 50051 2 0 2>/dev/null; rc=$?
-assert "tcp wait fails when the port never opens" "[ $rc -ne 0 ]"
-assert "tcp wait tries once per retry" "[ \"\$(grep -c '^docker exec no-such-xyz ' \"\$STUB_LOG\")\" -eq 2 ]"
-assert "tcp wait probes the given port inside the container" "grep -q '/dev/tcp/localhost/50051' \"\$STUB_LOG\""
+STUB_RC=0 wait_for_endpoints runner 5 "$health" "$port" 2>"$tmp/out"; rc=$?
+assert "the endpoint wait succeeds when every endpoint answers" "[ $rc -eq 0 ]"
+assert "it asks each endpoint once, from inside the container" "[ \"\$(wc -l < \"\$STUB_LOG\")\" -eq 2 ] && [ \"\$(grep -c '^docker exec runner ' \"\$STUB_LOG\")\" -eq 2 ]"
+assert "it asks a URL with curl, which fails on an error status" "grep -qE '^docker exec runner curl -sf .*$health\$' \"\$STUB_LOG\""
+assert "it opens a TCP connection to a tcp:// endpoint" "grep -q '/dev/tcp/api.example/50051' \"\$STUB_LOG\""
 
 : > "$STUB_LOG"
-STUB_RC=0 wait_for_tcp_port "ready-xyz" 50051 3 0 2>/dev/null; rc=$?
-assert "tcp wait succeeds when the port is open" "[ $rc -eq 0 ]"
-assert "tcp wait stops at the first success" "[ \"\$(wc -l < \"\$STUB_LOG\")\" -eq 1 ]"
+STUB_RC=0 STUB_LATE="$health" wait_for_endpoints runner 10 "$health" "$port" 2>"$tmp/out"; rc=$?
+assert "it asks again until an endpoint answers" "[ $rc -eq 0 ] && [ \"\$(grep -cF '$health' \"\$STUB_LOG\")\" -eq 2 ]"
+
+: > "$STUB_LOG"
+STUB_RC=0 STUB_DOWN=/dev/tcp/ wait_for_endpoints runner 1 "$health" "$port" 2>"$tmp/out"; rc=$?
+assert "it fails when one endpoint never answers" "[ $rc -ne 0 ]"
+assert "it names the endpoint that never answered and the time it had" "grep -q '$port did not answer within 1 s' '$tmp/out'"
+assert "it does not blame the endpoint that answered" "! grep -q '$health did not' '$tmp/out'"
 
 : > "$STUB_LOG"
 STUB_RC=7 wait_for_http_host "http://example.invalid/nope" 2 0 2>/dev/null; rc=$?

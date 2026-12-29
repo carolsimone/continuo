@@ -91,7 +91,7 @@ bash "${REPO_ROOT}/scripts/worker-pki.sh" apply "${pki_dir}" default "${E2E_SECO
     exit 1
 }
 if [ "${pki_before}" != "$(pki_digest)" ]; then
-    log_warn "compose/worker-pki now holds the worker PKI of the kind cluster's Secret, which execution-controller's running process has not read: run docker restart execution-controller, then docker exec -d execution-controller bash -c 'cd /app/execution-controller && go run .', or the workers cannot connect"
+    log_warn "compose/worker-pki now holds the worker PKI of the kind cluster's Secret, which the running execution-controller has not read: run docker restart execution-controller, or the workers cannot connect"
 fi
 
 # apply_admission_policy applies the worker's admission policy for namespace

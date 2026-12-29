@@ -23,7 +23,9 @@
 #     first try, and only the first says the image may have expired;
 #   - when xargs cannot run the pulls it fails, tagging nothing;
 #   - in skip and pull mode, a service a compose profile adds that
-#     docker-bake.hcl does not build fails it before it pulls.
+#     docker-bake.hcl does not build fails it before it pulls;
+#   - stack_test_images does the same three things for the images of the
+#     container-tests group alone, and stack_build_images touches none of them.
 # The stub stands in for the registry, which cannot be made to answer a
 # transient error in a test. It fails the pull of an image named in
 # STUB_MISSING with manifest unknown, one in STUB_FAIL with STUB_ERROR every
@@ -82,13 +84,14 @@ chmod +x "$tmp/bin/xargs"
 # 503, which a later try gets past.
 export UNAVAILABLE='failed to copy: httpReadSeeker: failed open: unexpected status code https://ghcr.io/v2/acme/ci-images/blobs/sha256:8e8799961d118a68fe54af90875a36340d00cf3bc2e4711df4bf13e34e94d8c6: 503 Service Unavailable - Server message: unavailable'
 
-# run [VAR=value...]: runs stack_build_images on this repository with the
-# given environment; exit code in $rc, docker calls in $tmp/log.
+# run [VAR=value...]: runs stack_build_images, or the function STACK_FUNCTION
+# names, on this repository with the given environment; exit code in $rc, docker
+# calls in $tmp/log.
 run(){
   : > "$tmp/log"
   env COMPOSE_PROFILES= SKIP_IMAGE_BUILD= STACK_PULL_REGISTRY= STACK_PULL_TAG= BUILD_BATCH= \
     "$@" PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STACK_DBT_TAG=dbt-7 \
-    bash -c "source '${HERE}/stack-images.sh' && stack_build_images '$REPO'" >"$tmp/out" 2>&1
+    bash -c "source '${HERE}/stack-images.sh' && ${STACK_FUNCTION:-stack_build_images} '$REPO'" >"$tmp/out" 2>&1
   rc=$?
 }
 
@@ -113,15 +116,15 @@ assert "BUILD_BATCH sets how many targets a bake run builds" "[ $rc -eq 0 ] && [
 run BUILD_BATCH=0
 assert "a BUILD_BATCH that is not a positive number fails before it builds" "[ $rc -ne 0 ] && ! grep -q '^build' '$tmp/log'"
 
-run COMPOSE_PROFILES=e2e
-assert "with a compose profile on, it builds the profile's services with compose too" "[ $rc -eq 0 ] && grep -q '^compose build e2e$' '$tmp/log'"
-assert "the compose build runs after every bake run" "[ \"\$(tail -1 '$tmp/log')\" = 'compose build e2e' ]"
+run COMPOSE_PROFILES=trino-seed-load
+assert "with a compose profile on, it builds the profile's services with compose too" "[ $rc -eq 0 ] && grep -q '^compose build seed-load-tests$' '$tmp/log'"
+assert "the compose build runs after every bake run" "[ \"\$(tail -1 '$tmp/log')\" = 'compose build seed-load-tests' ]"
 
-run COMPOSE_PROFILES=e2e SKIP_IMAGE_BUILD=1
-assert "in skip mode a profile service the bake file does not build fails" "[ $rc -ne 0 ] && grep -q 'e2e' '$tmp/out' && grep -q 'COMPOSE_PROFILES' '$tmp/out'"
+run COMPOSE_PROFILES=trino-seed-load SKIP_IMAGE_BUILD=1
+assert "in skip mode a profile service the bake file does not build fails" "[ $rc -ne 0 ] && grep -q 'seed-load-tests' '$tmp/out' && grep -q 'COMPOSE_PROFILES' '$tmp/out'"
 
-run COMPOSE_PROFILES=e2e STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42
-assert "in pull mode a profile service the bake file does not build fails before it pulls" "[ $rc -ne 0 ] && ! grep -q '^pull' '$tmp/log' && grep -q 'COMPOSE_PROFILES.*: e2e\\.' '$tmp/out'"
+run COMPOSE_PROFILES=trino-seed-load STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42
+assert "in pull mode a profile service the bake file does not build fails before it pulls" "[ $rc -ne 0 ] && ! grep -q '^pull' '$tmp/log' && grep -q 'COMPOSE_PROFILES.*: seed-load-tests\\.' '$tmp/out'"
 
 run SKIP_IMAGE_BUILD=1
 assert "with SKIP_IMAGE_BUILD=1 and every image there it passes" "[ $rc -eq 0 ]"
@@ -219,5 +222,25 @@ assert "a pull command xargs could not run tags nothing" "! grep -q '^tag' '$tmp
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=
 assert "a pull registry with no tag fails" "[ $rc -ne 0 ] && ! grep -q '^pull\\|^build' '$tmp/log'"
+
+# The test images, which only make test-containers uses.
+run
+assert "stack_build_images builds no test image" "[ $rc -eq 0 ] && ! grep -q -e '-tests' '$tmp/log'"
+
+STACK_FUNCTION=stack_test_images
+run
+assert "stack_test_images builds and loads the container-tests group alone" "[ $rc -eq 0 ] && [ \"\$(bakes)\" = 'container-tests' ]"
+
+run SKIP_IMAGE_BUILD=1
+assert "stack_test_images with SKIP_IMAGE_BUILD=1 looks up the two test images and builds nothing" "[ $rc -eq 0 ] && [ \"\$(sort '$tmp/log' | paste -sd ' ' -)\" = 'inspect ${project}-agent-remediation-tests inspect ${project}-topology-controller-tests' ]"
+
+run SKIP_IMAGE_BUILD=1 "STUB_MISSING=${project}-topology-controller-tests"
+assert "stack_test_images with SKIP_IMAGE_BUILD=1 fails naming a test image that is not there" "[ $rc -ne 0 ] && grep -q '${project}-topology-controller-tests' '$tmp/out'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42
+assert "stack_test_images in pull mode pulls and tags the two test images and builds nothing" "[ $rc -eq 0 ] && ! grep -q '^build' '$tmp/log' && [ \$(grep -c '^pull ' '$tmp/log') -eq 2 ] && grep -qx 'tag ghcr.io/acme/ci-images:topology-controller-tests-run-42 ${project}-topology-controller-tests' '$tmp/log' && grep -qx 'tag ghcr.io/acme/ci-images:agent-remediation-tests-run-42 ${project}-agent-remediation-tests' '$tmp/log'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=
+assert "stack_test_images with a pull registry and no tag fails" "[ $rc -ne 0 ] && ! grep -q '^pull\\|^build' '$tmp/log'"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

@@ -116,7 +116,8 @@ The guides that pin a chart version (`README.md`, `docs/instantiate-continuo.md`
 Read `docs/arch/RULES.md` before you change code, and follow it before you finish: a pull request that changes what a component does, its interfaces, the data it owns, its streams, its calls or how it is deployed updates `docs/arch/` in the same pull request.
 
 # Languages
-Components should be Go based, find `Dockerfile.dev` in the component folders if you need to know how to build them.
+Components should be Go based; `Dockerfile.prod` in the component's folder says how each is built, and the local stack, the e2e suite and a release all run that image.
+`Dockerfile.dev` is a test image: only `agent-remediation` and `topology-controller` have one, for the tests that need a tool only an image installs (`make test-containers`).
 The exception is `topology-controller`, which is Python 3.14 and uses uv for dependency management.
 All the other components should, more or less, use a similar stack but with different dependencies.
 Remove any dependency that is not needed.
