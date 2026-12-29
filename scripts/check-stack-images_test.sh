@@ -10,7 +10,10 @@
 # or tests/e2e/provision-k8s-test-env.sh loads into kind that its group does
 # not build, and a test image of the compose profile container-tests that the
 # bake group of that name leaves out, tags with another name or gives no
-# registry cache.
+# registry cache, and an image deploy.yml publishes that the chart group leaves
+# out or builds from another Dockerfile, folder, stage or build argument, or
+# that the e2e group leaves out, and an image of the chart group that deploy.yml
+# does not publish.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/check-stack-images.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -24,6 +27,7 @@ assert "this repository passes" "[ $rc -eq 0 ]"
 
 # fixture <name>: a repository with two build services, api (compose names
 # its image) and job (image: fixture-job:latest), and a service with no build.
+# Its deploy.yml publishes api.
 fixture(){
   local d="$tmp/$1"; mkdir -p "$d/api" "$d/job"
   printf 'FROM alpine:3.21\n' > "$d/api/Dockerfile"; cp "$d/api/Dockerfile" "$d/job/Dockerfile"
@@ -52,15 +56,28 @@ PY_FIXTURE_IMAGE="fixture-job:latest"
 PY_MISMATCH_IMAGE="fixture-job:latest"
 NAMED_USER_IMAGE="fixture-job:latest"
 SH
+  mkdir -p "$d/.github/workflows"
+  publishes "$d" '{image: "api", changed: $api, dockerfile: "api/Dockerfile", context: "api"}'
   mkdir -p "$d/tests/e2e"
   : > "$d/scripts/setup.sh"
   : > "$d/tests/e2e/provision-k8s-test-env.sh"
   echo "$d"
 }
 
+# publishes <dir> <entry>...: writes <dir>/.github/workflows/deploy.yml, whose
+# build-publish matrix holds the entries, in the form the real file has.
+publishes(){
+  local d="$1"; shift
+  {
+    printf "'{\n  include: [\n"
+    printf '    %s\n' "$@"
+    printf "  ]\n}'\n"
+  } > "$d/.github/workflows/deploy.yml"
+}
+
 # bake <dir> <e2e targets> <target blocks>: writes <dir>/docker-bake.hcl with
 # the variables and functions of the real file. API_TESTS is the target of the
-# container-tests group.
+# container-tests group, and CHART the targets of the chart group (api).
 api_tests='target "api-tests" {
   inherits = ["_run-label"]
   tags = tags("api-tests", "${STACK_PROJECT}-api-tests")
@@ -68,7 +85,7 @@ api_tests='target "api-tests" {
   cache-to = cache_to("api-tests")
 }'
 bake(){
-  local PROVISION="${PROVISION:-\"job\"}" CONTAINER_TESTS="${CONTAINER_TESTS:-\"api-tests\"}" API_TESTS="${API_TESTS:-$api_tests}"
+  local PROVISION="${PROVISION:-\"job\"}" CHART="${CHART:-\"api\"}" CONTAINER_TESTS="${CONTAINER_TESTS:-\"api-tests\"}" API_TESTS="${API_TESTS:-$api_tests}"
   cat > "$1/docker-bake.hcl" <<HCL
 variable "STACK_PROJECT" { default = "continuo" }
 variable "STACK_REGISTRY" { default = "" }
@@ -92,6 +109,7 @@ target "_run-label" {
 group "stack" { targets = ["e2e"] }
 group "provision" { targets = [$PROVISION] }
 group "container-tests" { targets = [$CONTAINER_TESTS] }
+group "chart" { targets = [$CHART] }
 group "e2e" { targets = [$2] }
 $API_TESTS
 $3
@@ -203,6 +221,83 @@ d="$(fixture testimagecache)"; API_TESTS="$(grep -v cache-to <<<"$api_tests")" b
 $job"
 run "$d"
 assert "a test image with no registry cache fails" "[ $rc -ne 0 ] && grep -q 'target api-tests does not write the registry cache' '$tmp/out'"
+
+# The images deploy.yml publishes, which the install test takes from the chart
+# group.
+api_entry='{image: "api", changed: $api, dockerfile: "api/Dockerfile", context: "api"}'
+job_entry='{image: "job", changed: $job, dockerfile: "job/Dockerfile", context: "job"}'
+
+d="$(fixture chartgood)"; publishes "$d" "$api_entry," "$job_entry"; CHART='"api", "job"' bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "a chart group with every image deploy.yml publishes passes" "[ $rc -eq 0 ]"
+
+d="$(fixture chartmissing)"; publishes "$d" "$api_entry," "$job_entry"; bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "an image deploy.yml publishes that the chart group leaves out fails" "[ $rc -ne 0 ] && grep -q 'deploy.yml publishes continuo-job, but the chart group of docker-bake.hcl has no target job' '$tmp/out'"
+
+d="$(fixture chartextra)"; CHART='"api", "job"' bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "an image of the chart group that deploy.yml does not publish fails" "[ $rc -ne 0 ] && grep -q 'target job is in the chart group, but deploy.yml publishes no image it builds' '$tmp/out'"
+
+d="$(fixture chartdockerfile)"; publishes "$d" '{image: "api", changed: $api, dockerfile: "api/Dockerfile.prod", context: "api"}'; bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "an image the chart group builds from another Dockerfile than deploy.yml fails" "[ $rc -ne 0 ] && grep -q 'target api builds api/Dockerfile in api, but deploy.yml publishes continuo-api from api/Dockerfile.prod in api' '$tmp/out'"
+
+d="$(fixture chartcontext)"; publishes "$d" '{image: "api", changed: $api, dockerfile: "api/Dockerfile", context: "."}'; bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "an image the chart group builds in another folder than deploy.yml fails" "[ $rc -ne 0 ] && grep -q 'target api builds api/Dockerfile in api, but deploy.yml publishes continuo-api from api/Dockerfile in \\.' '$tmp/out'"
+
+d="$(fixture chartargs)"; bake "$d" '"api", "job"' "$(sed 's/^  tags = /  args = { BASE_IMAGE = "base", MODE = "dev" }\n&/' <<<"$api")
+$job"
+run "$d"
+assert "an image the chart group builds with an argument deploy.yml does not pass fails, BASE_IMAGE aside" "[ $rc -ne 0 ] && grep -q 'target api sets the build arguments MODE, which deploy.yml does not pass' '$tmp/out'"
+
+d="$(fixture chartstage)"; bake "$d" '"api", "job"' "$(sed 's/^  tags = /  target = "dev"\n&/' <<<"$api")
+$job"
+run "$d"
+assert "an image the chart group builds up to a stage fails, since deploy.yml builds the last one" "[ $rc -ne 0 ] && grep -q 'target api stops at the stage dev, but deploy.yml builds the last one' '$tmp/out'"
+
+d="$(fixture chartnote2e)"; publishes "$d" "$api_entry," '{image: "other", changed: $other, dockerfile: "api/Dockerfile", context: "api"}'; CHART='"api", "other"' bake "$d" '"api", "job"' "$api
+$job
+target \"other\" {
+  context = \"api\"
+  tags = tags(\"other\", \"fixture-other:latest\")
+}"
+run "$d"
+assert "an image of the chart group that the e2e group leaves out fails" "[ $rc -ne 0 ] && grep -q 'target other is in the chart group but not in the e2e group' '$tmp/out'"
+
+d="$(fixture chartunread)"; publishes "$d" "$api_entry," '{image: "job", changed: $job, context: "job", dockerfile: "job/Dockerfile"}'; bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "an entry of deploy.yml's matrix in another form fails, showing the form" "[ $rc -ne 0 ] && grep -qF '{image: \"<name>\", changed: <flag>, dockerfile: \"<path>\", context: \"<path>\"}' '$tmp/out'"
+for entry in '{"image": "other", "changed": $other, "dockerfile": "job/Dockerfile", "context": "job"}' \
+  '{changed: $other, image: "other", dockerfile: "job/Dockerfile", context: "job"}' \
+  '{image: "other", changed: $other, dockerfile: "job/Dockerfile", context: "job", build_args: "MODE=dev"}'; do
+  publishes "$d" "$api_entry," "$entry"; run "$d"
+  assert "a new entry in another form is not passed over: $entry" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
+done
+publishes "$d" "$api_entry"
+sed -i.bak 's|include: \[|&{image: "other", changed: $other, dockerfile: "job/Dockerfile", context: "job"},|' "$d/.github/workflows/deploy.yml"; run "$d"
+assert "an entry on the line that opens the list is not passed over" "[ $rc -ne 0 ] && grep -q 'other' '$tmp/out'"
+publishes "$d" "$api_entry," '{image: "other", changed: $other, dockerfile: "job/Dockerfile", context: "job"}]'
+sed -i.bak '/^  \]$/d' "$d/.github/workflows/deploy.yml"; run "$d"
+assert "a last entry whose line closes the list is not passed over" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
+publishes "$d" "$api_entry"
+sed -i.bak 's|^  \]$|  ] + [{image: "other", changed: $other, dockerfile: "job/Dockerfile", context: "job"}]|' "$d/.github/workflows/deploy.yml"; run "$d"
+assert "a second list joined to the first is not passed over" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
+echo 'jobs: {}' > "$d/.github/workflows/deploy.yml"; run "$d"
+assert "a deploy.yml with no build-publish matrix fails" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
+
+d="$(fixture chartnodeploy)"; bake "$d" '"api", "job"' "$api
+$job"
+rm "$d/.github/workflows/deploy.yml"
+run "$d"
+assert "a repository with no deploy.yml fails, naming it" "[ $rc -ne 0 ] && grep -q 'deploy.yml' '$tmp/out'"
 
 # kind_loads <dir> <setup images> <provision images>: writes the kind load
 # lines of <dir>/scripts/setup.sh and <dir>/tests/e2e/provision-k8s-test-env.sh,

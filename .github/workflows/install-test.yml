@@ -1,23 +1,20 @@
 name: install-test
 
-# Chart install gate for deploy/continuo: lints the chart across every
-# supported values topology, then installs it on a throwaway kind cluster in
-# bundled and BYO (inline + existingSecret) modes and verifies health. The lint
-# also covers deploy/continuo-worker, the chart of the worker alone, which the
-# e2e suite installs (tests/e2e/deploy-worker.sh).
+# The checks of the charts deploy/continuo and deploy/continuo-worker that
+# install nothing: the lint across every supported values topology, the
+# datastore images' anonymous pull, and the login handling of the migrations
+# image, which that job builds. It runs on pull requests that touch the charts,
+# the release scripts or the files those jobs check.
 #
-# Runs on PRs that touch the chart or this harness, and as a callable gate
-# for the release workflow (which passes the release image tag). PR runs
-# install the latest published main-branch images from ghcr — this proves the
-# install path; ci-sharded.yml's e2e suite proves the code.
+# It is also the install gate release.yml calls with the release's image tag:
+# then the install job installs deploy/continuo with the published images on a
+# throwaway kind cluster, in bundled and BYO (inline + existingSecret) modes,
+# and verifies health, on an x86 runner. A pull request gets the same install
+# from ci-sharded.yml's install job, on the images that run built from the pull
+# request's code. deploy/continuo-worker, the chart of the worker alone, is
+# installed by the e2e suite (tests/e2e/deploy-worker.sh).
 #
 # It needs no repo secrets (the ghcr images are public), so it is fork-safe.
-#
-# The kind cluster created by helm/kind-action enforces NetworkPolicies, so
-# the chart's default-deny and allow policies are behaviorally exercised
-# here, not just rendered: the BYO fixtures need their own explicit
-# ingress-allow policies precisely because the default-deny blocks them
-# otherwise.
 
 on:
   pull_request:
@@ -37,13 +34,9 @@ on:
       - 'db/logins/**'
       - 'db/test/**'
       - 'db/Dockerfile.migrate'
-      # release.yml and the scripts it drives have no other CI gate — this
-      # is the only workflow that parses and exercises them (run.sh sources
-      # common.sh, and install-test is the callable gate release.yml runs
-      # against a live tag).
+      # lint.sh reads the images a release publishes from scripts/release/lib
+      # and checks the syntax of retag-images.sh.
       - 'scripts/release/**'
-      - '.github/workflows/release.yml'
-      - 'scripts/lib/common.sh'
       # changelog-check.sh requires a CHANGELOG.md line naming a new
       # continuo-contracts pin.
       - 'topology-controller/pyproject.toml'
@@ -112,8 +105,8 @@ jobs:
   datastore-images-anon-pullable:
     # A datastore image the bundled chart or docker-compose pulls without
     # credentials must be anonymously reachable — MinIO gated its registry
-    # under a static pin once, and this catches that class before the 20-minute
-    # install job. GitHub-hosted and anonymous, matching this file's no-secrets
+    # under a static pin once, and this names the image in seconds, where an
+    # install would time out on it. GitHub-hosted and anonymous, matching this file's no-secrets
     # design; helm and docker buildx are both preinstalled on the runner.
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -145,6 +138,9 @@ jobs:
         run: bash db/test/migrate-logins_test.sh
 
   install:
+    # Only on a release: a pull request has no published image of its own, and
+    # ci-sharded.yml's install job installs the ones built from its code.
+    if: inputs.image_tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -160,43 +156,19 @@ jobs:
         with:
           cluster_name: install-test
 
-      - name: Fetch PR base commit
-        # The build-load step below diffs against it to pick the changed
-        # images; a plain checkout only has the PR merge commit at depth 1.
-        if: github.event_name == 'pull_request'
-        run: git fetch --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-
-      - name: Build and load PR-changed images into kind
-        # PR runs install with global.imageTag=latest, which otherwise pulls the
-        # images published from main. A PR that renames a component or database
-        # references image names / migrations that main's :latest lacks, failing
-        # the install against stale images. Build only what this PR changed and
-        # side-load it so those refs are already present (imagePullPolicy is
-        # IfNotPresent, so a loaded image wins); everything unchanged still pulls
-        # published :latest. Skipped on workflow_call (release), which passes a
-        # real published image_tag and must pull it unchanged.
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CLUSTER: install-test
-          TAG: latest
-        run: bash scripts/install-test/build-load-pr-images.sh
-
       # Runs the scripts under scripts/ with the Python scripts/pyproject.toml names.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
       - name: Install and verify (${{ matrix.mode }})
-        # inputs.image_tag is empty on pull_request events (the inputs
-        # context only exists for workflow_call) — default to the latest
-        # published main-branch images. It is routed through env: rather
-        # than interpolated into the script text because release.yml feeds
-        # it github.ref_name (a tag name), which must never become live
-        # shell text in a run: step. matrix.mode is a static value from the
-        # matrix list above, not an untrusted expression, so it stays inline.
+        # inputs.image_tag is routed through env: rather than interpolated
+        # into the script text because release.yml feeds it github.ref_name (a
+        # tag name), which must never become live shell text in a run: step.
+        # matrix.mode is a static value from the matrix list above, not an
+        # untrusted expression, so it stays inline.
         env:
-          IMAGE_TAG: ${{ inputs.image_tag || 'latest' }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
         run: bash scripts/install-test/run.sh "${{ matrix.mode }}" "$IMAGE_TAG"
 
       - name: Diagnostics on failure

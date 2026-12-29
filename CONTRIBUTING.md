@@ -207,7 +207,7 @@ set by hand. [AGENTS.md](AGENTS.md) has the full mapping.
 
 A pull request that changes only documentation (`docs/`, any `README.md` or `AGENTS.md`,
 `CONTRIBUTING.md`) runs the guards, lint and the tests that need no stack, and skips the
-Go tests and the e2e suite.
+Go tests, the e2e suite and the chart installs.
 
 ## What review looks for
 

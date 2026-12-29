@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fails if docker-bake.hcl does not define the stack's images the way
 # scripts/setup.sh, tests/e2e/provision-k8s-test-env.sh and ci-sharded's
-# images job and e2e shards rely
+# images job, e2e shards and install job rely
 # on (scripts/lib/stack-images.sh describes the file):
 #   - every service docker-compose.yml builds and starts with no profile is a
 #     target of the e2e group, so a shard that pulls the group holds every
@@ -18,6 +18,14 @@
 #     <cache>:<target> (mode=max), and is labelled org.continuo.ci-run=<tag>,
 #     so each run pushes image versions of its own, which
 #     scripts/ci-expire-images.sh expires by age;
+#   - the chart group holds exactly one target for each image the build-publish
+#     matrix of .github/workflows/deploy.yml publishes (stack_chart_target),
+#     built from the same Dockerfile and folder, up to the last stage and with
+#     no build argument but BASE_IMAGE, and each is a target of the e2e group,
+#     which ci-sharded's images job pushes. So the install test runs the images
+#     a release publishes. Every line of the matrix's `include: [` list must read
+#     `{image: "<name>", changed: <flag>, dockerfile: "<path>", context: "<path>"}`,
+#     since any other form could hide an image;
 #   - every image scripts/lib/registry.sh pushes to the local registry by name
 #     (CONTINUO_JOB_IMAGES and the fixture images) is the local tag of a target
 #     of the e2e group and of the provision group, which
@@ -41,7 +49,7 @@ command -v jq >/dev/null || { echo "check-stack-images: jq is required" >&2; exi
 
 compose="$(cd "$DIR" && docker compose config --format json)" || { echo "check-stack-images: docker compose config failed in ${DIR}" >&2; exit 1; }
 compose_all="$(cd "$DIR" && docker compose --profile '*' config --format json)" || { echo "check-stack-images: docker compose --profile '*' config failed in ${DIR}" >&2; exit 1; }
-local_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" stack)" || { echo "check-stack-images: docker buildx bake --print stack failed in ${DIR}" >&2; exit 1; }
+local_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" stack chart)" || { echo "check-stack-images: docker buildx bake --print stack chart failed in ${DIR}" >&2; exit 1; }
 tests_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" container-tests)" || { echo "check-stack-images: docker buildx bake --print container-tests failed in ${DIR}" >&2; exit 1; }
 provision_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" provision)" || { echo "check-stack-images: docker buildx bake --print provision failed in ${DIR}" >&2; exit 1; }
 remote_def="$(STACK_REGISTRY=registry.example/ci STACK_TAG=t1 STACK_CACHE=registry.example/cache stack_print "$DIR" e2e)" || { echo "check-stack-images: docker buildx bake --print e2e failed in ${DIR}" >&2; exit 1; }
@@ -53,6 +61,25 @@ remote_tests_def="$(STACK_REGISTRY=registry.example/ci STACK_TAG=t1 STACK_CACHE=
 registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
   && printf '%s\n' $CONTINUO_JOB_IMAGES "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE") \
   | jq -R . | jq -s .)" || { echo "check-stack-images: could not read the image names of scripts/lib/registry.sh" >&2; exit 1; }
+
+# published: one JSON object per image deploy.yml publishes, with its target
+# (stack_chart_target), its Dockerfile and its folder. It fails when the
+# matrix's include list holds no image or a line it cannot read.
+published() {
+  local deploy="$DIR/.github/workflows/deploy.yml" include rows
+  [ -f "$deploy" ] || { echo "check-stack-images: ${DIR} has no .github/workflows/deploy.yml, which names the images a release publishes" >&2; return 1; }
+  include="$(awk '/include: \[/ { on = 1; sub(/^.*include: \[/, "") } on && /^[[:space:]]*\],?[[:space:]]*$/ { exit } on && NF' "$deploy")"
+  rows="$(sed -nE 's/^ *\{image: "([^"]+)", changed: [^,]+, dockerfile: "([^"]+)", context: "([^"]+)"\},?$/\1|\2|\3/p' <<<"$include")"
+  if [ -z "$rows" ] || [ "$(grep -c . <<<"$rows")" -ne "$(grep -c . <<<"$include")" ]; then
+    echo "check-stack-images: could not read every image of the build-publish matrix in ${deploy}; write each on its own line as: {image: \"<name>\", changed: <flag>, dockerfile: \"<path>\", context: \"<path>\"}" >&2
+    return 1
+  fi
+  while IFS='|' read -r name dockerfile context; do
+    jq -n --arg n "$name" --arg t "$(stack_chart_target "$name")" --arg d "$dockerfile" --arg c "$context" \
+      '{name: $n, target: $t, dockerfile: $d, context: $c}'
+  done <<<"$rows"
+}
+published_images="$(published)" && published_images="$(jq -s . <<<"$published_images")" || exit 1
 
 # kind_loads <script>: one JSON string per image <script> loads into kind,
 # "!<line number>" for a line that loads images in another form than
@@ -112,6 +139,7 @@ setup_loads="$(kind_loads scripts/setup.sh | jq -s .)" &&
   { echo "check-stack-images: could not read the kind load lines of the setup scripts" >&2; exit 1; }
 
 violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" --argjson reg "$registry_images" --argjson p "$provision_def" \
+  --argjson published "$published_images" \
   --argjson lt "$tests_def" --argjson rt "$remote_tests_def" \
   --argjson setup_loads "$setup_loads" --argjson provision_loads "$provision_loads" '
   # The targets of a group, its nested groups expanded.
@@ -148,6 +176,7 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
   members($r; "e2e") as $e2e
   | members($lt; "container-tests") as $tests
   | members($l; "stack") as $stack
+  | members($l; "chart") as $chart
   | ($c.services | to_entries | map(select(.value.build))) as $builds
   | (
       # Every compose build service is pulled with the e2e group.
@@ -156,6 +185,24 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
       # The stack group holds the e2e group.
       ($e2e[] as $t | select(any($stack[]; . == $t) | not) | $t
         | "target \(.) is in the e2e group but not in the stack group"),
+      # The chart group is the images deploy.yml publishes, built the same way,
+      # and ci-sharded pushes them with the e2e group.
+      ($published[] | . as $img | .target as $t | $l.target[$t] as $d
+        | if any($chart[]; . == $t) | not then
+            "deploy.yml publishes continuo-\($img.name), but the chart group of docker-bake.hcl has no target \($t)"
+          else
+            ((if $d.context == "." then "" else "\($d.context)/" end) + $d.dockerfile) as $file
+            | (select($file != $img.dockerfile or $d.context != $img.context)
+                | "target \($t) builds \($file) in \($d.context), but deploy.yml publishes continuo-\($img.name) from \($img.dockerfile) in \($img.context)"),
+              (select($d.target != null)
+                | "target \($t) stops at the stage \($d.target), but deploy.yml builds the last one"),
+              ([($d.args // {}) | keys[] | select(. != "BASE_IMAGE")] | select(length > 0)
+                | "target \($t) sets the build arguments \(join(", ")), which deploy.yml does not pass")
+          end),
+      ($chart[] as $t | select(any($published[]; .target == $t) | not) | $t
+        | "target \(.) is in the chart group, but deploy.yml publishes no image it builds"),
+      ($chart[] as $t | select(any($e2e[]; . == $t) | not) | $t
+        | "target \(.) is in the chart group but not in the e2e group, which ci-sharded pushes"),
       # One local tag per target.
       ($stack[] | . as $t | ($l.target[$t].tags // []) | select(length != 1)
         | "target \($t) has \(length) local tags, want one: \(.)"),
@@ -195,4 +242,4 @@ if [ -n "$violations" ]; then
   while IFS= read -r v; do echo "STACK IMAGES VIOLATION: ${v}" >&2; done <<<"$violations"
   exit 1
 fi
-echo "Stack images OK: docker-bake.hcl builds every image docker-compose.yml builds"
+echo "Stack images OK: docker-bake.hcl builds every image docker-compose.yml builds and every image deploy.yml publishes"

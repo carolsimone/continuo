@@ -2,7 +2,8 @@
 # The images a continuo release publishes and pins, read from one place each,
 # and the renders of the charts that name them (deploy/continuo and
 # deploy/continuo-worker). retag-images.sh, pin-image-digests.sh,
-# check-chart-digests.sh and their tests source this file.
+# check-chart-digests.sh and their tests source this file, and so does
+# scripts/install-test/load-chart-images.sh.
 
 RELEASE_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 

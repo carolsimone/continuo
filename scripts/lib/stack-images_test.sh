@@ -24,8 +24,10 @@
 #   - when xargs cannot run the pulls it fails, tagging nothing;
 #   - in skip and pull mode, a service a compose profile adds that
 #     docker-bake.hcl does not build fails it before it pulls;
-#   - stack_test_images does the same three things for the images of the
-#     container-tests group alone, and stack_build_images touches none of them.
+#   - stack_group_images does the same three things for the images of the one
+#     group it is given (container-tests here), and stack_build_images touches
+#     none of them;
+#   - stack_group_images fails on a group with no target, naming the group.
 # The stub stands in for the registry, which cannot be made to answer a
 # transient error in a test. It fails the pull of an image named in
 # STUB_MISSING with manifest unknown, one in STUB_FAIL with STUB_ERROR every
@@ -85,13 +87,14 @@ chmod +x "$tmp/bin/xargs"
 export UNAVAILABLE='failed to copy: httpReadSeeker: failed open: unexpected status code https://ghcr.io/v2/acme/ci-images/blobs/sha256:8e8799961d118a68fe54af90875a36340d00cf3bc2e4711df4bf13e34e94d8c6: 503 Service Unavailable - Server message: unavailable'
 
 # run [VAR=value...]: runs stack_build_images, or the function STACK_FUNCTION
-# names, on this repository with the given environment; exit code in $rc, docker
-# calls in $tmp/log.
+# names on the group STACK_GROUP, on the repository REPO (this one, unless the
+# caller sets it) with the given environment; exit code in $rc, docker calls in
+# $tmp/log.
 run(){
   : > "$tmp/log"
   env COMPOSE_PROFILES= SKIP_IMAGE_BUILD= STACK_PULL_REGISTRY= STACK_PULL_TAG= BUILD_BATCH= \
     "$@" PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STACK_DBT_TAG=dbt-7 \
-    bash -c "source '${HERE}/stack-images.sh' && ${STACK_FUNCTION:-stack_build_images} '$REPO'" >"$tmp/out" 2>&1
+    bash -c "source '${HERE}/stack-images.sh' && ${STACK_FUNCTION:-stack_build_images} '$REPO' ${STACK_GROUP:-}" >"$tmp/out" 2>&1
   rc=$?
 }
 
@@ -114,7 +117,7 @@ run BUILD_BATCH=5
 assert "BUILD_BATCH sets how many targets a bake run builds" "[ $rc -eq 0 ] && [ \$(bakes | wc -l) -eq $(( (stack_targets + 4) / 5 )) ]"
 
 run BUILD_BATCH=0
-assert "a BUILD_BATCH that is not a positive number fails before it builds" "[ $rc -ne 0 ] && ! grep -q '^build' '$tmp/log'"
+assert "a BUILD_BATCH that is not a positive number fails before it builds, naming it" "[ $rc -ne 0 ] && ! grep -q '^build' '$tmp/log' && grep -q 'BUILD_BATCH must be a positive whole number, got 0' '$tmp/out'"
 
 run COMPOSE_PROFILES=trino-seed-load
 assert "with a compose profile on, it builds the profile's services with compose too" "[ $rc -eq 0 ] && grep -q '^compose build seed-load-tests$' '$tmp/log'"
@@ -227,20 +230,26 @@ assert "a pull registry with no tag fails" "[ $rc -ne 0 ] && ! grep -q '^pull\\|
 run
 assert "stack_build_images builds no test image" "[ $rc -eq 0 ] && ! grep -q -e '-tests' '$tmp/log'"
 
-STACK_FUNCTION=stack_test_images
+STACK_FUNCTION=stack_group_images STACK_GROUP=container-tests
 run
-assert "stack_test_images builds and loads the container-tests group alone" "[ $rc -eq 0 ] && [ \"\$(bakes)\" = 'container-tests' ]"
+assert "stack_group_images builds and loads the images of the group alone" "[ $rc -eq 0 ] && [ \"\$(bakes)\" = 'agent-remediation-tests topology-controller-tests' ]"
 
 run SKIP_IMAGE_BUILD=1
-assert "stack_test_images with SKIP_IMAGE_BUILD=1 looks up the two test images and builds nothing" "[ $rc -eq 0 ] && [ \"\$(sort '$tmp/log' | paste -sd ' ' -)\" = 'inspect ${project}-agent-remediation-tests inspect ${project}-topology-controller-tests' ]"
+assert "stack_group_images with SKIP_IMAGE_BUILD=1 looks up the two test images and builds nothing" "[ $rc -eq 0 ] && [ \"\$(sort '$tmp/log' | paste -sd ' ' -)\" = 'inspect ${project}-agent-remediation-tests inspect ${project}-topology-controller-tests' ]"
 
 run SKIP_IMAGE_BUILD=1 "STUB_MISSING=${project}-topology-controller-tests"
-assert "stack_test_images with SKIP_IMAGE_BUILD=1 fails naming a test image that is not there" "[ $rc -ne 0 ] && grep -q '${project}-topology-controller-tests' '$tmp/out'"
+assert "stack_group_images with SKIP_IMAGE_BUILD=1 fails naming a test image that is not there" "[ $rc -ne 0 ] && grep -q '${project}-topology-controller-tests' '$tmp/out'"
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42
-assert "stack_test_images in pull mode pulls and tags the two test images and builds nothing" "[ $rc -eq 0 ] && ! grep -q '^build' '$tmp/log' && [ \$(grep -c '^pull ' '$tmp/log') -eq 2 ] && grep -qx 'tag ghcr.io/acme/ci-images:topology-controller-tests-run-42 ${project}-topology-controller-tests' '$tmp/log' && grep -qx 'tag ghcr.io/acme/ci-images:agent-remediation-tests-run-42 ${project}-agent-remediation-tests' '$tmp/log'"
+assert "stack_group_images in pull mode pulls and tags the two test images and builds nothing" "[ $rc -eq 0 ] && ! grep -q '^build' '$tmp/log' && [ \$(grep -c '^pull ' '$tmp/log') -eq 2 ] && grep -qx 'tag ghcr.io/acme/ci-images:topology-controller-tests-run-42 ${project}-topology-controller-tests' '$tmp/log' && grep -qx 'tag ghcr.io/acme/ci-images:agent-remediation-tests-run-42 ${project}-agent-remediation-tests' '$tmp/log'"
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=
-assert "stack_test_images with a pull registry and no tag fails" "[ $rc -ne 0 ] && ! grep -q '^pull\\|^build' '$tmp/log'"
+assert "stack_group_images with a pull registry and no tag fails" "[ $rc -ne 0 ] && ! grep -q '^pull\\|^build' '$tmp/log'"
+
+mkdir "$tmp/empty"
+printf 'name: empty\nservices:\n  redis:\n    image: redis:7\n' > "$tmp/empty/docker-compose.yml"
+printf 'group "none" { targets = [] }\n' > "$tmp/empty/docker-bake.hcl"
+REPO="$tmp/empty" STACK_GROUP=none run
+assert "stack_group_images fails on a group with no target, naming the group" "[ $rc -ne 0 ] && grep -q \"docker-bake.hcl's none group names no target\" '$tmp/out'"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

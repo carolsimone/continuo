@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # The images of the local stack, as docker-bake.hcl defines them on top of the
 # build services of docker-compose.yml. Sourced by scripts/setup.sh,
-# tests/e2e/provision-k8s-test-env.sh, scripts/check-stack-images.sh and the
-# Makefile's container tests. It needs jq.
+# tests/e2e/provision-k8s-test-env.sh, scripts/check-stack-images.sh,
+# scripts/install-test/load-chart-images.sh and the Makefile's container tests.
+# It needs jq.
 #
-# docker-bake.hcl has four groups:
+# docker-bake.hcl has five groups:
 #   - e2e: every image the running stack and its e2e suite use. ci-sharded's
 #     images job pushes this group to the GitHub Container Registry, and each
 #     e2e shard pulls it (stack_build_images in pull mode).
+#   - chart: the images of the e2e group that the chart deploy/continuo names,
+#     which are the ones a release publishes (stack_chart_target).
 #   - stack: e2e plus the base images the others build on (continuo-base,
 #     dbt-base), which scripts/setup.sh builds and loads.
 #   - provision: the images tests/e2e/provision-k8s-test-env.sh builds, loads
 #     into kind and pushes to the local registry.
 #   - container-tests: the test images of the compose profile of that name,
-#     which `make test-containers` runs (stack_test_images). ci-sharded's
+#     which `make test-containers` runs (stack_group_images). ci-sharded's
 #     images job pushes this group too.
 #
 # Each target has one tag. With STACK_REGISTRY empty it is the image's local
@@ -34,17 +37,27 @@ stack_bake() {
   (cd "$dir" && STACK_PROJECT="$project" docker buildx bake -f docker-compose.yml -f docker-bake.hcl "$@")
 }
 
-# stack_print <repo dir> <group>: the bake definition of <group> as JSON, with
-# the current STACK_* environment. bake's progress lines are dropped; its
+# stack_print <repo dir> <group>...: the bake definition of the groups as JSON,
+# with the current STACK_* environment. bake's progress lines are dropped; its
 # error is printed when it fails.
 stack_print() {
-  local err out rc
+  local dir="$1" err out rc; shift
   err="$(mktemp "${TMPDIR:-/tmp}/stack_print.XXXXXX")"
-  out="$(stack_bake "$1" --print "$2" 2>"$err")"; rc=$?
+  out="$(stack_bake "$dir" --print "$@" 2>"$err")"; rc=$?
   [ "$rc" -eq 0 ] || cat "$err" >&2
   rm -f "$err"
   [ "$rc" -eq 0 ] && printf '%s\n' "$out"
   return "$rc"
+}
+
+# stack_chart_target <name>: the target of docker-bake.hcl that builds the
+# image a release publishes as continuo-<name>.
+stack_chart_target() {
+  case "$1" in
+    worker) echo worker-prod ;;
+    dbt) echo continuo-dbt ;;
+    *) echo "$1" ;;
+  esac
 }
 
 # stack_build_images <repo dir>: puts every image the stack runs into the
@@ -80,7 +93,7 @@ stack_build_images() {
     stack_take_images "$dir" e2e
     return
   fi
-  stack_build_batches "$dir" "${BUILD_BATCH:-2}" || return 1
+  stack_build_batches "$dir" stack || return 1
   if [ -n "$extra" ]; then
     echo "Building the services COMPOSE_PROFILES adds: $(paste -sd ' ' - <<<"$extra")"
     # shellcheck disable=SC2086 # extra is a list of service names.
@@ -88,17 +101,17 @@ stack_build_images() {
   fi
 }
 
-# stack_test_images <repo dir>: puts the images of the container-tests group
-# into the image store, in the mode stack_build_images would use. By default it
-# builds and loads them, with the base image they build on. With
-# STACK_PULL_REGISTRY and STACK_PULL_TAG set it pulls them, and with
-# SKIP_IMAGE_BUILD=1 it does neither; in both it then checks that each one is
-# there.
-stack_test_images() {
+# stack_group_images <repo dir> <group>: puts the images of <group> into the
+# image store, in the mode stack_build_images would use. By default it builds
+# and loads them, BUILD_BATCH targets per bake run, with the base images they
+# build on. With STACK_PULL_REGISTRY and STACK_PULL_TAG set it pulls them, and
+# with SKIP_IMAGE_BUILD=1 it does neither; in both it then checks that each one
+# is there.
+stack_group_images() {
   if stack_builds_images; then
-    stack_bake "$1" --load container-tests
+    stack_build_batches "$1" "$2"
   else
-    stack_take_images "$1" container-tests
+    stack_take_images "$1" "$2"
   fi
 }
 
@@ -138,18 +151,18 @@ stack_require_images() {
   echo "Every image of the ${group} group is in the image store."
 }
 
-# stack_build_batches <repo dir> <batch size>: builds and loads every target of
-# the stack group, in its order, <batch size> targets per bake run. A target a
-# later run builds on (a target: build context) comes from the build cache.
+# stack_build_batches <repo dir> <group>: builds and loads every target of
+# <group>, in its order, BUILD_BATCH targets per bake run (default 2). A target
+# a later run builds on (a target: build context) comes from the build cache.
 stack_build_batches() {
-  local dir="$1" size="$2" def targets=() t batch=()
-  [[ "$size" =~ ^[1-9][0-9]*$ ]] || { echo "stack_build_images: BUILD_BATCH must be a positive whole number, got ${size}" >&2; return 1; }
-  def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" stack)" || return 1
-  while IFS= read -r t; do targets+=("$t"); done < <(jq -r '
+  local dir="$1" group="$2" size="${BUILD_BATCH:-2}" def targets=() t batch=()
+  [[ "$size" =~ ^[1-9][0-9]*$ ]] || { echo "stack_build_batches: BUILD_BATCH must be a positive whole number, got ${size}" >&2; return 1; }
+  def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" "$group")" || return 1
+  while IFS= read -r t; do targets+=("$t"); done < <(jq -r --arg g "$group" '
     def members($g): [.group[$g].targets[] as $m | if .group[$m] then members($m)[] else $m end];
-    members("stack")[]' <<<"$def")
-  [ "${#targets[@]}" -gt 0 ] || { echo "stack_build_images: docker-bake.hcl's stack group names no target" >&2; return 1; }
-  echo "Building the stack's ${#targets[@]} images (docker-bake.hcl, group stack), ${size} at a time..."
+    members($g)[]' <<<"$def")
+  [ "${#targets[@]}" -gt 0 ] || { echo "stack_build_batches: docker-bake.hcl's ${group} group names no target" >&2; return 1; }
+  echo "Building ${#targets[@]} images (docker-bake.hcl, group ${group}), ${size} at a time..."
   for t in "${targets[@]}"; do
     batch+=("$t")
     if [ "${#batch[@]}" -ge "$size" ]; then

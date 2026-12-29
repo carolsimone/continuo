@@ -1,7 +1,8 @@
 # Every image of the local stack, built with `docker buildx bake` on top of
 # docker-compose.yml, whose build services bake reads as targets of the same
 # name. scripts/lib/stack-images.sh runs it; scripts/check-stack-images.sh
-# (make guards) holds this file to docker-compose.yml.
+# (make guards) holds this file to docker-compose.yml and to the images
+# .github/workflows/deploy.yml publishes.
 #
 # Groups:
 #   - provision: the images tests/e2e/provision-k8s-test-env.sh loads into
@@ -9,6 +10,9 @@
 #   - e2e: every image the running stack and its e2e suite use. ci-sharded's
 #     images job builds and pushes it once per run; each e2e shard pulls it
 #     (stack_build_images in scripts/lib/stack-images.sh).
+#   - chart: the images of e2e that the chart deploy/continuo names, one for
+#     each image .github/workflows/deploy.yml publishes. ci-sharded's install
+#     job installs the chart on them (scripts/install-test/load-chart-images.sh).
 #   - stack: e2e and the base images the others build on. scripts/setup.sh
 #     builds and loads it.
 #   - container-tests: the test images of the two services of docker-compose.yml's
@@ -91,6 +95,29 @@ group "provision" {
     "dbt-service-1",
     "dbt-service-2",
     "dbt-service-3",
+  ]
+}
+
+# The images deploy.yml publishes, each built from the Dockerfile and folder
+# deploy.yml builds it from. stack_chart_target in scripts/lib/stack-images.sh
+# names the target of each published image.
+group "chart" {
+  targets = [
+    "agent-chat",
+    "agent-remediation",
+    "catalog",
+    "continuo-dbt",
+    "dead-letter-controller",
+    "egress-proxy",
+    "execution-controller",
+    "migrations",
+    "release-controller",
+    "remediation",
+    "run-controller",
+    "s3-sidecar",
+    "topology-controller",
+    "ui",
+    "worker-prod",
   ]
 }
 

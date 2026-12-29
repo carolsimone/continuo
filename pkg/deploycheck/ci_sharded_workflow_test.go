@@ -28,7 +28,8 @@ func (n *jobNeeds) UnmarshalYAML(node *yaml.Node) error {
 }
 
 // ciWorkflow is the part of a workflow these tests read: its env, and each
-// job's runner, needs, condition, permissions, outputs, environment and steps.
+// job's runner, needs, condition, permissions, outputs, environment, strategy and
+// steps.
 type ciWorkflow struct {
 	Env  map[string]string `yaml:"env"`
 	Jobs map[string]struct {
@@ -38,8 +39,34 @@ type ciWorkflow struct {
 		Permissions map[string]string `yaml:"permissions"`
 		Outputs     map[string]string `yaml:"outputs"`
 		Env         map[string]string `yaml:"env"`
+		Strategy    ciStrategy        `yaml:"strategy"`
 		Steps       []ciStep          `yaml:"steps"`
 	} `yaml:"jobs"`
+}
+
+// ciStrategy is the part of a job's strategy these tests read: the modes of an
+// install job's matrix.
+type ciStrategy struct {
+	Matrix ciMatrix `yaml:"matrix"`
+}
+
+// ciMatrix is a job's matrix. A matrix written as an expression has no modes.
+type ciMatrix struct {
+	Mode []string
+}
+
+func (m *ciMatrix) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	var fields struct {
+		Mode []string `yaml:"mode"`
+	}
+	if err := node.Decode(&fields); err != nil {
+		return err
+	}
+	m.Mode = fields.Mode
+	return nil
 }
 
 // ciStep is the part of a workflow step these tests read.

@@ -201,12 +201,18 @@ build cache in `ghcr.io/<owner>/continuo-ci-cache:<target>`, so a run reuses
 the layers of the runs before it; it writes nothing to the GitHub Actions
 cache. The `expire-images` job then deletes the images older than three days, and the
 cache versions a newer push left untagged three days ago or more
-(`scripts/ci-expire-images.sh`); no shard waits for it. A shard re-run more
-than three days after its run finds no images and needs every job of the run
-re-run. A pull request
+(`scripts/ci-expire-images.sh`); no shard waits for it. A shard or an
+`install` job re-run more than three days after its run finds no images and
+needs every job of the run re-run. A pull request
 from a fork, and any run Dependabot starts, gets a read-only token and pushes
 nothing: the `images` job leaves
-its outputs empty and each shard builds its own images in `setup.sh`.
+its outputs empty, each shard builds its own images in `setup.sh`, and each
+`install` job builds the ones the chart names.
+
+The same images also install the chart `deploy/continuo`: the three `install`
+jobs, which run beside the shards, load the `chart` group of `docker-bake.hcl`
+into a kind cluster (`scripts/install-test/load-chart-images.sh`) and check the
+install with `scripts/install-test/run.sh`.
 
 Each shard's `e2e` job runs:
 
@@ -231,7 +237,7 @@ Each shard's `e2e` job runs:
 A pull request whose every changed file is documentation (`docs/**`, any
 `README.md` or `AGENTS.md`, `CONTRIBUTING.md`: the files of the `area/docs`
 label in `.github/labeler.yml`) runs no shard. The `changes` job marks it
-docs-only, `plan`, `go-tests`, `images`, `expire-images`, `e2e`,
+docs-only, `plan`, `go-tests`, `images`, `expire-images`, `e2e`, `install`,
 `topology-controller-image` and `trino-seed-load` are skipped, and the final `ci-sharded` job passes when
 `changes` and `checks` passed (`scripts/ci-sharded-gate.sh`). A push to main and
 a run started by hand run every job.
@@ -256,7 +262,8 @@ defaults to the commit and the time. With `STACK_PULL_REGISTRY` and
 `STACK_PULL_TAG` set, `setup.sh` pulls the `e2e` group instead of building;
 with `SKIP_IMAGE_BUILD=1` it uses the images already in the image store. `make
 test-containers` gets the `container-tests` group the same three ways, just
-before it runs them (`stack_test_images`). In
+before it runs them, and `load-chart-images.sh` the `chart` group
+(`stack_group_images`). In
 both cases it fails, naming each one, when an image of the group is not
 in the image store. In pull mode, a pull that fails with a transient registry
 error (an unexpected status code, a reset connection, a timeout, a 5xx answer)
@@ -275,7 +282,9 @@ while pulling says why.
 loads and pushes, the `provision` group of the same file. `scripts/check-stack-images.sh` (`make guards`) fails
 when `docker-bake.hcl` leaves out a service `docker-compose.yml` builds, tags
 one under another name than compose gives it, builds no image under a name
-`scripts/lib/registry.sh` pushes, or builds no image that `setup.sh` (its `e2e`
+`scripts/lib/registry.sh` pushes, builds an image `deploy.yml` publishes from
+another Dockerfile or folder than `deploy.yml` does (its `chart` group), or
+builds no image that `setup.sh` (its `e2e`
 group) or `provision-k8s-test-env.sh` (its `provision` group) loads into kind.
 
 The `plan` job splits the tests with `scripts/e2e-shards.py` (run as `uv run --project scripts scripts/e2e-shards.py`, so its Python is the one `scripts/pyproject.toml` names), using the time
