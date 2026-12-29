@@ -2,6 +2,7 @@ package deploycheck
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -198,5 +199,75 @@ func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 	}
 	if !runsExpiry {
 		t.Error("the expire-images job does not run scripts/ci-expire-images.sh")
+	}
+}
+
+// installModes returns the modes of a workflow's install job, which installs
+// the chart once for each.
+func installModes(t *testing.T, name string, wf ciWorkflow) []string {
+	t.Helper()
+	job, ok := wf.Jobs["install"]
+	if !ok {
+		t.Fatalf("%s has no install job", name)
+	}
+	modes := slices.Clone(job.Strategy.Matrix.Mode)
+	if len(modes) == 0 {
+		t.Fatalf("%s's install job has no mode in its matrix", name)
+	}
+	slices.Sort(modes)
+	return modes
+}
+
+// ci-sharded's install job installs the chart on the images of its own run, so
+// a change in shared code is tested in every image that holds it: it pulls the
+// images job's images (or builds its own, when that job pushed none), loads
+// them into kind and only then installs, in the modes a release is tested in.
+// The images' tag names the run, so no registry holds it, and an image that was
+// not loaded fails the install instead of being pulled from another build, as
+// one tagged latest would.
+func TestCIShardedInstallsTheChartOnTheRunsImages(t *testing.T) {
+	wf := readCIShardedWorkflow(t)
+	modes := installModes(t, "ci-sharded.yml", wf)
+	install := wf.Jobs["install"]
+	if !slices.Contains(install.Needs, "images") {
+		t.Error("the install job does not need the images job")
+	}
+	if got := install.Permissions["packages"]; got != "read" {
+		t.Errorf("the install job's packages permission is %q, want read: it pulls the images job's images", got)
+	}
+	for v, out := range map[string]string{"STACK_PULL_REGISTRY": "needs.images.outputs.registry", "STACK_PULL_TAG": "needs.images.outputs.tag"} {
+		if !strings.Contains(install.Env[v], out) {
+			t.Errorf("the install job's %s is %q, want it set from %s", v, install.Env[v], out)
+		}
+	}
+	if tag := install.Env["TAG"]; !strings.Contains(tag, "github.run_id") {
+		t.Errorf("the install job's TAG is %q, want it to name the run (github.run_id): a tag a registry holds would let the cluster pull an image of another build", tag)
+	}
+
+	loadStep, installStep := -1, -1
+	for i, s := range install.Steps {
+		if strings.Contains(s.Run, "scripts/install-test/load-chart-images.sh") {
+			loadStep = i
+		}
+		if strings.Contains(s.Run, "scripts/install-test/run.sh") {
+			installStep = i
+			if !strings.Contains(s.Run, `"$TAG"`) {
+				t.Errorf("the install job runs %q, want run.sh to install the images at $TAG, the tag load-chart-images.sh loads them under", s.Run)
+			}
+		}
+	}
+	if loadStep == -1 || installStep == -1 || loadStep > installStep {
+		t.Errorf("the install job loads the images at step %d and installs the chart at step %d (-1: no such step), want both, the images first", loadStep, installStep)
+	}
+
+	var release ciWorkflow
+	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "workflows", "install-test.yml")), &release); err != nil {
+		t.Fatalf("parse install-test.yml: %v", err)
+	}
+	if want := installModes(t, "install-test.yml", release); !slices.Equal(modes, want) {
+		t.Errorf("ci-sharded installs the chart in the modes %q, but a release is tested in %q (install-test.yml)", modes, want)
+	}
+	if got := release.Jobs["install"].If; !strings.Contains(got, "inputs.image_tag") {
+		t.Errorf("install-test.yml's install job runs if %q, want it only with inputs.image_tag: on a pull request it would install the images main published", got)
 	}
 }

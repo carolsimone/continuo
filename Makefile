@@ -368,7 +368,7 @@ test-containers: test-agent-remediation-packaging test-topology-controller test-
 # the image store: built from this checkout, so an edit is what the tests run,
 # or pulled when STACK_PULL_REGISTRY and STACK_PULL_TAG name the images job's.
 container-test-images:
-	@bash -c 'source scripts/lib/stack-images.sh && stack_test_images "$(CURDIR)"'
+	@bash -c 'source scripts/lib/stack-images.sh && stack_group_images "$(CURDIR)" container-tests'
 
 # agent-remediation/adapters/packaging shells out to the continuo-runtime CLI,
 # which only agent-remediation's images install, so make test-go on the host
@@ -761,6 +761,7 @@ guards:
 	bash scripts/deploy/last-deployed-commit_test.sh
 	bash scripts/install-test/changelog-check_test.sh
 	bash scripts/install-test/check-datastore-images-anon-pullable_test.sh
+	bash scripts/install-test/load-chart-images_test.sh
 	bash scripts/release/open-site-bump-pr_test.sh
 	bash scripts/release/wait-for-image-publish_test.sh
 	bash scripts/release/pin-image-digests_test.sh

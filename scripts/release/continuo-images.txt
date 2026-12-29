@@ -7,6 +7,8 @@
 # retag-images.sh retags each of them to the release tag,
 # pin-image-digests.sh records each one's digest in the chart a release
 # publishes, and check-chart-digests.sh checks that chart names each by digest.
+# scripts/install-test/load-chart-images.sh loads a pull request's build of each
+# into the install test's cluster.
 run-controller
 catalog
 execution-controller

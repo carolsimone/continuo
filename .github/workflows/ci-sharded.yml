@@ -16,7 +16,9 @@ name: ci-sharded
 #     stack (compose, kind, registry), since tests share and clean global
 #     state and cannot run side by side on one stack. Each shard pulls the
 #     images job's images. The first shard also runs the container tests
-#     (make test-containers).
+#     (make test-containers),
+#   - install: the chart deploy/continuo, installed on a kind cluster in three
+#     ways, each on its own runner, with the images job's images.
 # The ci-sharded job at the end fails unless every job above passed, so it
 # stands as the one required check.
 #
@@ -324,14 +326,15 @@ jobs:
     # <target>-run-<run id>, labelled with the run. The build cache is a
     # registry cache too, ghcr.io/<owner>/continuo-ci-cache:<target>
     # (mode=max). Every e2e shard pulls the e2e group in scripts/setup.sh, while
-    # its kind cluster is created, and the first shard pulls the container-tests
-    # group for its container tests. The builder runs at most four build steps
-    # at once, one per CPU of the runner.
+    # its kind cluster is created, the first shard pulls the container-tests
+    # group for its container tests, and each install job pulls the images the
+    # chart names. The builder runs at most four build steps at once, one per
+    # CPU of the runner.
     #
     # A pull request from a fork, and any run Dependabot starts, gets a
     # read-only token and cannot push: this job then pushes nothing and leaves
-    # its outputs empty, and each shard builds its own images in
-    # scripts/setup.sh.
+    # its outputs empty, and each shard and each install job builds its own
+    # images, in scripts/setup.sh and scripts/install-test/load-chart-images.sh.
     # Skipped on a docs-only pull request.
     needs: changes
     if: needs.changes.outputs.docs-only != 'true'
@@ -351,7 +354,7 @@ jobs:
         id: refs
         run: |
           if [ "$PUSH" != true ]; then
-            echo "This run's token is read-only (a fork's or Dependabot's pull request): it pushes no images, and its e2e shards build their own."
+            echo "This run's token is read-only (a fork's or Dependabot's pull request): it pushes no images, and its e2e shards and install jobs build their own."
             exit 0
           fi
           owner="${GITHUB_REPOSITORY_OWNER,,}"
@@ -410,7 +413,7 @@ jobs:
     # Deletes the images older than CI_IMAGES_KEEP_DAYS days and the cache
     # versions a newer push left untagged that long ago or more
     # (scripts/ci-expire-images.sh), so neither package grows without end. No
-    # shard needs it, so a failed expiry stops no test; the final ci-sharded
+    # test job needs it, so a failed expiry stops no test; the final ci-sharded
     # job still fails on it. A job re-run after its images expired finds none.
     # Its steps run only when the images job pushed: on a fork's or
     # Dependabot's pull request the job passes doing nothing, since the final
@@ -565,6 +568,74 @@ jobs:
         if: always()
         run: bash scripts/ci-disk-usage.sh "end of job"
 
+  install:
+    # Installs deploy/continuo on a throwaway kind cluster and checks that it
+    # comes up healthy (scripts/install-test/run.sh), in each of the three ways
+    # a release is tested (install-test.yml): with the bundled datastores, and
+    # with datastores of its own, their credentials inline or in a Secret.
+    #
+    # The images are this run's, all of them, so a change in shared code is
+    # tested in every image that holds it. TAG names the run and no registry
+    # holds it, so an image that was not loaded into the cluster fails the
+    # install instead of being pulled from another build.
+    #
+    # The kind cluster enforces NetworkPolicy, so the chart's default-deny and
+    # allow policies are exercised here, not just rendered: the fixture
+    # datastores need their own ingress-allow policies because the default-deny
+    # blocks them otherwise.
+    needs: images
+    name: install (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [bundled, byo-inline, byo-secret]
+    # arm64, as the images job's images are.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TAG: ci-${{ github.run_id }}
+      CLUSTER: install-test
+      # Both are empty on a fork's or Dependabot's pull request, whose install
+      # jobs build their own images.
+      STACK_PULL_REGISTRY: ${{ needs.images.outputs.registry }}
+      STACK_PULL_TAG: ${{ needs.images.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/free-disk-space
+        # Only a job that builds the images needs the space.
+        if: needs.images.outputs.tag == ''
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1.15.2
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+
+      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml names.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - uses: docker/login-action@v4
+        if: needs.images.outputs.tag != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Load the run's images into kind
+        run: bash scripts/install-test/load-chart-images.sh
+
+      - name: Install and verify (${{ matrix.mode }})
+        run: bash scripts/install-test/run.sh "${{ matrix.mode }}" "$TAG"
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: bash scripts/install-test/diagnose.sh
+
   ci-sharded:
     # Fails unless every job it needs passed, or, on a docs-only pull request,
     # changes and checks passed and the rest was skipped
@@ -574,7 +645,7 @@ jobs:
     # many shards the plan made, both in the e2e-durations artifact, which the
     # e2e-durations workflow reads to refresh tests/e2e/durations.json; a
     # docs-only pull request runs no shard and records none.
-    needs: [changes, checks, plan, go-tests, topology-controller-image, trino-seed-load, images, expire-images, e2e]
+    needs: [changes, checks, plan, go-tests, topology-controller-image, trino-seed-load, images, expire-images, e2e, install]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

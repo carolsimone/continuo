@@ -34,6 +34,9 @@ case "$1" in
   inspect) echo true ;;
   # scripts/lib/stack-images.sh reads the compose project's name.
   compose) echo '{"name": "stub"}' ;;
+  # ... and the targets of the container-tests group.
+  buildx) [[ "$*" != *" --print container-tests" ]] ||
+    echo '{"group": {"container-tests": {"targets": ["agent-remediation-tests", "topology-controller-tests"]}}}' ;;
   exec|run) [ -n "${STUB_FAIL:-}" ] && [[ "$*" == *"$STUB_FAIL"* ]] && exit 1
     # Docker's disk, which make test-go reads first, has 50 GB free.
     [[ "$*" != *" df -Pk /" ]] || echo "overlay 102624184 50195384 52428800 50% /" ;;
@@ -101,8 +104,8 @@ unset STUB_SERVICES
 # ── test-containers ───────────────────────────────────────────────────────────
 mk test-containers
 assert "test-containers passes" "[ $rc -eq 0 ]"
-order="$(grep -E '^docker (exec|run|buildx) |^compose .* run ' "$tmp/log" | grep -oE 'load container-tests|agent-remediation|topology-controller|s3-sidecar|dbt-compile-and-load' | tr '\n' ' ')"
-assert "it builds the test images once, then runs the four container tests in order" "[ \"\$order\" = 'load container-tests agent-remediation topology-controller s3-sidecar dbt-compile-and-load ' ]"
+order="$(grep -E '^docker (exec|run|buildx) |^compose .* run ' "$tmp/log" | grep -oE 'load agent-remediation-tests topology-controller-tests|agent-remediation|topology-controller|s3-sidecar|dbt-compile-and-load' | tr '\n' ' ')"
+assert "it builds the test images once, then runs the four container tests in order" "[ \"\$order\" = 'load agent-remediation-tests topology-controller-tests agent-remediation topology-controller s3-sidecar dbt-compile-and-load ' ]"
 assert "the packaging tests run in their test image" "grep -qxF 'compose --profile container-tests run --rm --no-deps agent-remediation-tests' '$tmp/log'"
 assert "topology-controller's tests run in their test image" "grep -qxF 'compose --profile container-tests run --rm --no-deps topology-controller-tests' '$tmp/log'"
 assert "s3-sidecar's tests run on the checkout's folder" "grep -qF -- '-v ${ROOT}/s3-sidecar:/app -w /app ghcr.io/astral-sh/uv:python3.14-bookworm-slim' '$tmp/log'"

@@ -9,6 +9,9 @@
 #   - e2e: every image the running stack and its e2e suite use. ci-sharded's
 #     images job builds and pushes it once per run; each e2e shard pulls it
 #     (stack_build_images in scripts/lib/stack-images.sh).
+#   - chart: the images of e2e that the chart deploy/continuo names, one for
+#     each image .github/workflows/deploy.yml publishes. ci-sharded's install
+#     job installs the chart on them (scripts/install-test/load-chart-images.sh).
 #   - stack: e2e and the base images the others build on. scripts/setup.sh
 #     builds and loads it.
 #   - container-tests: the test images of the two services of docker-compose.yml's
@@ -91,6 +94,29 @@ group "provision" {
     "dbt-service-1",
     "dbt-service-2",
     "dbt-service-3",
+  ]
+}
+
+# The images deploy.yml publishes, each built from the Dockerfile and folder
+# deploy.yml builds it from. stack_chart_target in scripts/lib/stack-images.sh
+# names the target of each published image.
+group "chart" {
+  targets = [
+    "agent-chat",
+    "agent-remediation",
+    "catalog",
+    "continuo-dbt",
+    "dead-letter-controller",
+    "egress-proxy",
+    "execution-controller",
+    "migrations",
+    "release-controller",
+    "remediation",
+    "run-controller",
+    "s3-sidecar",
+    "topology-controller",
+    "ui",
+    "worker-prod",
   ]
 }
 

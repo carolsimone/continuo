@@ -781,15 +781,22 @@ something you need to install it.
 Every PR that touches this chart (or the install-test harness under
 `scripts/install-test/`) runs `install-test.yml`: `helm lint` +
 `helm template` + kube-linter across four values topologies (defaults,
-`values-byo.yaml.example`, BYO-inline, BYO-existingSecret), then three real
-kind installs — bundled, BYO with inline credentials, and BYO with a
-pre-created Secret. Each install is checked for completed migrations, healthy
-pods, answering ui/Dex endpoints, and a catalog backup that reaches the bucket
-and shows on catalog's `/metrics`. Install jobs also add a CI-only
-low-CPU-request values override so the chart fits the runner's 2 vCPUs. PR
-installs use the latest published main-branch images, so they prove the
-install path; the e2e suite in `ci-sharded.yml` proves the code. The kind cluster
-these jobs create enforces `NetworkPolicy`, so the chart's default-deny and
+`values-byo.yaml.example`, BYO-inline, BYO-existingSecret).
+
+Every PR that changes more than documentation runs three real kind installs,
+the `install` jobs of `ci-sharded.yml`: bundled, BYO with inline credentials,
+and BYO with a pre-created Secret. Each install is checked for completed
+migrations, healthy pods, answering ui/Dex endpoints, and a catalog backup that
+reaches the bucket and shows on catalog's `/metrics`. Install jobs also add a
+CI-only low-CPU-request values override so the chart fits the runner's CPUs.
+They run the images built from the PR's own code, all of them: the `images` job
+builds each one once per run, and `scripts/install-test/load-chart-images.sh`
+loads them into the cluster under a tag of the run. No registry holds that tag,
+so an image that was not loaded fails the install instead of being pulled from
+another build. `scripts/check-stack-images.sh` fails when one of them is built
+from another Dockerfile or folder than `deploy.yml` publishes it from. On a PR
+from a fork or of Dependabot the `images` job may not push, and each install
+job builds the images itself. The kind cluster these jobs create enforces `NetworkPolicy`, so the chart's default-deny and
 allow policies are exercised here, not just rendered — the BYO fixture
 datastores need their own explicit ingress-allow policies because the chart's
 default-deny would otherwise block them.
@@ -818,8 +825,8 @@ Pushing a `vX.Y.Z` git tag runs `release.yml`:
    run published, or run
    `gh workflow run deploy.yml --ref main -f force_publish=true` and tag that
    head.
-3. The same install test runs against the `:vX.Y.Z` images and gates the
-   publish.
+3. The same three installs run against the published `:vX.Y.Z` images, on an
+   x86 runner (`install-test.yml`, with the chart lint), and gate the publish.
 4. The chart, and the chart `continuo-worker`, are each packaged with
    `version: X.Y.Z` and `appVersion: vX.Y.Z` and pushed to
    `oci://ghcr.io/carolsimone/charts/continuo` and

@@ -7,8 +7,10 @@
 #   byo-inline  external datastores, credentials inline in values
 #   byo-secret  external datastores, credentials from a pre-created Secret
 #
-# The image tag names published ghcr images (linux/amd64): PR runs pass
-# "latest", release runs pass the vX.Y.Z tag being published. The literal
+# The image tag names the continuo images: ci-sharded's install job passes the
+# tag load-chart-images.sh loaded the run's own images into the cluster under,
+# and a release passes the vX.Y.Z tag being published, which the cluster pulls
+# from ghcr. The literal
 # "chart-default" passes no global.imageTag at all, so the chart resolves
 # every image from its own Chart.AppVersion instead — the path a user gets
 # when they install the published chart without overriding anything.
