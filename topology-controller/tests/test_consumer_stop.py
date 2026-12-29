@@ -4,11 +4,12 @@ is started, so every other message stays unread or pending for the next process.
 Each test runs over FakeRedisStreams and over the Redis the environment names (the
 redis_streams fixture of tests/conftest.py)."""
 import threading
+from collections.abc import Callable
 
 import pytest
 
 import adapters.redis.consumer as consumer_mod
-from adapters.redis.consumer import _RECLAIM_MIN_IDLE_MS, Consumer
+from adapters.redis.consumer import Consumer
 from adapters.redis.keys import key
 from config.config import COMPONENT_NAME
 from service.errors import PermanentMessageError
@@ -31,25 +32,21 @@ def server(redis_streams):
 
 
 def _stop_in_a_moment(consumer: Consumer) -> None:
+    """Stop the consumer once it is in the wait that follows."""
     threading.Timer(0.1, consumer.stop).start()
 
 
 class _StopOn:
-    """A ConsumerObserver that stops the consumer when it hears of `event`: at once, so the
-    stop comes before the consumer goes on, or a moment later, so it comes in the wait that
-    follows a "paused"."""
+    """A ConsumerObserver that calls `stop` with the consumer when it hears of `event`."""
 
-    def __init__(self, event: str) -> None:
+    def __init__(self, event: str, stop: Callable[[Consumer], None]) -> None:
         self._event = event
+        self._stop = stop
         self.consumer: Consumer | None = None
 
     def _hear(self, event: str) -> None:
-        if event != self._event:
-            return
-        if event == "paused":
-            _stop_in_a_moment(self.consumer)
-        else:
-            self.consumer.stop()
+        if event == self._event:
+            self._stop(self.consumer)
 
     def handled(self, stream, group, result, seconds) -> None:
         self._hear(result)
@@ -61,8 +58,8 @@ class _StopOn:
         self._hear("paused")
 
 
-def _consumer(server, handler, stop_on: str = "never") -> Consumer:
-    observer = _StopOn(stop_on)
+def _consumer(server, handler, stop_on: str = "never", stop: Callable[[Consumer], None] = Consumer.stop) -> Consumer:
+    observer = _StopOn(stop_on, stop)
     observer.consumer = Consumer(server, RELEASE_REQUESTED_V1, _GROUP, handler, component_name=COMPONENT_NAME,
                                  observer=observer)
     return observer.consumer
@@ -87,12 +84,6 @@ def _pending(server) -> dict[bytes, int]:
             for entry in server.xpending_range(_KEY, _GROUP, min="-", max="+", count=100)}
 
 
-def _taken_at_once_by_the_next_process(server) -> list[bytes]:
-    """The messages the first sweep of a new consumer takes, with no time passing."""
-    _, claimed, _ = server.xautoclaim(_KEY, _GROUP, "next", min_idle_time=_RECLAIM_MIN_IDLE_MS, start_id="0-0", count=100)
-    return [msg_id for msg_id, _ in claimed]
-
-
 def _last_read(server) -> bytes:
     return server.xinfo_groups(_KEY)[0]["last-delivered-id"]
 
@@ -113,7 +104,7 @@ def test_a_consumer_stopped_before_it_starts_reads_nothing(server):
     assert _last_read(server) == b"0-0"
 
 
-def test_the_message_in_progress_is_acknowledged_and_the_rest_of_its_batch_is_given_back(server):
+def test_the_message_in_progress_is_acknowledged_and_the_rest_of_its_batch_stays_pending(server):
     _, second, third = _add(server, "a", "b", "c")
     handled = []
     consumer = _consumer(server, lambda fields: handled.append(fields[b"payload"]), stop_on="ok")
@@ -122,10 +113,9 @@ def test_the_message_in_progress_is_acknowledged_and_the_rest_of_its_batch_is_gi
 
     assert handled == [b"a"]
     assert _pending(server) == {second: 1, third: 1}
-    assert _taken_at_once_by_the_next_process(server) == [second, third]
 
 
-def test_a_message_that_a_read_brings_after_the_stop_is_given_back(server):
+def test_a_message_that_a_read_brings_after_the_stop_stays_pending(server):
     """The stop can come while the read waits for messages."""
     [message] = _add(server, "a")
     consumer = _consumer(server, _raising(AssertionError("no message may be handled")))
@@ -140,7 +130,6 @@ def test_a_message_that_a_read_brings_after_the_stop_is_given_back(server):
     _run_to_its_end(consumer)
 
     assert _pending(server) == {message: 1}
-    assert _taken_at_once_by_the_next_process(server) == [message]
 
 
 def test_a_consumer_stopped_in_its_sweep_claims_no_other_page_and_reads_no_new_message(server):
@@ -178,17 +167,18 @@ def test_a_stop_ends_the_pause_of_an_outage_and_the_message_stays_pending(server
         calls.append(fields)
         raise ConnectionError("S3 is away")
 
-    _run_to_its_end(_consumer(server, handler, stop_on="paused"))
+    _run_to_its_end(_consumer(server, handler, stop_on="paused", stop=_stop_in_a_moment))
 
     assert len(calls) == 1, "the handler is not run again"
     assert _pending(server) == {message: 1}
 
 
-def test_a_stop_ends_the_retries_of_a_dead_letter_and_the_message_stays_pending(server):
+def test_a_stop_ends_the_wait_of_a_failing_dead_letter_and_the_message_stays_pending(server, monkeypatch):
     """The dead-letter stream does not exist, so no append succeeds."""
+    monkeypatch.setattr(consumer_mod, "_INFRA_BACKOFF_BASE_S", 30.0)
     [message] = _add(server, "a")
 
-    _run_to_its_end(_consumer(server, _raising(PermanentMessageError("bad")), stop_on="permanent"))
+    _run_to_its_end(_consumer(server, _raising(PermanentMessageError("bad")), stop_on="permanent", stop=_stop_in_a_moment))
 
     assert _pending(server) == {message: 1}
 

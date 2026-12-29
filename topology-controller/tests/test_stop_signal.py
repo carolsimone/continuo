@@ -1,7 +1,11 @@
-"""wait_for_end, which the main thread runs while the consumer's thread works.
+"""exit_on_stop_signal, which holds while the process starts, and wait_for_end, which the
+main thread runs while the consumer's thread works.
 
-The tests run a real Consumer over FakeRedisStreams, and give wait_for_end a function of
-their own to end the process with: os._exit would end the tests."""
+The tests of wait_for_end run a real Consumer over FakeRedisStreams, and give it a function
+of their own to end the process with: os._exit would end the tests."""
+import pathlib
+import subprocess
+import sys
 import threading
 from collections.abc import Iterator
 
@@ -14,6 +18,7 @@ from config.config import COMPONENT_NAME
 from streams_contract import RELEASE_REQUESTED_V1, TOPOLOGY_CONTROLLER_RELEASE_REQUESTED
 from tests.fakes import FakeRedisStreams
 
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _KEY = key(RELEASE_REQUESTED_V1)
 _GROUP = TOPOLOGY_CONTROLLER_RELEASE_REQUESTED
 
@@ -68,6 +73,25 @@ def _stop_requested() -> StopRequest:
     request = StopRequest()
     request.signal_name = "SIGTERM"
     return request
+
+
+def test_a_stop_signal_ends_the_process_where_python_drops_an_exception():
+    """Python prints an exception that a weakref callback raises and goes on, and the import
+    of a module runs such callbacks."""
+    process = subprocess.run([sys.executable, "-c", """
+import os, signal, weakref
+from adapters.stop_signal import exit_on_stop_signal
+
+class Module: pass
+
+exit_on_stop_signal()
+module = Module()
+ref = weakref.ref(module, lambda _: os.kill(os.getpid(), signal.SIGTERM))
+del module
+raise SystemExit("the process went on after the signal")
+"""], cwd=_ROOT, capture_output=True, text=True, timeout=30)
+
+    assert process.returncode == 0, process.stderr
 
 
 def test_a_message_that_outlives_the_limit_stays_pending_and_the_process_ends(server, consumer, thread):

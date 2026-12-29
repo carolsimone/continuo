@@ -236,7 +236,8 @@ A group that disappears while the consumer runs ends it: a read that answers `NO
 - **ACK failure.**
   A failed `XACK` is logged and leaves the message pending for the reclaim sweep; it never aborts the batch the message came from.
 - **Shutdown.**
-  A stop signal does not interrupt the message in progress, so its outcome is a verdict: it is acknowledged, or dead-lettered on a permanent error, unlike in the Go consumers.
+  A stop signal does not interrupt the message in progress, so its outcome is a verdict and it settles as at any other time.
+  A permanent error is therefore dead-lettered, where a Go consumer leaves the message pending.
   A message that waits out an infrastructure error or a failing dead-letter write stays pending, and so does one still in progress after 15 s (`docs/arch/components/topology-controller.md`, "Stop").
 - **No handler deadline.**
   A Python thread cannot be interrupted safely, so the consumer sets none.

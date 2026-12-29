@@ -146,10 +146,11 @@ class Consumer:
     def stop(self) -> None:
         """Make start() return once the message in progress, if any, is over.
 
-        No other message is started: the others of its batch or page are given
-        back (see _give_back), and so is what a read that already waits for
-        messages, for one second at most, still brings. A message in progress
-        that waits out an outage or a failing dead-letter write stays pending."""
+        No other message is started: one of the same batch or page stays
+        pending, as does a message in progress that waits out an outage or a
+        failing dead-letter write. The next process's reclaim sweep takes them.
+        A read that already waits for messages ends within its one-second block,
+        and what it is given in that second stays pending too."""
         self._stopping.set()
 
     def _wait(self, seconds: float) -> None:
@@ -235,12 +236,12 @@ class Consumer:
         settles, so a pause on one of them holds the ones still waiting behind it
         and none that already settled. The set is empty again when the batch
         ends, also when it ends on an exception. Once stop() is called the
-        messages not started yet are given back."""
+        messages not started yet are left pending."""
         self._in_hand = {(key, as_text(msg_id)): msg_id for key, msg_id, _ in batch}
         try:
             for key, msg_id, msg_fields in batch:
                 if self._stopping.is_set():
-                    self._give_back()
+                    logger.info("Consumer stopping: %d messages not started stay pending", len(self._in_hand))
                     break
                 self._dispatch(key, msg_id, msg_fields)
         finally:
@@ -377,28 +378,16 @@ class Consumer:
         one left pending for a retry keeps aging until the sweep takes it, however
         often later messages pause. XCLAIM skips an id that is no longer pending.
         A failure only shortens the protection, so it is logged."""
-        self._claim_in_hand(idle_ms=0, reason=f"paused on {as_text(paused_id)}")
-
-    def _give_back(self) -> None:
-        """Leave the messages in hand, none of them started, to the next
-        process: they stay pending with an idle time of the whole reclaim
-        window, so its first sweep takes them at once. A failure is logged, and
-        they are taken once the window has passed."""
-        logger.info("Consumer stopping: giving back %d messages it did not start", len(self._in_hand))
-        self._claim_in_hand(idle_ms=_RECLAIM_MIN_IDLE_MS, reason="stopping")
-
-    def _claim_in_hand(self, *, idle_ms: int, reason: str) -> None:
-        """Set the idle time of every message in hand, without counting a delivery."""
         by_key: dict[str, list] = {}
         for (key, _text_id), msg_id in self._in_hand.items():
             by_key.setdefault(key, []).append(msg_id)
         for key, ids in by_key.items():
             try:
                 self._redis.xclaim(key, self._group, self._name, min_idle_time=0,
-                                   message_ids=ids, idle=idle_ms, justid=True)
+                                   message_ids=ids, justid=True)
             except Exception as exc:
-                logger.warning("Could not set the idle time of %d messages in hand on %s (%s): %s",
-                               len(ids), key, reason, exc)
+                logger.warning("Could not refresh the idle time of %d messages in hand on %s (paused on %s): %s",
+                               len(ids), key, as_text(paused_id), exc)
 
     def _dead_letter_and_ack(self, key: str, msg_id, msg_fields: dict, kind: DeadLetterKind, exc: Exception,
                              deliveries: int) -> None:

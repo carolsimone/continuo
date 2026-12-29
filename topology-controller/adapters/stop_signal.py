@@ -30,9 +30,11 @@ _POLL_S = 0.5
 def exit_on_stop_signal() -> None:
     """Make a stop signal end the process at once, with exit code 0. For the start of the
     process, which imports its code for a second or more and can wait minutes for Redis: no
-    message is in progress then."""
+    message is in progress then. The process ends with os._exit, since Python drops an
+    exception, SystemExit too, that the handler raises inside a weakref callback, and an
+    import runs such callbacks."""
     def end(_signum: int, _frame: FrameType | None) -> None:
-        raise SystemExit(0)
+        os._exit(0)
 
     _handle_stop_signals(end)
 
