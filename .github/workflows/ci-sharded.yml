@@ -344,7 +344,7 @@ jobs:
       contents: read
       packages: write
     env:
-      PUSH: ${{ github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      PUSH: "false"
     outputs:
       registry: ${{ steps.refs.outputs.registry }}
       tag: ${{ steps.refs.outputs.tag }}
