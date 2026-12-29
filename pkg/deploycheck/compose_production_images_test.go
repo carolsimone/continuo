@@ -18,6 +18,10 @@ import (
 // services that run a component's own tests in an image that holds them.
 const containerTestsProfile = "container-tests"
 
+// privateFolders are the checkout's folders of keys and credentials. Only the
+// user of the checkout may read their files, and an image's user is another one.
+var privateFolders = []string{"compose/worker-pki", "kubeconfig"}
+
 // stackService is the part of a docker-compose.yml service that says which
 // image it runs, as which user and with which of the host's files.
 type stackService struct {
@@ -88,8 +92,8 @@ func (v *composeVolume) UnmarshalYAML(node *yaml.Node) error {
 
 // sourceFile returns the first file at or under the host path, taken from
 // root, that is source code or names a module, or "" when none is. A path that
-// does not exist holds none: compose/worker-pki, for one, is there only after
-// scripts/setup.sh.
+// does not exist holds none: tests/e2e/.image-tags, for one, is there only
+// after scripts/setup.sh.
 func sourceFile(root, hostPath string) (string, error) {
 	found := ""
 	err := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(hostPath)), func(p string, d fs.DirEntry, err error) error {
@@ -151,7 +155,8 @@ func productionDockerfiles(root string) ([]string, error) {
 //   - No service is built from a Dockerfile.dev, except those of the
 //     container-tests profile, which run tests and no component.
 //   - A service that runs a component's image, by its build or by its image
-//     name, runs as a user that is not root and mounts no source code.
+//     name, runs as a user that is not root, and mounts no source code and
+//     none of privateFolders.
 func componentServiceFaults(root string) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Join(root, "docker-compose.yml")) //nolint:gosec // G304: root is the repository root or a test's temporary directory
 	if err != nil {
@@ -222,6 +227,9 @@ func componentServiceFaults(root string) ([]string, error) {
 			fault("service %s runs as root", name)
 		}
 		for _, v := range svc.Volumes {
+			if slices.Contains(privateFolders, path.Clean(v.Source)) {
+				fault("service %s mounts %s, which only the checkout's user may read: mount a copy (x-private-files)", name, v.Source)
+			}
 			source, err := sourceFile(root, v.Source)
 			if err != nil {
 				return nil, fmt.Errorf("service %s, volume %s: %w", name, v.Source, err)
@@ -304,6 +312,11 @@ services:
 			want: []string{
 				"service alpha mounts source code: ./alpha holds alpha/cmd/main.go",
 				"service alpha-2 mounts source code: ./alpha holds alpha/cmd/main.go",
+			}},
+		{name: "a folder only the checkout's user may read", old: "./keys:/etc/keys:ro", new: "./kubeconfig:/app/kubeconfig:ro",
+			want: []string{
+				"service alpha mounts ./kubeconfig, which only the checkout's user may read: mount a copy (x-private-files)",
+				"service alpha-2 mounts ./kubeconfig, which only the checkout's user may read: mount a copy (x-private-files)",
 			}},
 		{name: "a file of source mounted, in the long form", old: "- ./keys:/etc/keys:ro", new: "- {type: bind, source: ./go.work, target: /app/go.work}",
 			want: []string{

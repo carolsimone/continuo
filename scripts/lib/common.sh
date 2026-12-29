@@ -12,6 +12,17 @@ wait_for_http_host(){ local u=$1 r=${2:-30} n=${3:-2}; for ((i=1;i<=r;i++)); do
 wait_for_container_running(){ local name=$1 r=${2:-30} n=${3:-2}; for ((i=1;i<=r;i++)); do
   [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" = "true" ] && { log_info "${name} running"; return 0; }; sleep "$n"; done
   log_error "${name} not running after $((r*n))s"; docker logs "$name" --tail 50 2>/dev/null||true; return 1; }
+# clear_overrides <container>...: restarts each container that holds a setting a
+# test left in /tmp/override.env (x-overridable in docker-compose.yml) with its
+# compose settings alone. It works on a stopped container too, so it copies an
+# empty file in, where `docker exec` could remove it from a running one only.
+clear_overrides(){ local container empty rc=0; empty="$(mktemp "${TMPDIR:-/tmp}/override.XXXXXX")"; chmod a+r "$empty"
+  for container in "$@"; do
+    [ -n "$(docker cp "${container}:/tmp/override.env" - 2>/dev/null | tar -xOf - 2>/dev/null)" ] || continue
+    log_info "${container} holds a setting an interrupted test left: restarting it without"
+    { docker cp "$empty" "${container}:/tmp/override.env" && docker restart "$container"; } >/dev/null || rc=1
+  done
+  rm -f "$empty"; return "$rc"; }
 # wait_for_endpoints <container> <seconds> <endpoint>...: waits until every
 # endpoint answers, asking them all at the same time from inside <container>,
 # which needs curl and bash. An endpoint is an http:// URL, which answers with a

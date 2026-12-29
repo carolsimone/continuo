@@ -111,13 +111,15 @@ func stopProcess(ctx context.Context, container string, mustRun bool) error {
 	return nil
 }
 
-// restartWithSetting restarts a component with the environment variable name set
-// to value on top of its compose environment, whatever an earlier call set. It
-// works on a component whose compose service has the x-overridable entrypoint.
-// The setting is copied into the stopped container, so a component that no
-// longer starts gets its next setting too. mustRun is stopProcess's.
-func restartWithSetting(ctx context.Context, container, name, value string, mustRun bool) error {
-	if err := stopProcess(ctx, container, mustRun); err != nil {
+// restartWithSetting restarts a component. With on, the environment variable
+// name is set to value on top of its compose environment, whatever an earlier
+// call set, and the component must run. With on false the component gets its
+// compose environment alone, whether or not it runs. It works on a component
+// whose compose service has the x-overridable entrypoint. The settings are
+// copied into the stopped container, so a component that no longer starts gets
+// the next ones too.
+func restartWithSetting(ctx context.Context, container, name, value string, on bool) error {
+	if err := stopProcess(ctx, container, on); err != nil {
 		return err
 	}
 	dir, err := os.MkdirTemp("", "override-")
@@ -126,8 +128,12 @@ func restartWithSetting(ctx context.Context, container, name, value string, must
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	file := filepath.Join(dir, "override.env")
+	settings := ""
+	if on {
+		settings = "export " + name + "='" + value + "'\n"
+	}
 	// docker cp keeps the file's mode, and the component runs as another user.
-	if err := os.WriteFile(file, []byte("export "+name+"='"+value+"'\n"), 0o644); err != nil { //nolint:gosec // no secret: a switch or a URL of the tests
+	if err := os.WriteFile(file, []byte(settings), 0o644); err != nil { //nolint:gosec // no secret: a switch or a URL of the tests
 		return fmt.Errorf("write the setting of %s: %w", container, err)
 	}
 	if out, err := dockerOut(ctx, "cp", file, container+":"+overrideFile); err != nil {

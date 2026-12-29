@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -35,9 +34,9 @@ type checkApprovalFixRow struct {
 }
 
 // setCheckApproval restarts agent-remediation with
-// AGENT_REMEDIATION_APPROVE_BEFORE_CHECK set to on and waits until it answers
-// its health check. It keeps its compose environment except for the setting
-// (restartWithSetting).
+// AGENT_REMEDIATION_APPROVE_BEFORE_CHECK=true when on, and otherwise with its
+// compose settings alone (restartWithSetting), and waits until it answers its
+// health check.
 func setCheckApproval(t *testing.T, ctx context.Context, on bool) {
 	t.Helper()
 	start := time.Now()
@@ -47,7 +46,7 @@ func setCheckApproval(t *testing.T, ctx context.Context, on bool) {
 		}
 	}()
 	require.NoError(t, restartWithSetting(ctx, "agent-remediation",
-		"AGENT_REMEDIATION_APPROVE_BEFORE_CHECK", strconv.FormatBool(on), on))
+		"AGENT_REMEDIATION_APPROVE_BEFORE_CHECK", "true", on))
 	pollUntil(t, ctx, checkApprovalRestartBudget, time.Second, func() (bool, error) {
 		return answersHealth(ctx, "http://agent-remediation:8092/healthz"), nil
 	}, "agent-remediation did not become healthy after the check approval restart")

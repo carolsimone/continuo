@@ -487,8 +487,8 @@ test-topology:
 #   it cannot honour is refused before any SQL, naming the fault, and each
 #   project gets its two logins, the reads its line names and no others.
 # - worker-pki_test.sh runs the script that writes the local worker PKI, with a
-#   stub kubectl: the files and tokens it writes, those it keeps, and that the
-#   user of execution-controller's image can read every one.
+#   stub kubectl: the files and tokens it writes, those it keeps, and that only
+#   the user who ran it can read the keys and the tokens.
 # - check-agent-remediation-runtime-pin: the continuo-python-runtime PyPI pin
 #   in agent-remediation's Dockerfiles (the CLI it packages proposed fixes with)
 #   must equal the X.Y.Z continuo targets, so a lagging pin cannot reject node

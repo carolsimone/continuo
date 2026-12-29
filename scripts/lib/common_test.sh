@@ -25,7 +25,7 @@ export PATH="$tmp:$PATH" STUB_LOG="$tmp/log"
 
 source "${HERE}/common.sh"
 for fn in log_info log_warn log_error wait_for_http_host \
-          wait_for_container_running wait_for_endpoints; do
+          wait_for_container_running wait_for_endpoints clear_overrides; do
   assert "$fn is a function" "declare -F $fn >/dev/null"
 done
 
@@ -56,5 +56,27 @@ assert "http wait curls the given URL once per retry" "[ \"\$(grep -c '^curl -sf
 STUB_RC=0 wait_for_http_host "http://example.invalid/ok" 3 0 2>/dev/null; rc=$?
 assert "http wait succeeds when the URL answers" "[ $rc -eq 0 ]"
 assert "http wait stops at the first success" "[ \"\$(wc -l < \"\$STUB_LOG\")\" -eq 1 ]"
+
+# A docker that keeps each container as a folder of $BOXES: its override file,
+# and one line in restarts for each restart.
+mkdir -p "$tmp/fake" "$tmp/boxes"/{changed,cleared,untouched}
+cat > "$tmp/fake/docker" <<'STUB'
+#!/usr/bin/env bash
+set -e
+case "$1 $3" in
+  "cp -") tar -C "$BOXES/${2%%:*}" -cf - "$(basename "${2#*:}")" 2>/dev/null ;;
+  "cp "*) cp "$2" "$BOXES/${3%%:*}/$(basename "${3#*:}")" ;;
+  "restart ") echo "with [$(cat "$BOXES/$2/override.env")]" >> "$BOXES/$2/restarts" ;;
+  *) echo "unexpected: docker $*" >&2; exit 64 ;;
+esac
+STUB
+chmod +x "$tmp/fake/docker"
+echo "export A='1'" > "$tmp/boxes/changed/override.env"
+: > "$tmp/boxes/cleared/override.env"
+(PATH="$tmp/fake:$PATH" BOXES="$tmp/boxes"; export PATH BOXES; clear_overrides changed cleared untouched) >"$tmp/out" 2>&1; rc=$?
+assert "clearing the overrides succeeds" "[ $rc -eq 0 ] || { cat '$tmp/out'; false; }"
+assert "a container with a changed setting restarts without it" "[ \"\$(cat '$tmp/boxes/changed/restarts')\" = 'with []' ]"
+assert "it names that container" "grep -q changed '$tmp/out'"
+assert "a container whose override is empty, or that has none, is left as it is" "[ ! -e '$tmp/boxes/cleared/restarts' ] && [ ! -e '$tmp/boxes/untouched/restarts' ]"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

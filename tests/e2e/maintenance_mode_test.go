@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,10 +25,10 @@ var maintenanceComponents = []struct{ container, health string }{
 	{"release-controller", "http://release-controller:8088/healthz"},
 }
 
-// setMaintenance restarts run-controller and release-controller with MAINTENANCE_ENABLED
-// set to on, in parallel, and waits until both answer their health checks and
-// the UI reaches run-controller again. Each keeps its compose environment
-// except for the flag (restartWithSetting).
+// setMaintenance restarts run-controller and release-controller, in parallel,
+// with MAINTENANCE_ENABLED=true when on, and otherwise with their compose
+// settings alone, which leave maintenance off (restartWithSetting). It waits
+// until both answer their health checks and the UI reaches run-controller again.
 func setMaintenance(t *testing.T, ctx context.Context, on bool) {
 	t.Helper()
 	start := time.Now()
@@ -46,7 +45,7 @@ func setMaintenance(t *testing.T, ctx context.Context, on bool) {
 	errs := make(chan error, len(maintenanceComponents))
 	for _, s := range maintenanceComponents {
 		go func() {
-			errs <- restartWithSetting(ctx, s.container, "MAINTENANCE_ENABLED", strconv.FormatBool(on), on)
+			errs <- restartWithSetting(ctx, s.container, "MAINTENANCE_ENABLED", "true", on)
 		}()
 	}
 	for range maintenanceComponents {

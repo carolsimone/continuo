@@ -79,9 +79,9 @@ kubectl delete configmap dbt-commands -n default --ignore-not-found=true
 # The worker PKI (execution-controller-worker-pki) and the Secrets of the
 # tenant default's worker; each one that exists is kept, as the chart keeps
 # them. The PKI also holds the second tenant's standing token. The compose
-# execution-controller reads compose/worker-pki, which worker-pki.sh writes
-# from a kept Secret, and reads it when its process starts: a folder this step
-# changes reaches it only once its process starts again.
+# execution-controller reads a copy of compose/worker-pki, which worker-pki.sh
+# writes from a kept Secret, and reads it when it starts: a folder this step
+# changes reaches it only once the copy is made again and it starts again.
 log_info "Applying the worker PKI and the worker's Secrets..."
 pki_dir="${REPO_ROOT}/compose/worker-pki"
 pki_digest() { (cd "${pki_dir}" 2>/dev/null && cat ca.crt tls.crt token token.* 2>/dev/null) | cksum || true; }
@@ -91,7 +91,7 @@ bash "${REPO_ROOT}/scripts/worker-pki.sh" apply "${pki_dir}" default "${E2E_SECO
     exit 1
 }
 if [ "${pki_before}" != "$(pki_digest)" ]; then
-    log_warn "compose/worker-pki now holds the worker PKI of the kind cluster's Secret, which the running execution-controller has not read: run docker restart execution-controller, or the workers cannot connect"
+    log_warn "compose/worker-pki now holds the worker PKI of the kind cluster's Secret, which the running execution-controller has not read: run 'docker compose run --rm execution-controller-pki && docker restart execution-controller', or the workers cannot connect"
 fi
 
 # apply_admission_policy applies the worker's admission policy for namespace

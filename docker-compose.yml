@@ -17,6 +17,25 @@ x-overridable: &overridable
   - 'if [ -f /tmp/override.env ]; then . /tmp/override.env; fi; exec "$$@"'
   - sh
 
+# A one-shot that gives a component files of the checkout only the checkout's
+# user may read, such as private keys: it copies the folder mounted at /from into
+# the volume mounted at /to, for the user the components run as (65532) alone.
+# An empty folder gives an empty volume, and the component names the file it
+# misses. It runs again at each `docker compose up`, in an image the stack pulls
+# anyway.
+x-private-files: &private-files
+  image: redis:7.2-alpine
+  user: root
+  network_mode: none
+  entrypoint:
+    - sh
+    - -ec
+    - |
+      rm -rf /to/*
+      if [ -n "$$(ls /from)" ]; then cp /from/* /to/; fi
+      chown -R 65532:65532 /to
+      chmod -R u=rX,go= /to
+
 services:
 
   postgres:
@@ -176,6 +195,8 @@ services:
         condition: service_started
       minio-init:
         condition: service_completed_successfully
+      execution-controller-pki:
+        condition: service_completed_successfully
     environment: &execution-controller-environment
       # The install key the tenants' sealed files are keyed from
       # (scripts/ensure-dev-env.sh generates it into .env); empty, the
@@ -251,8 +272,9 @@ services:
       - LOG_LEVEL=INFO
       # The worker port and the worker PKI (the worker certificate authority,
       # this process's certificate and the standing registration token), which
-      # scripts/setup.sh writes with scripts/worker-pki.sh, readable by this
-      # image's user. The process stops at start-up when a file is missing.
+      # scripts/setup.sh writes with scripts/worker-pki.sh and the service
+      # execution-controller-pki copies. The process stops at start-up when a
+      # file is missing.
       - WORKER_GRPC_PORT=50057
       - WORKER_PKI_DIR=/etc/continuo/worker-pki
       # The internal port, where the ui reads the workers' connections.
@@ -265,11 +287,18 @@ services:
       - "127.0.0.1:20058:50058" # Internal port
     volumes: &execution-controller-volumes
       - ./config/dbt-commands.yaml:/etc/continuo/dbt-commands.yaml:ro
-      - ./compose/worker-pki:/etc/continuo/worker-pki:ro
+      - execution_controller_pki:/etc/continuo/worker-pki:ro
     networks:
       default:
         aliases:
           - execution-controller
+
+  # execution-controller's copy of the worker PKI.
+  execution-controller-pki:
+    <<: *private-files
+    volumes:
+      - ./compose/worker-pki:/from:ro
+      - execution_controller_pki:/to
 
   # A second execution-controller instance, for the e2e test of a worker's
   # lease moving when the instance that holds it stops
@@ -651,6 +680,9 @@ services:
       args: *component-build-args
     image: continuo-worker:latest
     container_name: worker
+    depends_on:
+      worker-kubeconfig:
+        condition: service_completed_successfully
     environment:
       - METRICS_PORT=9464
       - LOG_LEVEL=INFO
@@ -740,11 +772,19 @@ services:
       - WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT=${WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT:-}
       - WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR=${WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT:+/etc/continuo/node-telemetry-headers}
     volumes:
-      - ./kubeconfig:/app/kubeconfig:ro
+      - worker_kubeconfig:/app/kubeconfig:ro
       - ./tests/e2e/telemetry-headers:/etc/continuo/node-telemetry-headers:ro
     networks:
       - default
       - kind
+
+  # The worker's copy of the kind cluster's kubeconfig.
+  worker-kubeconfig:
+    <<: *private-files
+    profiles: ["worker-dev"]
+    volumes:
+      - ./kubeconfig:/from:ro
+      - worker_kubeconfig:/to
 
   # The forward proxy between the worker the e2e suite runs in the kind cluster
   # and execution-controller's worker port (tests/e2e/worker-proxy). Port 3128
@@ -1334,6 +1374,8 @@ services:
 volumes:
   neo4j_data:
   neo4j_logs:
+  execution_controller_pki:
+  worker_kubeconfig:
 
 networks:
   kind:

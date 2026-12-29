@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -453,47 +452,41 @@ func forgetOntologyProjects(t *testing.T, clients *testClients) {
 type ontologyProcess struct {
 	container string
 	// setting is the environment variable the component reads, and value what it
-	// holds with the switch on or off.
-	setting string
-	value   func(on bool) string
+	// holds while the switch is on.
+	setting, value string
 	// health is the URL that answers 200 once the component runs.
 	health string
 }
 
 // ontologyProcesses are restarted with the switch flipped: topology-controller
 // and release-controller read ONTOLOGY_ENABLED, and catalog reads
-// ONTOLOGY_BASE_URL, which is set only while the switch is on.
+// ONTOLOGY_BASE_URL. docker-compose.yml has the switch off in all three.
 var ontologyProcesses = []ontologyProcess{
 	{
 		container: "topology-controller",
 		setting:   "ONTOLOGY_ENABLED",
-		value:     strconv.FormatBool,
+		value:     "true",
 		health:    "http://topology-controller:8086/health",
 	},
 	{
 		container: "release-controller",
 		setting:   "ONTOLOGY_ENABLED",
-		value:     strconv.FormatBool,
+		value:     "true",
 		health:    "http://release-controller:8088/healthz",
 	},
 	{
 		container: "catalog",
 		setting:   "ONTOLOGY_BASE_URL",
-		value: func(on bool) string {
-			if on {
-				return ontologyBaseURL
-			}
-			return ""
-		},
-		health: "http://catalog:8087/health",
+		value:     ontologyBaseURL,
+		health:    "http://catalog:8087/health",
 	},
 }
 
 // setOntology restarts topology-controller, release-controller and catalog
 // with the ontology switch set to on, all three at once, and waits until each
-// answers its health check. Each keeps its compose environment except for the
-// one setting (restartWithSetting). The switch goes off whether or not a
-// component runs, so one that is down comes back. The restarts and the health
+// answers its health check. With the switch off each has its compose settings
+// alone (restartWithSetting), whether or not it runs, so one that is down comes
+// back. The restarts and the health
 // checks share one ceiling, ontologySwitchBudget, so a component that does not
 // come back costs one wait, and the failure names it.
 func setOntology(t *testing.T, ctx context.Context, on bool) {
@@ -517,7 +510,7 @@ func setOntology(t *testing.T, ctx context.Context, on bool) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			restarted[i] = restartWithSetting(ctx, p.container, p.setting, p.value(on), on)
+			restarted[i] = restartWithSetting(ctx, p.container, p.setting, p.value, on)
 		}()
 	}
 	wg.Wait()
@@ -561,16 +554,15 @@ func answersHealth(ctx context.Context, url string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// throwawayContainer creates a container that sleeps, from the image of
-// release-controller's container, and returns its name; it runs only when run
-// is true. --init gives it a main process that ends at SIGTERM. The container
-// is removed when the test ends.
-func throwawayContainer(t *testing.T, ctx context.Context, run bool) string {
+// throwawayContainer creates a container of image that runs command, with the
+// options of `docker create`, and returns its name; it does not start it.
+// --init gives it a main process that ends at SIGTERM. The container is removed
+// when the test ends.
+func throwawayContainer(t *testing.T, ctx context.Context, image string, options []string, command ...string) string {
 	t.Helper()
-	image, err := dockerOut(ctx, "inspect", "--format", "{{.Image}}", releaseControllerContainer)
-	require.NoError(t, err, "read the image of %s: %s", releaseControllerContainer, image)
-	name := "e2e-stop-process-" + uuid.NewString()[:8]
-	out, err := dockerOut(ctx, "create", "--init", "--name", name, "--entrypoint", "sleep", image, "300")
+	name := "e2e-throwaway-" + uuid.NewString()[:8]
+	args := append([]string{"create", "--init", "--name", name}, options...)
+	out, err := dockerOut(ctx, append(append(args, image), command...)...)
 	require.NoError(t, err, "create the container %s: %s", name, out)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -579,6 +571,16 @@ func throwawayContainer(t *testing.T, ctx context.Context, run bool) string {
 			t.Errorf("remove the container %s: %v: %s", name, err, out)
 		}
 	})
+	return name
+}
+
+// sleepingContainer is a throwawayContainer that sleeps, from the image of
+// release-controller's container; it runs only when run is true.
+func sleepingContainer(t *testing.T, ctx context.Context, run bool) string {
+	t.Helper()
+	image, err := dockerOut(ctx, "inspect", "--format", "{{.Image}}", releaseControllerContainer)
+	require.NoError(t, err, "read the image of %s: %s", releaseControllerContainer, image)
+	name := throwawayContainer(t, ctx, image, []string{"--entrypoint", "sleep"}, "300")
 	if run {
 		startContainer(t, ctx, name)
 	}
@@ -590,7 +592,7 @@ func throwawayContainer(t *testing.T, ctx context.Context, run bool) string {
 // unnoticed.
 func TestStopProcess_NoProcessFailsWhenTheSwitchGoesOn(t *testing.T) {
 	ctx := t.Context()
-	container := throwawayContainer(t, ctx, false)
+	container := sleepingContainer(t, ctx, false)
 
 	err := stopProcess(ctx, container, true)
 
@@ -602,7 +604,7 @@ func TestStopProcess_NoProcessFailsWhenTheSwitchGoesOn(t *testing.T) {
 // stay down.
 func TestStopProcess_NoProcessIsStoppedWhenTheSwitchGoesOff(t *testing.T) {
 	ctx := t.Context()
-	container := throwawayContainer(t, ctx, false)
+	container := sleepingContainer(t, ctx, false)
 
 	require.NoError(t, stopProcess(ctx, container, false))
 }
@@ -612,7 +614,7 @@ func TestStopProcess_NoProcessIsStoppedWhenTheSwitchGoesOff(t *testing.T) {
 func TestStopProcess_AProcessThatRunsIsTerminated(t *testing.T) {
 	ctx := t.Context()
 	for _, mustRun := range []bool{true, false} {
-		container := throwawayContainer(t, ctx, true)
+		container := sleepingContainer(t, ctx, true)
 
 		require.NoError(t, stopProcess(ctx, container, mustRun), "mustRun=%t", mustRun)
 
@@ -633,4 +635,32 @@ func TestStopProcess_AFailingProbeIsAnError(t *testing.T) {
 		require.ErrorContains(t, err, "docker inspect "+container+": exit status 1: ", "mustRun=%t", mustRun)
 		require.Contains(t, strings.ToLower(err.Error()), "no such", "mustRun=%t", mustRun)
 	}
+}
+
+// A setting lasts until it is switched off. Then the component runs with its
+// compose environment alone, whatever value compose gives the setting, and so
+// it does after any later restart. The container has the entrypoint and the
+// image of run-controller, whose compose service is overridable, and prints the
+// setting at each start.
+func TestRestartWithSetting_SwitchedOffLeavesTheComposeValue(t *testing.T) {
+	ctx := t.Context()
+	image, err := dockerOut(ctx, "inspect", "--format", "{{.Image}}", "run-controller")
+	require.NoError(t, err, image)
+	raw, err := dockerOut(ctx, "inspect", "--format", "{{json .Config.Entrypoint}}", "run-controller")
+	require.NoError(t, err, raw)
+	var entrypoint []string
+	require.NoError(t, json.Unmarshal([]byte(raw), &entrypoint), "the entrypoint of run-controller: %s", raw)
+	require.NotEmpty(t, entrypoint)
+	command := append(entrypoint[1:], "sh", "-c", `echo "$E2E_SETTING"; exec sleep 300`)
+	container := throwawayContainer(t, ctx, image, []string{"--env", "E2E_SETTING=of compose", "--entrypoint", entrypoint[0]}, command...)
+	startContainer(t, ctx, container)
+
+	require.NoError(t, restartWithSetting(ctx, container, "E2E_SETTING", "of the test", true))
+	require.NoError(t, restartWithSetting(ctx, container, "E2E_SETTING", "of the test", false))
+	out, err := dockerOut(ctx, "restart", container)
+	require.NoError(t, err, out)
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.Equal(c, "of compose\nof the test\nof compose\nof compose", containerLogTail(container))
+	}, 10*time.Second, 200*time.Millisecond, "the setting at each start")
 }
