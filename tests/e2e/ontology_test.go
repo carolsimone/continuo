@@ -563,8 +563,8 @@ func answersHealth(ctx context.Context, url string) bool {
 
 // throwawayContainer creates a container that sleeps, from the image of
 // release-controller's container, and returns its name; it runs only when run
-// is true. --init gives it a main process that ends at SIGTERM, as a component
-// does. The container is removed when the test ends.
+// is true. --init gives it a main process that ends at SIGTERM. The container
+// is removed when the test ends.
 func throwawayContainer(t *testing.T, ctx context.Context, run bool) string {
 	t.Helper()
 	image, err := dockerOut(ctx, "inspect", "--format", "{{.Image}}", releaseControllerContainer)

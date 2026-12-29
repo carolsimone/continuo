@@ -32,6 +32,7 @@ type stackService struct {
 type composeBuild struct {
 	Context    string
 	Dockerfile string
+	Target     string
 }
 
 func (b *composeBuild) UnmarshalYAML(node *yaml.Node) error {
@@ -42,11 +43,12 @@ func (b *composeBuild) UnmarshalYAML(node *yaml.Node) error {
 	var long struct {
 		Context    string `yaml:"context"`
 		Dockerfile string `yaml:"dockerfile"`
+		Target     string `yaml:"target"`
 	}
 	if err := node.Decode(&long); err != nil {
 		return err
 	}
-	b.Context, b.Dockerfile = long.Context, long.Dockerfile
+	b.Context, b.Dockerfile, b.Target = long.Context, long.Dockerfile, long.Target
 	return nil
 }
 
@@ -144,7 +146,8 @@ func productionDockerfiles(root string) ([]string, error) {
 // componentServiceFaults returns what keeps a service of the docker-compose.yml
 // under root from running its component as an install does. A component is a
 // top-level folder that holds a production Dockerfile (productionDockerfiles).
-//   - Each component has a service of its name, built from that Dockerfile.
+//   - Each component has a service of its name, built from that Dockerfile's
+//     last stage.
 //   - No service is built from a Dockerfile.dev, except those of the
 //     container-tests profile, which run tests and no component.
 //   - A service that runs a component's image, by its build or by its image
@@ -184,6 +187,8 @@ func componentServiceFaults(root string) ([]string, error) {
 			fault("service %s builds no image, want %s", component, dockerfile)
 		} else if svc.Build.file() != dockerfile {
 			fault("service %s is built from %s, want %s", component, svc.Build.file(), dockerfile)
+		} else if svc.Build.Target != "" {
+			fault("service %s is built from the stage %s of %s, want its last stage", component, svc.Build.Target, dockerfile)
 		}
 	}
 
@@ -284,6 +289,8 @@ services:
 			want: []string{"component beta has no service of its name"}},
 		{name: "a component that names an image and builds none", old: "    build: {context: ./beta, dockerfile: Dockerfile.prod}\n  ui:", new: "    image: beta:latest\n  ui:",
 			want: []string{"service beta builds no image, want beta/Dockerfile.prod"}},
+		{name: "a component built from an earlier stage of its Dockerfile", old: "build: {context: ./ui}", new: "build: {context: ./ui, target: builder}",
+			want: []string{"service ui is built from the stage builder of ui/Dockerfile, want its last stage"}},
 		{name: "the ui with source mounted, as root", old: "    build: {context: ./ui}\n", new: "    build: {context: ./ui}\n    user: root\n    volumes: [./ui/src:/app/src]\n",
 			want: []string{
 				"service ui runs as root",

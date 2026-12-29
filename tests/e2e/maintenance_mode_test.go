@@ -68,10 +68,11 @@ func setMaintenance(t *testing.T, ctx context.Context, on bool) {
 
 // waitForUIToReachRunController waits until the UI's gRPC channel to
 // run-controller answers again. A restart drops that channel, and the client
-// reconnects with a backoff that grows while run-controller is down, so run-controller answering its health check does not mean
-// the UI reaches it yet. Every restart, the cleanup's included, returns only
-// once a read through that channel succeeds, so the next request a test sends
-// through the UI (the next test's included) never lands in the reconnect window.
+// reconnects with a backoff that grows while run-controller is down, so
+// run-controller answering its health check does not mean the UI reaches it
+// yet. Every restart, the cleanup's included, returns only once a read through
+// that channel succeeds, so the next request a test sends through the UI (the
+// next test's included) never lands in the reconnect window.
 func waitForUIToReachRunController(t *testing.T, ctx context.Context) {
 	t.Helper()
 	probe := getEnv("UI_HTTP_BASE", "http://ui:8090") + "/api/runs?release_id=e2e-maintenance-reconnect-probe&limit=1"
