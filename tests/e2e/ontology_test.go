@@ -653,14 +653,25 @@ func TestRestartWithSetting_SwitchedOffLeavesTheComposeValue(t *testing.T) {
 	require.NotEmpty(t, entrypoint)
 	command := append(entrypoint[1:], "sh", "-c", `echo "$E2E_SETTING"; exec sleep 300`)
 	container := throwawayContainer(t, ctx, image, []string{"--env", "E2E_SETTING=of compose", "--entrypoint", entrypoint[0]}, command...)
+	// Each start is waited for, since the next restart could stop the container
+	// before it prints its setting.
+	requireStarts := func(settings ...string) {
+		t.Helper()
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			assert.Equal(c, strings.Join(settings, "\n"), containerLogTail(container))
+		}, 10*time.Second, 100*time.Millisecond, "the setting at each start")
+	}
+
 	startContainer(t, ctx, container)
+	requireStarts("of compose")
 
 	require.NoError(t, restartWithSetting(ctx, container, "E2E_SETTING", "of the test", true))
+	requireStarts("of compose", "of the test")
+
 	require.NoError(t, restartWithSetting(ctx, container, "E2E_SETTING", "of the test", false))
+	requireStarts("of compose", "of the test", "of compose")
+
 	out, err := dockerOut(ctx, "restart", container)
 	require.NoError(t, err, out)
-
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		assert.Equal(c, "of compose\nof the test\nof compose\nof compose", containerLogTail(container))
-	}, 10*time.Second, 200*time.Millisecond, "the setting at each start")
+	requireStarts("of compose", "of the test", "of compose", "of compose")
 }

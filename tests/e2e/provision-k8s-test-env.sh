@@ -87,6 +87,8 @@ mkdir -p "${REPO_ROOT}/kubeconfig"
 kubectl config view --raw \
     | sed "s|server: https://[^:]*:[0-9]*|server: https://${KUBE_IP}:${KUBE_PORT}|g" \
     > "${REPO_ROOT}/kubeconfig/kubeconfig.yaml"
+# It holds the cluster's admin key. docker-compose hands the worker a copy.
+chmod 600 "${REPO_ROOT}/kubeconfig/kubeconfig.yaml"
 
 # The e2e workers, both tenants', with what they and their Jobs need, from
 # the one script that deploys them (deploy-worker.sh), which make e2e and CI's

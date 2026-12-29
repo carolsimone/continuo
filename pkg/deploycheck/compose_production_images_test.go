@@ -22,6 +22,15 @@ const containerTestsProfile = "container-tests"
 // user of the checkout may read their files, and an image's user is another one.
 var privateFolders = []string{"compose/worker-pki", "kubeconfig"}
 
+// isPrivate reports whether the host path is one of privateFolders, lies in one
+// or holds one.
+func isPrivate(hostPath string) bool {
+	p := path.Clean(hostPath) + "/"
+	return slices.ContainsFunc(privateFolders, func(folder string) bool {
+		return strings.HasPrefix(p, folder+"/") || strings.HasPrefix(folder+"/", p)
+	})
+}
+
 // stackService is the part of a docker-compose.yml service that says which
 // image it runs, as which user and with which of the host's files.
 type stackService struct {
@@ -227,7 +236,7 @@ func componentServiceFaults(root string) ([]string, error) {
 			fault("service %s runs as root", name)
 		}
 		for _, v := range svc.Volumes {
-			if slices.Contains(privateFolders, path.Clean(v.Source)) {
+			if isPrivate(v.Source) {
 				fault("service %s mounts %s, which only the checkout's user may read: mount a copy (x-private-files)", name, v.Source)
 			}
 			source, err := sourceFile(root, v.Source)
@@ -318,6 +327,10 @@ services:
 				"service alpha mounts ./kubeconfig, which only the checkout's user may read: mount a copy (x-private-files)",
 				"service alpha-2 mounts ./kubeconfig, which only the checkout's user may read: mount a copy (x-private-files)",
 			}},
+		{name: "a file of such a folder", old: "    volumes: *alpha-volumes", new: "    volumes: [./kubeconfig/kubeconfig.yaml:/etc/kubeconfig:ro]",
+			want: []string{"service alpha-2 mounts ./kubeconfig/kubeconfig.yaml, which only the checkout's user may read: mount a copy (x-private-files)"}},
+		{name: "a folder that holds such a folder", old: "    volumes: *alpha-volumes", new: "    volumes: [./compose:/etc/compose:ro]",
+			want: []string{"service alpha-2 mounts ./compose, which only the checkout's user may read: mount a copy (x-private-files)"}},
 		{name: "a file of source mounted, in the long form", old: "- ./keys:/etc/keys:ro", new: "- {type: bind, source: ./go.work, target: /app/go.work}",
 			want: []string{
 				"service alpha mounts source code: ./go.work holds go.work",
