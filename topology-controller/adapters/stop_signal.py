@@ -47,10 +47,10 @@ class StopRequest:
 
     def listen(self, stop_consumer: Callable[[], None]) -> None:
         """From now on, note a stop signal and call stop_consumer instead of ending the
-        process on it. The handler stops the consumer itself, so no message is started while
-        wait_for_end has yet to see the signal. It can interrupt the main thread anywhere,
-        another handler included, so stop_consumer may take no lock, and it writes no log
-        line."""
+        process on it. The handler stops the consumer itself, so no message is started from
+        the moment it runs, up to _POLL_S before wait_for_end sees the signal. It can
+        interrupt the main thread anywhere, another handler included, so stop_consumer may
+        take no lock, and it writes no log line."""
         def stop(signum: int, _frame: FrameType | None) -> None:
             self.signal_name = signal.Signals(signum).name
             stop_consumer()

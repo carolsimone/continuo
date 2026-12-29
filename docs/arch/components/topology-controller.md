@@ -871,7 +871,7 @@ A `SIGTERM` that arrives earlier, while Python itself starts, is dropped, and Ku
 Every message left pending is delivered again to the next process, once it has been idle for the 60 s reclaim window.
 The limit is a constant: it lies below the shortest pod grace period the chart accepts (`global.terminationGracePeriodSeconds`, 20 s or more, 30 s by default), so a process that has its handler ends before Kubernetes would kill it.
 `docker compose stop` waits 10 s by default, so it kills the process while a longer message is in progress, and that message stays pending too.
-The log says `stopping: no further message is started` (`INFO`; fields `signal` and `limit_s`), `Consumer stopping: <n> messages not started stay pending` (`INFO`) when there are any, then `stopped` (`INFO`), or `stopped: the message in progress did not finish in time and stays pending` (`WARN`; field `limit_s`).
+The log says `stopping: no further message is started` (`INFO`; fields `signal` and `limit_s`) and, before or after it, `Consumer stopping: <n> messages not started stay pending` (`INFO`) when there are any, then `stopped` (`INFO`), or `stopped: the message in progress did not finish in time and stays pending` (`WARN`; field `limit_s`).
 A signal during the start logs nothing.
 
 ## Background Loops
