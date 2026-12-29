@@ -284,8 +284,9 @@ done
 publishes "$d" "$api_entry"
 sed -i.bak 's|include: \[|&{image: "other", changed: $other, dockerfile: "job/Dockerfile", context: "job"},|' "$d/.github/workflows/deploy.yml"; run "$d"
 assert "an entry on the line that opens the list is not passed over" "[ $rc -ne 0 ] && grep -q 'other' '$tmp/out'"
-sed 's|\[{.*|[|; s|context: "api"}|&]|' "$d/.github/workflows/deploy.yml.bak" > "$d/.github/workflows/deploy.yml"; run "$d"
-assert "an entry on the last entry's line, before the list closes, is not passed over" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
+publishes "$d" "$api_entry," '{image: "other", changed: $other, dockerfile: "job/Dockerfile", context: "job"}]'
+sed -i.bak '/^  \]$/d' "$d/.github/workflows/deploy.yml"; run "$d"
+assert "a last entry whose line closes the list is not passed over" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
 publishes "$d" "$api_entry"
 sed -i.bak 's|^  \]$|  ] + [{image: "other", changed: $other, dockerfile: "job/Dockerfile", context: "job"}]|' "$d/.github/workflows/deploy.yml"; run "$d"
 assert "a second list joined to the first is not passed over" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"

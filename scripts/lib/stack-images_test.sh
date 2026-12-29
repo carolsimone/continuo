@@ -26,7 +26,8 @@
 #     docker-bake.hcl does not build fails it before it pulls;
 #   - stack_group_images does the same three things for the images of the one
 #     group it is given (container-tests here), and stack_build_images touches
-#     none of them.
+#     none of them;
+#   - stack_group_images fails on a group with no target, naming the group.
 # The stub stands in for the registry, which cannot be made to answer a
 # transient error in a test. It fails the pull of an image named in
 # STUB_MISSING with manifest unknown, one in STUB_FAIL with STUB_ERROR every
@@ -86,8 +87,9 @@ chmod +x "$tmp/bin/xargs"
 export UNAVAILABLE='failed to copy: httpReadSeeker: failed open: unexpected status code https://ghcr.io/v2/acme/ci-images/blobs/sha256:8e8799961d118a68fe54af90875a36340d00cf3bc2e4711df4bf13e34e94d8c6: 503 Service Unavailable - Server message: unavailable'
 
 # run [VAR=value...]: runs stack_build_images, or the function STACK_FUNCTION
-# names on the group STACK_GROUP, on this repository with the given environment;
-# exit code in $rc, docker calls in $tmp/log.
+# names on the group STACK_GROUP, on the repository REPO (this one, unless the
+# caller sets it) with the given environment; exit code in $rc, docker calls in
+# $tmp/log.
 run(){
   : > "$tmp/log"
   env COMPOSE_PROFILES= SKIP_IMAGE_BUILD= STACK_PULL_REGISTRY= STACK_PULL_TAG= BUILD_BATCH= \
