@@ -37,17 +37,24 @@ func dockerOut(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// containerRunning reports whether the container runs; one that does not
-// exist does not run.
-func containerRunning(ctx context.Context, container string) (bool, error) {
+// existingContainerRunning reports whether the container runs; one that does
+// not exist is an error.
+func existingContainerRunning(ctx context.Context, container string) (bool, error) {
 	out, err := dockerOut(ctx, "inspect", "--format", "{{.State.Running}}", container)
 	if err != nil {
-		if strings.Contains(strings.ToLower(out), "no such") {
-			return false, nil
-		}
 		return false, fmt.Errorf("docker inspect %s: %w: %s", container, err, out)
 	}
 	return out == "true", nil
+}
+
+// containerRunning reports whether the container runs; one that does not
+// exist does not run.
+func containerRunning(ctx context.Context, container string) (bool, error) {
+	running, err := existingContainerRunning(ctx, container)
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "no such") {
+		return false, nil
+	}
+	return running, err
 }
 
 // containerLogTail returns the last 50 lines the container's processes wrote,
@@ -63,6 +70,15 @@ func containerLogTail(container string) string {
 	return out
 }
 
+// logContainerTails logs the last lines of each container's output, the part
+// that names why a component did not come up.
+func logContainerTails(t *testing.T, containers ...string) {
+	t.Helper()
+	for _, c := range containers {
+		t.Logf("last lines of %s:\n%s", c, containerLogTail(c))
+	}
+}
+
 // containerStopGrace is how long a component has to exit after SIGTERM before
 // Docker kills it, in the restarts restartWithSetting makes.
 const containerStopGrace = 20 * time.Second
@@ -72,27 +88,24 @@ const containerStopGrace = 20 * time.Second
 // docker-compose.yml).
 const overrideFile = "/tmp/override.env"
 
-// dockerCommand runs one docker command and returns its output, trimmed.
-type dockerCommand func(ctx context.Context, args ...string) (string, error)
-
 // stopProcess stops the container, and with it the component that is its main
 // process: SIGTERM, then SIGKILL after containerStopGrace. When mustRun is true
 // it fails if the container does not run, so a component that crashed earlier is
 // reported at once; when it is false a container that does not run is in the
 // stopped state the caller wants, and it returns nil.
-func stopProcess(ctx context.Context, docker dockerCommand, container string, mustRun bool) error {
-	running, err := docker(ctx, "inspect", "--format", "{{.State.Running}}", container)
+func stopProcess(ctx context.Context, container string, mustRun bool) error {
+	running, err := existingContainerRunning(ctx, container)
 	if err != nil {
-		return fmt.Errorf("docker inspect %s: %w: %s", container, err, running)
+		return err
 	}
-	if running != "true" {
+	if !running {
 		if mustRun {
 			return fmt.Errorf("the container %s does not run", container)
 		}
 		return nil
 	}
 	grace := strconv.Itoa(int(containerStopGrace.Seconds()))
-	if out, err := docker(ctx, "stop", "-t", grace, container); err != nil {
+	if out, err := dockerOut(ctx, "stop", "-t", grace, container); err != nil {
 		return fmt.Errorf("docker stop %s: %w: %s", container, err, out)
 	}
 	return nil
@@ -104,7 +117,7 @@ func stopProcess(ctx context.Context, docker dockerCommand, container string, mu
 // The setting is copied into the stopped container, so a component that no
 // longer starts gets its next setting too. mustRun is stopProcess's.
 func restartWithSetting(ctx context.Context, container, name, value string, mustRun bool) error {
-	if err := stopProcess(ctx, dockerOut, container, mustRun); err != nil {
+	if err := stopProcess(ctx, container, mustRun); err != nil {
 		return err
 	}
 	dir, err := os.MkdirTemp("", "override-")
@@ -218,7 +231,7 @@ func waitForExecutionControllerReady(t *testing.T, ctx context.Context, containe
 	ready := false
 	defer func() {
 		if !ready {
-			t.Logf("last lines of %s:\n%s", container, containerLogTail(container))
+			logContainerTails(t, container)
 		}
 	}()
 	pollUntil(t, ctx, time.Minute, 2*time.Second, func() (bool, error) {

@@ -110,7 +110,7 @@ func TestCatalogBackupTakeWritesAnObjectAndMetric(t *testing.T) {
 
 	// The backup, the waits for a held lease (twice 20s) and the gauge's wait
 	// (90s), with headroom.
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	clients := setupClients(t, ctx)

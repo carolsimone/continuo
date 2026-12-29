@@ -64,8 +64,8 @@ const (
 	ontologyReleaseBudget = 2 * time.Minute
 
 	// ontologySwitchBudget bounds the three components restarting and answering
-	// their health checks together. Measured in CI: the maintenance test's
-	// restart of components, 23 s.
+	// their health checks together. Measured on a Mac: 22 s, of which 20 s are
+	// topology-controller's grace (containerStopGrace), which it uses up.
 	ontologySwitchBudget = 2 * time.Minute
 
 	// ontologyContractsBudget bounds catalog reading a promoted release: the
@@ -127,9 +127,9 @@ var pyFixtureNodes = []string{pyProbeUniqueID, pyCsvUniqueID, pyAPIUniqueID, pyB
 //     and leaves the published contracts and the released ontology as they were;
 //  6. a dbt project released as kind ontology is refused with 409.
 //
-// Running time: about 3 minutes. Measured in CI: a restart of components 23 s (the
-// maintenance test's, taken for the switch on and for the switch off), the
-// py-probe release 32 s and a rejection 5 s. Estimated: the ontology release,
+// Running time: about 3 minutes. Measured on a Mac: a restart of the three
+// components 22 s, once for the switch on and once for the switch off. Measured
+// in CI: the py-probe release 32 s and a rejection 5 s. Estimated: the ontology release,
 // 19 s, from the nearest measurement (a python release, 18.5 s). Fixed: the
 // quiet window, 15 s. Together 117 s, plus the setup.
 func TestE2E_Ontology(t *testing.T) {
@@ -504,7 +504,7 @@ func setOntology(t *testing.T, ctx context.Context, on bool) {
 	defer func() {
 		if t.Failed() {
 			for _, p := range ontologyProcesses {
-				t.Logf("last lines of %s:\n%s", p.container, containerLogTail(p.container))
+				logContainerTails(t, p.container)
 			}
 		}
 	}()
@@ -561,71 +561,76 @@ func answersHealth(ctx context.Context, url string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// scriptedDocker answers the `docker inspect` of stopProcess with running, and
-// records the commands it ran. A real container would make these cases depend on
-// Docker; the end-to-end tests that restart a component run the real one.
-type scriptedDocker struct {
-	running string
-	ran     []string
-}
-
-func (d *scriptedDocker) run(_ context.Context, args ...string) (string, error) {
-	d.ran = append(d.ran, strings.Join(args, " "))
-	if args[0] == "inspect" {
-		return d.running, nil
+// throwawayContainer creates a container that sleeps, from the image of
+// release-controller's container, and returns its name; it runs only when run
+// is true. --init gives it a main process that ends at SIGTERM, as a component
+// does. The container is removed when the test ends.
+func throwawayContainer(t *testing.T, ctx context.Context, run bool) string {
+	t.Helper()
+	image, err := dockerOut(ctx, "inspect", "--format", "{{.Image}}", releaseControllerContainer)
+	require.NoError(t, err, "read the image of %s: %s", releaseControllerContainer, image)
+	name := "e2e-stop-process-" + uuid.NewString()[:8]
+	out, err := dockerOut(ctx, "create", "--init", "--name", name, "--entrypoint", "sleep", image, "300")
+	require.NoError(t, err, "create the container %s: %s", name, out)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if out, err := dockerOut(ctx, "rm", "-f", name); err != nil {
+			t.Errorf("remove the container %s: %v: %s", name, err, out)
+		}
+	})
+	if run {
+		startContainer(t, ctx, name)
 	}
-	return "", nil
+	return name
 }
-
-const inspectCatalog = "inspect --format {{.State.Running}} catalog"
 
 // With the switch going on, a component that does not run is an error that names
-// it, and nothing is stopped: a component that crashed before the test would
-// otherwise come up unnoticed.
+// it: a component that crashed before the test would otherwise come up
+// unnoticed.
 func TestStopProcess_NoProcessFailsWhenTheSwitchGoesOn(t *testing.T) {
-	docker := &scriptedDocker{running: "false"}
+	ctx := t.Context()
+	container := throwawayContainer(t, ctx, false)
 
-	err := stopProcess(context.Background(), docker.run, "catalog", true)
+	err := stopProcess(ctx, container, true)
 
-	require.EqualError(t, err, "the container catalog does not run")
-	assert.Equal(t, []string{inspectCatalog}, docker.ran, "nothing is stopped")
+	require.EqualError(t, err, "the container "+container+" does not run")
 }
 
 // With the switch going off, a component that does not run is already stopped,
 // so the restore goes on to start it: a catalog that crashed at startup must not
 // stay down.
 func TestStopProcess_NoProcessIsStoppedWhenTheSwitchGoesOff(t *testing.T) {
-	docker := &scriptedDocker{running: "false"}
+	ctx := t.Context()
+	container := throwawayContainer(t, ctx, false)
 
-	err := stopProcess(context.Background(), docker.run, "catalog", false)
-
-	require.NoError(t, err)
-	assert.Equal(t, []string{inspectCatalog}, docker.ran, "nothing is stopped")
+	require.NoError(t, stopProcess(ctx, container, false))
 }
 
-// A running component is stopped with SIGTERM and has 20 seconds to exit,
-// whichever way the switch goes.
+// A running component ends with SIGTERM (exit status 143, not SIGKILL's 137),
+// and the call returns once it has, whichever way the switch goes.
 func TestStopProcess_AProcessThatRunsIsTerminated(t *testing.T) {
+	ctx := t.Context()
 	for _, mustRun := range []bool{true, false} {
-		docker := &scriptedDocker{running: "true"}
+		container := throwawayContainer(t, ctx, true)
 
-		err := stopProcess(context.Background(), docker.run, "catalog", mustRun)
+		require.NoError(t, stopProcess(ctx, container, mustRun), "mustRun=%t", mustRun)
 
-		require.NoError(t, err, "mustRun=%t", mustRun)
-		assert.Equal(t, []string{inspectCatalog, "stop -t 20 catalog"}, docker.ran, "mustRun=%t", mustRun)
+		state, err := dockerOut(ctx, "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", container)
+		require.NoError(t, err, state)
+		require.Equal(t, "exited 143", state, "mustRun=%t", mustRun)
 	}
 }
 
-// A docker command that fails (no such container, no Docker) is an error that
-// carries its output, whichever way the switch goes.
+// A docker command that fails, here on a container that does not exist, is an
+// error that carries its output, whichever way the switch goes.
 func TestStopProcess_AFailingProbeIsAnError(t *testing.T) {
+	ctx := t.Context()
+	container := "e2e-no-such-container-" + uuid.NewString()[:8]
 	for _, mustRun := range []bool{true, false} {
-		failing := func(context.Context, ...string) (string, error) {
-			return "Error: No such object: catalog", errors.New("exit status 1")
-		}
+		err := stopProcess(ctx, container, mustRun)
 
-		err := stopProcess(context.Background(), failing, "catalog", mustRun)
-
-		require.EqualError(t, err, "docker inspect catalog: exit status 1: Error: No such object: catalog", "mustRun=%t", mustRun)
+		require.ErrorContains(t, err, "docker inspect "+container+": exit status 1: ", "mustRun=%t", mustRun)
+		require.Contains(t, strings.ToLower(err.Error()), "no such", "mustRun=%t", mustRun)
 	}
 }

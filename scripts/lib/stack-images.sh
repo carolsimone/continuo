@@ -72,27 +72,20 @@ stack_print() {
 stack_build_images() {
   local dir="$1" extra
   extra="$(stack_compose_only_services "$dir")" || return 1
-  if [ -n "${STACK_PULL_REGISTRY:-}" ] || [ "${SKIP_IMAGE_BUILD:-}" = 1 ]; then
+  if ! stack_builds_images; then
     if [ -n "$extra" ]; then
       echo "stack_build_images: COMPOSE_PROFILES adds services docker-bake.hcl does not build, which compose would build without the base images: $(paste -sd ' ' - <<<"$extra"). Unset COMPOSE_PROFILES, or run without STACK_PULL_REGISTRY and SKIP_IMAGE_BUILD." >&2
       return 1
     fi
+    stack_take_images "$dir" e2e
+    return
   fi
-  if [ -n "${STACK_PULL_REGISTRY:-}" ]; then
-    [ -n "${STACK_PULL_TAG:-}" ] || { echo "stack_build_images: STACK_PULL_REGISTRY is set but STACK_PULL_TAG is not" >&2; return 1; }
-    stack_pull_images "$dir" "$STACK_PULL_REGISTRY" "$STACK_PULL_TAG" e2e || return 1
-  elif [ "${SKIP_IMAGE_BUILD:-}" = 1 ]; then
-    echo "SKIP_IMAGE_BUILD=1: building no image."
-  else
-    stack_build_batches "$dir" "${BUILD_BATCH:-2}" || return 1
-    if [ -n "$extra" ]; then
-      echo "Building the services COMPOSE_PROFILES adds: $(paste -sd ' ' - <<<"$extra")"
-      # shellcheck disable=SC2086 # extra is a list of service names.
-      (cd "$dir" && docker compose build $extra) || return 1
-    fi
-    return 0
+  stack_build_batches "$dir" "${BUILD_BATCH:-2}" || return 1
+  if [ -n "$extra" ]; then
+    echo "Building the services COMPOSE_PROFILES adds: $(paste -sd ' ' - <<<"$extra")"
+    # shellcheck disable=SC2086 # extra is a list of service names.
+    (cd "$dir" && docker compose build $extra) || return 1
   fi
-  stack_require_images "$dir" e2e
 }
 
 # stack_test_images <repo dir>: puts the images of the container-tests group
@@ -102,17 +95,31 @@ stack_build_images() {
 # SKIP_IMAGE_BUILD=1 it does neither; in both it then checks that each one is
 # there.
 stack_test_images() {
-  local dir="$1"
-  if [ -n "${STACK_PULL_REGISTRY:-}" ]; then
-    [ -n "${STACK_PULL_TAG:-}" ] || { echo "stack_test_images: STACK_PULL_REGISTRY is set but STACK_PULL_TAG is not" >&2; return 1; }
-    stack_pull_images "$dir" "$STACK_PULL_REGISTRY" "$STACK_PULL_TAG" container-tests || return 1
-  elif [ "${SKIP_IMAGE_BUILD:-}" = 1 ]; then
-    echo "SKIP_IMAGE_BUILD=1: building no test image."
+  if stack_builds_images; then
+    stack_bake "$1" --load container-tests
   else
-    stack_bake "$dir" --load container-tests
-    return
+    stack_take_images "$1" container-tests
   fi
-  stack_require_images "$dir" container-tests
+}
+
+# stack_builds_images: succeeds when the images are to be built here, which is
+# neither pull mode (STACK_PULL_REGISTRY) nor skip mode (SKIP_IMAGE_BUILD=1).
+stack_builds_images() {
+  [ -z "${STACK_PULL_REGISTRY:-}" ] && [ "${SKIP_IMAGE_BUILD:-}" != 1 ]
+}
+
+# stack_take_images <repo dir> <group>: puts the images of <group> into the
+# image store without building one: pulls them in pull mode, does nothing in
+# skip mode, and in both then checks that each one is there.
+stack_take_images() {
+  local dir="$1" group="$2"
+  if [ -n "${STACK_PULL_REGISTRY:-}" ]; then
+    [ -n "${STACK_PULL_TAG:-}" ] || { echo "stack_take_images: STACK_PULL_REGISTRY is set but STACK_PULL_TAG is not" >&2; return 1; }
+    stack_pull_images "$dir" "$STACK_PULL_REGISTRY" "$STACK_PULL_TAG" "$group" || return 1
+  else
+    echo "SKIP_IMAGE_BUILD=1: building no image of the ${group} group."
+  fi
+  stack_require_images "$dir" "$group"
 }
 
 # stack_require_images <repo dir> <group>: fails unless every image of <group>

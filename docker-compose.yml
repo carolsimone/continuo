@@ -1,7 +1,8 @@
-# Every component runs from its Dockerfile.prod, the image an install runs, as
-# that image's own user: the component is the container's main process, and no
-# source code is mounted. After a change to a component's code, build and start
-# it again: docker compose up -d --build <component>.
+# Every component runs from the image an install runs, built from its
+# Dockerfile.prod (ui's from ui/Dockerfile), as that image's own user: the
+# component is the container's main process, and no source code is mounted. After
+# a change to a component's code, build and start it again:
+# docker compose up -d --build <component>.
 # TestComposeRunsEveryComponentAsAnInstallDoes (pkg/deploycheck) holds this file
 # to it.
 

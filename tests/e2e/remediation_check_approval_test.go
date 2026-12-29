@@ -43,7 +43,7 @@ func setCheckApproval(t *testing.T, ctx context.Context, on bool) {
 	start := time.Now()
 	defer func() {
 		if t.Failed() {
-			t.Logf("last lines of agent-remediation:\n%s", containerLogTail("agent-remediation"))
+			logContainerTails(t, "agent-remediation")
 		}
 	}()
 	require.NoError(t, restartWithSetting(ctx, "agent-remediation",

@@ -72,8 +72,8 @@ macOS that is the disk of the virtual machine Docker runs in, not the Mac's. Wit
 free, the command stops before it starts anything and prints the free space, the minimum,
 what Docker could free and the commands that free it. The check removes nothing itself.
 
-Every component of the stack runs from its production image (`Dockerfile.prod`), as in an
-install. After a change to a component's code, build its image again and start it:
+Every component of the stack runs from its production image (`Dockerfile.prod`, `ui/Dockerfile`
+for `ui`), as in an install. After a change to a component's code, build its image again and start it:
 
 ```bash
 docker compose up -d --build run-controller

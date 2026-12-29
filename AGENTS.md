@@ -116,7 +116,7 @@ The guides that pin a chart version (`README.md`, `docs/instantiate-continuo.md`
 Read `docs/arch/RULES.md` before you change code, and follow it before you finish: a pull request that changes what a component does, its interfaces, the data it owns, its streams, its calls or how it is deployed updates `docs/arch/` in the same pull request.
 
 # Languages
-Components should be Go based; `Dockerfile.prod` in the component's folder says how each is built, and the local stack, the e2e suite and a release all run that image.
+Components should be Go based; `Dockerfile.prod` in the component's folder (`ui/Dockerfile` for `ui`) says how each is built, and the local stack, the e2e suite and a release all run that image.
 `Dockerfile.dev` is a test image: only `agent-remediation` and `topology-controller` have one, for the tests that need a tool only an image installs (`make test-containers`).
 The exception is `topology-controller`, which is Python 3.14 and uses uv for dependency management.
 All the other components should, more or less, use a similar stack but with different dependencies.
@@ -243,8 +243,8 @@ All should be added to the `docker-compose.yml` file at the root of the project.
 * Run `bash scripts/setup.sh`: this creates a `kind` cluster, builds every image of the stack (`continuo-base` included) with `docker buildx bake` from `docker-bake.hcl` on top of `docker-compose.yml`,
   and writes the kubeconfig into `kubeconfig/`, which docker-compose mounts into the containers that call the Kubernetes API.
 * `make guards`, `make test-deps-up` (so `make test-go` too, unless `SKIP_DEPS=1`) and `scripts/setup.sh` first run `scripts/docker-disk-check.sh <min GB>`, which fails when Docker's disk has less free space than that. Every stack on the machine shares the disk, so an agent removes only what its own run created and leaves the prune commands the message names to the person whose machine it is.
-* You need to access the component's image using docker. Once you are in the container, you can run all the
-  `tests`. Tests must pass successfully.
+* Every component of `docker-compose.yml` runs from its production image: after a code change, `docker compose up -d --build <component>` builds it again and starts it.
+* A component's image holds no tests. `make test-go COMPONENT=<component>` runs a Go component's tests on the host against the stack's datastores, and `make test-containers` runs the tests that need an image of their own (agent-remediation's packaging tests, topology-controller, s3-sidecar and dbt). Tests must pass successfully.
 * Abide by the Go coding standards.
 * Dead code fails CI twice over: golangci-lint's `unused` catches unexported code, `make guards` runs `scripts/check-dead-go.sh` (`deadcode`: functions no component `main` reaches, exported ones included; intentional exceptions go in `scripts/deadcode.allow`) and `npm run knip` in `ui/` (production mode, config in `ui/knip.jsonc`). Delete the code rather than allowlist it; a test that is the only caller does not make code live.
 * `pkg` folder should contain all the logic shared between components.

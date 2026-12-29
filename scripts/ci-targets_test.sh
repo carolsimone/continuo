@@ -9,7 +9,9 @@
 #     in order, and stops at the first that fails; the compose services of the
 #     two test images run their tests in the mode that fails, not skips, when
 #     what they need is missing;
-#   * e2e runs the suite in the e2e runner, once the stack answers.
+#   * e2e runs the suite in the e2e runner, once the stack answers;
+#   * down and nuke remove the containers of every compose profile too, such as
+#     the e2e runner's, which a plain `compose down` leaves running.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "${HERE}/.." && pwd)"
 # py runs an inline program with the Python scripts/pyproject.toml names.
@@ -118,5 +120,11 @@ assert "a failing container test stops the ones after it" "! grep -q 's3-sidecar
 mk -n e2e
 assert "the suite runs in the e2e runner" "grep -qE '^docker exec e2e-runner go test .*/app/tests/e2e/\.\.\.$' '$tmp/stdout'"
 assert "no test runs in a component's container" "! grep -E '^docker exec .*go test' '$tmp/stdout' | grep -qv 'docker exec e2e-runner '"
+
+# ── down, nuke ────────────────────────────────────────────────────────────────
+for target in down nuke; do
+  mk -n "$target"
+  assert "$target removes the containers of every profile" "grep -qE \"/compose --profile '\\*' down --remove-orphans --volumes\" '$tmp/stdout'"
+done
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

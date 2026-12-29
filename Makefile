@@ -78,7 +78,7 @@ dev-env:  ## Create the developer-local .env if missing (no-op when present)
 	@bash scripts/ensure-dev-env.sh
 
 down:
-	$(DOCKER_COMPOSE) down --remove-orphans --volumes
+	$(DOCKER_COMPOSE) --profile '*' down --remove-orphans --volumes
 
 typecheck:
 	uv run mypy .
@@ -133,7 +133,7 @@ prune:
 # re-running setup.sh.
 .PHONY: nuke
 nuke:
-	$(DOCKER_COMPOSE) down --remove-orphans --volumes || true
+	$(DOCKER_COMPOSE) --profile '*' down --remove-orphans --volumes || true
 	kind delete cluster --name continuo || true
 	docker rm -f -v continuo-registry || true
 	docker system prune -af --volumes

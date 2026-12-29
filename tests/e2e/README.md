@@ -74,7 +74,7 @@ When the kind cluster and all Docker images already exist:
 # Tear down stale containers — including any left over from the main project directory
 # (the main project uses bare container names like /run-controller, /ui that conflict with this worktree)
 docker rm -f run-controller catalog execution-controller execution-controller-2 worker-proxy ui e2e-runner 2>/dev/null || true
-docker compose down
+docker compose --profile '*' down
 
 # Start (or restart) all docker-compose services, every component included. A
 # component whose code changed needs its image built again:

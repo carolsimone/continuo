@@ -39,7 +39,7 @@ func setMaintenance(t *testing.T, ctx context.Context, on bool) {
 	defer func() {
 		if t.Failed() {
 			for _, s := range maintenanceComponents {
-				t.Logf("last lines of %s:\n%s", s.container, containerLogTail(s.container))
+				logContainerTails(t, s.container)
 			}
 		}
 	}()
@@ -68,8 +68,7 @@ func setMaintenance(t *testing.T, ctx context.Context, on bool) {
 
 // waitForUIToReachRunController waits until the UI's gRPC channel to
 // run-controller answers again. A restart drops that channel, and the client
-// reconnects with a backoff that a restart of about 20 seconds lets grow to
-// several seconds, so run-controller answering its health check does not mean
+// reconnects with a backoff that grows while run-controller is down, so run-controller answering its health check does not mean
 // the UI reaches it yet. Every restart, the cleanup's included, returns only
 // once a read through that channel succeeds, so the next request a test sends
 // through the UI (the next test's included) never lands in the reconnect window.
@@ -88,7 +87,7 @@ func waitForUIToReachRunController(t *testing.T, ctx context.Context) {
 
 // reconnecting reports whether a response is the UI's gRPC channel still
 // re-establishing to a backend that was just restarted: a 500 whose body names
-// an UNAVAILABLE / connection-refused error. `docker restart` drops the UI's
+// an UNAVAILABLE / connection-refused error. The restart drops the UI's
 // persistent channel to run-controller (50051) and release-controller, and the client
 // reconnects with backoff a moment later, so the first request after a restart
 // can land in that window. Such a response is retried, never asserted on.
@@ -105,7 +104,7 @@ func reconnecting(status int, body map[string]any) bool {
 // afterRestart calls post until the UI has reconnected to the just-restarted
 // backend, returning the first settled response. The maintenance assertions
 // then test the refusal or acceptance itself, not the reconnect race that a
-// `docker restart` opens; a genuine refusal (503) or acceptance (200) is
+// restart opens; a genuine refusal (503) or acceptance (200) is
 // returned at once, since only a reconnect-class 500 is retried.
 func afterRestart(t *testing.T, ctx context.Context, post func() (int, map[string]any)) (int, map[string]any) {
 	t.Helper()

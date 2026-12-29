@@ -11,7 +11,7 @@ def _find_contract_yaml() -> Path:
     """Walk up from this file until pkg/streams/contract.yaml is found.
 
     Locally the test runs from the host and the file lives at the repo root.
-    In CI the test runs inside the topology-controller container, where the
+    In CI the test runs in the topology-controller-tests container, where the
     repo's pkg/ is mounted at /app/pkg. Either way, walking ancestors finds it.
     """
     start = Path(__file__).resolve()

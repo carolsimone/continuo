@@ -120,10 +120,31 @@ func isRoot(user string) bool {
 	return name == "" || name == "root" || strings.Trim(name, "0") == ""
 }
 
+// productionDockerfiles returns the Dockerfile each component's image is built
+// from in an install, as a path from root: the Dockerfile.prod of its folder,
+// and ui/Dockerfile, the only one the ui has.
+func productionDockerfiles(root string) ([]string, error) {
+	var found []string
+	for _, pattern := range []string{"*/Dockerfile.prod", "ui/Dockerfile"} {
+		files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			rel, err := filepath.Rel(root, f)
+			if err != nil {
+				return nil, err
+			}
+			found = append(found, filepath.ToSlash(rel))
+		}
+	}
+	return found, nil
+}
+
 // componentServiceFaults returns what keeps a service of the docker-compose.yml
 // under root from running its component as an install does. A component is a
-// top-level folder that holds a Dockerfile.prod.
-//   - Each component has a service of its name, built from its Dockerfile.prod.
+// top-level folder that holds a production Dockerfile (productionDockerfiles).
+//   - Each component has a service of its name, built from that Dockerfile.
 //   - No service is built from a Dockerfile.dev, except those of the
 //     container-tests profile, which run tests and no component.
 //   - A service that runs a component's image, by its build or by its image
@@ -139,27 +160,28 @@ func componentServiceFaults(root string) ([]string, error) {
 	if err := yaml.Unmarshal(raw, &compose); err != nil {
 		return nil, fmt.Errorf("parse docker-compose.yml: %w", err)
 	}
-	prodFiles, err := filepath.Glob(filepath.Join(root, "*", "Dockerfile.prod"))
+	dockerfiles, err := productionDockerfiles(root)
 	if err != nil {
 		return nil, err
 	}
-	if len(prodFiles) == 0 {
+	if len(dockerfiles) == 0 {
 		return nil, fmt.Errorf("%s holds no component: no folder has a Dockerfile.prod", root)
 	}
 
 	var faults []string
 	fault := func(format string, args ...any) { faults = append(faults, fmt.Sprintf(format, args...)) }
 	users := map[string]string{}
-	for _, f := range prodFiles {
-		component := filepath.Base(filepath.Dir(f))
-		dockerfile := component + "/Dockerfile.prod"
-		raw, err := os.ReadFile(f) //nolint:gosec // G304: a glob match under root
+	for _, dockerfile := range dockerfiles {
+		component := path.Dir(dockerfile)
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(dockerfile))) //nolint:gosec // G304: a glob match under root
 		if err != nil {
 			return nil, err
 		}
 		users[dockerfile] = lastUser(string(raw))
 		if svc, ok := compose.Services[component]; !ok {
 			fault("component %s has no service of its name", component)
+		} else if svc.Build.file() == "" {
+			fault("service %s builds no image, want %s", component, dockerfile)
 		} else if svc.Build.file() != dockerfile {
 			fault("service %s is built from %s, want %s", component, svc.Build.file(), dockerfile)
 		}
@@ -233,6 +255,8 @@ services:
     volumes: *alpha-volumes
   beta:
     build: {context: ./beta, dockerfile: Dockerfile.prod}
+  ui:
+    build: {context: ./ui}
   beta-tests:
     profiles: [container-tests]
     build: {context: ./beta, dockerfile: Dockerfile.dev}
@@ -258,6 +282,13 @@ services:
 			}},
 		{name: "a component with no service", old: "  beta:\n    build: {context: ./beta, dockerfile: Dockerfile.prod}\n",
 			want: []string{"component beta has no service of its name"}},
+		{name: "a component that names an image and builds none", old: "    build: {context: ./beta, dockerfile: Dockerfile.prod}\n  ui:", new: "    image: beta:latest\n  ui:",
+			want: []string{"service beta builds no image, want beta/Dockerfile.prod"}},
+		{name: "the ui with source mounted, as root", old: "    build: {context: ./ui}\n", new: "    build: {context: ./ui}\n    user: root\n    volumes: [./ui/src:/app/src]\n",
+			want: []string{
+				"service ui runs as root",
+				"service ui mounts source code: ./ui/src holds ui/src/index.ts",
+			}},
 		{name: "a service with root as its user", old: "    image: alpha:latest\n    volumes: *alpha-volumes", new: "    image: alpha:latest\n    user: \"0:0\"",
 			want: []string{"service alpha-2 runs as root"}},
 		{name: "an image that names no user", betaUser: "\n",
@@ -295,6 +326,8 @@ services:
 				"alpha/cmd/main.go":     "package main\n",
 				"beta/Dockerfile.prod":  "FROM scratch\n" + betaUser,
 				"beta/Dockerfile.dev":   "FROM scratch\n",
+				"ui/Dockerfile":         "FROM scratch\nUSER node\n",
+				"ui/src/index.ts":       "export {};\n",
 				"config/settings.yaml":  "a: 1\n",
 				"go.work":               "go 1.27\n",
 			} {
