@@ -360,7 +360,7 @@ Per-component detail is in each component's document under `docs/arch/components
 `run-controller`, `catalog`, `execution-controller`, `agent-chat` and `dead-letter-controller` drive process shutdown through the shared `pkg/lifecycle.ApplicationLifecycle`.
 `release-controller` and `remediation` install `signal.Notify` directly in their own `main`.
 agent-remediation also receives signals directly, and tracks its retention sweeper through `ApplicationLifecycle.Go`; its shutdown path calls `Shutdown(cancel, 5*time.Second)` to cancel and drain that worker before the deferred database close.
-`topology-controller` handles the two signals in Python, with a fixed limit of 15 s, and lets the message in progress finish (`docs/arch/components/topology-controller.md`, "Stop").
+`topology-controller` handles SIGTERM and SIGINT in Python, with a fixed limit of 15 s, and lets the message in progress finish (`docs/arch/components/topology-controller.md`, "Stop").
 
 For the components using `SetupSignalHandlers`, SIGTERM/SIGINT starts an ordered sequence whose total duration is bounded by `SHUTDOWN_GRACE` (default 15s; `agent-chat` defaults to 10s) for handlers that honor their context — a `Close()`-style handler that ignores `ctx` is not itself bounded by it:
 

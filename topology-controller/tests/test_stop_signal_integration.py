@@ -35,7 +35,7 @@ _START_LIMIT_S = 20.0
 _WITH_A_SHORT_LIMIT = ("-c", "import functools, main; "
                              "main.wait_for_end = functools.partial(main.wait_for_end, limit_s=0.5); main.main()")
 # A process with nothing in progress ends within the second its blocking read lasts.
-_STOP_LIMIT_S = 5.0
+_EXIT_WITHIN_S = 5.0
 
 
 def _free_port() -> int:
@@ -44,9 +44,9 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _wait_until(true: Callable[[], bool], limit_s: float, what: str) -> None:
+def _wait_until(condition: Callable[[], bool], limit_s: float, what: str) -> None:
     deadline = time.monotonic() + limit_s
-    while not true():
+    while not condition():
         assert time.monotonic() < deadline, f"{what}: not within {limit_s:.0f}s"
         time.sleep(0.05)
 
@@ -179,7 +179,18 @@ def test_a_stop_signal_ends_a_component_that_waits_for_messages(real_redis, star
 
     component.process.send_signal(stop)
 
-    assert component.exit_code(_STOP_LIMIT_S) == 0, component.log
+    assert component.exit_code(_EXIT_WITHIN_S) == 0, component.log
+
+
+def test_a_stop_signal_ends_a_component_that_still_imports_its_code(start_component):
+    """-X importtime writes a line for each module as it is imported, and redis is the
+    first of the large ones."""
+    component = start_component(command=("-X", "importtime", "main.py"))
+    component.wait_for_log("redis.exceptions")
+
+    component.process.send_signal(signal.SIGTERM)
+
+    assert component.exit_code(_EXIT_WITHIN_S) == 0, component.log
 
 
 def test_a_stop_signal_ends_a_component_that_waits_for_its_group(real_redis, start_component):
@@ -198,7 +209,7 @@ def test_a_stop_signal_ends_a_component_that_waits_for_redis_to_answer(start_com
 
     component.process.send_signal(signal.SIGTERM)
 
-    assert component.exit_code(_STOP_LIMIT_S) == 0, component.log
+    assert component.exit_code(_EXIT_WITHIN_S) == 0, component.log
 
 
 def _request_release(real_redis, s3_store, release_id: str) -> bytes:
@@ -231,7 +242,7 @@ def test_a_stop_signal_lets_the_message_in_progress_finish_and_reads_no_other(
     _request_release(real_redis, s3_store, "rel-after-the-signal")
     held_store.open()
 
-    assert component.exit_code(_STOP_LIMIT_S) == 0, component.log
+    assert component.exit_code(_EXIT_WITHIN_S) == 0, component.log
     assert _parsed_releases(real_redis) == ["rel-in-progress"]
     [group] = real_redis.xinfo_groups(_KEY)
     assert group["pending"] == 0, "the message in progress is acknowledged"
@@ -246,6 +257,6 @@ def test_a_download_that_hangs_does_not_keep_the_process_alive(real_redis, s3_st
 
     component.process.send_signal(signal.SIGTERM)
 
-    assert component.exit_code(_STOP_LIMIT_S) == 0, component.log
+    assert component.exit_code(_EXIT_WITHIN_S) == 0, component.log
     [group] = real_redis.xinfo_groups(_KEY)
     assert group["pending"] == 1, "the message is delivered again to the next process"

@@ -46,6 +46,9 @@ class _RecordingConsumer:
     def start(self):
         pass
 
+    def stop(self):
+        pass
+
     def refresh_heartbeat(self):
         pass
 
@@ -67,8 +70,8 @@ class _NoopThread:
 
 @pytest.fixture(autouse=True)
 def _signal_handlers_stay_pytests_own():
-    """main() installs handlers for SIGTERM and SIGINT; pytest needs its own back, or
-    Ctrl-C would no longer end the tests."""
+    """main() installs handlers of its own for SIGTERM and SIGINT; pytest needs its own
+    back, or Ctrl-C would no longer end the tests."""
     handlers = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
     yield
     for stop_signal, handler in handlers.items():

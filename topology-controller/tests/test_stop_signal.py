@@ -73,7 +73,7 @@ def _stop_requested() -> StopRequest:
 def test_a_message_that_outlives_the_limit_stays_pending_and_the_process_ends(server, consumer, thread):
     exit_codes = []
 
-    wait_for_end(consumer, thread, _stop_requested(), limit_s=0.05, end_process=exit_codes.append)
+    wait_for_end(consumer.stop, thread, _stop_requested(), limit_s=0.05, end_process=exit_codes.append)
 
     assert exit_codes == [0]
     assert _pending(server) == 1
@@ -83,7 +83,7 @@ def test_a_message_that_finishes_within_the_limit_is_acknowledged_and_main_goes_
     work.finish.set()
     exit_codes = []
 
-    wait_for_end(consumer, thread, _stop_requested(), limit_s=5, end_process=exit_codes.append)
+    wait_for_end(consumer.stop, thread, _stop_requested(), limit_s=5, end_process=exit_codes.append)
 
     assert not thread.is_alive()
     assert _pending(server) == 0

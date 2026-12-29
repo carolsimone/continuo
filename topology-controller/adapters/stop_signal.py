@@ -11,7 +11,6 @@ import signal
 import threading
 from collections.abc import Callable
 from types import FrameType
-from typing import Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -19,9 +18,8 @@ _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 # How long the message in progress may take to finish after a stop signal. The chart
 # accepts a grace period (global.terminationGracePeriodSeconds) of 20 s or more, 30 s by
-# default, after which Kubernetes kills the process: 15 s, which is also the default
-# SHUTDOWN_GRACE of the Go components, leaves the process the time to end by itself under
-# every value the chart accepts.
+# default, after which Kubernetes kills the process: 15 s leaves the process the time to
+# end by itself under every value the chart accepts.
 STOP_LIMIT_S = 15.0
 
 # How often wait_for_end looks for a stop signal. Python runs a signal handler on the main
@@ -29,15 +27,10 @@ STOP_LIMIT_S = 15.0
 _POLL_S = 0.5
 
 
-class StoppableConsumer(Protocol):
-    def stop(self) -> None:
-        """Start no further message and return from the loop once the one in progress ends."""
-        ...
-
-
 def exit_on_stop_signal() -> None:
     """Make a stop signal end the process at once, with exit code 0. For the start of the
-    process, which can wait minutes for Redis: no message is in progress then."""
+    process, which imports its code for a second or more and can wait minutes for Redis: no
+    message is in progress then."""
     def end(_signum: int, _frame: FrameType | None) -> None:
         raise SystemExit(0)
 
@@ -66,15 +59,15 @@ def _handle_stop_signals(handler: Callable[[int, FrameType | None], None]) -> No
 
 
 def wait_for_end(
-    consumer: StoppableConsumer,
+    stop_consumer: Callable[[], None],
     thread: threading.Thread,
     request: StopRequest,
     *,
     limit_s: float = STOP_LIMIT_S,
     end_process: Callable[[int], None] = os._exit,
 ) -> None:
-    """Return once thread, which runs consumer, has ended: by itself, or because a stop
-    signal was noted in request, which stops the consumer.
+    """Return once thread, which runs the consumer, has ended: by itself, or because a stop
+    signal was noted in request and stop_consumer called.
 
     A message still in progress limit_s after the consumer was stopped stays pending, and
     end_process ends the process with exit code 0. That is os._exit, since a normal exit
@@ -84,7 +77,7 @@ def wait_for_end(
     if request.signal_name is None:
         return
     logger.info("stopping: no further message is started", extra={"signal": request.signal_name, "limit_s": limit_s})
-    consumer.stop()
+    stop_consumer()
     thread.join(timeout=limit_s)
     if thread.is_alive():
         logger.warning("stopped: the message in progress did not finish in time and stays pending",

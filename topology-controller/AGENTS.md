@@ -62,5 +62,6 @@ The component is its container's main process: after a code change, `docker comp
 ## Stop
 
 On `SIGTERM` or `SIGINT` the consumer starts no further message, the one in progress gets 15 s to finish, and the process ends with exit code 0 (`docs/arch/components/topology-controller.md`, "Stop").
-A message that is not acknowledged by then stays pending and is delivered again.
+A message that is not acknowledged by then stays pending and is delivered again, and one the consumer was given but did not start is given back, so the next process takes it at once.
+`main.py` installs the first signal handler before its other imports, so nothing heavy is imported above that line.
 Code that waits inside `Consumer` waits with `Consumer._wait`, never with `time.sleep`, so a stop ends the wait.

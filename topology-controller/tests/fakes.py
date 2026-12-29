@@ -383,7 +383,10 @@ class FakeRedisStreams:
 
     def xgroup_create(self, name: str, groupname: str, id: str = "$", mkstream: bool = False) -> bool:
         assert mkstream and id == "0", "the fake creates a group with its stream, from the first entry on"
-        self._streams.setdefault(name, _Stream()).groups[groupname] = _Group()
+        groups = self._streams.setdefault(name, _Stream()).groups
+        if groupname in groups:
+            raise redis.exceptions.ResponseError("BUSYGROUP Consumer Group name already exists")
+        groups[groupname] = _Group()
         return True
 
     def xadd(self, name: str, fields: dict, nomkstream: bool = False) -> bytes | None:
@@ -419,7 +422,10 @@ class FakeRedisStreams:
         return [[name.encode(), new]]
 
     def xack(self, name: str, groupname: str, *ids: bytes) -> int:
-        pending = self._group(name, groupname).pending
+        stream = self._streams.get(name)
+        if stream is None or groupname not in stream.groups:
+            return 0
+        pending = stream.groups[groupname].pending
         return sum(pending.pop(msg_id, None) is not None for msg_id in ids)
 
     def xpending_range(self, name: str, groupname: str, min: bytes | str, max: bytes | str, count: int) -> list[dict]:

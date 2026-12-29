@@ -1,6 +1,14 @@
 import logging
 import sys
 import threading
+
+from adapters.stop_signal import StopRequest, exit_on_stop_signal, wait_for_end
+
+# Before the imports below, which take a second or more: until the consumer runs,
+# a stop signal ends the process where it is.
+if __name__ == "__main__":
+    exit_on_stop_signal()
+
 import redis
 from config.config import (
     REDIS_URL,
@@ -34,7 +42,6 @@ from adapters.redis.fence import check_permission_fence
 from adapters.redis.release_requested_binding import parse_release_requested
 from adapters.sealed_object import SealedObjects
 from adapters.sources.s3 import S3Source
-from adapters.stop_signal import StopRequest, exit_on_stop_signal, wait_for_end
 from adapters.topology_artifact_writer import TopologyArtifactWriter
 from config.secrets import EnvOrFileCredentialProvider, read_secret
 from service.candidate_manifest_handler import CandidateManifestHandler
@@ -46,8 +53,6 @@ logger = logging.getLogger(__name__)
 
 
 def main() -> None:
-    # Until the consumer runs, a stop signal ends the process where it is.
-    exit_on_stop_signal()
     # The root logger writes JSON lines at the level LOG_LEVEL names;
     # log_level() refuses an unknown name, which stops the process before
     # anything else starts.
@@ -196,7 +201,7 @@ def main() -> None:
 
     # The main thread waits here until the consumer loop ends, or until SIGTERM
     # or SIGINT stops it.
-    wait_for_end(candidate_consumer, candidate_thread, stop_request)
+    wait_for_end(candidate_consumer.stop, candidate_thread, stop_request)
     if consumer_failures:
         sys.exit(1)
 

@@ -63,8 +63,9 @@ const (
 	ontologyReleaseBudget = 2 * time.Minute
 
 	// ontologySwitchBudget bounds the three components restarting and answering
-	// their health checks together. Measured on a Mac: 22 s, of which 20 s are
-	// topology-controller's grace (containerStopGrace), which it uses up.
+	// their health checks together. A component with no message in progress ends
+	// within seconds of its SIGTERM, and any other one is killed after
+	// containerStopGrace.
 	ontologySwitchBudget = 2 * time.Minute
 
 	// ontologyContractsBudget bounds catalog reading a promoted release: the

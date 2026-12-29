@@ -43,6 +43,15 @@ def test_the_groups_of_a_missing_key_answer_no_such_key(redis_streams):
         redis_streams.xinfo_groups(_KEY)
 
 
+def test_a_group_that_exists_is_not_created_again(group):
+    with pytest.raises(redis.exceptions.ResponseError, match="BUSYGROUP"):
+        group.xgroup_create(_KEY, _GROUP, id="0", mkstream=True)
+
+
+def test_an_acknowledgement_on_a_missing_group_counts_nothing(redis_streams):
+    assert redis_streams.xack(_KEY, _GROUP, b"1-0") == 0
+
+
 def test_an_append_that_may_not_create_the_stream_answers_nothing_on_a_missing_key(redis_streams):
     assert redis_streams.xadd(_KEY, {"payload": "a"}, nomkstream=True) is None
 
