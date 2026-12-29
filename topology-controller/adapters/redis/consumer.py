@@ -1,5 +1,5 @@
 import logging
-import threading
+import queue
 import time
 import uuid
 from collections.abc import Callable
@@ -140,22 +140,31 @@ class Consumer:
         # outage" (heartbeat keeps advancing) apart from "the loop stopped
         # running" (heartbeat goes and stays stale) — see adapters/health.
         self.last_heartbeat = time.monotonic()
-        # Set once by stop(), which another thread calls.
-        self._stopping = threading.Event()
+        # Written by stop(). A SimpleQueue ends the waits, not a threading.Event,
+        # whose set() takes a lock that a second signal would wait for forever.
+        self._stopping = False
+        self._wake: queue.SimpleQueue[None] = queue.SimpleQueue()
 
     def stop(self) -> None:
         """Make start() return once the message in progress, if any, is over.
+        Another thread or a signal handler calls it, as often as it likes.
 
         No other message is started: one of the same batch or page stays
         pending, as does a message in progress that waits out an outage or a
         failing dead-letter write. The next process's reclaim sweep takes them.
         A read that already waits for messages ends within its one-second block,
         and what it is given in that second stays pending too."""
-        self._stopping.set()
+        self._stopping = True
+        self._wake.put(None)
 
     def _wait(self, seconds: float) -> None:
         """Wait, but no longer once stop() is called."""
-        self._stopping.wait(seconds)
+        if self._stopping:
+            return
+        try:
+            self._wake.get(timeout=seconds)
+        except queue.Empty:
+            pass
 
     def refresh_heartbeat(self) -> None:
         """Mark the consumer alive now. A message handler calls it between the
@@ -179,7 +188,7 @@ class Consumer:
         deadline = time.monotonic() + _STARTUP_TIMEOUT_S
         delay = _STARTUP_INITIAL_DELAY_S
         attempt = 0
-        while not self._stopping.is_set():
+        while not self._stopping:
             attempt += 1
             self.last_heartbeat = time.monotonic()
             unreachable = None
@@ -240,7 +249,7 @@ class Consumer:
         self._in_hand = {(key, as_text(msg_id)): msg_id for key, msg_id, _ in batch}
         try:
             for key, msg_id, msg_fields in batch:
-                if self._stopping.is_set():
+                if self._stopping:
                     logger.info("Consumer stopping: %d messages not started stay pending", len(self._in_hand))
                     break
                 self._dispatch(key, msg_id, msg_fields)
@@ -293,7 +302,7 @@ class Consumer:
                     )
                     self._observer.paused(self._stream, self._group)
                     self._pause(msg_id, delay)
-                    if self._stopping.is_set():
+                    if self._stopping:
                         return
                     continue
                 deliveries = self._deliveries(key, msg_id)
@@ -362,7 +371,7 @@ class Consumer:
         refreshes the heartbeat and holds the messages in hand (see _hold), so a
         peer's reclaim sweep takes none of them mid-wait."""
         remaining = seconds
-        while remaining > 0 and not self._stopping.is_set():
+        while remaining > 0 and not self._stopping:
             self.last_heartbeat = time.monotonic()
             self._hold(msg_id)
             step = min(remaining, _PAUSE_SLICE_S)
@@ -412,7 +421,7 @@ class Consumer:
                 logger.error("Dead-letter write failed — message stays pending: message_id=%s retry_in=%.0fs: %s",
                              text_id, delay, write_exc)
                 self._pause(msg_id, delay)
-                if self._stopping.is_set():
+                if self._stopping:
                     return
         logger.error("%s: stream=%s group=%s message_id=%s failure_kind=%s deliveries=%d dead_letter_event_id=%s error=%s",
                      LOG_DEAD_LETTERED, self._stream, self._group, text_id, kind, deliveries, fields["event_id"], error)
@@ -447,7 +456,7 @@ class Consumer:
         Once stop() is called no further page is claimed.
         """
         cursor = "0-0"
-        while not self._stopping.is_set():
+        while not self._stopping:
             result = self._redis.xautoclaim(
                 self._key,
                 self._group,
@@ -465,13 +474,13 @@ class Consumer:
         """Handle the stream's messages until stop() is called."""
         logger.info("Consumer starting", extra={"consumer_name": self._name, "stream": self._stream})
         self._await_group()
-        if self._stopping.is_set():
+        if self._stopping:
             return
         logger.info("Consumer reading", extra={"stream": self._stream, "key": self._key, "group": self._group})
-        while not self._stopping.is_set():
+        while not self._stopping:
             try:
                 self._reclaim_stale_pending()
-                if not self._stopping.is_set():
+                if not self._stopping:
                     self._consume_once()
             except Exception as e:
                 if "NOGROUP" in str(e):

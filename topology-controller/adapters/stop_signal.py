@@ -45,14 +45,17 @@ class StopRequest:
     def __init__(self) -> None:
         self.signal_name: str | None = None
 
-    def listen(self) -> None:
-        """Note a stop signal from now on instead of ending the process on it. The handler
-        only sets the name: it can interrupt the main thread anywhere, so it takes no lock
-        and writes no log line."""
-        def note(signum: int, _frame: FrameType | None) -> None:
+    def listen(self, stop_consumer: Callable[[], None]) -> None:
+        """From now on, note a stop signal and call stop_consumer instead of ending the
+        process on it. The handler stops the consumer itself, so no message is started while
+        wait_for_end has yet to see the signal. It can interrupt the main thread anywhere,
+        another handler included, so stop_consumer may take no lock, and it writes no log
+        line."""
+        def stop(signum: int, _frame: FrameType | None) -> None:
             self.signal_name = signal.Signals(signum).name
+            stop_consumer()
 
-        _handle_stop_signals(note)
+        _handle_stop_signals(stop)
 
 
 def _handle_stop_signals(handler: Callable[[int, FrameType | None], None]) -> None:
@@ -61,17 +64,16 @@ def _handle_stop_signals(handler: Callable[[int, FrameType | None], None]) -> No
 
 
 def wait_for_end(
-    stop_consumer: Callable[[], None],
     thread: threading.Thread,
     request: StopRequest,
     *,
     limit_s: float = STOP_LIMIT_S,
     end_process: Callable[[int], None] = os._exit,
 ) -> None:
-    """Return once thread, which runs the consumer, has ended: by itself, or because a stop
-    signal was noted in request and stop_consumer called.
+    """Return once thread, which runs the consumer, has ended: by itself, or because request
+    received a stop signal.
 
-    A message still in progress limit_s after the consumer was stopped stays pending, and
+    A message still in progress limit_s after the signal was seen here stays pending, and
     end_process ends the process with exit code 0. That is os._exit, since a normal exit
     first waits for the threads of an S3 transfer, which can hang as long as the message."""
     while thread.is_alive() and request.signal_name is None:
@@ -79,7 +81,6 @@ def wait_for_end(
     if request.signal_name is None:
         return
     logger.info("stopping: no further message is started", extra={"signal": request.signal_name, "limit_s": limit_s})
-    stop_consumer()
     thread.join(timeout=limit_s)
     if thread.is_alive():
         logger.warning("stopped: the message in progress did not finish in time and stays pending",

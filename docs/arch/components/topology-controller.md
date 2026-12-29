@@ -857,7 +857,7 @@ Python is process 1 of its container, and Linux drops a signal that process 1 ha
 A `SIGTERM` that arrives earlier, while Python itself starts, is dropped, and Kubernetes kills the process once the grace period has passed.
 
 - **While the process starts** (its imports, its checks, and the wait for a Redis that does not answer yet), no message is in progress, so the signal ends the process at once with exit code 0.
-- **Once the consumer thread runs**, the main thread calls `Consumer.stop()` within half a second of the signal and waits up to 15 s (`STOP_LIMIT_S`) for the thread to end.
+- **Once the consumer thread runs**, the signal handler calls `Consumer.stop()`, and the main thread, which looks for the signal every half second, waits up to 15 s (`STOP_LIMIT_S`) for the thread to end.
   - The message in progress may finish, and it settles as at any other time.
   - No other message is started.
     A message of the same batch or reclaim page that was not started stays pending, and so does one that the blocking read (1 s) brings after the signal.

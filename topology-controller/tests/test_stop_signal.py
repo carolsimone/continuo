@@ -4,10 +4,11 @@ main thread runs while the consumer's thread works.
 The tests of wait_for_end run a real Consumer over FakeRedisStreams, and give it a function
 of their own to end the process with: os._exit would end the tests."""
 import pathlib
+import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -69,10 +70,21 @@ def _pending(server) -> int:
     return server.xinfo_groups(_KEY)[0]["pending"]
 
 
-def _stop_requested() -> StopRequest:
+@pytest.fixture
+def send_stop_signal(consumer) -> Iterator[Callable[[], StopRequest]]:
+    """Sends this process a SIGTERM the consumer listens to, and returns what received it."""
+    before = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
     request = StopRequest()
-    request.signal_name = "SIGTERM"
-    return request
+    request.listen(consumer.stop)
+
+    def send() -> StopRequest:
+        signal.raise_signal(signal.SIGTERM)
+        return request
+
+    yield send
+
+    for stop_signal, handler in before.items():
+        signal.signal(stop_signal, handler)
 
 
 def test_a_stop_signal_ends_the_process_where_python_drops_an_exception():
@@ -94,21 +106,34 @@ raise SystemExit("the process went on after the signal")
     assert process.returncode == 0, process.stderr
 
 
-def test_a_message_that_outlives_the_limit_stays_pending_and_the_process_ends(server, consumer, thread):
+def test_a_message_that_outlives_the_limit_stays_pending_and_the_process_ends(server, thread, send_stop_signal):
     exit_codes = []
 
-    wait_for_end(consumer.stop, thread, _stop_requested(), limit_s=0.05, end_process=exit_codes.append)
+    wait_for_end(thread, send_stop_signal(), limit_s=0.05, end_process=exit_codes.append)
 
     assert exit_codes == [0]
     assert _pending(server) == 1
 
 
-def test_a_message_that_finishes_within_the_limit_is_acknowledged_and_main_goes_on(server, consumer, thread, work):
+def test_a_message_that_finishes_within_the_limit_is_acknowledged_and_main_goes_on(server, thread, work, send_stop_signal):
+    request = send_stop_signal()
     work.finish.set()
     exit_codes = []
 
-    wait_for_end(consumer.stop, thread, _stop_requested(), limit_s=5, end_process=exit_codes.append)
+    wait_for_end(thread, request, limit_s=5, end_process=exit_codes.append)
 
     assert not thread.is_alive()
     assert _pending(server) == 0
     assert exit_codes == [], "the process ends by itself once main() returns"
+
+
+def test_the_signal_itself_stops_the_consumer(server, thread, work, send_stop_signal):
+    """No message is started in the time wait_for_end takes to see the signal."""
+    server.xadd(_KEY, {"payload": "b"})
+
+    send_stop_signal()
+    work.finish.set()
+    thread.join(timeout=5)
+
+    assert not thread.is_alive()
+    assert server.xinfo_groups(_KEY)[0]["last-delivered-id"] == b"1-0", "the second message is unread"

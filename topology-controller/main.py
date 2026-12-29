@@ -187,9 +187,10 @@ def main() -> None:
     candidate_thread = threading.Thread(
         target=run_candidate_consumer, daemon=True, name="consumer-release-requested",
     )
-    # From here on a stop signal is noted, and wait_for_end below acts on it.
+    # From here on a stop signal stops the consumer, and wait_for_end below ends
+    # the process.
     stop_request = StopRequest()
-    stop_request.listen()
+    stop_request.listen(candidate_consumer.stop)
     candidate_thread.start()
 
     # Backstop for the consumer loop's own retry-on-error handling: exposes
@@ -201,7 +202,7 @@ def main() -> None:
 
     # The main thread waits here until the consumer loop ends, or until SIGTERM
     # or SIGINT stops it.
-    wait_for_end(candidate_consumer.stop, candidate_thread, stop_request)
+    wait_for_end(candidate_thread, stop_request)
     if consumer_failures:
         sys.exit(1)
 

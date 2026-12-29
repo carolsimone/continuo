@@ -238,7 +238,6 @@ def test_a_stop_signal_lets_the_message_in_progress_finish_and_reads_no_other(
     assert held_store.reached.wait(_START_LIMIT_S), component.log
 
     component.process.send_signal(signal.SIGTERM)
-    component.wait_for_log("stopping: ")
     _request_release(real_redis, s3_store, "rel-after-the-signal")
     held_store.open()
 
@@ -247,6 +246,20 @@ def test_a_stop_signal_lets_the_message_in_progress_finish_and_reads_no_other(
     [group] = real_redis.xinfo_groups(_KEY)
     assert group["pending"] == 0, "the message in progress is acknowledged"
     assert group["last-delivered-id"] == in_progress, "the message that came after the signal is unread"
+
+
+def test_a_message_that_the_waiting_read_brings_right_after_the_signal_is_not_started(
+        real_redis, s3_store, start_component):
+    _create_group(real_redis)
+    real_redis.xgroup_create(key(RELEASE_PARSED_V1), "test", mkstream=True)
+    component = start_component()
+    _wait_until_reading(real_redis)
+
+    component.process.send_signal(signal.SIGTERM)
+    _request_release(real_redis, s3_store, "rel-after-the-signal")
+
+    assert component.exit_code(_EXIT_WITHIN_S) == 0, component.log
+    assert _parsed_releases(real_redis) == []
 
 
 def test_a_download_that_hangs_does_not_keep_the_process_alive(real_redis, s3_store, held_store, start_component):
