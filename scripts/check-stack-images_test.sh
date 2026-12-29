@@ -281,6 +281,14 @@ for entry in '{"image": "other", "changed": $other, "dockerfile": "job/Dockerfil
   publishes "$d" "$api_entry," "$entry"; run "$d"
   assert "a new entry in another form is not passed over: $entry" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
 done
+publishes "$d" "$api_entry"
+sed -i.bak 's|include: \[|&{image: "other", changed: $other, dockerfile: "job/Dockerfile", context: "job"},|' "$d/.github/workflows/deploy.yml"; run "$d"
+assert "an entry on the line that opens the list is not passed over" "[ $rc -ne 0 ] && grep -q 'other' '$tmp/out'"
+sed 's|\[{.*|[|; s|context: "api"}|&]|' "$d/.github/workflows/deploy.yml.bak" > "$d/.github/workflows/deploy.yml"; run "$d"
+assert "an entry on the last entry's line, before the list closes, is not passed over" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
+publishes "$d" "$api_entry"
+sed -i.bak 's|^  \]$|  ] + [{image: "other", changed: $other, dockerfile: "job/Dockerfile", context: "job"}]|' "$d/.github/workflows/deploy.yml"; run "$d"
+assert "a second list joined to the first is not passed over" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
 echo 'jobs: {}' > "$d/.github/workflows/deploy.yml"; run "$d"
 assert "a deploy.yml with no build-publish matrix fails" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
 

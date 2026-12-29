@@ -6,8 +6,9 @@
 #   - with STACK_PULL_REGISTRY and STACK_PULL_TAG it builds nothing, pulls the
 #     image of every target of the chart group and loads each into the kind
 #     cluster under the name the chart gives it, with the tag TAG;
-#   - every image a release publishes that a render of the chart names, at any
-#     tag, is loaded, so the chart names none at a tag of its own;
+#   - every continuo image a render of the chart names at that tag is loaded,
+#     and so is every image a release publishes that it names at any tag, so the
+#     chart names none at a tag of its own;
 #   - without them it builds the chart group and loads the same images;
 #   - an image it cannot pull or build, a load kind refuses and a TAG that is
 #     not set each fail it, and nothing is loaded when an image is missing;
@@ -84,8 +85,8 @@ assert "the image named dbt is continuo-dbt" "grep -qx 'pull ghcr.io/acme/ci-ima
 loaded > "$tmp/loaded"
 published="$(sed -nE 's/^.*(continuo-[a-z0-9-]+):ci-42$/\1/p' "$tmp/want" | paste -sd '|' -)"
 helm template continuo "${REPO}/deploy/continuo" --set global.imageTag=ci-42 2>"$tmp/out" \
-  | grep -oE "[a-z0-9./-]*(${published}):[A-Za-z0-9._-]+" | sort -u > "$tmp/rendered"
-assert "every image a release publishes that the chart names is loaded" "[ -s '$tmp/rendered' ] && [ -z \"\$(comm -23 '$tmp/rendered' '$tmp/loaded')\" ]"
+  | grep -oE "[a-z0-9./-]*(continuo-[a-z0-9-]+:ci-42|(${published}):[A-Za-z0-9._-]+)" | sort -u > "$tmp/rendered"
+assert "every image the chart names at the tag, or that a release publishes, is loaded" "[ -s '$tmp/rendered' ] && [ -z \"\$(comm -23 '$tmp/rendered' '$tmp/loaded')\" ]"
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 STUB_MISSING=ghcr.io/acme/ci-images:ui-run-42
 assert "an image of the run that is gone fails it, naming the image" "[ $rc -ne 0 ] && grep -q 'ghcr.io/acme/ci-images:ui-run-42' '$tmp/out'"

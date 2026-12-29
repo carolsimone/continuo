@@ -538,8 +538,9 @@ test-topology:
 # fails it, and one of continuo's own component images is out of its scope.
 # install-test/load-chart-images_test.sh runs the step of ci-sharded.yml that
 # loads the run's images into the install test's kind cluster, against a stub
-# docker and kind: every image a render of the chart names is loaded, pulled
-# from the images job or built, and a missing one fails it with nothing loaded.
+# docker and kind: every image a release publishes that a render of the chart
+# names is loaded, pulled from the images job or built, and a missing one fails
+# it with nothing loaded.
 # release/open-site-bump-pr_test.sh runs the script that opens the site's
 # chart-pin pull request against a local bare repository and a stub gh: the
 # one-line edit, the branch, the commit's sign-off and trailers, the pull

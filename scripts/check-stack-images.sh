@@ -68,7 +68,7 @@ registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
 published() {
   local deploy="$DIR/.github/workflows/deploy.yml" include rows
   [ -f "$deploy" ] || { echo "check-stack-images: ${DIR} has no .github/workflows/deploy.yml, which names the images a release publishes" >&2; return 1; }
-  include="$(awk '/include: \[/ { on = 1; next } on && /^[[:space:]]*\]/ { exit } on && NF' "$deploy")"
+  include="$(awk '/include: \[/ { on = 1; sub(/^.*include: \[/, "") } on && /^[[:space:]]*\],?[[:space:]]*$/ { exit } on && NF' "$deploy")"
   rows="$(sed -nE 's/^ *\{image: "([^"]+)", changed: [^,]+, dockerfile: "([^"]+)", context: "([^"]+)"\},?$/\1|\2|\3/p' <<<"$include")"
   if [ -z "$rows" ] || [ "$(grep -c . <<<"$rows")" -ne "$(grep -c . <<<"$include")" ]; then
     echo "check-stack-images: could not read every image of the build-publish matrix in ${deploy}; write each on its own line as: {image: \"<name>\", changed: <flag>, dockerfile: \"<path>\", context: \"<path>\"}" >&2

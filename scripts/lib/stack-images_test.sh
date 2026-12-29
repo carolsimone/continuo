@@ -115,7 +115,7 @@ run BUILD_BATCH=5
 assert "BUILD_BATCH sets how many targets a bake run builds" "[ $rc -eq 0 ] && [ \$(bakes | wc -l) -eq $(( (stack_targets + 4) / 5 )) ]"
 
 run BUILD_BATCH=0
-assert "a BUILD_BATCH that is not a positive number fails before it builds" "[ $rc -ne 0 ] && ! grep -q '^build' '$tmp/log'"
+assert "a BUILD_BATCH that is not a positive number fails before it builds, naming it" "[ $rc -ne 0 ] && ! grep -q '^build' '$tmp/log' && grep -q 'BUILD_BATCH must be a positive whole number, got 0' '$tmp/out'"
 
 run COMPOSE_PROFILES=trino-seed-load
 assert "with a compose profile on, it builds the profile's services with compose too" "[ $rc -eq 0 ] && grep -q '^compose build seed-load-tests$' '$tmp/log'"
@@ -243,5 +243,11 @@ assert "stack_group_images in pull mode pulls and tags the two test images and b
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=
 assert "stack_group_images with a pull registry and no tag fails" "[ $rc -ne 0 ] && ! grep -q '^pull\\|^build' '$tmp/log'"
+
+mkdir "$tmp/empty"
+printf 'name: empty\nservices:\n  redis:\n    image: redis:7\n' > "$tmp/empty/docker-compose.yml"
+printf 'group "none" { targets = [] }\n' > "$tmp/empty/docker-bake.hcl"
+REPO="$tmp/empty" STACK_GROUP=none run
+assert "stack_group_images fails on a group with no target, naming the group" "[ $rc -ne 0 ] && grep -q \"docker-bake.hcl's none group names no target\" '$tmp/out'"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi
