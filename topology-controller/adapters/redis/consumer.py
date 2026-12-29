@@ -1,4 +1,5 @@
 import logging
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -139,6 +140,22 @@ class Consumer:
         # outage" (heartbeat keeps advancing) apart from "the loop stopped
         # running" (heartbeat goes and stays stale) — see adapters/health.
         self.last_heartbeat = time.monotonic()
+        # Set once by stop(), which another thread calls.
+        self._stopping = threading.Event()
+
+    def stop(self) -> None:
+        """Make start() return once the message in progress, if any, is over.
+
+        No other message is started: one of the same batch or page stays
+        pending, as does a message in progress that waits out an outage or a
+        failing dead-letter write. The next process's reclaim sweep takes them.
+        A read that already waits for messages ends within its one-second block,
+        and what it is given in that second stays pending too."""
+        self._stopping.set()
+
+    def _wait(self, seconds: float) -> None:
+        """Wait, but no longer once stop() is called."""
+        self._stopping.wait(seconds)
 
     def refresh_heartbeat(self) -> None:
         """Mark the consumer alive now. A message handler calls it between the
@@ -147,7 +164,8 @@ class Consumer:
         self.last_heartbeat = time.monotonic()
 
     def _await_group(self) -> None:
-        """Return once the consumer group exists on the prefixed key.
+        """Return once the consumer group exists on the prefixed key, or once
+        stop() is called.
 
         The consumer never creates the group. It polls until the prefixed key
         of its stream holds the group, advancing the heartbeat on every poll.
@@ -161,7 +179,7 @@ class Consumer:
         deadline = time.monotonic() + _STARTUP_TIMEOUT_S
         delay = _STARTUP_INITIAL_DELAY_S
         attempt = 0
-        while True:
+        while not self._stopping.is_set():
             attempt += 1
             self.last_heartbeat = time.monotonic()
             unreachable = None
@@ -196,7 +214,7 @@ class Consumer:
                     "Consumer group does not exist yet, waiting for the streams-init step: "
                     "group=%s key=%s retry_in=%.0fs", self._group, self._key, delay,
                 )
-            time.sleep(delay)
+            self._wait(delay)
             delay = min(delay * 2, _STARTUP_MAX_DELAY_S)
 
     def _holds_group(self, key: str) -> bool:
@@ -217,10 +235,14 @@ class Consumer:
         or a page it has just claimed, key being the one the message came from. Every message is in hand from now until it
         settles, so a pause on one of them holds the ones still waiting behind it
         and none that already settled. The set is empty again when the batch
-        ends, also when it ends on an exception."""
+        ends, also when it ends on an exception. Once stop() is called the
+        messages not started yet are left pending."""
         self._in_hand = {(key, as_text(msg_id)): msg_id for key, msg_id, _ in batch}
         try:
             for key, msg_id, msg_fields in batch:
+                if self._stopping.is_set():
+                    logger.info("Consumer stopping: %d messages not started stay pending", len(self._in_hand))
+                    break
                 self._dispatch(key, msg_id, msg_fields)
         finally:
             self._in_hand.clear()
@@ -250,8 +272,9 @@ class Consumer:
         ACKed. On a permanent error, or a transient error on its
         _MAX_DELIVERIES-th delivery, it is dead-lettered and then ACKed.
         Otherwise it stays pending for the next sweep. An infrastructure error
-        is retried in place, without counting a delivery (see _pause). A failed
-        ACK leaves the message pending and never aborts the batch."""
+        is retried in place, without counting a delivery (see _pause), until
+        stop() is called, which leaves the message pending. A failed ACK leaves
+        the message pending and never aborts the batch."""
         text_id = as_text(msg_id)
         pauses = 0
         while True:
@@ -270,6 +293,8 @@ class Consumer:
                     )
                     self._observer.paused(self._stream, self._group)
                     self._pause(msg_id, delay)
+                    if self._stopping.is_set():
+                        return
                     continue
                 deliveries = self._deliveries(key, msg_id)
                 if cls is ErrorClass.PERMANENT:
@@ -333,15 +358,15 @@ class Consumer:
 
     def _pause(self, msg_id, seconds: float) -> None:
         """Wait out an infrastructure error, or a failing dead-letter write, on
-        msg_id. Every _PAUSE_SLICE_S it refreshes the heartbeat and holds the
-        messages in hand (see _hold), so a peer's reclaim sweep takes none of
-        them mid-wait."""
+        msg_id, but no longer once stop() is called. Every _PAUSE_SLICE_S it
+        refreshes the heartbeat and holds the messages in hand (see _hold), so a
+        peer's reclaim sweep takes none of them mid-wait."""
         remaining = seconds
-        while remaining > 0:
+        while remaining > 0 and not self._stopping.is_set():
             self.last_heartbeat = time.monotonic()
             self._hold(msg_id)
             step = min(remaining, _PAUSE_SLICE_S)
-            time.sleep(step)
+            self._wait(step)
             remaining -= step
 
     def _hold(self, paused_id) -> None:
@@ -368,7 +393,7 @@ class Consumer:
                              deliveries: int) -> None:
         """Write the dead letter, then ACK. While the write fails the message
         stays pending and the consumer pauses, retrying the write, never the
-        handler."""
+        handler. Once stop() is called a failed write is not retried."""
         text_id = as_text(msg_id)
         # The exception type stays in the text: str(KeyError("s3_uri")) alone
         # is just "'s3_uri'".
@@ -387,6 +412,8 @@ class Consumer:
                 logger.error("Dead-letter write failed — message stays pending: message_id=%s retry_in=%.0fs: %s",
                              text_id, delay, write_exc)
                 self._pause(msg_id, delay)
+                if self._stopping.is_set():
+                    return
         logger.error("%s: stream=%s group=%s message_id=%s failure_kind=%s deliveries=%d dead_letter_event_id=%s error=%s",
                      LOG_DEAD_LETTERED, self._stream, self._group, text_id, kind, deliveries, fields["event_id"], error)
         self._observer.dead_lettered(self._stream, self._group, kind.value)
@@ -417,9 +444,10 @@ class Consumer:
         sweeps the PEL across all consumers, re-delivering anything idle past the
         reclaim window so a transient failure is retried instead of stranding the
         release. Messages that still fail are left pending for the next sweep.
+        Once stop() is called no further page is claimed.
         """
         cursor = "0-0"
-        while True:
+        while not self._stopping.is_set():
             result = self._redis.xautoclaim(
                 self._key,
                 self._group,
@@ -434,13 +462,17 @@ class Consumer:
                 break
 
     def start(self) -> None:
+        """Handle the stream's messages until stop() is called."""
         logger.info("Consumer starting", extra={"consumer_name": self._name, "stream": self._stream})
         self._await_group()
+        if self._stopping.is_set():
+            return
         logger.info("Consumer reading", extra={"stream": self._stream, "key": self._key, "group": self._group})
-        while True:
+        while not self._stopping.is_set():
             try:
                 self._reclaim_stale_pending()
-                self._consume_once()
+                if not self._stopping.is_set():
+                    self._consume_once()
             except Exception as e:
                 if "NOGROUP" in str(e):
                     # The group was removed while the consumer ran. Only the
@@ -458,7 +490,7 @@ class Consumer:
                 # pkg/redis/streamconsumer.go Start()): log, retry, flat
                 # backoff, no distinction between error types at this level.
                 logger.exception("Consumer loop error: %s", e)
-                time.sleep(3)
+                self._wait(3)
             finally:
                 # Every pass through the loop — whether it succeeded or hit a
                 # handled error above — proves the loop is still alive and

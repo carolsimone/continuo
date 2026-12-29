@@ -3,9 +3,13 @@ import gzip
 import hashlib
 import io
 import json
+import sys
+import time
+from dataclasses import dataclass, field
 from unittest.mock import MagicMock, create_autospec
 
 import botocore.exceptions
+import redis.exceptions
 
 from adapters.code_bundle_uploader import CodeBundleUploader
 from adapters.contract_bundle_writer import ContractBundleWriter
@@ -331,3 +335,129 @@ class FakeS3:
             raise client_error("PreconditionFailed", 412, "PutObject")
         self.objects[(Bucket, Key)] = Body
         return {}
+
+
+@dataclass
+class _Pending:
+    """One entry of a group's pending list."""
+    consumer: str
+    delivered_at: float
+    deliveries: int = 1
+
+    @property
+    def idle_ms(self) -> int:
+        return int((time.monotonic() - self.delivered_at) * 1000)
+
+
+@dataclass
+class _Group:
+    last_delivered: int = 0
+    pending: dict[bytes, _Pending] = field(default_factory=dict)
+
+
+@dataclass
+class _Stream:
+    entries: dict[bytes, dict[bytes, bytes]] = field(default_factory=dict)
+    groups: dict[str, _Group] = field(default_factory=dict)
+
+
+class FakeRedisStreams:
+    """The stream commands the consumer and the producers send, over dicts, answering as
+    redis-py answers with decode_responses=False. tests/test_fake_redis_contract.py holds
+    these answers to a real Redis's. An entry's idle time runs with the real clock, and a
+    test ages an entry with xclaim(idle=...), as it would on a real Redis."""
+
+    def __init__(self) -> None:
+        self._streams: dict[str, _Stream] = {}
+
+    def _group(self, name: str, group: str) -> _Group:
+        stream = self._streams.get(name)
+        if stream is None or group not in stream.groups:
+            raise redis.exceptions.ResponseError(f"NOGROUP No such key '{name}' or consumer group '{group}'")
+        return stream.groups[group]
+
+    def _claim(self, entry: _Pending, consumer: str, *, counted: bool, idle_ms: int = 0) -> None:
+        entry.consumer = consumer
+        entry.delivered_at = time.monotonic() - idle_ms / 1000
+        entry.deliveries += counted
+
+    def xgroup_create(self, name: str, groupname: str, id: str = "$", mkstream: bool = False) -> bool:
+        assert mkstream and id == "0", "the fake creates a group with its stream, from the first entry on"
+        self._streams.setdefault(name, _Stream()).groups[groupname] = _Group()
+        return True
+
+    def xadd(self, name: str, fields: dict, nomkstream: bool = False) -> bytes | None:
+        if name not in self._streams:
+            if nomkstream:
+                return None
+            self._streams[name] = _Stream()
+        entries = self._streams[name].entries
+        msg_id = f"{len(entries) + 1}-0".encode()
+        entries[msg_id] = {k.encode(): v if isinstance(v, bytes) else str(v).encode() for k, v in fields.items()}
+        return msg_id
+
+    def xinfo_groups(self, name: str) -> list[dict]:
+        if name not in self._streams:
+            raise redis.exceptions.ResponseError("no such key")
+        return [
+            {"name": group_name.encode(), "pending": len(group.pending),
+             "last-delivered-id": f"{group.last_delivered}-0".encode()}
+            for group_name, group in self._streams[name].groups.items()
+        ]
+
+    def xreadgroup(self, groupname: str, consumername: str, streams: dict[str, str], count: int, block: int) -> list:
+        [(name, start)] = streams.items()
+        assert start == ">", "the fake serves only entries no consumer was given yet"
+        group = self._group(name, groupname)
+        new = list(self._streams[name].entries.items())[group.last_delivered:][:count]
+        if not new:
+            time.sleep(min(block, 10) / 1000)
+            return []
+        for msg_id, _ in new:
+            group.pending[msg_id] = _Pending(consumername, time.monotonic())
+        group.last_delivered += len(new)
+        return [[name.encode(), new]]
+
+    def xack(self, name: str, groupname: str, *ids: bytes) -> int:
+        pending = self._group(name, groupname).pending
+        return sum(pending.pop(msg_id, None) is not None for msg_id in ids)
+
+    def xpending_range(self, name: str, groupname: str, min: bytes | str, max: bytes | str, count: int) -> list[dict]:
+        first, last = (_sequence(bound, open_end) for bound, open_end in ((min, 0), (max, sys.maxsize)))
+        return [
+            {"message_id": msg_id, "consumer": entry.consumer.encode(), "time_since_delivered": entry.idle_ms,
+             "times_delivered": entry.deliveries}
+            for msg_id, entry in self._group(name, groupname).pending.items() if first <= _sequence(msg_id) <= last
+        ][:count]
+
+    def xclaim(self, name: str, groupname: str, consumername: str, min_idle_time: int, message_ids: list[bytes],
+               idle: int = 0, justid: bool = False) -> list:
+        pending = self._group(name, groupname).pending
+        claimed = [i for i in message_ids if i in pending and pending[i].idle_ms >= min_idle_time]
+        for msg_id in claimed:
+            self._claim(pending[msg_id], consumername, counted=not justid, idle_ms=idle)
+        return claimed if justid else [(i, self._streams[name].entries[i]) for i in claimed]
+
+    def xautoclaim(self, name: str, groupname: str, consumername: str, min_idle_time: int, start_id: bytes | str,
+                   count: int) -> list:
+        pending = self._group(name, groupname).pending
+        claimed: list[bytes] = []
+        for msg_id, entry in pending.items():
+            if _sequence(msg_id) < _sequence(start_id):
+                continue
+            if len(claimed) == count:
+                cursor = msg_id
+                break
+            if entry.idle_ms >= min_idle_time:
+                self._claim(entry, consumername, counted=True)
+                claimed.append(msg_id)
+        else:
+            cursor = b"0-0"
+        return [cursor, [(i, self._streams[name].entries[i]) for i in claimed], []]
+
+
+def _sequence(msg_id: bytes | str, open_end: int = 0) -> int:
+    """The number of an id of FakeRedisStreams, `<number>-0`, or open_end for the open ends
+    "-" and "+" of a range."""
+    text = msg_id.decode() if isinstance(msg_id, bytes) else msg_id
+    return open_end if text in ("-", "+") else int(text.split("-")[0])

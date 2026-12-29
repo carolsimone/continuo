@@ -34,6 +34,7 @@ from adapters.redis.fence import check_permission_fence
 from adapters.redis.release_requested_binding import parse_release_requested
 from adapters.sealed_object import SealedObjects
 from adapters.sources.s3 import S3Source
+from adapters.stop_signal import StopRequest, exit_on_stop_signal, wait_for_end
 from adapters.topology_artifact_writer import TopologyArtifactWriter
 from config.secrets import EnvOrFileCredentialProvider, read_secret
 from service.candidate_manifest_handler import CandidateManifestHandler
@@ -45,6 +46,8 @@ logger = logging.getLogger(__name__)
 
 
 def main() -> None:
+    # Until the consumer runs, a stop signal ends the process where it is.
+    exit_on_stop_signal()
     # The root logger writes JSON lines at the level LOG_LEVEL names;
     # log_level() refuses an unknown name, which stops the process before
     # anything else starts.
@@ -179,6 +182,9 @@ def main() -> None:
     candidate_thread = threading.Thread(
         target=run_candidate_consumer, daemon=True, name="consumer-release-requested",
     )
+    # From here on a stop signal is noted, and wait_for_end below acts on it.
+    stop_request = StopRequest()
+    stop_request.listen()
     candidate_thread.start()
 
     # Backstop for the consumer loop's own retry-on-error handling: exposes
@@ -188,9 +194,9 @@ def main() -> None:
     # restarts the pod instead of it running "1/1 Ready" while silently dead.
     start_health_server(health_server, candidate_consumer, candidate_thread)
 
-    # Park the main thread on the candidate consumer loop; on SIGTERM the
-    # process exits and the daemon thread is abandoned.
-    candidate_thread.join()
+    # The main thread waits here until the consumer loop ends, or until SIGTERM
+    # or SIGINT stops it.
+    wait_for_end(candidate_consumer, candidate_thread, stop_request)
     if consumer_failures:
         sys.exit(1)
 

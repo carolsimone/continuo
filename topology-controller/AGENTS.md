@@ -50,8 +50,17 @@ The handler tests run three of the S3 adapters `main.py` builds (`CodeBundleUplo
 `tests/test_fake_s3_contract.py` holds `FakeS3` to a real S3 store: each case runs with the same assertions against `FakeS3` and against the store that `S3_ENDPOINT_URL` and `S3_BUCKET` name (the stack's MinIO, in the test container).
 Its store's run is skipped when either variable is unset, and fails instead when `REQUIRE_TEST_DEPS` is set to anything but empty or `0`, as `topology-controller-tests` sets it; a store that is named but out of reach fails the run either way.
 `FakeClock` and `ScriptedMemoryProbe` have no contract test, because a test cannot control the time or the resident memory their real adapters (`adapters/process.py`) read.
+The tests that need Redis use the one `TEST_REDIS_URL` names, under the same skip-or-fail rule: `topology-controller-tests` names database 9 of the stack's Redis and its default user, so the tests create the component's streams where the running component does not read them, and a URL that names database 0 fails them.
+`tests/test_fake_redis_contract.py` holds `FakeRedisStreams` (`tests/fakes.py`), the stream commands the consumer sends, to that Redis.
+`tests/test_stop_signal_integration.py` runs `main.py` as a process of its own and checks its exit code after a stop signal.
 The component is its container's main process: after a code change, `docker compose up -d --build topology-controller` builds its production image again and starts it, and `docker compose logs topology-controller` prints its log.
 
 ## Ports
 
 `main()` binds the metrics and health ports before it creates its Redis and S3 clients, and serves the health port once its consumer runs (`docs/arch/04-component-ownership.md`, "Port Binding Convention").
+
+## Stop
+
+On `SIGTERM` or `SIGINT` the consumer starts no further message, the one in progress gets 15 s to finish, and the process ends with exit code 0 (`docs/arch/components/topology-controller.md`, "Stop").
+A message that is not acknowledged by then stays pending and is delivered again.
+Code that waits inside `Consumer` waits with `Consumer._wait`, never with `time.sleep`, so a stop ends the wait.
