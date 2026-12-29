@@ -201,12 +201,13 @@ build cache in `ghcr.io/<owner>/continuo-ci-cache:<target>`, so a run reuses
 the layers of the runs before it; it writes nothing to the GitHub Actions
 cache. The `expire-images` job then deletes the images older than three days, and the
 cache versions a newer push left untagged three days ago or more
-(`scripts/ci-expire-images.sh`); no shard waits for it. A shard re-run more
-than three days after its run finds no images and needs every job of the run
-re-run. A pull request
+(`scripts/ci-expire-images.sh`); no shard waits for it. A shard or an
+`install` job re-run more than three days after its run finds no images and
+needs every job of the run re-run. A pull request
 from a fork, and any run Dependabot starts, gets a read-only token and pushes
 nothing: the `images` job leaves
-its outputs empty and each shard builds its own images in `setup.sh`.
+its outputs empty, each shard builds its own images in `setup.sh`, and each
+`install` job builds the ones the chart names.
 
 The same images also install the chart `deploy/continuo`: the three `install`
 jobs, which run beside the shards, load the `chart` group of `docker-bake.hcl`

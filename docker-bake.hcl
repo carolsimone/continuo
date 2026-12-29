@@ -1,7 +1,8 @@
 # Every image of the local stack, built with `docker buildx bake` on top of
 # docker-compose.yml, whose build services bake reads as targets of the same
 # name. scripts/lib/stack-images.sh runs it; scripts/check-stack-images.sh
-# (make guards) holds this file to docker-compose.yml.
+# (make guards) holds this file to docker-compose.yml and to the images
+# .github/workflows/deploy.yml publishes.
 #
 # Groups:
 #   - provision: the images tests/e2e/provision-k8s-test-env.sh loads into

@@ -1,9 +1,10 @@
 name: install-test
 
-# The checks of the charts deploy/continuo and deploy/continuo-worker that need
-# no image of the pull request: the lint across every supported values
-# topology, the datastore images' anonymous pull, and the migrations image's
-# login handling. It runs on pull requests that touch what those jobs read.
+# The checks of the charts deploy/continuo and deploy/continuo-worker that
+# install nothing: the lint across every supported values topology, the
+# datastore images' anonymous pull, and the login handling of the migrations
+# image, which that job builds. It runs on pull requests that touch the charts,
+# the release scripts or the files those jobs check.
 #
 # It is also the install gate release.yml calls with the release's image tag:
 # then the install job installs deploy/continuo with the published images on a
@@ -33,8 +34,9 @@ on:
       - 'db/logins/**'
       - 'db/test/**'
       - 'db/Dockerfile.migrate'
-      # lint.sh checks its syntax.
-      - 'scripts/release/retag-images.sh'
+      # lint.sh reads the images a release publishes from scripts/release/lib
+      # and checks the syntax of retag-images.sh.
+      - 'scripts/release/**'
       # changelog-check.sh requires a CHANGELOG.md line naming a new
       # continuo-contracts pin.
       - 'topology-controller/pyproject.toml'
@@ -103,8 +105,8 @@ jobs:
   datastore-images-anon-pullable:
     # A datastore image the bundled chart or docker-compose pulls without
     # credentials must be anonymously reachable — MinIO gated its registry
-    # under a static pin once, and this catches that class before the 20-minute
-    # install job. GitHub-hosted and anonymous, matching this file's no-secrets
+    # under a static pin once, and this names the image in seconds, where an
+    # install would time out on it. GitHub-hosted and anonymous, matching this file's no-secrets
     # design; helm and docker buildx are both preinstalled on the runner.
     runs-on: ubuntu-latest
     timeout-minutes: 5

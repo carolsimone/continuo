@@ -39,18 +39,26 @@ prefix="$(global_value imageRepositoryPrefix)"
 : "${prefix:?could not read global.imageRepositoryPrefix from $VALUES}"
 image_base="${registry:+${registry}/}${prefix}/continuo"
 
-names="$(continuo_images)"
-stack_group_images "$PWD" chart
+# continuo_images fails on a list that names no image, without a word.
+names="$(continuo_images || true)"
+[ -n "$names" ] || { echo "load-chart-images: scripts/release/continuo-images.txt names no image" >&2; exit 1; }
 
+# The local name each image is built or pulled under, and the name the chart
+# gives it, in the same order.
 definition="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$PWD" chart)"
-images=()
+local_images=() chart_images=()
 while read -r name; do
   local_image="$(jq -er --arg t "$(stack_chart_target "$name")" '.target[$t].tags[0]' <<<"$definition")" \
     || { echo "load-chart-images: the chart group of docker-bake.hcl builds no image for continuo-${name}" >&2; exit 1; }
-  docker tag "$local_image" "${image_base}-${name}:${TAG}"
-  images+=("${image_base}-${name}:${TAG}")
+  local_images+=("$local_image")
+  chart_images+=("${image_base}-${name}:${TAG}")
 done <<<"$names"
 
-echo "Loading ${#images[@]} images into the kind cluster '${CLUSTER}':"
-printf '  %s\n' "${images[@]}"
-kind load docker-image "${images[@]}" --name "$CLUSTER"
+stack_group_images "$PWD" chart
+for i in "${!chart_images[@]}"; do
+  docker tag "${local_images[i]}" "${chart_images[i]}"
+done
+
+echo "Loading ${#chart_images[@]} images into the kind cluster '${CLUSTER}':"
+printf '  %s\n' "${chart_images[@]}"
+kind load docker-image "${chart_images[@]}" --name "$CLUSTER"

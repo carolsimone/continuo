@@ -271,3 +271,36 @@ func TestCIShardedInstallsTheChartOnTheRunsImages(t *testing.T) {
 		t.Errorf("install-test.yml's install job runs if %q, want it only with inputs.image_tag: on a pull request it would install the images main published", got)
 	}
 }
+
+// deploy.yml builds each image from its matrix entry's Dockerfile and folder
+// alone. scripts/check-stack-images.sh holds the images the install test runs
+// to those entries and reads nothing else of deploy.yml, so a stage or a build
+// argument its build step set for every image would go unseen: the released
+// images would differ from the tested ones.
+func TestDeployBuildsAnImageFromItsMatrixEntryAlone(t *testing.T) {
+	var wf ciWorkflow
+	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "workflows", "deploy.yml")), &wf); err != nil {
+		t.Fatalf("parse deploy.yml: %v", err)
+	}
+	builds := 0
+	for _, s := range wf.Jobs["build-publish"].Steps {
+		if !usesAction(s, "docker/build-push-action") {
+			continue
+		}
+		builds++
+		for key, want := range map[string]string{"context": "${{ matrix.context }}", "file": "${{ matrix.dockerfile }}", "target": ""} {
+			if got := s.With[key]; got != want {
+				t.Errorf("deploy.yml's build step sets %s to %q, want %q", key, got, want)
+			}
+		}
+		for line := range strings.Lines(s.With["build-args"]) {
+			line = strings.TrimSpace(line)
+			if line != "" && line != "${{ matrix.build_args }}" && !strings.HasPrefix(line, "BASE_IMAGE=") {
+				t.Errorf("deploy.yml's build step passes %q to every image, want BASE_IMAGE alone: the install test's images are built without it", line)
+			}
+		}
+	}
+	if builds != 1 {
+		t.Errorf("deploy.yml's build-publish job has %d docker/build-push-action steps, want one", builds)
+	}
+}

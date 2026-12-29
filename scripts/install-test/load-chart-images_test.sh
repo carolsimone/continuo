@@ -6,10 +6,15 @@
 #   - with STACK_PULL_REGISTRY and STACK_PULL_TAG it builds nothing, pulls the
 #     image of every target of the chart group and loads each into the kind
 #     cluster under the name the chart gives it, with the tag TAG;
-#   - every continuo image a render of the chart names at that tag is loaded;
+#   - every image a release publishes that a render of the chart names, at any
+#     tag, is loaded, so the chart names none at a tag of its own;
 #   - without them it builds the chart group and loads the same images;
 #   - an image it cannot pull or build, a load kind refuses and a TAG that is
-#     not set each fail it, and nothing is loaded when an image is missing.
+#     not set each fail it, and nothing is loaded when an image is missing;
+#   - in a copy of the repository, a list of published images that names none,
+#     one that names an image the chart group does not build, and a
+#     values.yaml with no image prefix each fail it with the reason, before it
+#     pulls or builds.
 # The stubs stand in for the registry and the cluster: a test cannot make a
 # registry lose an image, and the install jobs of ci-sharded run the script
 # against the real ones. STUB_MISSING names the images docker cannot pull,
@@ -48,11 +53,12 @@ STUB
 chmod +x "$tmp/bin/docker" "$tmp/bin/kind"
 
 # run [VAR=value...]: runs the script with the given environment; exit code in
-# $rc, the stubs' calls in $tmp/log.
+# $rc, the stubs' calls in $tmp/log. ROOT is the repository it runs in.
+ROOT="$REPO"
 run(){
   : > "$tmp/log"
   env SKIP_IMAGE_BUILD= STACK_PULL_REGISTRY= STACK_PULL_TAG= BUILD_BATCH= TAG=ci-42 CLUSTER=chart-test \
-    "$@" PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" bash "${HERE}/load-chart-images.sh" >"$tmp/out" 2>&1
+    "$@" PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" bash "${ROOT}/scripts/install-test/load-chart-images.sh" >"$tmp/out" 2>&1
   rc=$?
 }
 # loaded: the images of the one kind load, one per line, sorted.
@@ -76,9 +82,10 @@ assert "the worker's image is its production image" "grep -qx 'pull ghcr.io/acme
 assert "the image named dbt is continuo-dbt" "grep -qx 'pull ghcr.io/acme/ci-images:continuo-dbt-run-42' '$tmp/log' && grep -qx 'tag continuo-dbt:latest ghcr.io/carolsimone/continuo-dbt:ci-42' '$tmp/log'"
 
 loaded > "$tmp/loaded"
+published="$(sed -nE 's/^.*(continuo-[a-z0-9-]+):ci-42$/\1/p' "$tmp/want" | paste -sd '|' -)"
 helm template continuo "${REPO}/deploy/continuo" --set global.imageTag=ci-42 2>"$tmp/out" \
-  | grep -oE '[a-z0-9./-]*continuo-[a-z0-9-]+:ci-42' | sort -u > "$tmp/rendered"
-assert "every image the chart names at the tag is loaded" "[ -s '$tmp/rendered' ] && [ -z \"\$(comm -23 '$tmp/rendered' '$tmp/loaded')\" ]"
+  | grep -oE "[a-z0-9./-]*(${published}):[A-Za-z0-9._-]+" | sort -u > "$tmp/rendered"
+assert "every image a release publishes that the chart names is loaded" "[ -s '$tmp/rendered' ] && [ -z \"\$(comm -23 '$tmp/rendered' '$tmp/loaded')\" ]"
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 STUB_MISSING=ghcr.io/acme/ci-images:ui-run-42
 assert "an image of the run that is gone fails it, naming the image" "[ $rc -ne 0 ] && grep -q 'ghcr.io/acme/ci-images:ui-run-42' '$tmp/out'"
@@ -96,5 +103,25 @@ assert "a load kind refuses fails it" "[ $rc -ne 0 ] && grep -q 'no nodes found'
 
 run TAG=
 assert "with no TAG it fails before it pulls or builds, naming TAG" "[ $rc -ne 0 ] && grep -q 'TAG' '$tmp/out' && [ ! -s '$tmp/log' ]"
+
+# copy: a fresh copy of the files the script reads, in ROOT.
+copy(){
+  ROOT="$tmp/copy"; rm -rf "$ROOT"; mkdir -p "$ROOT/deploy/continuo" "$ROOT/scripts/release"
+  cp "$REPO/docker-compose.yml" "$REPO/docker-bake.hcl" "$ROOT/"
+  cp "$REPO/deploy/continuo/values.yaml" "$ROOT/deploy/continuo/"
+  cp -R "$REPO/scripts/lib" "$REPO/scripts/install-test" "$ROOT/scripts/"
+  cp -R "$REPO/scripts/release/lib" "$REPO/scripts/release/continuo-images.txt" "$ROOT/scripts/release/"
+}
+copy; run
+assert "the copy of the repository works as the repository does" "[ $rc -eq 0 ] && [ \"\$(loaded)\" = \"\$(cat '$tmp/want')\" ]"
+
+echo "# no image" > "$ROOT/scripts/release/continuo-images.txt"; run
+assert "a list that names no image fails, naming the list" "[ $rc -ne 0 ] && grep -q 'continuo-images.txt names no image' '$tmp/out' && [ ! -s '$tmp/log' ]"
+
+copy; echo "nosuch" >> "$ROOT/scripts/release/continuo-images.txt"; run
+assert "a published image the chart group does not build fails, naming it, before it builds" "[ $rc -ne 0 ] && grep -q 'the chart group of docker-bake.hcl builds no image for continuo-nosuch' '$tmp/out' && [ ! -s '$tmp/log' ]"
+
+copy; sed -i.bak '/^  imageRepositoryPrefix:/d' "$ROOT/deploy/continuo/values.yaml"; run
+assert "a values.yaml with no image prefix fails, naming the key" "[ $rc -ne 0 ] && grep -q 'global.imageRepositoryPrefix' '$tmp/out' && [ ! -s '$tmp/log' ]"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

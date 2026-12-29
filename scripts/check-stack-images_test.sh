@@ -275,6 +275,14 @@ d="$(fixture chartunread)"; publishes "$d" "$api_entry," '{image: "job", changed
 $job"
 run "$d"
 assert "an entry of deploy.yml's matrix in another form fails, showing the form" "[ $rc -ne 0 ] && grep -qF '{image: \"<name>\", changed: <flag>, dockerfile: \"<path>\", context: \"<path>\"}' '$tmp/out'"
+for entry in '{"image": "other", "changed": $other, "dockerfile": "job/Dockerfile", "context": "job"}' \
+  '{changed: $other, image: "other", dockerfile: "job/Dockerfile", context: "job"}' \
+  '{image: "other", changed: $other, dockerfile: "job/Dockerfile", context: "job", build_args: "MODE=dev"}'; do
+  publishes "$d" "$api_entry," "$entry"; run "$d"
+  assert "a new entry in another form is not passed over: $entry" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
+done
+echo 'jobs: {}' > "$d/.github/workflows/deploy.yml"; run "$d"
+assert "a deploy.yml with no build-publish matrix fails" "[ $rc -ne 0 ] && grep -q 'could not read every image of the build-publish matrix' '$tmp/out'"
 
 d="$(fixture chartnodeploy)"; bake "$d" '"api", "job"' "$api
 $job"

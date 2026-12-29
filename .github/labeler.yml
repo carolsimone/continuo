@@ -15,7 +15,7 @@
 # area; their type label (ci/cd, chore) says what they are.
 #
 # The area/docs files are also the files a pull request may change and still
-# skip ci-sharded's Go tests and e2e shards: the changes job of
+# skip ci-sharded's Go tests, e2e shards and chart installs: the changes job of
 # .github/workflows/ci-sharded.yml names them, and
 # TestDocsOnlyFilterMatchesTheDocsLabel in pkg/deploycheck fails when the two
 # lists differ.

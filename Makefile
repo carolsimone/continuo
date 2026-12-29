@@ -446,7 +446,9 @@ test-topology:
 #   scripts/lib/registry.sh pushes by name must be one it builds, and every
 #   image setup.sh or
 #   provision-k8s-test-env.sh loads into kind must be one their group (e2e,
-#   provision) builds. Its _test.sh runs it against fixture
+#   provision) builds, and the chart group, whose images ci-sharded's install
+#   job installs, must be the images deploy.yml publishes, each built from the
+#   same Dockerfile and folder. Its _test.sh runs it against fixture
 #   repositories; it also holds the provision group, which
 #   provision-k8s-test-env.sh builds, to those images. stack-images_test.sh
 #   runs the three modes of scripts/lib/stack-images.sh against a stub docker:
@@ -454,7 +456,7 @@ test-topology:
 #   builds what a compose profile adds), pull from the images job's registry
 #   (up to three tries for a pull that fails with a transient error),
 #   and SKIP_IMAGE_BUILD=1 (both refuse a profile service the bake file does
-#   not build), and the same three for the test images alone. Both need docker
+#   not build), and the same three for one group's images alone. Both need docker
 #   with buildx and compose, and jq.
 # - check-kubeconfig-export: setup.sh must not reach a kubectl call without
 #   exporting the kind cluster's kubeconfig. Only `kind create cluster` writes
@@ -534,6 +536,10 @@ test-topology:
 # install-test.yml that checks every datastore image pulls without a login,
 # against a stub helm and docker: a datastore image that cannot be pulled
 # fails it, and one of continuo's own component images is out of its scope.
+# install-test/load-chart-images_test.sh runs the step of ci-sharded.yml that
+# loads the run's images into the install test's kind cluster, against a stub
+# docker and kind: every image a render of the chart names is loaded, pulled
+# from the images job or built, and a missing one fails it with nothing loaded.
 # release/open-site-bump-pr_test.sh runs the script that opens the site's
 # chart-pin pull request against a local bare repository and a stub gh: the
 # one-line edit, the branch, the commit's sign-off and trailers, the pull

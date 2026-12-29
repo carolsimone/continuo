@@ -156,12 +156,12 @@ stack_require_images() {
 # a later run builds on (a target: build context) comes from the build cache.
 stack_build_batches() {
   local dir="$1" group="$2" size="${BUILD_BATCH:-2}" def targets=() t batch=()
-  [[ "$size" =~ ^[1-9][0-9]*$ ]] || { echo "stack_build_images: BUILD_BATCH must be a positive whole number, got ${size}" >&2; return 1; }
+  [[ "$size" =~ ^[1-9][0-9]*$ ]] || { echo "stack_build_batches: BUILD_BATCH must be a positive whole number, got ${size}" >&2; return 1; }
   def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" "$group")" || return 1
   while IFS= read -r t; do targets+=("$t"); done < <(jq -r --arg g "$group" '
     def members($g): [.group[$g].targets[] as $m | if .group[$m] then members($m)[] else $m end];
     members($g)[]' <<<"$def")
-  [ "${#targets[@]}" -gt 0 ] || { echo "stack_build_images: docker-bake.hcl's ${group} group names no target" >&2; return 1; }
+  [ "${#targets[@]}" -gt 0 ] || { echo "stack_build_batches: docker-bake.hcl's ${group} group names no target" >&2; return 1; }
   echo "Building ${#targets[@]} images (docker-bake.hcl, group ${group}), ${size} at a time..."
   for t in "${targets[@]}"; do
     batch+=("$t")

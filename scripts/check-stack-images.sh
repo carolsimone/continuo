@@ -23,7 +23,7 @@
 #     built from the same Dockerfile and folder, up to the last stage and with
 #     no build argument but BASE_IMAGE, and each is a target of the e2e group,
 #     which ci-sharded's images job pushes. So the install test runs the images
-#     a release publishes. An entry of the matrix must read
+#     a release publishes. Every line of the matrix's `include: [` list must read
 #     `{image: "<name>", changed: <flag>, dockerfile: "<path>", context: "<path>"}`,
 #     since any other form could hide an image;
 #   - every image scripts/lib/registry.sh pushes to the local registry by name
@@ -64,13 +64,13 @@ registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
 
 # published: one JSON object per image deploy.yml publishes, with its target
 # (stack_chart_target), its Dockerfile and its folder. It fails when the
-# matrix holds no image or an entry it cannot read.
+# matrix's include list holds no image or a line it cannot read.
 published() {
-  local deploy="$DIR/.github/workflows/deploy.yml" entries rows
+  local deploy="$DIR/.github/workflows/deploy.yml" include rows
   [ -f "$deploy" ] || { echo "check-stack-images: ${DIR} has no .github/workflows/deploy.yml, which names the images a release publishes" >&2; return 1; }
-  entries="$(grep -cE '\{ *image *:' "$deploy")"
-  rows="$(sed -nE 's/^ *\{image: "([^"]+)", changed: [^,]+, dockerfile: "([^"]+)", context: "([^"]+)"\},?$/\1|\2|\3/p' "$deploy")"
-  if [ -z "$rows" ] || [ "$(grep -c . <<<"$rows")" -ne "$entries" ]; then
+  include="$(awk '/include: \[/ { on = 1; next } on && /^[[:space:]]*\]/ { exit } on && NF' "$deploy")"
+  rows="$(sed -nE 's/^ *\{image: "([^"]+)", changed: [^,]+, dockerfile: "([^"]+)", context: "([^"]+)"\},?$/\1|\2|\3/p' <<<"$include")"
+  if [ -z "$rows" ] || [ "$(grep -c . <<<"$rows")" -ne "$(grep -c . <<<"$include")" ]; then
     echo "check-stack-images: could not read every image of the build-publish matrix in ${deploy}; write each on its own line as: {image: \"<name>\", changed: <flag>, dockerfile: \"<path>\", context: \"<path>\"}" >&2
     return 1
   fi
