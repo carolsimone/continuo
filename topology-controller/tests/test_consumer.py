@@ -40,17 +40,10 @@ _TEST_ITERATION_PACING = 0.01
 
 
 def _defang_sleep(monkeypatch):
-    """Rebind the `time` name inside adapters.redis.consumer's own module
-    namespace to a fake whose sleep is short-but-real (not zero — see
+    """Make every wait of a consumer short-but-real (not zero — see
     _TEST_ITERATION_PACING above), so start()'s retry loop doesn't block for
-    the real production 3s but still yields the GIL each pass. This only
-    shadows consumer.py's own binding (monkeypatch reverts it at teardown) —
-    it never mutates the real stdlib `time` module, so it can't affect
-    unrelated code or other tests."""
-    monkeypatch.setattr(
-        consumer_mod, "time",
-        SimpleNamespace(sleep=lambda _s: time.sleep(_TEST_RETRY_SLEEP), monotonic=time.monotonic),
-    )
+    the real production 3s but still yields the GIL each pass."""
+    monkeypatch.setattr(Consumer, "_wait", lambda _self, _seconds: time.sleep(_TEST_RETRY_SLEEP))
 
 
 @pytest.fixture(autouse=True)
@@ -222,32 +215,23 @@ def test_reclaim_only_claims_messages_idle_for_at_least_a_minute():
 
 @pytest.fixture
 def start_in_background(monkeypatch):
-    """Run a consumer's real start() loop in a thread, and end it with the test.
+    """Run a consumer's real start() loop in a thread, and stop it with the test.
 
-    start() has no stop call. A NOGROUP reply ends it, as it does in production
-    when the group is removed, so teardown makes the next XAUTOCLAIM answer that
-    and waits for the thread. `monkeypatch` is requested so that it is undone
-    only after the thread has ended: a loop caught in a sleep the test shortened
-    must not fall back to the real 3s one."""
+    `monkeypatch` is requested so that it is undone only after the thread has
+    ended: a loop caught in a wait the test shortened must not fall back to the
+    real 3s one."""
     started = []
 
-    def start(consumer, redis_mock):
-        def loop():
-            try:
-                consumer.start()
-            except redis_exceptions.ResponseError as e:
-                if "NOGROUP" not in str(e):
-                    raise
-
-        thread = threading.Thread(target=loop, daemon=True)
+    def start(consumer):
+        thread = threading.Thread(target=consumer.start, daemon=True)
         thread.start()
-        started.append((thread, redis_mock))
+        started.append((consumer, thread))
         return thread
 
     yield start
 
-    for thread, redis_mock in started:
-        redis_mock.xautoclaim.side_effect = redis_exceptions.ResponseError("NOGROUP the group is gone")
+    for consumer, thread in started:
+        consumer.stop()
         thread.join(timeout=5)
 
 
@@ -302,7 +286,7 @@ def test_start_survives_transient_connection_errors_and_keeps_consuming(monkeypa
         component_name=_COMPONENT_NAME,
     )
 
-    t = start_in_background(c, redis_mock)
+    t = start_in_background(c)
 
     assert delivered.wait(timeout=5), "consumer never recovered after transient ConnectionErrors"
     deadline = time.monotonic() + 2
@@ -346,7 +330,7 @@ def test_last_heartbeat_advances_while_loop_runs(monkeypatch, start_in_backgroun
     c = Consumer(redis_client=redis_mock, stream_name="s", group_name="g", message_handler=lambda f: None, component_name=_COMPONENT_NAME)
     initial = c.last_heartbeat
 
-    t = start_in_background(c, redis_mock)
+    t = start_in_background(c)
 
     deadline = time.monotonic() + 2
     while c.last_heartbeat == initial and time.monotonic() < deadline:
@@ -374,6 +358,7 @@ class _FakeClock:
 def _fake_clock(monkeypatch):
     clock = _FakeClock()
     monkeypatch.setattr(consumer_mod, "time", clock)
+    monkeypatch.setattr(Consumer, "_wait", lambda _self, seconds: clock.sleep(seconds))
     return clock
 
 
@@ -814,10 +799,8 @@ def test_infrastructure_pause_refreshes_heartbeat_and_idle_time_every_slice(monk
     mistakes the wait for a stall."""
     sleeps = []
     ticks = iter(range(100, 200))
-    monkeypatch.setattr(
-        consumer_mod, "time",
-        SimpleNamespace(sleep=sleeps.append, monotonic=lambda: float(next(ticks))),
-    )
+    monkeypatch.setattr(consumer_mod, "time", SimpleNamespace(monotonic=lambda: float(next(ticks))))
+    monkeypatch.setattr(Consumer, "_wait", lambda _self, seconds: sleeps.append(seconds))
     r = MagicMock()
     c = _dl_consumer(lambda f: None, r)
     _in_hand(c, b"1-0")
@@ -1253,9 +1236,7 @@ def test_the_observer_gets_the_seconds_each_handler_call_took(monkeypatch):
     consumer = _observed(_raising_in_turn(RuntimeError("flaky")), r, observer)
     # Patched after construction, which reads the clock for the heartbeat.
     ticks = iter([10.0, 12.5, 20.0, 20.25])
-    monkeypatch.setattr(
-        consumer_mod, "time", SimpleNamespace(sleep=lambda _s: None, monotonic=lambda: next(ticks)),
-    )
+    monkeypatch.setattr(consumer_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
     consumer._dispatch(_KEY, b"1-0", {b"k": b"v"})
     assert observer.seconds == [2.5]
     consumer._message_handler = lambda fields: None

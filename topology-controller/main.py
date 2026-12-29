@@ -1,6 +1,14 @@
 import logging
 import sys
 import threading
+
+from adapters.stop_signal import StopRequest, exit_on_stop_signal, wait_for_end
+
+# Before the imports below, which take a second or more: until the consumer runs,
+# a stop signal ends the process where it is.
+if __name__ == "__main__":
+    exit_on_stop_signal()
+
 import redis
 from config.config import (
     REDIS_URL,
@@ -179,6 +187,10 @@ def main() -> None:
     candidate_thread = threading.Thread(
         target=run_candidate_consumer, daemon=True, name="consumer-release-requested",
     )
+    # From here on a stop signal stops the consumer, and wait_for_end below ends
+    # the process.
+    stop_request = StopRequest()
+    stop_request.listen(candidate_consumer.stop)
     candidate_thread.start()
 
     # Backstop for the consumer loop's own retry-on-error handling: exposes
@@ -188,9 +200,9 @@ def main() -> None:
     # restarts the pod instead of it running "1/1 Ready" while silently dead.
     start_health_server(health_server, candidate_consumer, candidate_thread)
 
-    # Park the main thread on the candidate consumer loop; on SIGTERM the
-    # process exits and the daemon thread is abandoned.
-    candidate_thread.join()
+    # The main thread waits here until the consumer loop ends, or until SIGTERM
+    # or SIGINT stops it.
+    wait_for_end(candidate_thread, stop_request)
     if consumer_failures:
         sys.exit(1)
 

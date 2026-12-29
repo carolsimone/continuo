@@ -1202,6 +1202,11 @@ services:
     environment:
       <<: *topology-controller-environment
       REQUIRE_TEST_DEPS: "1"
+      # The tests that need Redis create the component's streams in a database
+      # of their own, which the running component does not read. The component's
+      # login may neither choose a database nor create a stream, so these tests
+      # sign in as the default user.
+      TEST_REDIS_URL: redis://default:continuo@redis:6379/9
     volumes:
       - ./pkg:/app/pkg:ro
     depends_on:

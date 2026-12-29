@@ -848,8 +848,31 @@ The files of a tenant's sealed folders (`logs/`, `run-results/`, `projects/`, `s
 - Each loop iteration first runs an `XAUTOCLAIM` reclaim sweep before reading new (`>`) messages.
   Because consumer names are random per restart, a message left pending by a transient failure (or by a crashed consumer) would otherwise never be re-read.
   The sweep claims and re-dispatches any message idle longer than the reclaim window (60s, which covers a handler that finishes within it; a handler that outlives it, with no handler deadline to stop it, can have its message re-dispatched by another replica, while a single replica only sweeps between messages and never overlaps its own handler), so transient failures are retried instead of stranding the release; a still-failing message stays pending for the next sweep, until its fifth delivery dead-letters it
-- The main thread parks on the consumer thread.
-  On `SIGTERM` the process exits and the daemon thread is abandoned; Kubernetes restarts the pod.
+- The main thread waits for the consumer thread to end, or for a stop signal (see "Stop").
+
+## Stop
+
+`SIGTERM` (Kubernetes and Docker send it) and `SIGINT` (a terminal) stop the process (`adapters/stop_signal.py`).
+Python is process 1 of its container, and Linux drops a signal that process 1 has no handler for, so `main.py` installs one before it imports the rest of its code.
+A `SIGTERM` that arrives earlier, while Python itself starts, is dropped, and Kubernetes kills the process once the grace period has passed.
+
+- **While the process starts** (its imports, its checks, and the wait for a Redis that does not answer yet), no message is in progress, so the signal ends the process at once with exit code 0.
+- **Once the consumer thread runs**, the signal handler calls `Consumer.stop()`, and the main thread, which looks for the signal every half second, waits up to 15 s (`STOP_LIMIT_S`) for the thread to end.
+  - The message in progress may finish, and it settles as at any other time.
+  - No other message is started.
+    A message of the same batch or reclaim page that was not started stays pending, and so does one that the blocking read (1 s) brings after the signal.
+    An entry the group was not given yet stays unread.
+  - A wait ends at once: the wait for the consumer group, the pause of an infrastructure error, the backoff of a failing dead-letter write, the 3 s after a loop pass that failed.
+    The message that was paused stays pending.
+  - The process then ends with exit code 0, about a second after the signal when no message was in progress.
+- **A message still in progress after 15 s** stays pending, and the process ends with `os._exit(0)`.
+  A normal exit would first wait for the threads of an S3 transfer, which a hanging download keeps alive.
+
+Every message left pending is delivered again to the next process, once it has been idle for the 60 s reclaim window.
+The limit is a constant: it lies below the shortest pod grace period the chart accepts (`global.terminationGracePeriodSeconds`, 20 s or more, 30 s by default), so a process that has its handler ends before Kubernetes would kill it.
+`docker compose stop` waits 10 s by default, so it kills the process while a longer message is in progress, and that message stays pending too.
+The log says `stopping: no further message is started` (`INFO`; fields `signal` and `limit_s`) and, before or after it, `Consumer stopping: <n> messages not started stay pending` (`INFO`) when there are any, then `stopped` (`INFO`), or `stopped: the message in progress did not finish in time and stays pending` (`WARN`; field `limit_s`).
+A signal during the start logs nothing.
 
 ## Background Loops
 

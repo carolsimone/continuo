@@ -1,5 +1,6 @@
 import logging
 import json
+import signal
 import socket
 import sys
 from types import SimpleNamespace
@@ -45,11 +46,16 @@ class _RecordingConsumer:
     def start(self):
         pass
 
+    def stop(self):
+        pass
+
     def refresh_heartbeat(self):
         pass
 
 
 class _NoopThread:
+    """A consumer thread that ended as soon as it started, so main() returns."""
+
     def __init__(self, target, daemon, name=None):
         self.target = target
         self.daemon = daemon
@@ -58,8 +64,18 @@ class _NoopThread:
     def start(self):
         pass
 
-    def join(self):
-        pass
+    def is_alive(self):
+        return False
+
+
+@pytest.fixture(autouse=True)
+def _signal_handlers_stay_pytests_own():
+    """main() installs handlers of its own for SIGTERM and SIGINT; pytest needs its own
+    back, or Ctrl-C would no longer end the tests."""
+    handlers = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+    yield
+    for stop_signal, handler in handlers.items():
+        signal.signal(stop_signal, handler)
 
 
 def _common_monkeypatches(monkeypatch):
