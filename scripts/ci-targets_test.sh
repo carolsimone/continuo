@@ -5,8 +5,13 @@
 #     make test-go exactly once, each group a COMPONENT value test-go accepts;
 #   * wait-for-components waits for exactly the component containers the
 #     stack's compose configuration starts;
-#   * test-containers runs each container test, in order, and stops at the
-#     first that fails.
+#   * test-containers gets the two test images, then runs each container test,
+#     in order, and stops at the first that fails; the compose services of the
+#     two test images run their tests in the mode that fails, not skips, when
+#     what they need is missing;
+#   * e2e runs the suite in the e2e runner, once the stack answers;
+#   * down and nuke remove the containers of every compose profile too, such as
+#     the e2e runner's, which a plain `compose down` leaves running.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "${HERE}/.." && pwd)"
 # py runs an inline program with the Python scripts/pyproject.toml names.
@@ -19,6 +24,7 @@ cat > "$tmp/bin/compose" <<'STUB'
 #!/usr/bin/env bash
 printf 'compose %s\n' "$*" >> "$STUB_LOG"
 if [ "$*" = "config --services" ]; then printf '%s\n' $STUB_SERVICES; fi
+[ -n "${STUB_FAIL:-}" ] && [[ "$*" == *"$STUB_FAIL"* ]] && exit 1
 exit 0
 STUB
 cat > "$tmp/bin/docker" <<'STUB'
@@ -26,6 +32,8 @@ cat > "$tmp/bin/docker" <<'STUB'
 printf 'docker %s\n' "$*" >> "$STUB_LOG"
 case "$1" in
   inspect) echo true ;;
+  # scripts/lib/stack-images.sh reads the compose project's name.
+  compose) echo '{"name": "stub"}' ;;
   exec|run) [ -n "${STUB_FAIL:-}" ] && [[ "$*" == *"$STUB_FAIL"* ]] && exit 1
     # Docker's disk, which make test-go reads first, has 50 GB free.
     [[ "$*" != *" df -Pk /" ]] || echo "overlay 102624184 50195384 52428800 50% /" ;;
@@ -93,15 +101,30 @@ unset STUB_SERVICES
 # ── test-containers ───────────────────────────────────────────────────────────
 mk test-containers
 assert "test-containers passes" "[ $rc -eq 0 ]"
-order="$(grep -E '^docker (exec|run) ' "$tmp/log" | grep -oE 'agent-remediation|topology-controller|s3-sidecar|dbt-compile-and-load' | tr '\n' ' ')"
-assert "it runs the four container tests in order" "[ \"\$order\" = 'agent-remediation topology-controller s3-sidecar dbt-compile-and-load ' ]"
-assert "the packaging test runs in agent-remediation" "grep -qF 'docker exec agent-remediation go test -tags integration -count=1 ./adapters/packaging/... -v' '$tmp/log'"
-assert "topology-controller's tests run in its container, failing when no S3 store is named" "grep -qF 'docker exec -e REQUIRE_TEST_DEPS=1 topology-controller uv run pytest -v' '$tmp/log'"
+order="$(grep -E '^docker (exec|run|buildx) |^compose .* run ' "$tmp/log" | grep -oE 'load container-tests|agent-remediation|topology-controller|s3-sidecar|dbt-compile-and-load' | tr '\n' ' ')"
+assert "it builds the test images once, then runs the four container tests in order" "[ \"\$order\" = 'load container-tests agent-remediation topology-controller s3-sidecar dbt-compile-and-load ' ]"
+assert "the packaging tests run in their test image" "grep -qxF 'compose --profile container-tests run --rm --no-deps agent-remediation-tests' '$tmp/log'"
+assert "topology-controller's tests run in their test image" "grep -qxF 'compose --profile container-tests run --rm --no-deps topology-controller-tests' '$tmp/log'"
 assert "s3-sidecar's tests run on the checkout's folder" "grep -qF -- '-v ${ROOT}/s3-sidecar:/app -w /app ghcr.io/astral-sh/uv:python3.14-bookworm-slim' '$tmp/log'"
 assert "the dbt tests get the MinIO settings" "grep -qF 'S3_ENDPOINT_URL=http://minio:9000 -e S3_BUCKET=continuo dbt-compile-and-load uv run --with pytest pytest tests/ -v' '$tmp/log'"
 
-STUB_FAIL=topology-controller mk test-containers
+docker compose -f "$ROOT/docker-compose.yml" --profile container-tests config --format json >"$tmp/compose.json" 2>"$tmp/out"
+assert "the packaging tests run with the integration tag, after a check that continuo-runtime is there" "jq -e '.services[\"agent-remediation-tests\"].command | join(\" \") | contains(\"continuo-runtime --version && go test -tags integration -count=1 ./adapters/packaging/...\")' '$tmp/compose.json' >'$tmp/out'"
+assert "topology-controller's tests fail when a store they need is missing" "jq -e '.services[\"topology-controller-tests\"] | .command == [\"uv\", \"run\", \"pytest\", \"-v\"] and .environment.REQUIRE_TEST_DEPS == \"1\"' '$tmp/compose.json' >'$tmp/out'"
+
+STUB_FAIL=topology-controller-tests mk test-containers
 assert "a failing container test fails test-containers" "[ $rc -ne 0 ]"
 assert "a failing container test stops the ones after it" "! grep -q 's3-sidecar' '$tmp/log' && ! grep -q dbt-compile-and-load '$tmp/log'"
+
+# ── e2e ───────────────────────────────────────────────────────────────────────
+mk -n e2e
+assert "the suite runs in the e2e runner" "grep -qE '^docker exec e2e-runner go test .*/app/tests/e2e/\.\.\.$' '$tmp/stdout'"
+assert "no test runs in a component's container" "! grep -E '^docker exec .*go test' '$tmp/stdout' | grep -qv 'docker exec e2e-runner '"
+
+# ── down, nuke ────────────────────────────────────────────────────────────────
+for target in down nuke; do
+  mk -n "$target"
+  assert "$target removes the containers of every profile" "grep -qE \"/compose --profile '\\*' down --remove-orphans --volumes\" '$tmp/stdout'"
+done
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

@@ -78,9 +78,10 @@ func TestCIShardedWritesNoActionsCache(t *testing.T) {
 	}
 }
 
-// The images job builds every image of docker-bake.hcl's e2e group once per
-// run and pushes it to the GitHub Container Registry, and each e2e shard
-// pulls the images instead of building them. A pull request from a fork gets
+// The images job builds every image of docker-bake.hcl's groups e2e and
+// container-tests once per run and pushes it to the GitHub Container Registry,
+// and each e2e shard pulls the images it runs instead of building them, the
+// first shard its test images too. A pull request from a fork gets
 // a read-only token and pushes nothing: its shards build their own images.
 func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 	wf := readCIShardedWorkflow(t)
@@ -120,7 +121,10 @@ func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 	if len(files) != 2 || files[0] != "docker-compose.yml" || files[1] != "docker-bake.hcl" {
 		t.Errorf("the bake step reads %q, want docker-compose.yml and docker-bake.hcl", files)
 	}
-	for key, want := range map[string]string{"targets": "e2e", "push": "true", "source": ".", "provenance": "false"} {
+	if got := strings.Join(strings.Fields(bake.With["targets"]), " "); got != "e2e container-tests" {
+		t.Errorf("the bake step builds the groups %q, want e2e and container-tests: a shard would build what they leave out", got)
+	}
+	for key, want := range map[string]string{"push": "true", "source": ".", "provenance": "false"} {
 		if got := strings.TrimSpace(bake.With[key]); got != want {
 			t.Errorf("the bake step's %s is %q, want %q", key, got, want)
 		}

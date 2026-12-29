@@ -13,7 +13,7 @@ With the install's ontology switch on it also reads the manifest of kind `ontolo
 
 The component runs a single Redis consumer.
 
-**Runtime**: Python 3.14 / uv (`pyproject.toml` has `requires-python = "==3.14.*"`; `Dockerfile.dev` and both stages of `Dockerfile.prod` use `python:3.14-slim`, the two prod stages pinned to one digest, and a test in `pkg/deploycheck` fails until `requires-python` and every `FROM python:` line name the same minor version).
+**Runtime**: Python 3.14 / uv (`pyproject.toml` has `requires-python = "==3.14.*"`; `Dockerfile.dev`, the image the tests run in, and both stages of `Dockerfile.prod` use `python:3.14-slim`, the two prod stages pinned to one digest, and a test in `pkg/deploycheck` fails until `requires-python` and every `FROM python:` line name the same minor version).
 Not a Go component.
 
 **Image build**: `Dockerfile.prod` is published for `linux/amd64` and `linux/arm64` and runs no step under CPU emulation.
@@ -49,7 +49,6 @@ S3 writes are the only durable side-effect of the candidate parse; the in-memory
 ### HTTP
 
 The process serves two listeners, each bound on all interfaces and served from a daemon thread.
-In the dev container the process is started by hand (the container runs `tail -f /dev/null`), so neither listener exists until it is.
 
 | Port | Path | Answer |
 |---|---|---|
@@ -736,7 +735,7 @@ Each pass has a release id of its own (`<release>-cold`, `<release>-warm`): the 
 The line carries the commit, the machine, each stage's seconds, runs and counts, the puts and the peak memory (`bench/README.md` lists every field).
 `bench.compare` turns one result file into a table of median milliseconds per stage, or two into a comparison that marks each stage whose median milliseconds per node rose by more than 20 percent as `slower`.
 
-The benchmark runs by hand (`uv run python -m bench.run`, on the host or in the dev image under `--cpus=1`), and no workflow or make target runs it.
+The benchmark runs by hand (`uv run python -m bench.run`, on the host or in the test image under `--cpus=1`), and no workflow or make target runs it.
 Its output goes to the git-ignored `bench/results/` and never gates a build.
 Named baselines are kept in `/Users/simonecarolini/github/arch/continuo/design/<date>-topology-controller-baseline/`, with the raw JSON lines and a report.
 

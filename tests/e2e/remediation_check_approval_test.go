@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +19,9 @@ import (
 	"github.com/carolsimone/continuo/pkg/streams"
 )
 
-// checkApprovalRestartBudget bounds one restart of agent-remediation: a cold
-// `go run` compiles the component before it answers its health check.
-const checkApprovalRestartBudget = 3 * time.Minute
+// checkApprovalRestartBudget bounds agent-remediation's start: how long it has to
+// answer its health check once its container started again.
+const checkApprovalRestartBudget = time.Minute
 
 // checkApprovalFixRow is the fix row of a try that waited for check approval,
 // as the test reads it back.
@@ -35,25 +34,19 @@ type checkApprovalFixRow struct {
 }
 
 // setCheckApproval restarts agent-remediation with
-// AGENT_REMEDIATION_APPROVE_BEFORE_CHECK set to on and waits until it answers
-// its health check. The relaunch inherits the container's compose environment
-// except for the setting, and writes its output to /tmp/agent-remediation.log.
+// AGENT_REMEDIATION_APPROVE_BEFORE_CHECK=true when on, and otherwise with its
+// compose settings alone (restartWithSetting), and waits until it answers its
+// health check.
 func setCheckApproval(t *testing.T, ctx context.Context, on bool) {
 	t.Helper()
 	start := time.Now()
 	defer func() {
 		if t.Failed() {
-			tctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			out, _ := exec.CommandContext(tctx, "docker", "exec", "agent-remediation", "tail", "-n", "50", "/tmp/agent-remediation.log").CombinedOutput()
-			t.Logf("agent-remediation log tail:\n%s", out)
+			logContainerTails(t, "agent-remediation")
 		}
 	}()
-	out, err := exec.CommandContext(ctx, "docker", "restart", "-t", "20", "agent-remediation").CombinedOutput()
-	require.NoError(t, err, "docker restart agent-remediation: %s", out)
-	out, err = exec.CommandContext(ctx, "docker", "exec", "-d", "-e", fmt.Sprintf("AGENT_REMEDIATION_APPROVE_BEFORE_CHECK=%t", on), //nolint:gosec // fixed arguments
-		"agent-remediation", "bash", "-c", "cd /app/agent-remediation && go run . > /tmp/agent-remediation.log 2>&1").CombinedOutput()
-	require.NoError(t, err, "relaunch agent-remediation: %s", out)
+	require.NoError(t, restartWithSetting(ctx, "agent-remediation",
+		"AGENT_REMEDIATION_APPROVE_BEFORE_CHECK", "true", on))
 	pollUntil(t, ctx, checkApprovalRestartBudget, time.Second, func() (bool, error) {
 		return answersHealth(ctx, "http://agent-remediation:8092/healthz"), nil
 	}, "agent-remediation did not become healthy after the check approval restart")

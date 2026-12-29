@@ -23,9 +23,9 @@ import (
 const (
 	// releaseControllerContainer is the compose container release-controller runs in.
 	releaseControllerContainer = "release-controller"
-	// announceTopologyBin is the announce-topology command the release-controller
-	// dev image builds next to the component binary (release-controller/Dockerfile.dev).
-	announceTopologyBin = "/app/release-controller/bin/announce-topology"
+	// announceTopologyBin is the announce-topology command release-controller's
+	// image holds beside the component (release-controller/Dockerfile.prod).
+	announceTopologyBin = "/usr/local/bin/announce-topology"
 )
 
 // announceResult is what announce-topology prints on stdout.

@@ -10,8 +10,10 @@
 #   bash scripts/worker-pki.sh generate <dir> [tenant...]
 #     Writes ca.crt, ca.key, tls.crt, tls.key and token into <dir>, unless they
 #     are all there already, and token.<tenant> for each tenant named, unless
-#     it is there already. execution-controller reads the folder as its
-#     WORKER_PKI_DIR, when its process starts.
+#     it is there already. Only the user who runs the script may read the keys
+#     and the tokens. docker-compose copies the folder for
+#     execution-controller (x-private-files), which reads the copy as its
+#     WORKER_PKI_DIR, when it starts.
 #
 #   bash scripts/worker-pki.sh apply <dir> <namespace> [tenant...]
 #     Creates, in the current kubectl context, the Secrets of the worker

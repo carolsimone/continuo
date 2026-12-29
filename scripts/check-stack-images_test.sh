@@ -8,7 +8,9 @@
 # its run, an image scripts/lib/registry.sh pushes to the local registry that
 # the e2e or the provision group does not build, and an image scripts/setup.sh
 # or tests/e2e/provision-k8s-test-env.sh loads into kind that its group does
-# not build.
+# not build, and a test image of the compose profile container-tests that the
+# bake group of that name leaves out, tags with another name or gives no
+# registry cache.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/check-stack-images.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -39,6 +41,9 @@ services:
     profiles: ["dev"]
     build: { context: api }
     image: fixture-dev:latest
+  api-tests:
+    profiles: ["container-tests"]
+    build: { context: api }
 YAML
   mkdir -p "$d/scripts/lib"
   cat > "$d/scripts/lib/registry.sh" <<'SH'
@@ -54,9 +59,16 @@ SH
 }
 
 # bake <dir> <e2e targets> <target blocks>: writes <dir>/docker-bake.hcl with
-# the variables and functions of the real file.
+# the variables and functions of the real file. API_TESTS is the target of the
+# container-tests group.
+api_tests='target "api-tests" {
+  inherits = ["_run-label"]
+  tags = tags("api-tests", "${STACK_PROJECT}-api-tests")
+  cache-from = cache_from("api-tests")
+  cache-to = cache_to("api-tests")
+}'
 bake(){
-  local PROVISION="${PROVISION:-\"job\"}"
+  local PROVISION="${PROVISION:-\"job\"}" CONTAINER_TESTS="${CONTAINER_TESTS:-\"api-tests\"}" API_TESTS="${API_TESTS:-$api_tests}"
   cat > "$1/docker-bake.hcl" <<HCL
 variable "STACK_PROJECT" { default = "continuo" }
 variable "STACK_REGISTRY" { default = "" }
@@ -79,7 +91,9 @@ target "_run-label" {
 }
 group "stack" { targets = ["e2e"] }
 group "provision" { targets = [$PROVISION] }
+group "container-tests" { targets = [$CONTAINER_TESTS] }
 group "e2e" { targets = [$2] }
+$API_TESTS
 $3
 HCL
 }
@@ -174,6 +188,21 @@ target \"job\" {
 }"
 run "$d"
 assert "a target not labelled with its run in the registry fails" "[ $rc -ne 0 ] && grep -q 'org.continuo.ci-run' '$tmp/out'"
+
+d="$(fixture notestimage)"; CONTAINER_TESTS='"job"' bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "a test image of the profile container-tests left out of its group fails" "[ $rc -ne 0 ] && grep -q 'compose builds api-tests but the container-tests group of docker-bake.hcl has no target api-tests' '$tmp/out'"
+
+d="$(fixture testimagename)"; API_TESTS="${api_tests/\$\{STACK_PROJECT\}-api-tests/api-tests:latest}" bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "a test image tagged with another name than compose's fails" "[ $rc -ne 0 ] && grep -q 'compose names its image fixture-api-tests' '$tmp/out'"
+
+d="$(fixture testimagecache)"; API_TESTS="$(grep -v cache-to <<<"$api_tests")" bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "a test image with no registry cache fails" "[ $rc -ne 0 ] && grep -q 'target api-tests does not write the registry cache' '$tmp/out'"
 
 # kind_loads <dir> <setup images> <provision images>: writes the kind load
 # lines of <dir>/scripts/setup.sh and <dir>/tests/e2e/provision-k8s-test-env.sh,

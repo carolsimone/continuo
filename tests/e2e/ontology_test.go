@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -64,8 +63,8 @@ const (
 	ontologyReleaseBudget = 2 * time.Minute
 
 	// ontologySwitchBudget bounds the three components restarting and answering
-	// their health checks together. Measured in CI: the maintenance test's
-	// restart of components, 23 s.
+	// their health checks together. Measured on a Mac: 22 s, of which 20 s are
+	// topology-controller's grace (containerStopGrace), which it uses up.
 	ontologySwitchBudget = 2 * time.Minute
 
 	// ontologyContractsBudget bounds catalog reading a promoted release: the
@@ -77,12 +76,6 @@ const (
 	// ontologyAnswerBudget bounds an answer a component gives at once: a 400, a
 	// 409, a health check, a query. Measured in CI: under 0.1 s.
 	ontologyAnswerBudget = 5 * time.Second
-
-	// ontologyStopGrace is how long a stopped process has to exit before it is
-	// killed (the grace `docker restart -t 20` gives the other components), and
-	// ontologyKillGrace how long it has after the kill.
-	ontologyStopGrace = 20 * time.Second
-	ontologyKillGrace = 10 * time.Second
 
 	// ontologyQuietWindow is how long the test waits after a rejection before
 	// it asserts that no remediation trigger names the release.
@@ -133,9 +126,9 @@ var pyFixtureNodes = []string{pyProbeUniqueID, pyCsvUniqueID, pyAPIUniqueID, pyB
 //     and leaves the published contracts and the released ontology as they were;
 //  6. a dbt project released as kind ontology is refused with 409.
 //
-// Running time: about 3 minutes. Measured in CI: a restart of components 23 s (the
-// maintenance test's, taken for the switch on and for the switch off), the
-// py-probe release 32 s and a rejection 5 s. Estimated: the ontology release,
+// Running time: about 3 minutes. Measured on a Mac: a restart of the three
+// components 22 s, once for the switch on and once for the switch off. Measured
+// in CI: the py-probe release 32 s and a rejection 5 s. Estimated: the ontology release,
 // 19 s, from the nearest measurement (a python release, 18.5 s). Fixed: the
 // quiet window, 15 s. Together 117 s, plus the setup.
 func TestE2E_Ontology(t *testing.T) {
@@ -455,85 +448,69 @@ func forgetOntologyProjects(t *testing.T, clients *testClients) {
 	require.NoError(t, err, "delete the production pointers of %s and %s", ontologyE2EProject, pyE2EProject)
 }
 
-// ontologyProcess is one component whose process the ontology switch restarts.
+// ontologyProcess is one component the ontology switch restarts.
 type ontologyProcess struct {
 	container string
-	// env is the setting the component reads, as the relaunched process gets it.
-	env func(on bool) string
-	// command starts the component inside its container, and log is the file
-	// its output goes to.
-	command, log string
+	// setting is the environment variable the component reads, and value what it
+	// holds while the switch is on.
+	setting, value string
 	// health is the URL that answers 200 once the component runs.
 	health string
-	// processName is set for a component whose container also runs this test:
-	// restarting the container would end the test, so only the process of
-	// that name is stopped.
-	processName string
 }
 
 // ontologyProcesses are restarted with the switch flipped: topology-controller
 // and release-controller read ONTOLOGY_ENABLED, and catalog reads
-// ONTOLOGY_BASE_URL, which is set only while the switch is on.
+// ONTOLOGY_BASE_URL. docker-compose.yml has the switch off in all three.
 var ontologyProcesses = []ontologyProcess{
 	{
 		container: "topology-controller",
-		env:       func(on bool) string { return fmt.Sprintf("ONTOLOGY_ENABLED=%t", on) },
-		command:   "cd /app && PYTHONPATH=/app/proto uv run python main.py > /tmp/mc.log 2>&1",
-		log:       "/tmp/mc.log",
+		setting:   "ONTOLOGY_ENABLED",
+		value:     "true",
 		health:    "http://topology-controller:8086/health",
 	},
 	{
 		container: "release-controller",
-		env:       func(on bool) string { return fmt.Sprintf("ONTOLOGY_ENABLED=%t", on) },
-		command:   "cd /app/release-controller && go run . > /tmp/release-controller.log 2>&1",
-		log:       "/tmp/release-controller.log",
+		setting:   "ONTOLOGY_ENABLED",
+		value:     "true",
 		health:    "http://release-controller:8088/healthz",
 	},
 	{
 		container: "catalog",
-		env: func(on bool) string {
-			if on {
-				return "ONTOLOGY_BASE_URL=" + ontologyBaseURL
-			}
-			return "ONTOLOGY_BASE_URL="
-		},
-		command:     "cd /app/catalog && go run . > /tmp/catalog.log 2>&1",
-		log:         "/tmp/catalog.log",
-		health:      "http://catalog:8087/health",
-		processName: "catalog",
+		setting:   "ONTOLOGY_BASE_URL",
+		value:     ontologyBaseURL,
+		health:    "http://catalog:8087/health",
 	},
 }
 
 // setOntology restarts topology-controller, release-controller and catalog
 // with the ontology switch set to on, all three at once, and waits until each
-// answers its health check. topology-controller and release-controller restart
-// their container, as setMaintenance does; catalog's container runs this test,
-// so only catalog's process is stopped and started again. The relaunch inherits
-// the container's compose environment except for the overridden setting. The
-// relaunches and the health checks share one ceiling, ontologySwitchBudget, so
-// a component that does not come back costs one wait, and the failure names it.
+// answers its health check. With the switch off each has its compose settings
+// alone (restartWithSetting), whether or not it runs, so one that is down comes
+// back. The restarts and the health
+// checks share one ceiling, ontologySwitchBudget, so a component that does not
+// come back costs one wait, and the failure names it.
 func setOntology(t *testing.T, ctx context.Context, on bool) {
 	t.Helper()
 	start := time.Now()
-	// A relaunch that dies on startup leaves the health URL unreachable until
+	// A component that dies at startup leaves its health URL unreachable until
 	// the poll times out; the log tails name the cause.
 	defer func() {
 		if t.Failed() {
-			logOntologyProcessTails(t)
+			for _, p := range ontologyProcesses {
+				logContainerTails(t, p.container)
+			}
 		}
 	}()
 	ctx, cancel := context.WithTimeout(ctx, ontologySwitchBudget)
 	defer cancel()
 
-	relaunched := make([]error, len(ontologyProcesses))
+	restarted := make([]error, len(ontologyProcesses))
 	var wg sync.WaitGroup
 	for i, p := range ontologyProcesses {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := p.relaunch(ctx, on); err != nil {
-				relaunched[i] = fmt.Errorf("%s: %w", p.container, err)
-			}
+			restarted[i] = restartWithSetting(ctx, p.container, p.setting, p.value, on)
 		}()
 	}
 	wg.Wait()
@@ -541,7 +518,7 @@ func setOntology(t *testing.T, ctx context.Context, on bool) {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		outcome = fmt.Sprintf("did not finish within %s", ontologySwitchBudget)
 	}
-	require.NoError(t, errors.Join(relaunched...), "ontology=%t: relaunching the components %s", on, outcome)
+	require.NoError(t, errors.Join(restarted...), "ontology=%t: restarting the components %s", on, outcome)
 
 	down := make([]string, len(ontologyProcesses))
 	for i, p := range ontologyProcesses {
@@ -577,180 +554,124 @@ func answersHealth(ctx context.Context, url string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// relaunch stops the component and starts it again with its setting for on. A
-// process that does not run fails the switch going on, so a wrong process name
-// is reported at once; the switch going off starts the component whether or not
-// it runs, so a component that is down comes back.
-func (p ontologyProcess) relaunch(ctx context.Context, on bool) error {
-	if p.processName == "" {
-		if out, err := exec.CommandContext(ctx, "docker", "restart", "-t", "20", p.container).CombinedOutput(); err != nil { //nolint:gosec // fixed container names
-			return fmt.Errorf("docker restart %s: %v: %s", p.container, err, out)
-		}
-	} else if err := stopProcess(ctx, p.container, p.processName, on); err != nil {
-		return err
-	}
-	cmd := exec.CommandContext(ctx, "docker", "exec", "-d", "-e", p.env(on), p.container, "bash", "-c", p.command) //nolint:gosec // fixed arguments
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("relaunch %s: %v: %s", p.container, err, out)
-	}
-	return nil
-}
-
-// processProbe runs one of pgrep, pkill and pkill -KILL against a container's
-// process and reports whether a process matched: false with a nil error is the
-// tools' exit 1, and any other failure (a missing tool, exit 127) is an error.
-type processProbe func(args ...string) (matched bool, err error)
-
-// dockerProbe runs the probes inside container with docker exec.
-func dockerProbe(ctx context.Context, container string) processProbe {
-	return func(args ...string) (bool, error) {
-		out, err := exec.CommandContext(ctx, "docker", append([]string{"exec", container}, args...)...).CombinedOutput() //nolint:gosec // fixed container and process names
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return false, nil // no process matched
-		}
-		if err != nil {
-			return false, fmt.Errorf("docker exec %s %s: %v: %s", container, strings.Join(args, " "), err, out)
-		}
-		return true, nil
-	}
-}
-
-// stopProcess ends the process named name in container with SIGTERM and waits
-// ontologyStopGrace for it to exit, then ends it with SIGKILL and waits
-// ontologyKillGrace. It fails when the process outlives the kill. When
-// mustRun is true it also fails when no process of that name runs, so a wrong
-// name is reported at once instead of leaving the old process answering; when
-// it is false no process is the stopped state the caller wants, and it returns
-// nil. pkill and pgrep match the process's own name exactly, so the `go test`
-// of this suite, which runs in the same container, is not touched.
-func stopProcess(ctx context.Context, container, name string, mustRun bool) error {
-	return stopProcessWith(ctx, dockerProbe(ctx, container), container, name, mustRun)
-}
-
-// stopProcessWith is stopProcess over the probe that reaches the container.
-func stopProcessWith(ctx context.Context, probe processProbe, container, name string, mustRun bool) error {
-	matched, err := probe("pgrep", "-x", name)
-	if err != nil {
-		return err
-	}
-	if !matched {
-		if mustRun {
-			return fmt.Errorf("no process named %q runs in %s", name, container)
-		}
-		return nil
-	}
-	if _, err := probe("pkill", "-x", name); err != nil {
-		return err
-	}
-	deadline := time.Now().Add(ontologyStopGrace)
-	killed := false
-	for {
-		running, err := probe("pgrep", "-x", name)
-		if err != nil {
-			return err
-		}
-		if !running {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			if killed {
-				return fmt.Errorf("process %q still runs in %s %s after SIGKILL", name, container, ontologyKillGrace)
-			}
-			if _, err := probe("pkill", "-KILL", "-x", name); err != nil {
-				return err
-			}
-			killed = true
-			deadline = time.Now().Add(ontologyKillGrace)
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("process %q in %s did not exit before the context ended: %w", name, container, ctx.Err())
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
-}
-
-// logOntologyProcessTails writes the last lines of each relaunched component's
-// log into the test output.
-func logOntologyProcessTails(t *testing.T) {
+// throwawayContainer creates a container of image that runs command, with the
+// options of `docker create`, and returns its name; it does not start it.
+// --init gives it a main process that ends at SIGTERM. The container is removed
+// when the test ends.
+func throwawayContainer(t *testing.T, ctx context.Context, image string, options []string, command ...string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	for _, p := range ontologyProcesses {
-		out, err := exec.CommandContext(ctx, "docker", "exec", p.container, "tail", "-n", "50", p.log).CombinedOutput() //nolint:gosec // fixed container names
-		if err != nil {
-			t.Logf("tail of %s log failed: %v: %s", p.container, err, out)
-			continue
+	name := "e2e-throwaway-" + uuid.NewString()[:8]
+	args := append([]string{"create", "--init", "--name", name}, options...)
+	out, err := dockerOut(ctx, append(append(args, image), command...)...)
+	require.NoError(t, err, "create the container %s: %s", name, out)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if out, err := dockerOut(ctx, "rm", "-f", name); err != nil {
+			t.Errorf("remove the container %s: %v: %s", name, err, out)
 		}
-		t.Logf("last lines of %s:%s:\n%s", p.container, p.log, out)
-	}
+	})
+	return name
 }
 
-// scriptedProbe answers the probes of stopProcessWith from a list of answers
-// per command, and records the commands it ran.
-type scriptedProbe struct {
-	pgrep []bool // the answers of successive `pgrep`s, the last one repeating
-	ran   []string
+// sleepingContainer is a throwawayContainer that sleeps, from the image of
+// release-controller's container; it runs only when run is true.
+func sleepingContainer(t *testing.T, ctx context.Context, run bool) string {
+	t.Helper()
+	image, err := dockerOut(ctx, "inspect", "--format", "{{.Image}}", releaseControllerContainer)
+	require.NoError(t, err, "read the image of %s: %s", releaseControllerContainer, image)
+	name := throwawayContainer(t, ctx, image, []string{"--entrypoint", "sleep"}, "300")
+	if run {
+		startContainer(t, ctx, name)
+	}
+	return name
 }
 
-func (p *scriptedProbe) probe(args ...string) (bool, error) {
-	p.ran = append(p.ran, strings.Join(args, " "))
-	if args[0] != "pgrep" {
-		return true, nil
-	}
-	answer := p.pgrep[0]
-	if len(p.pgrep) > 1 {
-		p.pgrep = p.pgrep[1:]
-	}
-	return answer, nil
-}
-
-// With the switch going on, a process that does not run is an error that names
-// it and the container, and nothing is killed: a wrong process name would
-// otherwise leave the old process answering.
+// With the switch going on, a component that does not run is an error that names
+// it: a component that crashed before the test would otherwise come up
+// unnoticed.
 func TestStopProcess_NoProcessFailsWhenTheSwitchGoesOn(t *testing.T) {
-	probe := &scriptedProbe{pgrep: []bool{false}}
+	ctx := t.Context()
+	container := sleepingContainer(t, ctx, false)
 
-	err := stopProcessWith(context.Background(), probe.probe, "catalog", "catalog", true)
+	err := stopProcess(ctx, container, true)
 
-	require.EqualError(t, err, `no process named "catalog" runs in catalog`)
-	assert.Equal(t, []string{"pgrep -x catalog"}, probe.ran, "nothing is killed")
+	require.EqualError(t, err, "the container "+container+" does not run")
 }
 
-// With the switch going off, a process that does not run is already stopped, so
-// the restore goes on to relaunch it: a catalog that crashed at startup, or
-// that is still compiling, must not stay down or come up with the old setting.
+// With the switch going off, a component that does not run is already stopped,
+// so the restore goes on to start it: a catalog that crashed at startup must not
+// stay down.
 func TestStopProcess_NoProcessIsStoppedWhenTheSwitchGoesOff(t *testing.T) {
-	probe := &scriptedProbe{pgrep: []bool{false}}
+	ctx := t.Context()
+	container := sleepingContainer(t, ctx, false)
 
-	err := stopProcessWith(context.Background(), probe.probe, "catalog", "catalog", false)
-
-	require.NoError(t, err)
-	assert.Equal(t, []string{"pgrep -x catalog"}, probe.ran, "nothing is killed")
+	require.NoError(t, stopProcess(ctx, container, false))
 }
 
-// A running process is ended with SIGTERM and the call returns once it has
-// exited, whichever way the switch goes.
+// A running component ends with SIGTERM (exit status 143, not SIGKILL's 137),
+// and the call returns once it has, whichever way the switch goes.
 func TestStopProcess_AProcessThatRunsIsTerminated(t *testing.T) {
+	ctx := t.Context()
 	for _, mustRun := range []bool{true, false} {
-		probe := &scriptedProbe{pgrep: []bool{true, false}}
+		container := sleepingContainer(t, ctx, true)
 
-		err := stopProcessWith(context.Background(), probe.probe, "catalog", "catalog", mustRun)
+		require.NoError(t, stopProcess(ctx, container, mustRun), "mustRun=%t", mustRun)
 
-		require.NoError(t, err, "mustRun=%t", mustRun)
-		assert.Equal(t, []string{"pgrep -x catalog", "pkill -x catalog", "pgrep -x catalog"}, probe.ran, "mustRun=%t", mustRun)
+		state, err := dockerOut(ctx, "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", container)
+		require.NoError(t, err, state)
+		require.Equal(t, "exited 143", state, "mustRun=%t", mustRun)
 	}
 }
 
-// A probe that fails (a missing tool, exit 127) is an error whichever way the
-// switch goes.
+// A docker command that fails, here on a container that does not exist, is an
+// error that carries its output, whichever way the switch goes.
 func TestStopProcess_AFailingProbeIsAnError(t *testing.T) {
+	ctx := t.Context()
+	container := "e2e-no-such-container-" + uuid.NewString()[:8]
 	for _, mustRun := range []bool{true, false} {
-		failing := func(...string) (bool, error) { return false, errors.New("pgrep: not found") }
+		err := stopProcess(ctx, container, mustRun)
 
-		err := stopProcessWith(context.Background(), failing, "catalog", "catalog", mustRun)
-
-		require.EqualError(t, err, "pgrep: not found", "mustRun=%t", mustRun)
+		require.ErrorContains(t, err, "docker inspect "+container+": exit status 1: ", "mustRun=%t", mustRun)
+		require.Contains(t, strings.ToLower(err.Error()), "no such", "mustRun=%t", mustRun)
 	}
+}
+
+// A setting lasts until it is switched off. Then the component runs with its
+// compose environment alone, whatever value compose gives the setting, and so
+// it does after any later restart. The container has the entrypoint and the
+// image of run-controller, whose compose service is overridable, and prints the
+// setting at each start.
+func TestRestartWithSetting_SwitchedOffLeavesTheComposeValue(t *testing.T) {
+	ctx := t.Context()
+	image, err := dockerOut(ctx, "inspect", "--format", "{{.Image}}", "run-controller")
+	require.NoError(t, err, image)
+	raw, err := dockerOut(ctx, "inspect", "--format", "{{json .Config.Entrypoint}}", "run-controller")
+	require.NoError(t, err, raw)
+	var entrypoint []string
+	require.NoError(t, json.Unmarshal([]byte(raw), &entrypoint), "the entrypoint of run-controller: %s", raw)
+	require.NotEmpty(t, entrypoint)
+	command := append(entrypoint[1:], "sh", "-c", `echo "$E2E_SETTING"; exec sleep 300`)
+	container := throwawayContainer(t, ctx, image, []string{"--env", "E2E_SETTING=of compose", "--entrypoint", entrypoint[0]}, command...)
+	// Each start is waited for, since the next restart could stop the container
+	// before it prints its setting.
+	requireStarts := func(settings ...string) {
+		t.Helper()
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			assert.Equal(c, strings.Join(settings, "\n"), containerLogTail(container))
+		}, 10*time.Second, 100*time.Millisecond, "the setting at each start")
+	}
+
+	startContainer(t, ctx, container)
+	requireStarts("of compose")
+
+	require.NoError(t, restartWithSetting(ctx, container, "E2E_SETTING", "of the test", true))
+	requireStarts("of compose", "of the test")
+
+	require.NoError(t, restartWithSetting(ctx, container, "E2E_SETTING", "of the test", false))
+	requireStarts("of compose", "of the test", "of compose")
+
+	out, err := dockerOut(ctx, "restart", container)
+	require.NoError(t, err, out)
+	requireStarts("of compose", "of the test", "of compose", "of compose")
 }

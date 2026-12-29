@@ -1,3 +1,41 @@
+# Every component runs from the image an install runs, built from its
+# Dockerfile.prod (ui's from ui/Dockerfile), as that image's own user: the
+# component is the container's main process, and no source code is mounted. After
+# a change to a component's code, build and start it again:
+# docker compose up -d --build <component>.
+# TestComposeRunsEveryComponentAsAnInstallDoes (pkg/deploycheck) holds this file
+# to it.
+
+# The entrypoint of the components whose settings the e2e suite changes. It
+# starts the service's command with the settings of /tmp/override.env on top of
+# the ones below, once a test has copied that file into the container
+# (restartWithSetting in tests/e2e/compose.go); without the file it changes
+# nothing. exec makes the component the container's main process.
+x-overridable: &overridable
+  - sh
+  - -c
+  - 'if [ -f /tmp/override.env ]; then . /tmp/override.env; fi; exec "$$@"'
+  - sh
+
+# A one-shot that gives a component files of the checkout only the checkout's
+# user may read, such as private keys: it copies the folder mounted at /from into
+# the volume mounted at /to, for the user the components run as (65532) alone.
+# An empty folder gives an empty volume, and the component names the file it
+# misses. It runs again at each `docker compose up`, in an image the stack pulls
+# anyway.
+x-private-files: &private-files
+  image: redis:7.2-alpine
+  user: root
+  network_mode: none
+  entrypoint:
+    - sh
+    - -ec
+    - |
+      rm -rf /to/*
+      if [ -n "$$(ls /from)" ]; then cp /from/* /to/; fi
+      chown -R 65532:65532 /to
+      chmod -R u=rX,go= /to
+
 services:
 
   postgres:
@@ -77,8 +115,14 @@ services:
   run-controller:
     build:
       context: .
-      dockerfile: run-controller/Dockerfile.dev
+      dockerfile: run-controller/Dockerfile.prod
+      # The base image `make build-base` and scripts/setup.sh build here; a
+      # published image builds on the one in the registry.
+      args: &component-build-args
+        BASE_IMAGE: continuo-base:latest
     container_name: run-controller
+    entrypoint: *overridable
+    command: ["run-controller"]
     depends_on:
       postgres:
         condition: service_started
@@ -123,22 +167,11 @@ services:
       # (32768-60999), so an outgoing connection never holds it when compose
       # publishes it: the gRPC ports 5005N are published on 2005N.
       - "20051:50051" # gRPC
-    volumes:
-      - ./run-controller:/app/run-controller
-      - ./execution-controller:/app/execution-controller
-      - ./catalog:/app/catalog
-      - ./pkg:/app/pkg
-      - ./tests/e2e:/app/tests/e2e
-      - ./go.work:/app/go.work
-      - ./agent-chat:/app/agent-chat
-      - ./agent-remediation:/app/agent-remediation
     networks:
       - default
-    tty: true
 
-  # execution-controller, for local development and the e2e suite:
-  # tests/e2e/start-components.sh starts its process (go run) in this
-  # container. It holds no Kubernetes access: the worker runs every Job in the
+  # execution-controller, for local development and the e2e suite.
+  # It holds no Kubernetes access: the worker runs every Job in the
   # kind cluster and connects out to the worker port through the forward
   # proxy worker-proxy. Its instance is named by its host name, which the
   # worker's lease records (worker_connections.held_by_instance). Both of its
@@ -148,7 +181,8 @@ services:
   execution-controller:
     build:
       context: .
-      dockerfile: execution-controller/Dockerfile.dev
+      dockerfile: execution-controller/Dockerfile.prod
+      args: *component-build-args
     image: continuo-execution-controller:latest
     container_name: execution-controller
     hostname: execution-controller
@@ -160,6 +194,8 @@ services:
       redis:
         condition: service_started
       minio-init:
+        condition: service_completed_successfully
+      execution-controller-pki:
         condition: service_completed_successfully
     environment: &execution-controller-environment
       # The install key the tenants' sealed files are keyed from
@@ -236,7 +272,9 @@ services:
       - LOG_LEVEL=INFO
       # The worker port and the worker PKI (the worker certificate authority,
       # this process's certificate and the standing registration token), which
-      # scripts/setup.sh writes with scripts/worker-pki.sh.
+      # scripts/setup.sh writes with scripts/worker-pki.sh and the service
+      # execution-controller-pki copies. The process stops at start-up when a
+      # file is missing.
       - WORKER_GRPC_PORT=50057
       - WORKER_PKI_DIR=/etc/continuo/worker-pki
       # The internal port, where the ui reads the workers' connections.
@@ -248,23 +286,19 @@ services:
       # on the host's loopback only, for a ui server run on the host.
       - "127.0.0.1:20058:50058" # Internal port
     volumes: &execution-controller-volumes
-      - ./run-controller:/app/run-controller
-      - ./execution-controller:/app/execution-controller
-      - ./catalog:/app/catalog
-      - ./pkg:/app/pkg
-      - ./tests/e2e:/app/tests/e2e
-      - ./go.work:/app/go.work
-      - ./agent-chat:/app/agent-chat
-      - ./agent-remediation:/app/agent-remediation
-      - ./worker:/app/worker
-      - /var/run/docker.sock:/var/run/docker.sock  # For testcontainers
       - ./config/dbt-commands.yaml:/etc/continuo/dbt-commands.yaml:ro
-      - ./compose/worker-pki:/etc/continuo/worker-pki:ro
+      - execution_controller_pki:/etc/continuo/worker-pki:ro
     networks:
       default:
         aliases:
           - execution-controller
-    tty: true
+
+  # execution-controller's copy of the worker PKI.
+  execution-controller-pki:
+    <<: *private-files
+    volumes:
+      - ./compose/worker-pki:/from:ro
+      - execution_controller_pki:/to
 
   # A second execution-controller instance, for the e2e test of a worker's
   # lease moving when the instance that holds it stops
@@ -276,7 +310,7 @@ services:
   # not create it: tests/e2e/start-components.sh creates it stopped (`docker
   # compose --profile second-instance create --force-recreate execution-controller-2`),
   # once the stack it needs runs, so it names no dependency that creating it
-  # could touch; the test starts it, starts its process and stops it again.
+  # could touch; the test starts it and stops it again.
   execution-controller-2:
     profiles: ["second-instance"]
     image: continuo-execution-controller:latest
@@ -288,13 +322,15 @@ services:
       default:
         aliases:
           - execution-controller
-    tty: true
 
   catalog:
     build:
       context: .
-      dockerfile: catalog/Dockerfile.dev
+      dockerfile: catalog/Dockerfile.prod
+      args: *component-build-args
     container_name: catalog
+    entrypoint: *overridable
+    command: ["catalog"]
     depends_on:
       redis:
         condition: service_started
@@ -338,43 +374,25 @@ services:
       # The base URL of the ontology links a published contract carries: the
       # chart's contracts.ontology.baseUrl. Empty publishes each link as stored.
       - ONTOLOGY_BASE_URL=
-      # catalog reads no install key: the e2e suite runs in this container
-      # (docker exec catalog go test /app/tests/e2e/...) and opens and seals the
-      # tenants' files with the stack's key (tests/e2e/tenant_files_test.go).
-      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       # Application
       - GRPC_PORT=50052
       - HTTP_PORT=8087
       - ENV=local
       - LOG_LEVEL=INFO
-      - KUBECONFIG=/app/kubeconfig/kubeconfig.yaml
     ports:
       - "8087:8087"   # Health check HTTP
       - "20052:50052" # gRPC
-    volumes:
-      - ./run-controller:/app/run-controller
-      - ./execution-controller:/app/execution-controller
-      - ./pkg:/app/pkg
-      - ./catalog:/app/catalog
-      - ./tests/e2e:/app/tests/e2e
-      - ./go.work:/app/go.work
-      - ./agent-chat:/app/agent-chat
-      - ./agent-remediation:/app/agent-remediation
-      - ./dead-letter-controller:/app/dead-letter-controller
-      - ./worker:/app/worker
-      - ./cli:/app/cli
-      - ./kubeconfig:/app/kubeconfig
-      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - default
-      - kind
-    tty: true
 
   release-controller:
     build:
       context: .
-      dockerfile: release-controller/Dockerfile.dev
+      dockerfile: release-controller/Dockerfile.prod
+      args: *component-build-args
     container_name: release-controller
+    entrypoint: *overridable
+    command: ["release-controller"]
     depends_on:
       postgres:
         condition: service_started
@@ -421,7 +439,8 @@ services:
   remediation:
     build:
       context: .
-      dockerfile: remediation/Dockerfile.dev
+      dockerfile: remediation/Dockerfile.prod
+      args: *component-build-args
     container_name: remediation
     depends_on:
       postgres:
@@ -465,8 +484,11 @@ services:
   agent-remediation:
     build:
       context: .
-      dockerfile: agent-remediation/Dockerfile.dev
+      dockerfile: agent-remediation/Dockerfile.prod
+      args: *component-build-args
     container_name: agent-remediation
+    entrypoint: *overridable
+    command: ["agent-remediation"]
     depends_on:
       postgres:
         condition: service_started
@@ -535,11 +557,10 @@ services:
       # Outbound HTTP (the LLM, GitHub, release-controller, S3) goes through
       # egress-proxy except to the stack's own services, which are reached
       # directly. stub-llm and stub-github are deliberately absent from
-      # NO_PROXY: they are allowlisted egress destinations. The Go module hosts
-      # are listed so `go run` in this container can still fetch modules.
+      # NO_PROXY: they are allowlisted egress destinations.
       - HTTP_PROXY=http://egress-proxy:3128
       - HTTPS_PROXY=http://egress-proxy:3128
-      - NO_PROXY=localhost,127.0.0.1,::1,postgres,redis,minio,catalog,release-controller,proxy.golang.org,sum.golang.org,storage.googleapis.com
+      - NO_PROXY=localhost,127.0.0.1,::1,postgres,redis,minio,catalog,release-controller
     volumes:
       # The local stack runs on the e2e map: the demo projects and the suite's
       # fixture projects. A Helm install builds its map from projectRepos.
@@ -559,7 +580,8 @@ services:
   dead-letter-controller:
     build:
       context: .
-      dockerfile: dead-letter-controller/Dockerfile.dev
+      dockerfile: dead-letter-controller/Dockerfile.prod
+      args: *component-build-args
     container_name: dead-letter-controller
     depends_on:
       postgres:
@@ -594,16 +616,16 @@ services:
 
   # One-shot: creates every Redis stream and consumer group of the release
   # under the continuo: prefix, then exits. Consumers wait up to five minutes
-  # for their groups, so no service depends on it. It builds from
-  # dead-letter-controller's Dockerfile and runs from the source baked into
-  # that image, so plain `docker compose up streams-init` runs the code of the
-  # last build; `make test-deps-up` rebuilds it first.
+  # for their groups, so no service depends on it. It runs the streams-init
+  # binary of dead-letter-controller's image, as the chart's deploy step does,
+  # so plain `docker compose up streams-init` runs the code of the last build;
+  # `make test-deps-up` rebuilds it first.
   streams-init:
     build:
       context: .
-      dockerfile: dead-letter-controller/Dockerfile.dev
-    working_dir: /app/dead-letter-controller
-    command: go run ./cmd/streams-init
+      dockerfile: dead-letter-controller/Dockerfile.prod
+      args: *component-build-args
+    command: ["/streams-init"]
     depends_on:
       redis:
         condition: service_healthy
@@ -620,7 +642,8 @@ services:
   egress-proxy:
     build:
       context: .
-      dockerfile: egress-proxy/Dockerfile.dev
+      dockerfile: egress-proxy/Dockerfile.prod
+      args: *component-build-args
     container_name: egress-proxy
     environment:
       - METRICS_PORT=9464
@@ -630,15 +653,14 @@ services:
       - EGRESS_ALLOWLIST_PATH=/etc/egress-proxy/allowlist.yaml
     volumes:
       - ./tests/e2e/config/egress-allowlist.yaml:/etc/egress-proxy/allowlist.yaml:ro
-    # No host ports: the agents and the e2e container reach it by its compose
+    # No host ports: the agents and the e2e runner reach it by its compose
     # name, and host 8093 is taken by remediation.
     networks:
       - default
 
   # The worker, for local development: it runs with a kubeconfig against the
-  # kind cluster and connects to the compose execution-controller. Its process
-  # is started by hand (`docker exec -d worker go run .`); the e2e suite runs
-  # the worker's prod image inside kind instead (tests/e2e/k8s), behind the
+  # kind cluster and connects to the compose execution-controller. The e2e
+  # suite runs the same image inside kind instead (tests/e2e/k8s), behind the
   # forward proxy worker-proxy. It reads its Secrets
   # (worker-identity, worker-registration) from kind's default namespace,
   # which scripts/setup.sh creates with scripts/worker-pki.sh. Behind the
@@ -654,9 +676,13 @@ services:
     profiles: ["worker-dev"]
     build:
       context: .
-      dockerfile: worker/Dockerfile.dev
-    image: continuo-worker-dev:latest
+      dockerfile: worker/Dockerfile.prod
+      args: *component-build-args
+    image: continuo-worker:latest
     container_name: worker
+    depends_on:
+      worker-kubeconfig:
+        condition: service_completed_successfully
     environment:
       - METRICS_PORT=9464
       - LOG_LEVEL=INFO
@@ -746,15 +772,19 @@ services:
       - WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT=${WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT:-}
       - WORKER_NODE_TELEMETRY_EXPORT_HEADERS_DIR=${WORKER_NODE_TELEMETRY_EXPORT_ENDPOINT:+/etc/continuo/node-telemetry-headers}
     volumes:
-      - ./worker:/app/worker
-      - ./pkg:/app/pkg
-      - ./go.work:/app/go.work
-      - ./kubeconfig:/app/kubeconfig
+      - worker_kubeconfig:/app/kubeconfig:ro
       - ./tests/e2e/telemetry-headers:/etc/continuo/node-telemetry-headers:ro
     networks:
       - default
       - kind
-    tty: true
+
+  # The worker's copy of the kind cluster's kubeconfig.
+  worker-kubeconfig:
+    <<: *private-files
+    profiles: ["worker-dev"]
+    volumes:
+      - ./kubeconfig:/from:ro
+      - worker_kubeconfig:/to
 
   # The forward proxy between the worker the e2e suite runs in the kind cluster
   # and execution-controller's worker port (tests/e2e/worker-proxy). Port 3128
@@ -835,7 +865,8 @@ services:
   agent-chat:
     build:
       context: .
-      dockerfile: agent-chat/Dockerfile.dev
+      dockerfile: agent-chat/Dockerfile.prod
+      args: *component-build-args
     container_name: agent-chat
     depends_on:
       postgres:
@@ -883,30 +914,37 @@ services:
       # run-controller, catalog, dead-letter-controller and release-controller, which
       # agent-chat's continuo CLI subprocess inherits, are the stack's own
       # components and bypass it. stub-llm is deliberately absent from NO_PROXY:
-      # it is an allowlisted egress destination. The Go module hosts are listed
-      # so `go run` in this container can still fetch modules. minio is the S3
-      # endpoint agent-chat is given when its archive is enabled; it is the
-      # stack's own service and bypasses the proxy.
+      # it is an allowlisted egress destination. minio is the S3 endpoint
+      # agent-chat is given when its archive is enabled; it is the stack's own
+      # service and bypasses the proxy.
       - HTTP_PROXY=http://egress-proxy:3128
       - HTTPS_PROXY=http://egress-proxy:3128
-      - NO_PROXY=localhost,127.0.0.1,::1,postgres,redis,run-controller,catalog,dead-letter-controller,release-controller,proxy.golang.org,sum.golang.org,storage.googleapis.com,minio
+      - NO_PROXY=localhost,127.0.0.1,::1,postgres,redis,run-controller,catalog,dead-letter-controller,release-controller,minio
     ports:
       - "8091:8091"
       - "20053:50053"
-    volumes:
-      - ./agent-chat:/app/agent-chat
-      - ./agent-remediation:/app/agent-remediation
-      - ./pkg:/app/pkg
-      - ./go.work:/app/go.work
     networks:
       - default
-    tty: true
 
-  e2e:
+  # The container the e2e suite runs in: `docker exec e2e-runner go test
+  # /app/tests/e2e/...`. It is no component, so it holds what the suite needs
+  # and no install has: the Go toolchain and a filled build cache, kubectl with
+  # the kind cluster's kubeconfig, and the docker command with the host's
+  # Docker socket, with which the tests stop, start and enter the components'
+  # containers. Behind the e2e profile, so a plain `docker compose up` does not
+  # start it: tests/e2e/start-components.sh does.
+  #
+  # The suite's source is mounted, with that of the modules it imports, the CLI
+  # it builds and the script of topology-controller it runs, so an edit needs
+  # no new image. The other modules of go.work are in the image as their go.mod
+  # alone: a change to one of those needs `docker compose build e2e-runner`.
+  e2e-runner:
+    profiles: ["e2e"]
     build:
       context: .
       dockerfile: tests/e2e/Dockerfile
-    container_name: e2e
+    container_name: e2e-runner
+    init: true
     depends_on:
       run-controller:
         condition: service_started
@@ -923,33 +961,37 @@ services:
       dbt-compile-and-load:
         condition: service_started
     environment:
+      # The suite opens and seals the tenants' files with the stack's install
+      # key (tests/e2e/tenant_files_test.go).
+      - OBJECT_ENCRYPTION_KEY=${OBJECT_ENCRYPTION_KEY:-}
       - CATALOG_HOST=catalog
       - RUN_CONTROLLER_HOST=run-controller
       - REDIS_HOST=redis
       - NEO4J_HOST=neo4j
       - POSTGRES_HOST=postgres
-      - KUBECONFIG=/app/kubeconfig/kubeconfig.yaml
       - UI_HTTP_BASE=http://ui:8090
+      - S3_ENDPOINT_URL=http://minio:9000
+      - S3_BUCKET=continuo
+      - AWS_ACCESS_KEY_ID=minioadmin
+      - AWS_SECRET_ACCESS_KEY=minioadmin
+      - AWS_DEFAULT_REGION=us-east-1
+      - KUBECONFIG=/app/kubeconfig/kubeconfig.yaml
     volumes:
-      - ./kubeconfig:/app/kubeconfig
-      - ./tests/e2e:/app/tests/e2e
-      - ./run-controller:/app/run-controller
-      - ./catalog:/app/catalog
-      - ./execution-controller:/app/execution-controller
-      - ./pkg:/app/pkg
       - ./go.work:/app/go.work
-      - ./agent-chat:/app/agent-chat
+      - ./tests/e2e:/app/tests/e2e
+      - ./pkg:/app/pkg
       - ./agent-remediation:/app/agent-remediation
+      - ./catalog:/app/catalog
       - ./dead-letter-controller:/app/dead-letter-controller
+      - ./run-controller:/app/run-controller
       - ./worker:/app/worker
       - ./cli:/app/cli
+      - ./topology-controller/tools:/app/topology-controller/tools:ro
+      - ./kubeconfig:/app/kubeconfig
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - default
       - kind
-    profiles:
-      - e2e
-    tty: true
 
   ui:
     build:
@@ -1104,9 +1146,11 @@ services:
   topology-controller:
     build:
       context: ./topology-controller
-      dockerfile: Dockerfile.dev
+      dockerfile: Dockerfile.prod
     container_name: topology-controller
-    environment:
+    entrypoint: *overridable
+    command: ["python", "main.py"]
+    environment: &topology-controller-environment
       # The install key the tenants' sealed files are keyed from
       # (scripts/ensure-dev-env.sh generates it into .env); empty, the
       # component refuses to start.
@@ -1133,6 +1177,31 @@ services:
       ONTOLOGY_ENABLED: "false"
       LOG_LEVEL: INFO
       METRICS_PORT: "9464"
+    depends_on:
+      redis:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+
+  # Two components have tests that need a tool only an image installs, and
+  # their production images hold no tests. Each of these two services runs one
+  # component's tests in its test image (Dockerfile.dev) and exits with their
+  # status. Behind the container-tests profile, so nothing else starts them:
+  # `make test-containers` runs them against the running stack.
+  #
+  # topology-controller's whole test suite, on the Python and the locked
+  # dependencies its image installs, against the stack's Redis and MinIO.
+  # REQUIRE_TEST_DEPS makes a test whose store does not answer fail instead of
+  # skip. ./pkg holds the contracts some tests compare the component with.
+  topology-controller-tests:
+    profiles: ["container-tests"]
+    build:
+      context: ./topology-controller
+      dockerfile: Dockerfile.dev
+    command: ["uv", "run", "pytest", "-v"]
+    environment:
+      <<: *topology-controller-environment
+      REQUIRE_TEST_DEPS: "1"
     volumes:
       - ./pkg:/app/pkg:ro
     depends_on:
@@ -1140,6 +1209,16 @@ services:
         condition: service_started
       minio-init:
         condition: service_completed_successfully
+
+  # agent-remediation's packaging tests, which run the continuo-runtime command
+  # its images install. The command runs first by itself, because the tests
+  # skip when it is missing.
+  agent-remediation-tests:
+    profiles: ["container-tests"]
+    build:
+      context: .
+      dockerfile: agent-remediation/Dockerfile.dev
+    command: ["sh", "-c", "continuo-runtime --version && go test -tags integration -count=1 ./adapters/packaging/... -v"]
 
   dbt-compile-and-load:
     build:
@@ -1295,6 +1374,8 @@ services:
 volumes:
   neo4j_data:
   neo4j_logs:
+  execution_controller_pki:
+  worker_kubeconfig:
 
 networks:
   kind:

@@ -2,7 +2,7 @@ FROM golang:1.27.5
 
 # Install system dependencies. docker.io is the daemon; Debian trixie ships
 # the client binary in the separate docker-cli package, and the e2e suite
-# shells out to it (tests/e2e/maintenance_mode_test.go).
+# shells out to it (tests/e2e/compose.go).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     docker.io \
     docker-cli \

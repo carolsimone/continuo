@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -19,51 +18,41 @@ import (
 const maintenanceMessage = "continuo is in maintenance mode: new work is not accepted until it is turned off"
 
 // maintenanceComponents are restarted with the flag flipped: run-controller gates runs,
-// release-controller gates releases. Each entry is the container, its Go
-// module directory under /app and its health URL.
-var maintenanceComponents = []struct{ container, dir, health string }{
-	{"run-controller", "run-controller", "http://run-controller:8082/health"},
-	{"release-controller", "release-controller", "http://release-controller:8088/healthz"},
+// release-controller gates releases. Each entry is the container and its health
+// URL.
+var maintenanceComponents = []struct{ container, health string }{
+	{"run-controller", "http://run-controller:8082/health"},
+	{"release-controller", "http://release-controller:8088/healthz"},
 }
 
-// setMaintenance restarts run-controller and release-controller with MAINTENANCE_ENABLED
-// set to on, in parallel, and waits until both answer their health checks and
-// the UI reaches run-controller again. The
-// restart stops the running `go run` process; the relaunch inherits the
-// container's compose environment except for the overridden flag. Each
-// component's output goes to /tmp/<container>.log inside its container.
+// setMaintenance restarts run-controller and release-controller, in parallel,
+// with MAINTENANCE_ENABLED=true when on, and otherwise with their compose
+// settings alone, which leave maintenance off (restartWithSetting). It waits
+// until both answer their health checks and the UI reaches run-controller again.
 func setMaintenance(t *testing.T, ctx context.Context, on bool) {
 	t.Helper()
 	start := time.Now()
-	// A relaunch that dies on startup leaves the health URL unreachable until
-	// the poll times out; the log tail names the cause (a compile error, a bad
-	// config). pollUntil ends the test with t.Fatal, which runs this defer.
+	// A component that dies at startup leaves its health URL unreachable until
+	// the poll times out; the log tail names the cause, such as a bad config.
+	// pollUntil ends the test with t.Fatal, which runs this defer.
 	defer func() {
 		if t.Failed() {
-			logComponentTails(t)
+			for _, s := range maintenanceComponents {
+				logContainerTails(t, s.container)
+			}
 		}
 	}()
 	errs := make(chan error, len(maintenanceComponents))
 	for _, s := range maintenanceComponents {
 		go func() {
-			if out, err := exec.CommandContext(ctx, "docker", "restart", "-t", "20", s.container).CombinedOutput(); err != nil { //nolint:gosec // fixed container names
-				errs <- fmt.Errorf("docker restart %s: %v: %s", s.container, err, out)
-				return
-			}
-			cmd := exec.CommandContext(ctx, "docker", "exec", "-d", "-e", fmt.Sprintf("MAINTENANCE_ENABLED=%t", on), //nolint:gosec // fixed arguments
-				s.container, "bash", "-c", "cd /app/"+s.dir+" && go run . > /tmp/"+s.container+".log 2>&1")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				errs <- fmt.Errorf("relaunch %s: %v: %s", s.container, err, out)
-				return
-			}
-			errs <- nil
+			errs <- restartWithSetting(ctx, s.container, "MAINTENANCE_ENABLED", "true", on)
 		}()
 	}
 	for range maintenanceComponents {
 		require.NoError(t, <-errs)
 	}
 	for _, s := range maintenanceComponents {
-		pollUntil(t, ctx, 3*time.Minute, time.Second, func() (bool, error) {
+		pollUntil(t, ctx, time.Minute, time.Second, func() (bool, error) {
 			resp, err := http.Get(s.health) //nolint:gosec,noctx // fixed health URL
 			if err != nil {
 				return false, nil
@@ -78,11 +67,11 @@ func setMaintenance(t *testing.T, ctx context.Context, on bool) {
 
 // waitForUIToReachRunController waits until the UI's gRPC channel to
 // run-controller answers again. A restart drops that channel, and the client
-// reconnects with a backoff that a restart of about 20 seconds lets grow to
-// several seconds, so run-controller answering its health check does not mean
-// the UI reaches it yet. Every restart, the cleanup's included, returns only
-// once a read through that channel succeeds, so the next request a test sends
-// through the UI (the next test's included) never lands in the reconnect window.
+// reconnects with a backoff that grows while run-controller is down, so
+// run-controller answering its health check does not mean the UI reaches it
+// yet. Every restart, the cleanup's included, returns only once a read through
+// that channel succeeds, so the next request a test sends through the UI (the
+// next test's included) never lands in the reconnect window.
 func waitForUIToReachRunController(t *testing.T, ctx context.Context) {
 	t.Helper()
 	probe := getEnv("UI_HTTP_BASE", "http://ui:8090") + "/api/runs?release_id=e2e-maintenance-reconnect-probe&limit=1"
@@ -96,25 +85,9 @@ func waitForUIToReachRunController(t *testing.T, ctx context.Context) {
 	}, "the UI did not reach run-controller again after the maintenance restart")
 }
 
-// logComponentTails writes the last lines of each restarted component's
-// /tmp/<container>.log into the test output.
-func logComponentTails(t *testing.T) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	for _, s := range maintenanceComponents {
-		out, err := exec.CommandContext(ctx, "docker", "exec", s.container, "tail", "-n", "50", "/tmp/"+s.container+".log").CombinedOutput() //nolint:gosec // fixed container names
-		if err != nil {
-			t.Logf("tail of %s log failed: %v: %s", s.container, err, out)
-			continue
-		}
-		t.Logf("last lines of %s:/tmp/%s.log:\n%s", s.container, s.container, out)
-	}
-}
-
 // reconnecting reports whether a response is the UI's gRPC channel still
 // re-establishing to a backend that was just restarted: a 500 whose body names
-// an UNAVAILABLE / connection-refused error. `docker restart` drops the UI's
+// an UNAVAILABLE / connection-refused error. The restart drops the UI's
 // persistent channel to run-controller (50051) and release-controller, and the client
 // reconnects with backoff a moment later, so the first request after a restart
 // can land in that window. Such a response is retried, never asserted on.
@@ -131,7 +104,7 @@ func reconnecting(status int, body map[string]any) bool {
 // afterRestart calls post until the UI has reconnected to the just-restarted
 // backend, returning the first settled response. The maintenance assertions
 // then test the refusal or acceptance itself, not the reconnect race that a
-// `docker restart` opens; a genuine refusal (503) or acceptance (200) is
+// restart opens; a genuine refusal (503) or acceptance (200) is
 // returned at once, since only a reconnect-class 500 is retried.
 func afterRestart(t *testing.T, ctx context.Context, post func() (int, map[string]any)) (int, map[string]any) {
 	t.Helper()

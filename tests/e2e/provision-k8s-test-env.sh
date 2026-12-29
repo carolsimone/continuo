@@ -68,8 +68,9 @@ registry_compose_env "${REPO_ROOT}/tests/e2e/.image-digests" "${REPO_ROOT}/.env"
 log_info "Images built, loaded and pushed successfully"
 
 # Regenerate kubeconfig with the current kind API server address so that the
-# containers that mount kubeconfig/ (catalog, where the e2e suite runs) can
-# reach the cluster.
+# containers that read it can reach the cluster: e2e-runner, where the e2e suite
+# runs, mounts the folder, and the worker of the worker-dev profile gets a copy
+# at `docker compose --profile worker-dev up`.
 log_info "Regenerating kubeconfig for component containers..."
 CLUSTER_NAME="continuo"
 KUBE_IP=$(docker exec ${CLUSTER_NAME}-control-plane kubectl get endpoints kubernetes -n default -o jsonpath='{.subsets[0].addresses[0].ip}')
@@ -86,6 +87,8 @@ mkdir -p "${REPO_ROOT}/kubeconfig"
 kubectl config view --raw \
     | sed "s|server: https://[^:]*:[0-9]*|server: https://${KUBE_IP}:${KUBE_PORT}|g" \
     > "${REPO_ROOT}/kubeconfig/kubeconfig.yaml"
+# It holds the cluster's admin key. docker-compose hands the worker a copy.
+chmod 600 "${REPO_ROOT}/kubeconfig/kubeconfig.yaml"
 
 # The e2e workers, both tenants', with what they and their Jobs need, from
 # the one script that deploys them (deploy-worker.sh), which make e2e and CI's

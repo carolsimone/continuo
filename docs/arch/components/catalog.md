@@ -878,8 +878,7 @@ A restore returns the tenant's graph to the time of the backup: the consumer gro
 
 ### `catalog-backup`
 
-The operator command `catalog-backup` (`catalog/cmd/catalog-backup`) ships in catalog's image (`/usr/local/bin/catalog-backup`) and runs in a catalog pod (`kubectl exec deploy/catalog -- catalog-backup …`); the dev image builds it to the same path, outside the source mount the compose stack puts over `/app/catalog`, so it runs as `catalog-backup …` there too.
-After a change to `cmd/catalog-backup`, rebuild the image or run `go run ./cmd/catalog-backup` from `/app/catalog`.
+The operator command `catalog-backup` (`catalog/cmd/catalog-backup`) ships in catalog's image (`/usr/local/bin/catalog-backup`) and runs in a catalog pod (`kubectl exec deploy/catalog -- catalog-backup …`); the compose stack runs the same image, so it is `docker exec catalog catalog-backup …` there.
 It reads `NEO4J_*`, the S3 settings and `CATALOG_BACKUP_KEEP` from the pod's environment and nothing else of catalog's configuration.
 
 | Command | stdout |

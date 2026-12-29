@@ -25,11 +25,11 @@ var minRuntime = [3]int{0, 13, 0}
 func requirePackCLI(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("continuo-runtime"); err != nil {
-		t.Skipf("continuo-runtime not on PATH (%v): this binary ships only inside the agent-remediation image, not on a bare host or CI runner. It is exercised in CI by the dedicated in-container step that runs this package's integration test inside the running agent-remediation container.", err)
+		t.Skipf("continuo-runtime not on PATH (%v): only agent-remediation's images install it, not a bare host or CI runner. CI runs this package's integration test in agent-remediation's test image (make test-agent-remediation-packaging).", err)
 	}
 	out, err := exec.Command("continuo-runtime", "--version").Output()
 	if err != nil || !atLeast(strings.TrimSpace(string(out)), minRuntime) {
-		t.Skipf("continuo-runtime on PATH is not 0.13.0 or later (%q, %v): this binary ships only inside the agent-remediation image, not on a bare host or CI runner. It is exercised in CI by the dedicated in-container step that runs this package's integration test inside the running agent-remediation container.", out, err)
+		t.Skipf("continuo-runtime on PATH is not 0.13.0 or later (%q, %v): agent-remediation's images install the version it needs, not a bare host or CI runner. CI runs this package's integration test in agent-remediation's test image (make test-agent-remediation-packaging).", out, err)
 	}
 }
 

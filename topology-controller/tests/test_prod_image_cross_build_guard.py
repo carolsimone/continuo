@@ -14,7 +14,8 @@ platform, and the stage of the target platform only copies files:
 - the runtime stage has no RUN instruction;
 - the builder and the runtime stage use one Python image, pinned by digest, so
   the venv's interpreter (`/usr/local/bin/python3`) is the one it was made for;
-- Dockerfile.dev, where CI runs the tests, uses the same Python minor version.
+- Dockerfile.dev, the image CI runs the tests in, uses the same Python minor
+  version.
 """
 import re
 from pathlib import Path

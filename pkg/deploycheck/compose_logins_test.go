@@ -36,12 +36,18 @@ type redisRules struct {
 
 // composeRedisService maps a docker-compose service that connects to Redis to
 // the component whose generated Redis login it signs in as: ui-auth is the ui,
-// and execution-controller-2 is a second instance of execution-controller.
-var composeRedisService = map[string]string{"ui-auth": "ui", "execution-controller-2": "execution-controller"}
+// execution-controller-2 is a second instance of execution-controller, and
+// topology-controller-tests runs topology-controller's tests.
+var composeRedisService = map[string]string{
+	"ui-auth":                   "ui",
+	"execution-controller-2":    "execution-controller",
+	"topology-controller-tests": "topology-controller",
+}
 
 // composeRedisExempt lists the docker-compose services that sign in to Redis
-// as its default user: the e2e harness, which reads and writes every stream.
-var composeRedisExempt = map[string]bool{"e2e": true}
+// as its default user: the container the e2e harness runs in, which reads and
+// writes every stream.
+var composeRedisExempt = map[string]bool{"e2e-runner": true}
 
 // TestComposeServicesUseTheirOwnLogins holds docker-compose to the logins the
 // chart gives each component: a component that keeps a Postgres database signs in
@@ -147,11 +153,11 @@ func TestComposeServicesUseTheirOwnLogins(t *testing.T) {
 	assertSameSet(t, "docker-compose.yml migrations CONTINUO_PG_LOGINS", got, want)
 }
 
-// TestE2EHarnessReadsNoComponentCredential: the e2e harness runs inside the
-// catalog container, whose REDIS_* and POSTGRES_* variables are catalog's own
-// login. The harness signs in as the migration login and Redis's default user,
-// so it reads its credentials from E2E_* variables and never from the
-// component's.
+// TestE2EHarnessReadsNoComponentCredential: the e2e harness signs in as the
+// migration login and Redis's default user, so it reads its credentials from
+// E2E_* variables. REDIS_* and POSTGRES_* credentials are the names a component
+// reads its own login under, so a harness that read them would sign in as a
+// component wherever one is set.
 func TestE2EHarnessReadsNoComponentCredential(t *testing.T) {
 	root := repoRoot(t)
 	files, err := filepath.Glob(filepath.Join(root, "tests", "e2e", "*.go"))
@@ -165,7 +171,7 @@ func TestE2EHarnessReadsNoComponentCredential(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range read.FindAllStringSubmatch(string(raw), -1) {
-			t.Errorf("%s reads %s, which inside the catalog container is catalog's own login: read an E2E_ variable instead", filepath.Base(f), m[1])
+			t.Errorf("%s reads %s, the name a component reads its own login under: read an E2E_ variable instead", filepath.Base(f), m[1])
 		}
 	}
 }

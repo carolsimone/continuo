@@ -313,6 +313,8 @@ echo "Creating kubeconfig with correct server endpoint..."
 kubectl config view --raw > kubeconfig.yaml.tmp
 sed "s|server: https://[^:]*:[0-9]*|server: https://${KUBE_IP}:${KUBE_PORT}|g" \
     kubeconfig.yaml.tmp > kubeconfig/kubeconfig.yaml
+# It holds the cluster's admin key. docker-compose hands the worker a copy.
+chmod 600 kubeconfig/kubeconfig.yaml
 
 rm kubeconfig.yaml.tmp
 echo "Kubeconfig created at: kubeconfig/kubeconfig.yaml"

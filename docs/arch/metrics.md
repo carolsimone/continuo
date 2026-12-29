@@ -357,5 +357,4 @@ A series that more than one component registers, such as the three `continuo_con
 
 `docker-compose.yml` sets `METRICS_PORT=9464` on each of the nine Go components and on `topology-controller`.
 The e2e test `TestMetrics_ComponentsServePrometheusMetrics` scrapes `/metrics` on every component the e2e stack runs in compose and asserts the series each exposes are present: the consumer, outbox and `go_sql_*` series on every component that keeps an outbox, the consumer series and `continuo_catalog_backups_total` on catalog, `continuo_releases_total{` on release-controller (its release counters are exported at 0 from startup), `go_sql_*` on agent-chat, the tunnel gauge on egress-proxy and, on `topology-controller`, the `# TYPE` line of `continuo_topology_stage_duration_seconds` (present before any release) and `continuo_topology_releases_total{` (its release pairs are exported at 0 from boot).
-`tests/e2e/start-components.sh` starts the `topology-controller` process by hand, since its dev container otherwise runs `tail -f /dev/null`.
 The chart lint covers every component's metrics port, `execution-controller`'s included.

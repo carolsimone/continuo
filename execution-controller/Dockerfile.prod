@@ -37,7 +37,7 @@ COPY run-controller/ ./run-controller/
 # Build static binary
 WORKDIR /app/execution-controller
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -a -installsuffix cgo -o /app/bin/execution-controller .
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -o /app/bin/execution-controller .
 
 # Runtime stage
 FROM alpine:latest

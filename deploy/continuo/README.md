@@ -500,10 +500,8 @@ graph does not list stores an empty backup, with a warning on stderr. So do not
 run `take` on a lost graph before `restore`: the empty backup counts toward
 `catalog.backup.keep` and can displace a good one.
 
-On the compose stack the source is bind-mounted over the image's
-`/app/catalog`, which hides the prebuilt binary, so run
-`docker exec catalog go run ./cmd/catalog-backup take` from the container's
-working directory instead.
+On the compose stack, which runs the same image, the command is
+`docker exec catalog catalog-backup take`.
 
 stdout carries only JSON; diagnostics go to stderr.
 

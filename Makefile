@@ -31,12 +31,14 @@ VALIDATION_IMAGE_POSTGRES := ghcr.io/carolsimone/continuo-python-runtime-postgre
 build-base:
 	DOCKER_BUILDKIT=1 docker build -t continuo-base:latest -f Dockerfile.base .
 
-# Build all dev images (depends on base)
-.PHONY: build-dev
-build-dev: build-base
+# Build every image docker-compose.yml builds and starts with no profile, each
+# component's from its Dockerfile.prod (depends on base)
+.PHONY: build
+build: build-base
 	DOCKER_BUILDKIT=1 $(DOCKER_COMPOSE) build
 
-# Build one component for rapid iteration
+# Build one component's image for docker-compose.yml. To run the new image too:
+# docker compose up -d --build <component>
 .PHONY: build-component
 build-component:
 	@test -n "$(COMPONENT)" || (echo "Usage: make build-component COMPONENT=run-controller" && exit 1)
@@ -47,11 +49,8 @@ build-component:
 rebuild-base:
 	DOCKER_BUILDKIT=1 docker build --no-cache -t continuo-base:latest -f Dockerfile.base .
 
-# Existing build target updated
-.PHONY: build
-build: build-dev
-
-# Build all production images
+# Build every Go component's production image under a tag of its own,
+# continuo-<component>:prod, which docker-compose.yml does not use
 .PHONY: build-prod
 build-prod: build-base
 	DOCKER_BUILDKIT=1 docker build -t continuo-run-controller:prod -f run-controller/Dockerfile.prod .
@@ -79,7 +78,7 @@ dev-env:  ## Create the developer-local .env if missing (no-op when present)
 	@bash scripts/ensure-dev-env.sh
 
 down:
-	$(DOCKER_COMPOSE) down --remove-orphans --volumes
+	$(DOCKER_COMPOSE) --profile '*' down --remove-orphans --volumes
 
 typecheck:
 	uv run mypy .
@@ -106,7 +105,7 @@ e2e-setup:  ## Provision K8s test environment for E2E testing
 .PHONY: e2e-test
 e2e-test: e2e-setup  ## Run E2E tests (assumes docker-compose up and e2e-start-components already done)
 	@echo "Running E2E tests..."
-	@docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -count=1 -timeout 172m /app/tests/e2e/...
+	@docker exec e2e-runner go test -v -count=1 -timeout 172m /app/tests/e2e/...
 	@$(MAKE) e2e-cleanup
 
 .PHONY: e2e-cleanup
@@ -115,8 +114,8 @@ e2e-cleanup:  ## Remove the worker and the e2e leftovers from the kind cluster
 	@bash tests/e2e/cleanup-worker.sh
 
 .PHONY: e2e-start-components
-e2e-start-components:  ## Start Go components inside docker-compose containers and wait for health
-	@echo "Starting components..."
+e2e-start-components:  ## Start the e2e runner, wait until every component is healthy and load the dbt manifests
+	@echo "Waiting for the components..."
 	@bash tests/e2e/start-components.sh
 
 # Remove dangling images, stopped containers, unused networks, and build cache.
@@ -134,7 +133,7 @@ prune:
 # re-running setup.sh.
 .PHONY: nuke
 nuke:
-	$(DOCKER_COMPOSE) down --remove-orphans --volumes || true
+	$(DOCKER_COMPOSE) --profile '*' down --remove-orphans --volumes || true
 	kind delete cluster --name continuo || true
 	docker rm -f -v continuo-registry || true
 	docker system prune -af --volumes
@@ -162,7 +161,7 @@ e2e-full:  ## Complete E2E test from a running docker-compose env (up -d + start
 	@echo "Pulling validation runner (postgres) image (required for e2e-setup)..."
 	@docker pull $(VALIDATION_IMAGE_POSTGRES)
 	@$(MAKE) e2e-setup
-	@docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -count=1 -timeout 172m /app/tests/e2e/...
+	@docker exec e2e-runner go test -v -count=1 -timeout 172m /app/tests/e2e/...
 	@$(MAKE) e2e-cleanup
 
 # ── CI contract: SINGLE entrypoints used identically by local dev and CI jobs.
@@ -234,10 +233,11 @@ export PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT MINIO_H
 
 # Data dependencies for Go tests: Postgres+Neo4j+Redis up, migrated, and holding
 # every stream and consumer group, and MinIO up with its buckets (minio-init). The only images built are the one-shot jobs'
-# (the Flyway image, and the dead-letter-controller dev image that runs
-# streams-init). Each job runs the code baked into its image, so each is rebuilt
-# here and a change to it is what the tests exercise. Tests reach these on
-# localhost, at the host ports above.
+# (the Flyway image, and dead-letter-controller's production image, whose
+# streams-init binary the job of that name runs, on continuo-base:latest). Each
+# job runs the code baked into its image, so each is rebuilt here and a change
+# to it is what the tests exercise. Tests reach these on localhost, at the host
+# ports above.
 .PHONY: test-deps-up
 test-deps-up:
 	@# Every image it pulls and builds takes about 7 GB of Docker's disk.
@@ -358,22 +358,30 @@ wait-for-components:
 	@test -n "$(STACK_COMPONENTS)" || { echo "wait-for-components: docker compose config lists none of: $(COMPONENTS)" >&2; exit 1; }
 	@bash -c 'source scripts/lib/common.sh && for c in $(STACK_COMPONENTS); do wait_for_container_running "$$c" || exit 1; done'
 
-# The tests that run inside the stack's containers, against the running stack
-# (`make stack-up`). CI's first e2e shard runs test-containers. Each target
-# stops at its first failure, and test-containers runs them in this order.
-.PHONY: test-containers test-agent-remediation-packaging test-topology-controller test-s3-sidecar test-dbt
+# The tests that run in a container, against the running stack (`make
+# stack-up`). CI's first e2e shard runs test-containers. Each target stops at
+# its first failure, and test-containers runs them in this order.
+.PHONY: test-containers container-test-images test-agent-remediation-packaging test-topology-controller test-s3-sidecar test-dbt
 test-containers: test-agent-remediation-packaging test-topology-controller test-s3-sidecar test-dbt
 
-# agent-remediation/adapters/packaging shells out to the continuo-runtime CLI,
-# which only the agent-remediation image installs, so make test-go on the host
-# skips this package's integration test. It runs here, in the container, where
-# continuo-runtime is on PATH and the image holds the Go toolchain and the
-# source.
-test-agent-remediation-packaging:
-	docker exec agent-remediation go test -tags integration -count=1 ./adapters/packaging/... -v
+# Puts the two test images of docker-compose.yml's container-tests profile into
+# the image store: built from this checkout, so an edit is what the tests run,
+# or pulled when STACK_PULL_REGISTRY and STACK_PULL_TAG name the images job's.
+container-test-images:
+	@bash -c 'source scripts/lib/stack-images.sh && stack_test_images "$(CURDIR)"'
 
-test-topology-controller:
-	docker exec -e REQUIRE_TEST_DEPS=1 topology-controller uv run pytest -v
+# agent-remediation/adapters/packaging shells out to the continuo-runtime CLI,
+# which only agent-remediation's images install, so make test-go on the host
+# skips this package's integration test. It runs here in agent-remediation's
+# test image, which holds continuo-runtime, the Go toolchain and the source.
+# docker-compose.yml has the command.
+test-agent-remediation-packaging: container-test-images
+	$(DOCKER_COMPOSE) --profile container-tests run --rm --no-deps agent-remediation-tests
+
+# topology-controller's tests, in its test image. A test whose store does not
+# answer fails instead of skipping (REQUIRE_TEST_DEPS in docker-compose.yml).
+test-topology-controller: container-test-images
+	$(DOCKER_COMPOSE) --profile container-tests run --rm --no-deps topology-controller-tests
 
 # continuo's own s3-sidecar scripts (compile_extras, parse_rehearsal_check,
 # overlay_unpacker), tested in the uv image with PyYAML,
@@ -399,12 +407,11 @@ test-dbt:
 	  dbt-compile-and-load \
 	  uv run --with pytest pytest tests/ -v
 
-# Builds and starts topology-controller alone, then runs its tests.
+# Builds topology-controller's test image alone and runs its tests, starting
+# the Redis and the MinIO they need when no stack runs.
 .PHONY: test-topology
 test-topology:
-	DOCKER_BUILDKIT=1 $(DOCKER_COMPOSE) build topology-controller
-	$(DOCKER_COMPOSE) up -d topology-controller
-	@$(MAKE) --no-print-directory test-topology-controller
+	DOCKER_BUILDKIT=1 $(DOCKER_COMPOSE) --profile container-tests run --rm --build topology-controller-tests
 
 # Fast gates that need no running stack. CI runs this target verbatim (a single
 # `make guards` step), so a gate added here reaches CI automatically;
@@ -434,8 +441,10 @@ test-topology:
 #   images job build the stack's images from, must build every image
 #   docker-compose.yml builds, under the name compose gives it, with one local
 #   tag per target, and in the registry under <target>-<tag> with a registry
-#   cache and the run's label, every image scripts/lib/registry.sh pushes
-#   by name must be one it builds, and every image setup.sh or
+#   cache and the run's label, every service of the profile container-tests
+#   must be in the bake group of that name on the same terms, every image
+#   scripts/lib/registry.sh pushes by name must be one it builds, and every
+#   image setup.sh or
 #   provision-k8s-test-env.sh loads into kind must be one their group (e2e,
 #   provision) builds. Its _test.sh runs it against fixture
 #   repositories; it also holds the provision group, which
@@ -445,8 +454,8 @@ test-topology:
 #   builds what a compose profile adds), pull from the images job's registry
 #   (up to three tries for a pull that fails with a transient error),
 #   and SKIP_IMAGE_BUILD=1 (both refuse a profile service the bake file does
-#   not build). Both need docker with buildx and
-#   compose, and jq.
+#   not build), and the same three for the test images alone. Both need docker
+#   with buildx and compose, and jq.
 # - check-kubeconfig-export: setup.sh must not reach a kubectl call without
 #   exporting the kind cluster's kubeconfig. Only `kind create cluster` writes
 #   that context, so an export left inside the create-only branch strands the
@@ -471,24 +480,21 @@ test-topology:
 #   the pull of every recorded image onto each kind node.
 # - lib/common_test.sh runs scripts/lib/common.sh, the helpers the setup and
 #   e2e scripts share, with stub docker and curl: each helper is defined, and
-#   the TCP and HTTP waits retry the given probe, fail when it never answers
-#   and stop at its first success.
+#   the waits retry the given probe, fail when it never answers and stop at its
+#   first success; wait_for_endpoints names each endpoint that did not answer.
 # - tests/e2e/warehouse-logins_test.sh runs the script that gives each e2e
 #   project its warehouse logins, with stub docker and kubectl: a projects file
 #   it cannot honour is refused before any SQL, naming the fault, and each
 #   project gets its two logins, the reads its line names and no others.
+# - worker-pki_test.sh runs the script that writes the local worker PKI, with a
+#   stub kubectl: the files and tokens it writes, those it keeps, and that only
+#   the user who ran it can read the keys and the tokens.
 # - check-agent-remediation-runtime-pin: the continuo-python-runtime PyPI pin
 #   in agent-remediation's Dockerfiles (the CLI it packages proposed fixes with)
 #   must equal the X.Y.Z continuo targets, so a lagging pin cannot reject node
 #   kinds the current runtime accepts and kill valid repairs before their release check.
 #   Its _test.sh runs it against fixture trees: a pin ahead of, behind or split
 #   from the target fails, and so does a Dockerfile that drops the pin.
-# - check-dev-dockerfile-nonroot: every Dockerfile.base / *.dev image that runs
-#   as root must be excluded under AVD-DS-0002 in .trivyignore.yaml (or set its
-#   own non-root USER), so a new or renamed dev image cannot silently resurface
-#   the Trivy DS002 advisory that list silences. Its _test.sh runs it against
-#   fixture trees: an unlisted root image and a stale exclusion fail, and the
-#   message names the file.
 # - check-standalone-modules: a Go module that a production image builds
 #   outside go.work (pkg) must build in module mode with a
 #   read-only go.sum. Inside the workspace go.work.sum papers over a stale
@@ -577,7 +583,8 @@ test-topology:
 # ci-targets_test.sh runs the targets ci-sharded.yml calls with stub compose,
 # docker and go: go-test-groups covers every component in exactly one group,
 # wait-for-components waits for exactly the stack's component containers, and
-# test-containers runs each container test.
+# test-containers gets the test images and runs each container test, and e2e
+# runs the suite in the e2e runner.
 # pr-title-type_test.sh and sync-pr-type-labels_test.sh run the title-to-label
 # mapping that the pr-title check and the pr-labels workflow share: which
 # titles are accepted and which labels each yields, and (against a stub gh)
@@ -735,13 +742,11 @@ guards:
 	bash scripts/check-stack-images_test.sh
 	bash scripts/lib/common_test.sh
 	bash tests/e2e/warehouse-logins_test.sh
+	bash scripts/worker-pki_test.sh
 	bash scripts/check-python-kind-parity.sh
 	bash scripts/check-agent-remediation-runtime-pin.sh
 	bash scripts/check-agent-remediation-runtime-pin_test.sh
 	bash scripts/check-retired-node-kind.sh
-	bash scripts/check-dockerfile-main-build.sh
-	bash scripts/check-dev-dockerfile-nonroot.sh
-	bash scripts/check-dev-dockerfile-nonroot_test.sh
 	bash scripts/check-standalone-modules.sh
 	bash scripts/check-standalone-modules_test.sh
 	bash scripts/check-go-build.sh
@@ -809,7 +814,7 @@ e2e:
 	$(DOCKER_COMPOSE) up -d ui
 	bash -c 'source scripts/lib/common.sh && wait_for_http_host http://localhost:8090/api/schedules'
 	bash tests/e2e/deploy-worker.sh
-	docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -count=1 -timeout 172m /app/tests/e2e/...
+	docker exec e2e-runner go test -v -count=1 -timeout 172m /app/tests/e2e/...
 	bash tests/e2e/cleanup-worker.sh
 
 # Runs CI's checks locally, one after another, on one stack: what the ci-sharded

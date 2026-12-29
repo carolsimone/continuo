@@ -21,7 +21,7 @@ uv run python -m bench.run --sizes 100,1000,10000 --reps 3 --out bench/results/<
 
 ## Run it on one CPU
 
-The chart gives the pod one CPU. The dev image under `--cpus=1` matches it:
+The chart gives the pod one CPU. The test image under `--cpus=1` matches it:
 
 ```bash
 mkdir -p topology-controller/bench/results
@@ -30,7 +30,7 @@ docker run --rm --cpus=1 -v "$PWD/topology-controller/bench/results:/app/bench/r
   tc-bench:local uv run python -m bench.run --sizes 100,1000,10000 --reps 3 --out bench/results/<name>.jsonl
 ```
 
-The dev image has no `git` and no `.git`, so `commit` and `dirty` read `null`
+The test image has no `git` and no `.git`, so `commit` and `dirty` read `null`
 there.
 
 ## Flags

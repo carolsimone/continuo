@@ -6,8 +6,9 @@ The directory holds the manifest.json, and a compile-extras.json beside it when 
 manifest's compile wrote one. The parse is the release's: the same function with a
 fresh contract validator and timing record. Stdout is one JSON line, `{unique_id:
 content_hash}` of each node the parse yields, sorted by unique_id. Diagnostics go to
-stderr. The e2e tests run it in the topology-controller container, because the parser
-is the one implementation of the formula and they ask it rather than keep a copy.
+stderr. The e2e tests copy it into the topology-controller container and run it there,
+because the parser is the one implementation of the formula and they ask it rather than
+keep a copy.
 """
 import json
 import logging

@@ -155,8 +155,8 @@ updates:
     commit-message:
       prefix: chore(ci)
 
-  # Base images across Dockerfile.base, the per-service Dockerfile.dev/.prod and
-  # the dbt images. Most base-image CVEs are fixed by moving to a newer tag.
+  # Base images across Dockerfile.base, the components' Dockerfile.prod, the test
+  # images and the dbt images. Most base-image CVEs are fixed by moving to a newer tag.
   - package-ecosystem: docker
     directories:
       - /**

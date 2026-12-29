@@ -1,3 +1,7 @@
+# The image topology-controller's tests run in (the topology-controller-tests
+# service of docker-compose.yml, make test-topology-controller): the locked
+# dependencies with the test ones, and the source with its tests. The component
+# runs from Dockerfile.prod.
 FROM python:3.14-slim
 
 WORKDIR /app
@@ -8,7 +12,3 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --extra dev
 
 COPY . .
-
-EXPOSE 8086
-
-CMD ["tail", "-f", "/dev/null"]

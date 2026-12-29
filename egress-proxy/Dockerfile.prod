@@ -36,7 +36,7 @@ COPY pkg/ ./pkg/
 # Build static binary
 WORKDIR /app/egress-proxy
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -a -installsuffix cgo -o /app/bin/egress-proxy .
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -o /app/bin/egress-proxy .
 
 # Runtime stage
 FROM alpine:latest

@@ -1221,7 +1221,7 @@ type stubPullRequest struct {
 // fetchStubPullRequest reads one pull request back from stub-github. The title
 // is only observable here — the create-PR route returns just a URL and a number
 // — so this is what proves the pull request a reviewer receives is named for
-// every node it fixes. The e2e suite runs inside the catalog container, so
+// every node it fixes. The e2e suite runs inside the e2e-runner container, so
 // stub-github is reached by its compose service name, the same base URL
 // agent-remediation and ui use.
 func fetchStubPullRequest(t *testing.T, ctx context.Context, repo string, number int) stubPullRequest {

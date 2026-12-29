@@ -6,6 +6,10 @@
 #   - every service docker-compose.yml builds and starts with no profile is a
 #     target of the e2e group, so a shard that pulls the group holds every
 #     image compose would otherwise build;
+#   - every service of docker-compose.yml's profile container-tests is a target
+#     of the bake group of that name, tagged, cached and labelled the way the
+#     targets of the e2e group are, so `make test-containers` pulls each test
+#     image it runs;
 #   - every target of the stack group has exactly one local tag, no two share
 #     one, and a target named after a compose build service (of any profile)
 #     is tagged with the image compose gives that service;
@@ -38,8 +42,11 @@ command -v jq >/dev/null || { echo "check-stack-images: jq is required" >&2; exi
 compose="$(cd "$DIR" && docker compose config --format json)" || { echo "check-stack-images: docker compose config failed in ${DIR}" >&2; exit 1; }
 compose_all="$(cd "$DIR" && docker compose --profile '*' config --format json)" || { echo "check-stack-images: docker compose --profile '*' config failed in ${DIR}" >&2; exit 1; }
 local_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" stack)" || { echo "check-stack-images: docker buildx bake --print stack failed in ${DIR}" >&2; exit 1; }
+tests_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" container-tests)" || { echo "check-stack-images: docker buildx bake --print container-tests failed in ${DIR}" >&2; exit 1; }
 provision_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" provision)" || { echo "check-stack-images: docker buildx bake --print provision failed in ${DIR}" >&2; exit 1; }
 remote_def="$(STACK_REGISTRY=registry.example/ci STACK_TAG=t1 STACK_CACHE=registry.example/cache stack_print "$DIR" e2e)" || { echo "check-stack-images: docker buildx bake --print e2e failed in ${DIR}" >&2; exit 1; }
+
+remote_tests_def="$(STACK_REGISTRY=registry.example/ci STACK_TAG=t1 STACK_CACHE=registry.example/cache stack_print "$DIR" container-tests)" || { echo "check-stack-images: docker buildx bake --print container-tests failed in ${DIR}" >&2; exit 1; }
 
 [ -f "$DIR/scripts/lib/registry.sh" ] || { echo "check-stack-images: ${DIR} has no scripts/lib/registry.sh" >&2; exit 1; }
 # shellcheck disable=SC2086 # CONTINUO_JOB_IMAGES is a list of image names.
@@ -105,6 +112,7 @@ setup_loads="$(kind_loads scripts/setup.sh | jq -s .)" &&
   { echo "check-stack-images: could not read the kind load lines of the setup scripts" >&2; exit 1; }
 
 violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" --argjson reg "$registry_images" --argjson p "$provision_def" \
+  --argjson lt "$tests_def" --argjson rt "$remote_tests_def" \
   --argjson setup_loads "$setup_loads" --argjson provision_loads "$provision_loads" '
   # The targets of a group, its nested groups expanded.
   def members($def; $g): [$def.group[$g].targets[] | if $def.group[.] then members($def; .)[] else . end];
@@ -116,7 +124,29 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
       elif startswith("!") then "\($script):\(.[1:]) loads images into kind in a form this guard cannot read; write it as: kind load docker-image <image>... --name <cluster> [|| ...]"
       elif any($built[]; . == $img) then empty
       else "\($script) loads \(.) into kind, but no target of the \($group) group of docker-bake.hcl builds it" end;
+  # A violation for each target of $targets whose local tag is not the image
+  # name compose gives the service of its name, of any profile.
+  def compose_name($targets; $def):
+    $ca.services | to_entries[] | select(.value.build) | .key as $s
+    | select(any($targets[]; . == $s))
+    | (.value.image // "\($ca.name)-\($s)") as $want
+    | ($def.target[$s].tags // [])[0] as $got
+    | select(($got // "" | sub(":latest$"; "")) != ($want | sub(":latest$"; "")))
+    | "target \($s) is tagged \($got) locally, but compose names its image \($want)";
+  # A violation for each target of $targets whose registry tag, cache or label
+  # does not follow its name.
+  def registry($targets; $def):
+    $targets[] | . as $t | $def.target[$t] as $d
+    | ( (select(($d.tags // []) != ["registry.example/ci:\($t)-t1"])
+          | "target \($t) is tagged \($d.tags // []) in the registry, want [registry.example/ci:\($t)-t1]"),
+        (select(([$d["cache-from"][]? | select(.type == "registry" and .ref == "registry.example/cache:\($t)")] | length) != 1)
+          | "target \($t) does not read the registry cache registry.example/cache:\($t)"),
+        (select(($d.labels // {})["org.continuo.ci-run"] != "t1")
+          | "target \($t) is not labelled org.continuo.ci-run=<tag> in the registry, so two runs could push one image version"),
+        (select(([$d["cache-to"][]? | select(.type == "registry" and .ref == "registry.example/cache:\($t)" and .mode == "max")] | length) != 1)
+          | "target \($t) does not write the registry cache registry.example/cache:\($t) with mode=max") );
   members($r; "e2e") as $e2e
+  | members($lt; "container-tests") as $tests
   | members($l; "stack") as $stack
   | ($c.services | to_entries | map(select(.value.build))) as $builds
   | (
@@ -129,14 +159,14 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
       # One local tag per target.
       ($stack[] | . as $t | ($l.target[$t].tags // []) | select(length != 1)
         | "target \($t) has \(length) local tags, want one: \(.)"),
-      # A target named after a compose build service, of any profile, is
-      # the image of that service, under the name compose gives it.
-      ($ca.services | to_entries[] | select(.value.build) | .key as $s
-        | select(any($stack[]; . == $s))
-        | (.value.image // "\($ca.name)-\($s)") as $want
-        | ($l.target[$s].tags // [])[0] as $got
-        | select(($got // "" | sub(":latest$"; "")) != ($want | sub(":latest$"; "")))
-        | "target \($s) is tagged \($got) locally, but compose names its image \($want)"),
+      # Every service of the profile container-tests is pulled with its group.
+      ($ca.services | to_entries[]
+        | select(.value.build and any((.value.profiles // [])[]; . == "container-tests")) | .key as $s
+        | select(any($tests[]; . == $s) | not)
+        | "compose builds \($s) but the container-tests group of docker-bake.hcl has no target \($s)"),
+      # A target named after a compose build service is the image of that
+      # service, under the name compose gives it.
+      compose_name($stack; $l), compose_name($tests; $lt),
       # Every image scripts/lib/registry.sh pushes to the local registry is
       # one the e2e group builds.
       ([$e2e[] | ($l.target[.].tags // [])[0]] as $built
@@ -158,15 +188,7 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
         | map(select(.tag != "")) | group_by(.tag)[] | select(length > 1)
         | "targets \(map(.t) | join(", ")) share the local tag \(.[0].tag)"),
       # The registry tag and cache follow the target name.
-      ($e2e[] | . as $t | $r.target[$t] as $d
-        | ( (select(($d.tags // []) != ["registry.example/ci:\($t)-t1"])
-              | "target \($t) is tagged \($d.tags // []) in the registry, want [registry.example/ci:\($t)-t1]"),
-            (select(([$d["cache-from"][]? | select(.type == "registry" and .ref == "registry.example/cache:\($t)")] | length) != 1)
-              | "target \($t) does not read the registry cache registry.example/cache:\($t)"),
-            (select(($d.labels // {})["org.continuo.ci-run"] != "t1")
-              | "target \($t) is not labelled org.continuo.ci-run=<tag> in the registry, so two runs could push one image version"),
-            (select(([$d["cache-to"][]? | select(.type == "registry" and .ref == "registry.example/cache:\($t)" and .mode == "max")] | length) != 1)
-              | "target \($t) does not write the registry cache registry.example/cache:\($t) with mode=max") ))
+      registry($e2e; $r), registry($tests; $rt)
     )')" || { echo "check-stack-images: could not read the bake definition" >&2; exit 1; }
 
 if [ -n "$violations" ]; then

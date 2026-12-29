@@ -72,20 +72,20 @@ macOS that is the disk of the virtual machine Docker runs in, not the Mac's. Wit
 free, the command stops before it starts anything and prints the free space, the minimum,
 what Docker could free and the commands that free it. The check removes nothing itself.
 
-Run a component's tests inside its container, for example:
+Every component of the stack runs from its production image (`Dockerfile.prod`, `ui/Dockerfile`
+for `ui`), as in an install. After a change to a component's code, build its image again and start it:
 
 ```bash
-docker exec -e REQUIRE_TEST_DEPS=1 topology-controller uv run pytest -v
+docker compose up -d --build run-controller
 ```
 
-`REQUIRE_TEST_DEPS=1` turns a test whose dependency the environment does not
-name (for topology-controller, the MinIO its `FakeS3` contract test runs
-against, named by `S3_ENDPOINT_URL` and `S3_BUCKET`) into a failure instead of a
-skip.
-
-With the stack up, `make test-containers` runs every test that CI runs inside the
-stack's containers: agent-remediation's packaging test, topology-controller, s3-sidecar
-and dbt.
+With the stack up, `make test-containers` runs every test that CI runs in containers:
+agent-remediation's packaging test, topology-controller, s3-sidecar and dbt. The first two
+run in test images of their own (`agent-remediation/Dockerfile.dev` and
+`topology-controller/Dockerfile.dev`, the `container-tests` profile of
+`docker-compose.yml`), which the target builds first. `make test-topology-controller` runs
+topology-controller's tests alone, against the stack's Redis and MinIO, and a test whose
+store does not answer fails there instead of skipping (`REQUIRE_TEST_DEPS=1`).
 
 The Go tests run on the host. `make test-go` covers every component and `make test-go
 COMPONENT=pkg` one of them. Both first run `make test-deps-up`, which starts Postgres,

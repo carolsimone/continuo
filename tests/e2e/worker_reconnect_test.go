@@ -253,8 +253,8 @@ func TestE2E_Worker_ARestartedWorkerPodAdoptsItsJobs(t *testing.T) {
 //	→ the attempt ends timeout:deadline_exceeded with the exit record the
 //	  worker sent over its new connection, and is not retried.
 //
-// When it ends, execution-controller-2 is stopped and execution-controller
-// runs its process again and holds the worker's lease.
+// When it ends, execution-controller-2 is stopped and execution-controller runs
+// again and holds the worker's lease.
 func TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")

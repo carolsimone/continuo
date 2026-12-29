@@ -1,8 +1,8 @@
 """The S3 stores the tests that read and write S3 run against.
 
 The store fixture runs a test twice: against FakeS3, and against a boto3 client of
-the S3 store the environment names, which in the topology-controller container is
-the local stack's MinIO (S3_ENDPOINT_URL and S3_BUCKET, AWS_DEFAULT_REGION, and
+the S3 store the environment names, which in the topology-controller-tests container
+is the local stack's MinIO (S3_ENDPOINT_URL and S3_BUCKET, AWS_DEFAULT_REGION, and
 AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY read through read_secret).
 
 With S3_ENDPOINT_URL or S3_BUCKET unset the store's run is skipped, and it fails
