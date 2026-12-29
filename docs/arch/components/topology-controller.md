@@ -854,7 +854,7 @@ The files of a tenant's sealed folders (`logs/`, `run-results/`, `projects/`, `s
 
 `SIGTERM` (Kubernetes and Docker send it) and `SIGINT` (a terminal) stop the process (`adapters/stop_signal.py`).
 Python is process 1 of its container, and Linux drops a signal that process 1 has no handler for, so `main.py` installs one before it imports the rest of its code.
-A signal that arrives earlier, while Python itself starts, is dropped, and Kubernetes kills the process once the grace period has passed.
+A `SIGTERM` that arrives earlier, while Python itself starts, is dropped, and Kubernetes kills the process once the grace period has passed.
 
 - **While the process starts** (its imports, its checks, and the wait for a Redis that does not answer yet), no message is in progress, so the signal ends the process at once with exit code 0.
 - **Once the consumer thread runs**, the main thread calls `Consumer.stop()` within half a second of the signal and waits up to 15 s (`STOP_LIMIT_S`) for the thread to end.
@@ -869,7 +869,7 @@ A signal that arrives earlier, while Python itself starts, is dropped, and Kuber
   A normal exit would first wait for the threads of an S3 transfer, which a hanging download keeps alive.
 
 Every message left pending is delivered again to the next process, once it has been idle for the 60 s reclaim window.
-The limit is a constant: it lies below the shortest pod grace period the chart accepts (`global.terminationGracePeriodSeconds`, 20 s or more, 30 s by default), so Kubernetes never has to kill the process.
+The limit is a constant: it lies below the shortest pod grace period the chart accepts (`global.terminationGracePeriodSeconds`, 20 s or more, 30 s by default), so a process that has its handler ends before Kubernetes would kill it.
 `docker compose stop` waits 10 s by default, so it kills the process while a longer message is in progress, and that message stays pending too.
 The log says `stopping: no further message is started` (`INFO`; fields `signal` and `limit_s`), `Consumer stopping: <n> messages not started stay pending` (`INFO`) when there are any, then `stopped` (`INFO`), or `stopped: the message in progress did not finish in time and stays pending` (`WARN`; field `limit_s`).
 A signal during the start logs nothing.

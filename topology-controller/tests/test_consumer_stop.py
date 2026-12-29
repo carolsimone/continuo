@@ -118,7 +118,8 @@ def test_the_message_in_progress_is_acknowledged_and_the_rest_of_its_batch_stays
 def test_a_message_that_a_read_brings_after_the_stop_stays_pending(server):
     """The stop can come while the read waits for messages."""
     [message] = _add(server, "a")
-    consumer = _consumer(server, _raising(AssertionError("no message may be handled")))
+    handled = []
+    consumer = _consumer(server, handled.append)
     read = server.xreadgroup
 
     def read_after_the_stop(*args, **kwargs):
@@ -129,6 +130,7 @@ def test_a_message_that_a_read_brings_after_the_stop_stays_pending(server):
 
     _run_to_its_end(consumer)
 
+    assert handled == []
     assert _pending(server) == {message: 1}
 
 

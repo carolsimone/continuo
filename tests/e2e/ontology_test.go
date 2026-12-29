@@ -128,11 +128,11 @@ var pyFixtureNodes = []string{pyProbeUniqueID, pyCsvUniqueID, pyAPIUniqueID, pyB
 //  6. a dbt project released as kind ontology is refused with 409.
 //
 // Running time: about 3 minutes. At most: a restart of the three components
-// 22 s, measured on a Mac with one of them using up containerStopGrace, once
-// for the switch on and once for the switch off. Measured in CI: the py-probe
-// release 32 s and a rejection 5 s. Estimated: the ontology release, 19 s, from
-// the nearest measurement (a python release, 18.5 s). Fixed: the quiet window,
-// 15 s. Together under 2 minutes, plus the setup.
+// 22 s, which is containerStopGrace and the 2 s they need to start on a Mac,
+// once for the switch on and once for the switch off. Measured in CI: the
+// py-probe release 32 s and a rejection 5 s. Estimated: the ontology release,
+// 19 s, from the nearest measurement (a python release, 18.5 s). Fixed: the
+// quiet window, 15 s. Together under 2 minutes, plus the setup.
 func TestE2E_Ontology(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
