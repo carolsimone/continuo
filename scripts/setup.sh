@@ -28,6 +28,13 @@ if ! docker compose version &>/dev/null 2>&1; then
     fi
 fi
 
+# The docker bridge's gateway, where a pod in kind reaches the ports compose
+# publishes on this machine: the warehouse, MinIO, worker-proxy and stub-otlp.
+# It is exported for warehouse_engine_env, tests/e2e/warehouse-logins.sh and
+# every docker compose command below (execution-controller's S3_ENDPOINT_URL
+# names MinIO at it).
+export DOCKER_BRIDGE_IP=$(docker network inspect bridge --format='{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo "")
+
 # Generate the developer-local .env before any compose command reads it, and
 # write the warehouse engine into it (scripts/lib/warehouse-engine.sh, which
 # registry.sh sources): WAREHOUSE_ENGINE=trino bash scripts/setup.sh sets the
@@ -225,12 +232,10 @@ kubectl create clusterrolebinding ${CLUSTER_NAME}-app-admin \
 
 # Each local project's warehouse logins and their Secrets, and the worker's
 # WORKER_SECRET_ROLES for them, which the compose worker reads from .env
-# (tests/e2e/warehouse-logins.sh). The host bridge IP is used because a Job
-# runs inside kind and reaches Postgres and MinIO on the host, not via the
-# compose service names. It stays exported for `docker compose up` below:
-# execution-controller's S3_ENDPOINT_URL names MinIO at that IP.
+# (tests/e2e/warehouse-logins.sh). They name the warehouse and MinIO at
+# DOCKER_BRIDGE_IP, because a Job runs inside kind and does not know the
+# compose service names.
 echo "Creating each project's warehouse logins and Secrets..."
-export DOCKER_BRIDGE_IP=$(docker network inspect bridge --format='{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo "")
 # The csv_source role of a python project maps the MinIO keys of this Secret.
 kubectl apply -n default -f tests/e2e/k8s/job-s3-secret.yaml || {
   echo "Error: failed to create Job S3 Secret"; exit 1

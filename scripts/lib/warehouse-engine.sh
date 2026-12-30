@@ -35,15 +35,23 @@ esac
 export WAREHOUSE_ENGINE WAREHOUSE_PORT
 
 # warehouse_engine_env writes the engine into the env file docker compose
-# reads, and on Trino the host port seed-load-trino is published on, in place
-# of the lines an earlier setup wrote.
+# reads, and on Trino the address and the port seed-load-trino is published on,
+# in place of the lines an earlier setup wrote. The address is DOCKER_BRIDGE_IP,
+# the docker bridge's gateway: a pod in kind reaches Trino there, and another
+# machine does not.
 warehouse_engine_env(){
   local tmp
+  if [ "$WAREHOUSE_ENGINE" = trino ] && [ -z "${DOCKER_BRIDGE_IP:-}" ]; then
+    echo "warehouse-engine.sh: set DOCKER_BRIDGE_IP, the docker bridge's gateway Trino is published on" >&2
+    return 1
+  fi
   tmp="$(mktemp "${TMPDIR:-/tmp}/warehouse-engine.XXXXXX")" || return 1
   if [ -f "$warehouse_engine_env_file" ]; then
-    grep -vE '^(WAREHOUSE_ENGINE|TRINO_HOST_PORT)=' "$warehouse_engine_env_file" > "$tmp" || true
+    grep -vE '^(WAREHOUSE_ENGINE|TRINO_HOST_ADDRESS|TRINO_HOST_PORT)=' "$warehouse_engine_env_file" > "$tmp" || true
   fi
   echo "WAREHOUSE_ENGINE=${WAREHOUSE_ENGINE}" >> "$tmp"
-  if [ "$WAREHOUSE_ENGINE" = trino ]; then echo "TRINO_HOST_PORT=${E2E_TRINO_HOST_PORT}" >> "$tmp"; fi
+  if [ "$WAREHOUSE_ENGINE" = trino ]; then
+    printf 'TRINO_HOST_ADDRESS=%s\nTRINO_HOST_PORT=%s\n' "$DOCKER_BRIDGE_IP" "$E2E_TRINO_HOST_PORT" >> "$tmp"
+  fi
   cp "$tmp" "$warehouse_engine_env_file" && rm -f "$tmp"
 }

@@ -1320,11 +1320,13 @@ services:
     mem_limit: 2g
     depends_on:
       - seed-load-iceberg-rest
-    # The e2e stack on Trino names the host port, where the Jobs in kind reach
-    # Trino (scripts/lib/warehouse-engine.sh). Any other stack takes a free one,
-    # so the stacks of two worktrees never want the same.
+    # This Trino has no login, so it is published on one address only. The e2e
+    # stack on Trino names the docker bridge's gateway and a port, where the
+    # Jobs in kind reach it (scripts/lib/warehouse-engine.sh). Any other stack
+    # takes a free port of the loopback address, so the stacks of two worktrees
+    # never want the same.
     ports:
-      - "${TRINO_HOST_PORT:-0}:8080"
+      - "${TRINO_HOST_ADDRESS:-127.0.0.1}:${TRINO_HOST_PORT:-0}:8080"
     volumes:
       - ./tests/trino-seed-load/trino/jvm.config:/etc/trino/jvm.config:ro
       - ./tests/trino-seed-load/trino/config.properties:/etc/trino/config.properties:ro

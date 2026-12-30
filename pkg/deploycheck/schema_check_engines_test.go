@@ -33,6 +33,28 @@ func TestEveryWarehouseEngineRunsTheSchemaCheckTest(t *testing.T) {
 	}
 }
 
+// The compose Trino has no login, so a stack that names no address for it
+// publishes it on the loopback address alone: no other machine reaches it.
+func TestTheComposeTrinoIsPublishedOnLoopbackByDefault(t *testing.T) {
+	var compose composePorts
+	if err := yaml.Unmarshal([]byte(readRepoFile(t, "docker-compose.yml")), &compose); err != nil {
+		t.Fatalf("parse docker-compose.yml: %v", err)
+	}
+	ports := compose.Services["seed-load-trino"].Ports
+	if len(ports) == 0 {
+		t.Fatal("seed-load-trino publishes no port, so a Job in kind cannot reach it")
+	}
+	for _, entry := range ports {
+		published, err := interpolateDefaults(entry.Value)
+		if err != nil {
+			t.Fatalf("line %d: %v", entry.Line, err)
+		}
+		if !strings.HasPrefix(published, "127.0.0.1:") {
+			t.Errorf("seed-load-trino is published as %q (line %d), want it on 127.0.0.1", published, entry.Line)
+		}
+	}
+}
+
 // A release of continuo publishes its charts only when the schema check test
 // passed on every engine.
 func TestAReleaseWaitsForTheSchemaCheckTest(t *testing.T) {

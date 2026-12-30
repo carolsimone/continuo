@@ -24,11 +24,14 @@ engine_of WAREHOUSE_ENGINE=oracle >/dev/null; rc=$?
 assert "an engine continuo does not know fails, and the message names it" '[ "$rc" -ne 0 ] && grep -q "oracle" "$tmp/err"'
 
 # write ENGINE: what setup writes for ENGINE.
-write(){ WAREHOUSE_ENGINE_ENV_FILE="$env_file" WAREHOUSE_ENGINE="$1" bash -c 'source "$1" && warehouse_engine_env' _ "$HERE/warehouse-engine.sh"; }
+write(){ DOCKER_BRIDGE_IP="${bridge-10.0.0.1}" WAREHOUSE_ENGINE_ENV_FILE="$env_file" WAREHOUSE_ENGINE="$1" bash -c 'source "$1" && warehouse_engine_env' _ "$HERE/warehouse-engine.sh"; }
 write trino
-assert "a Trino stack also names Trino's host port" '[ "$(cat "$env_file")" = "$(printf "A=1\nWAREHOUSE_ENGINE=trino\nTRINO_HOST_PORT=28080")" ]'
+assert "a Trino stack also names the address and the port Trino is published on" \
+  '[ "$(cat "$env_file")" = "$(printf "A=1\nWAREHOUSE_ENGINE=trino\nTRINO_HOST_ADDRESS=10.0.0.1\nTRINO_HOST_PORT=28080")" ]'
+bridge="" write trino 2>"$tmp/err"; rc=$?
+assert "a Trino stack with no bridge address fails, and the message names it" '[ "$rc" -ne 0 ] && grep -q "DOCKER_BRIDGE_IP" "$tmp/err"'
 write postgres
-assert "another engine replaces both lines and keeps the others" '[ "$(cat "$env_file")" = "$(printf "A=1\nWAREHOUSE_ENGINE=postgres")" ]'
+assert "another engine replaces these lines and keeps the others" '[ "$(cat "$env_file")" = "$(printf "A=1\nWAREHOUSE_ENGINE=postgres")" ]'
 rm "$env_file"; write duckdb
 assert "a missing env file is made" '[ "$(cat "$env_file")" = "WAREHOUSE_ENGINE=duckdb" ]'
 exit "$fail"
