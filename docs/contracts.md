@@ -330,7 +330,7 @@ Your pipeline does these steps, in this order.
    checked against it with `--project <name> --ontology <file>` (see
    [the company ontology](ontology.md#checking-bindings-in-ci)).
 2. **Build the image** and push it. The image base is
-   `ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.23.0`.
+   `ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.25.0`.
 3. **Pack the contracts.** `pack` checks the files again, lints the scripts and
    writes one bundle:
 
@@ -393,7 +393,7 @@ install's. Three places tell you the version:
   another version. continuo's own CI fails a change of that version that has
   no such line.
 - The runtime's own CHANGELOG names the library version each runtime release
-  carries. `continuo-python-runtime` 0.23.0 carries `continuo-contracts` 0.5.0.
+  carries. `continuo-python-runtime` 0.25.0 carries `continuo-contracts` 0.6.0.
 - `GET /api/v1/releases/<id>` has the field `continuo_contracts`: the version
   that read this release's contracts. It is `""` until the parse ends. It is set
   for a rejected release too, so a rejection tells you which version said no.
@@ -402,7 +402,7 @@ A part of such an answer, with the other fields left out:
 
 ```json
 {"release_id": "rel-py-v2", "status": "rejected", "terminal": true,
- "reject_reason": "invalid_contract", "continuo_contracts": "0.5.0"}
+ "reject_reason": "invalid_contract", "continuo_contracts": "0.6.0"}
 ```
 
 A dbt project has no bundle from its CI: continuo generates its contracts. Its

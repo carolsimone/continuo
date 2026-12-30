@@ -36,7 +36,7 @@ shipped in those.
 
 - The worker's own pod requests `256Mi` of memory and may use `512Mi` (`worker.resources`; it was `64Mi` and `256Mi`), since a worker that runs many Jobs at once uses up to about 233 MiB, near its old limit. Its CPU stays at `50m` and `500m`. An install that sets `worker.resources` keeps its values. No value changes. PATCH.
 - The start timeout (`execution.startTimeoutMinutes`, default still `15`) counts from the moment the Job's pod has a machine, no longer from the Job's creation. A node that hangs is stopped no later than before: at its start timeout plus its task timeout after its pod got its machine. No value changes. PATCH.
-- The default validation image is `v0.23.0` (`validation.imageTag`, was `v0.22.0`), and agent-remediation packs a fix's Python contracts with `continuo-python-runtime` 0.23.0. The floor stays `v0.20.0`, so a tag you set keeps working. MINOR.
+- The default validation image is `v0.25.0` (`validation.imageTag`, was `v0.22.0`), and agent-remediation packs a fix's Python contracts with `continuo-python-runtime` 0.25.0, which knows the properties `memory` and `cpu`. The floor stays `v0.20.0`, so a tag you set keeps working. MINOR.
 - The node time at the top of the run page says each system's share first, and its time after it: `Kubernetes 31% · 19m 46s`. The times there, and the length of the run, are to the second. All other times stay to the millisecond. No value changes. PATCH.
 - One attempt sends the cluster's API server about 15 requests instead of about 12: the worker reads each log again after its container ended, most often once. With short Jobs, keep `worker.kubeClientQPS` at least 2 times `worker.jobCapacity`, as the defaults do (100 and 50); it was 1.5 times. No value changes. PATCH.
 

@@ -76,10 +76,10 @@ const (
 	// release, at <project>/<release_id>/odcs-bundle.json.
 	odcsBundleName = "odcs-bundle.json"
 	// pyBundleRuntime and pyBundleContracts are the producer versions a
-	// hand-built bundle names: continuo-python-runtime 0.19.0, the runtime the
-	// fixture image is built on, and the continuo-contracts 0.5.0 it carries.
-	pyBundleRuntime   = "0.19.0"
-	pyBundleContracts = "0.5.0"
+	// hand-built bundle names: continuo-python-runtime 0.25.0, the runtime the
+	// fixture image is built on, and the continuo-contracts 0.6.0 it carries.
+	pyBundleRuntime   = "0.25.0"
+	pyBundleContracts = "0.6.0"
 )
 
 // odcsBundle is the document a Python project's CI uploads, as
