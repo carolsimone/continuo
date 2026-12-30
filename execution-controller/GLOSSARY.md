@@ -31,6 +31,10 @@ _Avoid_: temp folder, tmp volume
 How long an attempt's Job may take to start its container before the attempt fails.
 _Avoid_: boot timeout, pending timeout
 
+**Machine timeout**:
+How long an attempt's Job may wait for a machine with room for it before the attempt fails.
+_Avoid_: scheduling timeout, queue timeout, start timeout (how long the Job may take to start its container)
+
 **Deadline**:
 The latest moment an attempt's Job may still be running: its start timeout plus its task timeout.
 _Avoid_: hard timeout, TTL
