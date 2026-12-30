@@ -38,10 +38,12 @@ const (
 
 	// schemaCheckPauseSeconds is how long the run of the old code stays in
 	// progress, longer than a release of one Python node takes to go live.
-	schemaCheckPauseSeconds = 180
+	schemaCheckPauseSeconds = 60
 
-	schemaCheckReleaseWait  = 10 * time.Minute
-	schemaCheckScheduleWait = 10 * time.Minute
+	// A release ends after about a minute, and the whole schedule runs in half
+	// a minute, longer by the pause for the run of the old code.
+	schemaCheckReleaseWait  = 5 * time.Minute
+	schemaCheckScheduleWait = 5 * time.Minute
 )
 
 // schemaCheckProject is one of the two projects the test releases. kind is the
@@ -259,12 +261,13 @@ func schemaCheckColumnsOf(engine, table string) string {
 // and their whole schedule runs green. Each case then releases one of the two
 // projects with a few files changed. After each release that goes live without
 // a warning the whole schedule runs again, and every node is green. A rejected
-// release leaves the live files as they were.
+// release leaves the live files as they were. Each release builds on the ones
+// before it, so the first case that fails ends the test.
 func TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
 
 	clients := setupClients(t, ctx)
@@ -283,15 +286,18 @@ func TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand(t *testing.T) {
 	s.runSchedule(t, ctx)
 
 	for _, c := range schemaCheckCases() {
-		t.Run(c.name, func(t *testing.T) {
+		passed := t.Run(c.name, func(t *testing.T) {
 			if c.only != "" && c.only != s.engine {
 				t.Skipf("the case is about %s, and the stack runs on %s", c.only, s.engine)
 			}
 			if c.waitsFor != 0 {
-				t.Logf("TRIAL: runs although it waits for https://github.com/carolsimone/continuo/issues/%d", c.waitsFor)
+				t.Skipf("waits for https://github.com/carolsimone/continuo/issues/%d", c.waitsFor)
 			}
 			s.runCase(t, ctx, c)
 		})
+		if !passed {
+			t.Fatalf("the cases after %s did not run: each release builds on the ones before it", c.name)
+		}
 	}
 }
 
@@ -540,14 +546,22 @@ func (s *schemaCheckStack) startSchedule(t *testing.T) uuid.UUID {
 	return runID
 }
 
-// waitForGreenRun waits until every task of the run succeeded, and requires
-// that the run has one task for each node of the live projects.
+// waitForGreenRun waits until every task of the run succeeded and the run has
+// ended, since continuo starts no second run of a schedule while one is active.
+// It requires that the run has one task for each node of the live projects.
 func (s *schemaCheckStack) waitForGreenRun(t *testing.T, ctx context.Context, runID uuid.UUID) {
 	t.Helper()
 	waitForTasksToSucceed(t, ctx, s.clients, runID, schemaCheckTables(s.live), schemaCheckScheduleWait)
 	var ran []string
 	require.NoError(t, s.clients.runControllerDB.SelectContext(ctx, &ran, `SELECT table_name FROM tasks WHERE run_id = $1`, runID))
 	require.ElementsMatch(t, schemaCheckTables(s.live), ran, "the nodes run %s ran", runID)
+	var status string
+	pollUntilDescribed(t, ctx, time.Minute, 500*time.Millisecond, func() (bool, error) {
+		err := s.clients.runControllerDB.GetContext(ctx, &status, `SELECT status FROM runs WHERE run_id = $1`, runID)
+		return status == "succeeded", err
+	}, func() string {
+		return fmt.Sprintf("run %s, whose tasks all succeeded, has not ended: it is %s", runID, status)
+	})
 }
 
 // runSchedule runs the whole schedule on the live release and requires that

@@ -22,8 +22,9 @@ This one runs the whole stack.
    the live files with the files of `releases/<case>` on top, in an image of its
    own.
 5. After each release that goes live without a warning, the whole schedule runs
-   again, and every node must be green. A rejected release changes nothing: the
-   next case starts from the files that are live.
+   again, and every node must be green. A rejected release changes nothing. Each
+   release builds on the ones before it, so the first case that fails ends the
+   test.
 
 A warning is an entry of the list `warnings` in the answer of
 `GET /api/v1/releases/{id}`. The API has no such list until #1437, so until then
