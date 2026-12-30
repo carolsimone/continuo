@@ -41,6 +41,9 @@ type Hello struct {
 	// CheckReport is the worker's readiness and the clock offset it measured
 	// on an earlier connection (unknown on its first).
 	CheckReport
+	// MaxJobSizes is the maximum Job size of the worker's settings; nil when
+	// the worker told none: it cannot read it, or does not know it.
+	MaxJobSizes *model.MaxJobSizes
 }
 
 // Refusal is execution-controller's answer to a worker it does not take: a

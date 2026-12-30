@@ -275,3 +275,24 @@ func TestParseSeedBuildRequested_ReadsWhichSeedsTheFixChanged(t *testing.T) {
 	assert.True(t, evt.Seeds[0].ChangedByFix)
 	assert.False(t, evt.Seeds[1].ChangedByFix)
 }
+
+// Each seed carries the memory and the CPU its own contract asks for.
+func TestParseSeedBuildRequested_ReadsTheSizeEachSeedAsksFor(t *testing.T) {
+	p := seedBuildPayload()
+	seed := p["seeds"].([]map[string]any)[0]
+	seed["memory_bytes"], seed["cpu_millicores"] = 2147483648, 1500
+	evt, err := ParseSeedBuildRequested(seedBuildMsg(t, p, ""))
+	require.NoError(t, err)
+	assert.Equal(t, pkg_model.JobAmounts{MemoryBytes: 2147483648, CPUMillicores: 1500}, evt.Seeds[0].Asked)
+	assert.Zero(t, evt.Seeds[1].Asked)
+}
+
+// A size below zero is one no node can ask for: the request is refused.
+func TestParseSeedBuildRequested_ASizeBelowZeroIsAnError(t *testing.T) {
+	for _, field := range []string{"memory_bytes", "cpu_millicores"} {
+		p := seedBuildPayload()
+		p["seeds"].([]map[string]any)[1][field] = -1
+		_, err := ParseSeedBuildRequested(seedBuildMsg(t, p, ""))
+		assert.ErrorContains(t, err, "seed[1] (seed.shop.currencies) asks for a size below zero", field)
+	}
+}

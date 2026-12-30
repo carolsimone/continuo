@@ -246,3 +246,26 @@ func TestSeedBuildRequestedHandler_ARequestWithNoProjectTakesTheProjectItsCompil
 	assert.Equal(t, "shop", depl.added[0].ValidationCommand().ReleaseProject)
 	assert.Equal(t, []string{"shop"}, schemas.projects)
 }
+
+// Each seed's deployment keeps the memory and the CPU the seed asks for, so
+// its Job gets them.
+func TestSeedBuildRequestedHandler_StoresTheSizeEachSeedAsksFor(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+	asked := pkg_model.JobAmounts{MemoryBytes: 2 << 30, CPUMillicores: 1500}
+	evt := events.SeedBuildRequested{
+		ReleaseID: "rel-1", Project: "shop", Mode: "seed_build", CandidateSchema: "_candidate_rel_1",
+		Seeds: []events.SeedBuildNode{
+			{NodeID: "seed.shop.country_codes", ProjectName: "shop", SchemaName: "public", TableName: "country_codes",
+				NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1", Asked: asked},
+			{NodeID: "seed.shop.currencies", ProjectName: "shop", SchemaName: "public", TableName: "currencies",
+				NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1"},
+		},
+	}
+
+	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}).Handle(context.Background(), u, evt, uuid.New()))
+
+	require.Len(t, depl.added, 2)
+	assert.Equal(t, asked, depl.added[0].ValidationCommand().ToValidationJobSpec().Asked)
+	assert.Zero(t, depl.added[1].ValidationCommand().Asked)
+}

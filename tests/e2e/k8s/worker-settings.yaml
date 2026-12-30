@@ -1,13 +1,17 @@
 # The settings ConfigMap of the worker the e2e suite runs, as the chart writes
-# it: its key paused is the customer's pause switch, off. The worker watches it
+# it: its key paused is the customer's pause switch, off, and its key
+# maxJobSize the most memory and CPU a team may ask for one of its nodes, at
+# the chart's defaults. The worker watches it
 # by name (WORKER_SETTINGS_CONFIGMAP); scripts/setup.sh and
 # tests/e2e/deploy-worker.sh apply it in the namespace default, for the worker
 # of the tenant default (the chart continuo-worker writes the second tenant's),
 # and TestE2E_Worker_APauseLetsRunningJobsFinishAndRefusesNewRuns turns the
-# pause on and off again.
+# pause on and off again, as TestE2E_JobSize_ALargerMaximumLetsTheReleasePass
+# raises the maximum and puts it back.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: continuo-worker-settings
 data:
   paused: "false"
+  maxJobSize: '{"default":{"cpu":"4","memory":"8Gi"},"projects":{}}'

@@ -98,7 +98,12 @@ var goldenLegs = []struct {
 	// A changed seed's check reads the seed's check file the release's compile
 	// copied, and confirms its candidate table is empty.
 	{"validation-seed-check", model.ModeValidation, goldenSeedCheck},
-	{"seed-build", model.ModeSeedBuild, goldenSeedBuild},
+	// A seed that asks for memory gets it for its build too.
+	{"seed-build", model.ModeSeedBuild, func(t *testing.T) deploy.ValidationJobSpec {
+		s := goldenSeedBuild(t)
+		s.Asked = pkgmodel.JobAmounts{MemoryBytes: 2 << 30}
+		return s
+	}},
 	// A fix's seed build loads the seed the fix proposes, from a copy of the
 	// project with the fix's overlay laid over it.
 	{"seed-build-fix", model.ModeSeedBuild, func(t *testing.T) deploy.ValidationJobSpec {

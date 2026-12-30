@@ -268,6 +268,20 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 		return rejectDuplicateTable(ctx, d, u, r, in.ReleaseID, claims, now)
 	}
 
+	// A node that asks for more memory or CPU than its project's maximum Job
+	// size would only be refused by the worker, so the release is rejected
+	// here. Every node of the releasing project is checked, not only the
+	// changed ones: the asked size is no part of a node's content. A node of
+	// another project never blocks this release. Above the bootstrap branch,
+	// which promotes with no validation.
+	over, err := nodesOverMaxJobSize(ctx, u, r, topo)
+	if err != nil {
+		return err
+	}
+	if len(over) > 0 {
+		return rejectOverMaxJobSize(ctx, d, u, r, over, now)
+	}
+
 	// A bootstrap release skips validation entirely: it becomes the live release
 	// and swaps topology directly. This is the one-time cutover (or a trusted
 	// re-baseline) where the live release is absent or does not match and normal
@@ -569,6 +583,8 @@ func newChangedSeedIDs(topo release.Topology, validationIDs []string, rebuiltFro
 // carrying the fields execution-controller needs to build the seed into the
 // candidate schema with the team image. No candidate_artifact_uri / validation_op:
 // seeds are built, not checked by the adapter; no upstreams: seeds are roots.
+// A seed that asks for memory or CPU carries it as memory_bytes and
+// cpu_millicores.
 // A seed with an entry in dependentsChecks also carries it as dependents_check,
 // the check execution-controller runs against the warehouse before the seed loads.
 // A seed of changedByFix (the seeds a fix's release check builds from the code
@@ -596,6 +612,12 @@ func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsCh
 		}
 		if n.ImageDigest != "" {
 			seed["image_digest"] = n.ImageDigest
+		}
+		if n.Asked.MemoryBytes > 0 {
+			seed["memory_bytes"] = n.Asked.MemoryBytes
+		}
+		if n.Asked.CPUMillicores > 0 {
+			seed["cpu_millicores"] = n.Asked.CPUMillicores
 		}
 		if p := dependentsChecks[id]; p != nil {
 			seed["dependents_check"] = events.DependentsCheckOf(p)

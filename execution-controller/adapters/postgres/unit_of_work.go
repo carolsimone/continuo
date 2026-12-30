@@ -86,6 +86,13 @@ func (u *PostgresUnitOfWork) WorkerRefusalsRepo() repository.WorkerRefusalReposi
 	return NewWorkerRefusalRepository(u.db)
 }
 
+func (u *PostgresUnitOfWork) MaxJobSizeRepo() repository.MaxJobSizeRepository {
+	if u.tx != nil {
+		return NewMaxJobSizeRepository(u.tx)
+	}
+	return NewMaxJobSizeRepository(u.db)
+}
+
 func (u *PostgresUnitOfWork) MessageProcessingRepo() messageprocessing.Repository {
 	if u.tx != nil {
 		return messageprocessing.NewPostgresRepository(u.tx, u.logger)

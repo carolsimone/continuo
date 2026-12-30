@@ -28,7 +28,7 @@ func maskedTask() recipe.Recipe {
 func TestAContainerWithASecretThatRunsUnderMaskPasses(t *testing.T) {
 	refusal, refused := workerRules.Mask(maskedTask())
 	assert.False(t, refused, refusal.Text)
-	refusal, refused = workerRules.Check(maskedTask())
+	refusal, refused = workerRules.Check(maskedTask(), pkgmodel.MaxJobSizes{})
 	assert.False(t, refused, refusal.Text)
 }
 

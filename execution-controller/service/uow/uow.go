@@ -25,6 +25,7 @@ type UnitOfWork interface {
 	CancelledRunsRepo() repository.CancelledRunsRepository
 	WorkerIntentsRepo() repository.WorkerIntentRepository
 	WorkerRefusalsRepo() repository.WorkerRefusalRepository
+	MaxJobSizeRepo() repository.MaxJobSizeRepository
 	MessageProcessingRepo() messageprocessing.Repository
 
 	Begin(ctx context.Context) error

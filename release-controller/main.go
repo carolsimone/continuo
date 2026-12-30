@@ -294,6 +294,7 @@ func main() {
 	runConsumer("seed_build_completed", redisadapter.NewSeedBuildCompletedConsumer(rc, deps, logger))
 	runConsumer("compile_completed", redisadapter.NewCompileCompletedConsumer(rc, deps, logger))
 	runConsumer("table_check_completed", redisadapter.NewTableCheckCompletedConsumer(rc, deps, logger))
+	runConsumer("max_job_size_told", redisadapter.NewMaxJobSizeToldConsumer(rc, deps, logger))
 
 	// Retention loop: prune terminal releases older than the retention window on
 	// the janitor interval. The live release and every release a production pointer names are never pruned.

@@ -36,6 +36,7 @@ import (
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgdb "github.com/carolsimone/continuo/pkg/db"
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/topologyartifact"
 	"github.com/carolsimone/continuo/release-controller/adapters/postgres"
@@ -213,6 +214,7 @@ func readTopology(r io.Reader) (release.Topology, error) {
 			OriginalFilePath:   n.OriginalFilePath,
 			SecretRef:          n.SecretRef,
 			TimeoutSeconds:     n.TimeoutSeconds,
+			Asked:              pkg_model.JobAmounts{MemoryBytes: n.MemoryBytes, CPUMillicores: n.CPUMillicores},
 			SeedColumnsHash:    n.SeedColumnsHash,
 			Materialized:       n.Materialized,
 			FullRefresh:        n.FullRefresh,
@@ -251,12 +253,13 @@ func fromTopology(topo release.Topology) []topologyartifact.Node {
 			Schedule:           n.Schedule,
 			SecretRef:          n.SecretRef,
 			TimeoutSeconds:     n.TimeoutSeconds,
-			SeedColumnsHash:    n.SeedColumnsHash,
-			Materialized:       n.Materialized,
-			FullRefresh:        n.FullRefresh,
-			SeedColumns:        seedColumnsToArtifact(n.SeedColumns),
-			ManifestUniqueID:   n.ManifestUniqueID,
-			ManifestReleaseID:  n.ManifestReleaseID,
+			MemoryBytes:        n.Asked.MemoryBytes, CPUMillicores: n.Asked.CPUMillicores,
+			SeedColumnsHash:   n.SeedColumnsHash,
+			Materialized:      n.Materialized,
+			FullRefresh:       n.FullRefresh,
+			SeedColumns:       seedColumnsToArtifact(n.SeedColumns),
+			ManifestUniqueID:  n.ManifestUniqueID,
+			ManifestReleaseID: n.ManifestReleaseID,
 		})
 	}
 	return nodes

@@ -219,6 +219,10 @@ type k8sJob struct {
 						Name  string `json:"name"`
 						Value string `json:"value"`
 					} `json:"env"`
+					Resources struct {
+						Requests map[string]string `json:"requests"`
+						Limits   map[string]string `json:"limits"`
+					} `json:"resources"`
 				} `json:"containers"`
 			} `json:"spec"`
 		} `json:"template"`

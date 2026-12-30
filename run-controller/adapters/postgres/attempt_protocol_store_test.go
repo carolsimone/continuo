@@ -279,3 +279,31 @@ func TestTaskGraph_ReadyCandidatesCarryTheNodesTimeout(t *testing.T) {
 		assert.Nil(t, got[0].Node.TimeoutSeconds, "a node that declares none carries none")
 	})
 }
+
+// A retry, and a task a success makes ready, ask for the memory and the CPU
+// their node asks for: both reads carry them.
+func TestTaskGraph_NodeReadsCarryTheSizeTheNodeAsksFor(t *testing.T) {
+	asked := model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 2500}
+	ctx := context.Background()
+	db := newTestDB(t)
+	tenant := storeFailureSchedule(t, db)
+	_, err := db.Exec(`UPDATE topology_nodes SET memory_bytes = 8589934592, cpu_millicores = 2500 WHERE tenant_id = $1 AND node_key = 'e2e_schema.ftable_g'`, tenant)
+	require.NoError(t, err)
+	r := startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)
+	setTaskStatus(t, db, r, "e2e_schema.ftable_a", run.TaskStatusSucceeded)
+
+	inGraphTx(t, db, tenant, func(g *postgres.TaskGraph) {
+		n, found, err := g.Node(ctx, "rel-1", "e2e_schema.ftable_g")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, asked, n.Asked)
+
+		got, err := g.ReadyCandidates(ctx, r.RunID(), "rel-1", "e2e_schema.ftable_a")
+		require.NoError(t, err)
+		sizes := map[topology.NodeKey]model.JobAmounts{}
+		for _, c := range got {
+			sizes[c.Node.Key] = c.Node.Asked
+		}
+		assert.Equal(t, map[topology.NodeKey]model.JobAmounts{"e2e_schema.ftable_c": {}, "e2e_schema.ftable_g": asked}, sizes)
+	})
+}

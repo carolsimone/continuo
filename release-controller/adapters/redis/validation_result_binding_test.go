@@ -151,7 +151,8 @@ func (f *fakeUoW) ProductionPointerRepo() repository.ProductionPointerRepository
 func (f *fakeUoW) PromotionSequenceRepo() repository.PromotionSequenceRepository {
 	panic("not implemented")
 }
-func (f *fakeUoW) OutboxRepo() pkgoutbox.Repository { panic("not implemented") }
+func (f *fakeUoW) MaxJobSizeRepo() repository.MaxJobSizeRepository { panic("not implemented") }
+func (f *fakeUoW) OutboxRepo() pkgoutbox.Repository                { panic("not implemented") }
 func (f *fakeUoW) MessageProcessingRepo() messageprocessing.Repository {
 	panic("not implemented")
 }

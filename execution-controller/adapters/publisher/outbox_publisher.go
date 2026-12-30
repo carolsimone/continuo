@@ -113,6 +113,21 @@ func (p *OutboxPublisher) toValues(entry *outbox.Entry) (map[string]interface{},
 		}
 		return values, nil
 
+	case event.EventTypeMaxJobSizeTold:
+		tenantID, payload, err := outbox.UnwrapTenant(entry.Payload)
+		if err != nil {
+			return nil, fmt.Errorf("%w: max_job_size_told: %w", pkgevents.ErrPermanent, err)
+		}
+		var told pkgevents.MaxJobSizeTold
+		if err := json.Unmarshal(payload, &told); err != nil {
+			return nil, fmt.Errorf("%w: unmarshal max_job_size_told: %v", pkgevents.ErrPermanent, err)
+		}
+		values, err := pkgevents.MaxJobSizeToldFields(entry.ID.String(), tenantID, producer, entry.CreatedAt, told)
+		if err != nil {
+			return nil, fmt.Errorf("%w: render max_job_size_told: %v", pkgevents.ErrPermanent, err)
+		}
+		return values, nil
+
 	default:
 		return nil, fmt.Errorf("execution publisher: unknown event_type %q (retryable: a newer replica may handle it during a rolling upgrade)", entry.EventType)
 	}

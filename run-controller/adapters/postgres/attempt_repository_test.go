@@ -209,6 +209,25 @@ func TestAttemptRepository_LockQuestionCarriesTheNodesImageDigest(t *testing.T) 
 	})
 }
 
+// A question about an attempt re-sends its dispatch with the memory and the CPU
+// the node of its run's release asks for.
+func TestAttemptRepository_LockQuestionCarriesTheSizeTheNodeAsksFor(t *testing.T) {
+	db := newTestDB(t)
+	tenant := storeFailureSchedule(t, db)
+	_, err := db.Exec(`UPDATE topology_nodes SET memory_bytes = 8589934592, cpu_millicores = 2500 WHERE tenant_id = $1 AND node_key = 'e2e_schema.ftable_a'`, tenant)
+	require.NoError(t, err)
+	f := statusFlow{db: db, tenant: tenant, r: startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)}
+	f.report(t, "e2e_schema.ftable_a", 0, run.AttemptQueued, "")
+	f.makeDue(t)
+
+	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
+		q, found, err := u.Attempts().LockQuestion(context.Background(), f.keyOf("e2e_schema.ftable_a", 0), u.Clock().Now())
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 2500}, q.Node.Asked)
+	})
+}
+
 // An attempt another transaction holds is skipped, not waited for.
 func TestAttemptRepository_LockQuestionSkipsAnAttemptAnotherTransactionHolds(t *testing.T) {
 	ctx := context.Background()

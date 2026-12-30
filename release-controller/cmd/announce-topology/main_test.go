@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/topologyartifact"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/service/handlers"
@@ -123,7 +124,7 @@ func TestTopologyRoundTrip(t *testing.T) {
 		UniqueID: "a", SchemaName: "s", TableName: "t", ResolvedRelationID: "s.t", ProjectName: "svc",
 		NodeType: "python-api", ContentHash: "h", TestCount: 2, ImageTag: "img", ImageDigest: "sha256:9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a",
 		UpstreamUniqueIDs: []string{"b"}, Schedule: "daily", OriginalFilePath: "p.py", SecretRef: "continuo-api-x",
-		TimeoutSeconds: 7200, RelationName: "T_Rel", SeedColumnsHash: "sha256:e5a0",
+		TimeoutSeconds: 7200, Asked: pkg_model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 2000}, RelationName: "T_Rel", SeedColumnsHash: "sha256:e5a0",
 		ManifestUniqueID: "model.svc.t", ManifestReleaseID: "rel-0",
 	}}
 	raw, err := json.Marshal(fromTopology(topo))

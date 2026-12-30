@@ -19,7 +19,9 @@
     "deadline_seconds": 4500,
     "stop_on_start_error": true,
     "project": "crm",
-    "size_group": "python-node"
+    "size_group": "python-node",
+    "asked_memory_bytes": 6442450944,
+    "asked_cpu_millicores": 2500
   },
   "scratch": [
     "telemetry",

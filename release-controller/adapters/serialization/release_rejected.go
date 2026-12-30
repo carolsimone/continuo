@@ -188,6 +188,18 @@ type tableCheckRejectedDTO struct {
 	CodeBundleURI string `json:"code_bundle_uri"`
 }
 
+// maxJobSizeRejectedDTO is the release.rejected:v1 body of nodes that ask for
+// more than their project's maximum Job size.
+type maxJobSizeRejectedDTO struct {
+	ReleaseID     string   `json:"release_id"`
+	Reason        string   `json:"reason"`
+	ErrorDetail   string   `json:"error_detail"`
+	FailingNodes  []string `json:"failing_nodes"`
+	Repo          string   `json:"repo"`
+	CommitSHA     string   `json:"commit_sha"`
+	CodeBundleURI string   `json:"code_bundle_uri"`
+}
+
 // Encode renders rej as the release.rejected:v1 body of its shape.
 func (ReleaseRejectedJSON) Encode(rej ports.ReleaseRejection) ([]byte, error) {
 	switch rej.Shape {
@@ -264,6 +276,16 @@ func (ReleaseRejectedJSON) Encode(rej ports.ReleaseRejection) ([]byte, error) {
 			Stage:         string(ports.RejectionShapeTableCheck),
 			Reason:        string(rej.Reason),
 			ErrorDetail:   rej.ErrorDetail,
+			Repo:          rej.Repo,
+			CommitSHA:     rej.CommitSHA,
+			CodeBundleURI: rej.CodeBundleURI,
+		})
+	case ports.RejectionShapeMaxJobSize:
+		return json.Marshal(maxJobSizeRejectedDTO{
+			ReleaseID:     rej.ReleaseID,
+			Reason:        string(rej.Reason),
+			ErrorDetail:   rej.ErrorDetail,
+			FailingNodes:  rej.FailingNodes,
 			Repo:          rej.Repo,
 			CommitSHA:     rej.CommitSHA,
 			CodeBundleURI: rej.CodeBundleURI,

@@ -135,3 +135,13 @@ func TestCheckSchema_RequiresTheQueryListsTable(t *testing.T) {
 		t.Error("RequiredColumns lacks attempt_queries.list_index")
 	}
 }
+
+// run-controller refuses to start until the columns that store the memory and
+// the CPU a node asks for exist, since every promoted release writes them.
+func TestCheckSchema_RequiresTheAskedSizeColumns(t *testing.T) {
+	for _, c := range []string{"topology_nodes.memory_bytes", "topology_nodes.cpu_millicores"} {
+		if !slices.Contains(RequiredColumns, c) {
+			t.Errorf("RequiredColumns lacks %s", c)
+		}
+	}
+}

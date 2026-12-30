@@ -74,6 +74,8 @@ func TestDispatchProblem(t *testing.T) {
 		"no image":             {func(c *command.DeployTask) { c.ImageTag = "" }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 		"a malformed digest":   {func(c *command.DeployTask) { c.ImageDigest = "sha256:abc" }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 		"no timeout":           {func(c *command.DeployTask) { c.TimeoutSeconds = 0 }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
+		"memory below zero":    {func(c *command.DeployTask) { c.Asked.MemoryBytes = -1 }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
+		"CPU below zero":       {func(c *command.DeployTask) { c.Asked.CPUMillicores = -1 }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 		"unknown operation":    {func(c *command.DeployTask) { c.Operation = "seed_everything" }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 	} {
 		cmd := validDispatch()

@@ -39,8 +39,9 @@ const configMap = "worker-settings"
 // chart's Role, with the admin client that changes its ConfigMap.
 type source struct {
 	*k8ssettings.Watcher
-	admin kubernetes.Interface
-	ns    string
+	client kubernetes.Interface
+	admin  kubernetes.Interface
+	ns     string
 }
 
 func (s source) Pause(t testing.TB)   { s.put(t, map[string]string{k8ssettings.PausedKey: "true"}) }
@@ -61,6 +62,14 @@ func (s source) put(t testing.TB, data map[string]string) {
 	require.NoError(t, err)
 }
 
+// get is the ConfigMap as the API server holds it.
+func (s source) get(t testing.TB) *corev1.ConfigMap {
+	t.Helper()
+	cm, err := s.admin.CoreV1().ConfigMaps(s.ns).Get(context.Background(), configMap, metav1.GetOptions{})
+	require.NoError(t, err)
+	return cm
+}
+
 func (s source) Delete(t testing.TB) {
 	t.Helper()
 	require.NoError(t, s.admin.CoreV1().ConfigMaps(s.ns).Delete(context.Background(), configMap, metav1.DeleteOptions{}))
@@ -78,7 +87,7 @@ func newSource(t *testing.T) pausetest.Source {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	require.NoError(t, w.Watch(ctx))
-	return source{Watcher: w, admin: apiservertest.Admin(t), ns: ns}
+	return source{Watcher: w, client: client, admin: apiservertest.Admin(t), ns: ns}
 }
 
 // The adapter keeps the contract of ports.Pause against a real API server,

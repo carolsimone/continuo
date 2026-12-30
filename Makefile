@@ -303,7 +303,7 @@ test-go: $(if $(filter 1,$(SKIP_DEPS)),,test-deps-up)
 	    execution-controller) db=continuo_execution; \
 	      extra="REDIS_ADDR=localhost:$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo";; \
 	    release-controller) db=continuo_release; \
-	      extra="RELEASE_TEST_PG_DSN=postgres://continuo_svc:continuo@localhost:$(PG_HOST_PORT)/continuo_release?sslmode=disable GOFLAGS=-p=1";; \
+	      extra="RELEASE_TEST_PG_DSN=postgres://continuo_svc:continuo@localhost:$(PG_HOST_PORT)/continuo_release?sslmode=disable REDIS_ADDR=localhost:$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo GOFLAGS=-p=1";; \
 	    remediation) db=continuo_remediation;; \
 	    dead-letter-controller) db=continuo_dead_letter; \
 	      extra="REDIS_ADDR=localhost:$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo GOFLAGS=-p=1";; \

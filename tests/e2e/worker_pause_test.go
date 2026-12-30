@@ -11,10 +11,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// defaultMaxMemory is the memory of the maximum Job size the suite's worker
+// runs with (k8s/worker-settings.yaml), the chart's default.
+const defaultMaxMemory = "8Gi"
+
 // settingsManifest is the worker's settings ConfigMap (k8s/worker-settings.yaml,
 // WORKER_SETTINGS_CONFIGMAP in k8s/worker-deployment.yaml) with its pause
-// switch on or off.
-func settingsManifest(paused bool) []byte {
+// switch on or off and maxMemory as the most memory a team may ask for one of
+// its nodes.
+func settingsManifest(paused bool, maxMemory string) []byte {
 	return fmt.Appendf(nil, `apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -22,7 +27,8 @@ metadata:
   namespace: default
 data:
   paused: "%t"
-`, paused)
+  maxJobSize: '{"default":{"cpu":"4","memory":"%s"},"projects":{}}'
+`, paused, maxMemory)
 }
 
 // setPaused turns the worker's pause switch on or off, as a customer would,
@@ -30,7 +36,7 @@ data:
 // not ready with the failed check pause, or ready.
 func setPaused(t *testing.T, ctx context.Context, clients *testClients, paused bool) {
 	t.Helper()
-	out, err := kubectlApply(ctx, settingsManifest(paused))
+	out, err := kubectlApply(ctx, settingsManifest(paused, defaultMaxMemory))
 	require.NoError(t, err, out)
 	pollUntil(t, ctx, time.Minute, 500*time.Millisecond, func() (bool, error) {
 		ready, failed, err := workerChecks(ctx, clients)
@@ -74,7 +80,7 @@ func TestE2E_Worker_APauseLetsRunningJobsFinishAndRefusesNewRuns(t *testing.T) {
 	startTimeout := jobStartTimeout(t, ctx)
 	// Whatever happens, the worker ends the test not paused.
 	t.Cleanup(func() {
-		if out, err := kubectlApply(context.Background(), settingsManifest(false)); err != nil {
+		if out, err := kubectlApply(context.Background(), settingsManifest(false, defaultMaxMemory)); err != nil {
 			t.Logf("turn the worker's pause off: %v: %s", err, out)
 		}
 	})

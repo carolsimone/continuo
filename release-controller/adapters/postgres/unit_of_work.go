@@ -65,6 +65,12 @@ func (u *UnitOfWork) PromotionSequenceRepo() repository.PromotionSequenceReposit
 	return NewPromotionSequenceRepository(u.queryer())
 }
 
+// MaxJobSizeRepo returns the repository of each tenant's maximum Job size,
+// bound to the current queryer.
+func (u *UnitOfWork) MaxJobSizeRepo() repository.MaxJobSizeRepository {
+	return NewMaxJobSizeRepository(u.queryer())
+}
+
 // OutboxTable is the outbox table this component writes its events to and its
 // relay publishes from. Its insert trigger notifies the Postgres channel of the
 // same name, on which the relay's waker listens.

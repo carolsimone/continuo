@@ -208,6 +208,11 @@ func TestPublisher_ContractAllHandledEventTypes(t *testing.T) {
 			streamName: streams.ValidationResultV1,
 			payload:    storedReport(t, "default", []byte(`{"release_id":"rel1","stage":"validation","node_id":"node.a","status":"ok"}`)),
 		},
+		{
+			eventType:  event.EventTypeMaxJobSizeTold,
+			streamName: streams.WorkerMaxJobSizeToldV1,
+			payload:    storedReport(t, "default", []byte(`{"told_at":"2026-12-30T09:00:01Z","max_job_sizes":{"default":{"memory_bytes":8589934592}}}`)),
+		},
 	}
 
 	for _, tc := range cases {

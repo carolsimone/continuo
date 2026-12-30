@@ -152,3 +152,25 @@ func TestParseTaskDispatch_ReadsTheReleaseAndTheTwoMoments(t *testing.T) {
 	assert.Nil(t, older.Command().TaskReadyAt)
 	assert.Nil(t, older.Command().DispatchedAt)
 }
+
+// The memory and the CPU the node's contract asks for reach the attempt's
+// command and its Job spec; a dispatch that names neither asks for none.
+func TestParseTaskDispatch_ReadsTheSizeTheNodeAsksFor(t *testing.T) {
+	msg := fixtureDispatch(t)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(msg.Values["payload"].(string)), &payload))
+	payload["memory_bytes"], payload["cpu_millicores"] = 8589934592, 2500
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	msg.Values["payload"] = string(raw)
+
+	evt, err := ParseTaskDispatch(msg)
+	require.NoError(t, err)
+	asked := pkgmodel.JobAmounts{MemoryBytes: 8589934592, CPUMillicores: 2500}
+	assert.Equal(t, asked, evt.Command().Asked)
+	assert.Equal(t, asked, evt.Command().ToJobSpec().Asked)
+
+	plain, err := ParseTaskDispatch(fixtureDispatch(t))
+	require.NoError(t, err)
+	assert.Zero(t, plain.Command().Asked)
+}

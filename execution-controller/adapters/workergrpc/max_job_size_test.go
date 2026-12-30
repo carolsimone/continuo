@@ -1,0 +1,76 @@
+//go:build integration
+
+package workergrpc_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/adapters/workergrpc"
+	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	ectest "github.com/carolsimone/continuo/execution-controller/test"
+	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
+	"github.com/carolsimone/continuo/pkg/streams"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The maximum Job size a worker names in Hello, and each one it sends later,
+// is stored on the worker's row and written to the outbox; a Hello that names
+// none stores none.
+func TestAWorkerTellsItsMaximumJobSizeInHelloAndWhenItChanges(t *testing.T) {
+	db, cleanup := ectest.SetupPostgres(t)
+	t.Cleanup(cleanup)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	sizes := workerconn.NewMaxJobSizes(func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger) }, "ec-test")
+	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0", nil, []workergrpc.Option{workergrpc.WithMaxJobSizes(sizes)})
+	stored := func(worker string) (sizes *string, events int) {
+		require.NoError(t, db.Get(&sizes, `SELECT max_job_sizes::text FROM worker_connections WHERE worker_id = $1`, worker))
+		require.NoError(t, db.Get(&events, `SELECT count(*) FROM execution_outbox WHERE stream_name = $1`, streams.WorkerMaxJobSizeToldV1))
+		return sizes, events
+	}
+	connect := func(worker string, most *workerv1.MaxJobSizes) workerv1.WorkerConnection_AttemptsClient {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		stream, err := h.dial(t, h.register(t, worker)).Attempts(ctx)
+		require.NoError(t, err)
+		msg := hello(worker, 1)
+		msg.GetHello().MaxJobSizes = most
+		require.NoError(t, stream.Send(msg))
+		welcome, err := stream.Recv()
+		require.NoError(t, err)
+		require.NotNil(t, welcome.GetWelcome().GetAccepted())
+		return stream
+	}
+	becomes := func(want string, wantEvents int) {
+		t.Helper()
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			got, events := stored("worker")
+			if assert.NotNil(c, got) {
+				assert.JSONEq(c, want, *got)
+			}
+			assert.Equal(c, wantEvents, events)
+		}, 5*time.Second, 20*time.Millisecond)
+	}
+
+	stream := connect("worker", &workerv1.MaxJobSizes{Default: &workerv1.JobAmounts{MemoryBytes: 8 << 30, CpuMillicores: 4000}})
+	becomes(`{"default": {"memory_bytes": 8589934592, "cpu_millicores": 4000}}`, 1)
+
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_MaxJobSizes{MaxJobSizes: &workerv1.MaxJobSizes{
+		Default:  &workerv1.JobAmounts{MemoryBytes: 8 << 30, CpuMillicores: 4000},
+		Projects: map[string]*workerv1.JobAmounts{"ml": {MemoryBytes: 64 << 30}}}}}))
+	becomes(`{"default": {"memory_bytes": 8589934592, "cpu_millicores": 4000}, "projects": {"ml": {"memory_bytes": 68719476736}}}`, 2)
+
+	older := connect("older-worker", nil)
+	require.NoError(t, older.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Heartbeat{Heartbeat: &workerv1.Heartbeat{}}}))
+	_, err := older.Recv()
+	require.NoError(t, err, "the port answers a worker that tells no maximum")
+	got, events := stored("older-worker")
+	assert.Nil(t, got)
+	assert.Equal(t, 2, events)
+}

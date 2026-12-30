@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
@@ -166,11 +167,14 @@ func TestTopologyRepository_ReleaseNodesRoundTripsEveryColumnInKeyOrder(t *testi
 	}
 	eightHours := 28800
 	rich.TimeoutSeconds = &eightHours
+	rich.Asked = model.JobAmounts{MemoryBytes: 64 << 30, CPUMillicores: 2500}
 	unknown := topology.NodeSpec{
 		UniqueID: "raw.a_b", ProjectName: "svc", SchemaName: "raw", TableName: "a_b", NodeType: "dbt-seed", ContentHash: "h-a_b",
 	}
+	memoryOnly := topoSpec("stg", "x", "dbt-model", "h-x")
+	memoryOnly.Asked.MemoryBytes = 2 << 30
 	rel := topoRelease(t, tenant, "rel-1", 1, "aa", rich, unknown,
-		topoSpec("raw", "aa", "dbt-seed", "h-aa"), topoSpec("stg", "x", "dbt-model", "h-x"))
+		topoSpec("raw", "aa", "dbt-seed", "h-aa"), memoryOnly)
 	_, err := saveTopoRelease(t, db, rel)
 	require.NoError(t, err)
 	repo := postgres.NewTopologyRepository(db, nil)
@@ -185,6 +189,10 @@ func TestTopologyRepository_ReleaseNodesRoundTripsEveryColumnInKeyOrder(t *testi
 	assert.Equal(t, topology.NodeKey("raw.a_b"), seedsOnly[0].Key)
 	assert.Nil(t, seedsOnly[0].TestCount)
 	assert.Nil(t, seedsOnly[0].TimeoutSeconds)
+	assert.Zero(t, seedsOnly[0].Asked)
+	assert.Equal(t, 1, countTopoRows(t, db, `
+		SELECT count(*) FROM topology_nodes
+		WHERE tenant_id = $1 AND node_key = 'raw.a_b' AND memory_bytes IS NULL AND cpu_millicores IS NULL`, tenant), "a size a node does not ask for is NULL")
 	assert.Equal(t, topology.NodeKey("raw.aa"), seedsOnly[1].Key)
 
 	none, err := repo.ReleaseNodes(ctx, tenant, "rel-unknown", "")

@@ -33,6 +33,7 @@ class RejectReason(StrEnum):
     INTERNAL_ERROR = "internal_error"
     DUPLICATE_TABLE = "duplicate_table"
     UNBUILDABLE_CROSS_PROJECT_UPSTREAM = "unbuildable_cross_project_upstream"
+    JOB_SIZE_OVER_MAXIMUM = "job_size_over_maximum"
     NOTHING_TO_VALIDATE = "nothing_to_validate"
     SEED_BUILD_FAILED = "seed_build_failed"
     VALIDATION_FAILED = "validation_failed"
@@ -151,6 +152,7 @@ class WorkerRefusal(StrEnum):
     IMAGE_WITHOUT_DIGEST = "image_without_digest"
     IMAGE_NOT_ALLOWED = "image_not_allowed"
     DEADLINE_OVER_CAP = "deadline_over_cap"
+    JOB_SIZE_OVER_MAXIMUM = "job_size_over_maximum"
     FOLDER_REFUSED = "folder_refused"
     STAMP_REFUSED = "stamp_refused"
     UNKNOWN_SECRET_ROLE = "unknown_secret_role"
@@ -160,7 +162,7 @@ class WorkerRefusal(StrEnum):
 
 
 class WorkerCheck(StrEnum):
-    """One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file and clock keep the worker from taking work whenever they fail. node_telemetry never keeps the worker from taking work. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason."""
+    """One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file, max_job_size and clock keep the worker from taking work whenever they fail. node_telemetry never keeps the worker from taking work. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason."""
     PAUSE = "pause"
     KUBERNETES_PERMISSIONS = "kubernetes_permissions"
     IMAGES = "images"
@@ -170,6 +172,7 @@ class WorkerCheck(StrEnum):
     LOG_BUCKET = "log_bucket"
     FILE_FOLDER = "file_folder"
     POLICY_FILE = "policy_file"
+    MAX_JOB_SIZE = "max_job_size"
     CLOCK = "clock"
     NODE_TELEMETRY = "node_telemetry"
 
@@ -183,7 +186,7 @@ class SecretRole(StrEnum):
 
 
 class SizeGroup(StrEnum):
-    """Which Job size the Job of a recipe runs with. A recipe names the group, never a CPU or memory number; the worker's settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES, the chart's worker.jobSizes and worker.projectJobSizes) say what each group's containers request and may use. Travels as the `size_group` of a recipe's Job (pkg/recipe, pkg/proto/worker/v1)."""
+    """Which Job size the Job of a recipe runs with. A recipe names the group, never its CPU or memory numbers; the worker's settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES, the chart's worker.jobSizes and worker.projectJobSizes) say what each group's containers request and may use. The memory and the CPU a team asks for its node in the node's contract travel beside the group and take the place of the group's. Travels as the `size_group` of a recipe's Job (pkg/recipe, pkg/proto/worker/v1)."""
     DBT = "dbt"
     COMPILE = "compile"
     PYTHON_NODE = "python-node"

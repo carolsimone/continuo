@@ -77,10 +77,11 @@ func TestAFailedReCheckIsReportedWhileTheWorkerKeepsTakingWork(t *testing.T) {
 	assert.Equal(t, []model.WorkerCheck{model.WorkerCheckWarehouse}, b.Failed())
 }
 
-func TestTheBucketTheFileFolderThePolicyFileAndTheClockStopWorkWheneverTheyFail(t *testing.T) {
+func TestTheBucketTheFileFolderThePolicyFileTheMaximumJobSizeAndTheClockStopWorkWheneverTheyFail(t *testing.T) {
 	b := checks.NewBoard()
 	passAll(&b)
-	for _, c := range []model.WorkerCheck{model.WorkerCheckLogBucket, model.WorkerCheckFileFolder, model.WorkerCheckPolicyFile, model.WorkerCheckClock} {
+	for _, c := range []model.WorkerCheck{model.WorkerCheckLogBucket, model.WorkerCheckFileFolder, model.WorkerCheckPolicyFile,
+		model.WorkerCheckMaxJobSize, model.WorkerCheckClock} {
 		report := checks.Judge(b, checks.Fail(c, "broken", at))
 		assert.False(t, report.Ready, "%s", c)
 		assert.Equal(t, c, report.Blocker.Check)
@@ -91,7 +92,8 @@ func TestResultsAreListedInVocabularyOrder(t *testing.T) {
 	b := checks.NewBoard()
 	passAll(&b)
 	report := checks.Judge(b, checks.Pass(model.WorkerCheckClock, at), checks.Pass(model.WorkerCheckLogBucket, at),
-		checks.Pass(model.WorkerCheckPolicyFile, at), checks.Pass(model.WorkerCheckFileFolder, at), checks.NodeTelemetry(checks.Part{At: at}), checks.Pause(nil))
+		checks.Pass(model.WorkerCheckPolicyFile, at), checks.Pass(model.WorkerCheckFileFolder, at), checks.NodeTelemetry(checks.Part{At: at}), checks.Pause(nil),
+		checks.MaxJobSize(nil))
 	var got []model.WorkerCheck
 	for _, r := range report.Results {
 		got = append(got, r.Check)
@@ -343,4 +345,14 @@ func TestTheNodeTelemetryCheckPassesOnceEachPartIsKnownAndGood(t *testing.T) {
 		checks.NodeTelemetry(bad, checks.Part{Problem: "no way in", At: at}))
 	assert.Equal(t, checks.Fail(model.WorkerCheckNodeTelemetry, checks.NotCheckedYet, time.Time{}), checks.NodeTelemetry(good, checks.Part{}))
 	assert.Equal(t, checks.Fail(model.WorkerCheckNodeTelemetry, "no keys", bad.At), checks.NodeTelemetry(bad, checks.Part{}))
+}
+
+// The maximum Job size check passes while the worker knows the maximum, and
+// otherwise names why it does not, kept short whatever the ConfigMap holds.
+func TestTheMaximumJobSizeCheckNamesWhyTheWorkerKnowsNone(t *testing.T) {
+	assert.Equal(t, checks.Pass(model.WorkerCheckMaxJobSize, time.Time{}), checks.MaxJobSize(nil))
+	assert.Equal(t, checks.Fail(model.WorkerCheckMaxJobSize, "the ConfigMap is missing", time.Time{}), checks.MaxJobSize(errors.New("the ConfigMap is missing")))
+	assert.Less(t, len(checks.MaxJobSize(errors.New(strings.Repeat("x", 5000))).Problem), 2100)
+	assert.Equal(t, "worker not ready, check max_job_size failed: the ConfigMap is missing",
+		checks.RefusalText(checks.MaxJobSize(errors.New("the ConfigMap is missing"))))
 }

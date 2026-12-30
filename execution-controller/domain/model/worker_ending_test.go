@@ -342,3 +342,15 @@ func TestAParseCacheRefusedForItsStampIsDegraded(t *testing.T) {
 	assert.Equal(t, model.ParseCacheDegraded, f.ParseCache)
 	assert.Contains(t, f.ParseCacheReason, "does not match the stamp")
 }
+
+// A Run refused because its node asks for more than the maximum Job size fails
+// the attempt recipe_refused, invalid, so its task is never tried again: only
+// the team, or an admin, can change what the refusal says.
+func TestARunOverTheMaximumJobSizeFailsTheAttemptForGood(t *testing.T) {
+	text := "refused (job_size_over_maximum): the node asks for 32Gi of memory, the maximum for project ml is 8Gi; an admin can raise it (worker.maxJobSize)"
+	f := model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalJobSizeOverMaximum, PlatformText: text}.Facts(false)
+
+	assert.Equal(t, pkgmodel.FailureReasonRecipeRefused, f.Reason)
+	assert.Equal(t, pkgmodel.FailureClassInvalid, f.Class(), "trying again cannot fix it")
+	assert.Equal(t, text, f.Message)
+}

@@ -49,7 +49,12 @@ var contractDigests = map[uint32]string{
 	// Its size_group needs none either: a worker that does not know it gives
 	// the Job no size, as it gives every Job, and a worker that reads none runs
 	// the Job with its settings' default size.
-	20: "sha256:3efbfd3f9bcba547e481e67808ffeffc96747ee1111c9f23e9f173fc752db8d3",
+	// Its asked_memory_bytes and asked_cpu_millicores need none: a worker that
+	// does not know them runs the Job with its size, as it runs every Job.
+	// Hello's max_job_sizes and the message of its own need none: an
+	// execution-controller that is told no maximum Job size stores and
+	// publishes none, so a release check judges no node by it.
+	20: "sha256:5bb09866b607acb7f23e1a1cba196df968dac5d99069e5bd86a25928ab50c9f9",
 }
 
 // A change to the worker protocol's messages or service comes with a new

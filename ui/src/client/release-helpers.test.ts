@@ -69,6 +69,10 @@ describe('reasonLabel', () => {
     expect(reasonLabel('job_out_of_memory')).toBe('A Job ran out of memory');
   });
 
+  it('says a node asks for more than the maximum Job size', () => {
+    expect(reasonLabel('job_size_over_maximum')).toBe('A node asks for more than the maximum Job size');
+  });
+
   it('falls back to the raw token for an unrecognized reason', () => {
     expect(reasonLabel('mystery_failed')).toBe('mystery');
   });

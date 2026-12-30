@@ -6,6 +6,7 @@ package protocol
 import (
 	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/checks"
@@ -22,6 +23,9 @@ type Hello struct {
 	// CheckResults is the worker's readiness and its clock offset, measured on
 	// this connection or an earlier one.
 	CheckResults
+	// MaxJobSizes is the maximum Job size the worker's settings hold, nil while
+	// the worker cannot tell it.
+	MaxJobSizes *pkgmodel.MaxJobSizes
 	// SentAt is when the message left the worker, on the worker's clock.
 	SentAt time.Time
 }
@@ -222,10 +226,13 @@ type Certificate struct {
 
 // Outgoing is one message from the worker: exactly one field is set.
 type Outgoing struct {
-	Hello        *Hello
-	Heartbeat    *Heartbeat
-	Renew        *Renew
-	Checks       *CheckResults
+	Hello     *Hello
+	Heartbeat *Heartbeat
+	Renew     *Renew
+	Checks    *CheckResults
+	// MaxJobSizes is the maximum Job size, sent after Welcome whenever it
+	// changes from what the worker last told the connection.
+	MaxJobSizes  *pkgmodel.MaxJobSizes
 	Progress     *Progress
 	SnapshotDone *SnapshotDone
 	Exit         *Exit

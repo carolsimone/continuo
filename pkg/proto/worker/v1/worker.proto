@@ -141,6 +141,11 @@ message FromWorker {
     // The worker's check results, sent after Welcome whenever they change
     // from what it last told this connection, Hello included.
     CheckResults checks = 8;
+    // The maximum Job size of the worker's settings, sent after Welcome
+    // whenever it changes from what the worker last told this connection,
+    // Hello included. An execution-controller that does not know it leaves it
+    // out.
+    MaxJobSizes max_job_sizes = 9;
   }
 }
 
@@ -206,6 +211,26 @@ message Hello {
   // When the worker sent this message, on its own clock: the first of the four
   // times execution-controller's first heartbeat completes (Heartbeat).
   google.protobuf.Timestamp sent_at = 8;
+  // The maximum Job size of the worker's settings; not set while the worker
+  // cannot read it, and by a worker that does not know this field.
+  MaxJobSizes max_job_sizes = 9;
+}
+
+// MaxJobSizes is the maximum Job size an admin sets in the worker's settings:
+// the most memory and CPU a team may ask for one of its nodes.
+message MaxJobSizes {
+  // The maximum of every project that has none of its own.
+  JobAmounts default = 1;
+  // The maximum of one project, by its name; a field it leaves 0 is the
+  // default's.
+  map<string, JobAmounts> projects = 2;
+}
+
+// JobAmounts is an amount of memory, in bytes, and of CPU, in thousandths of a
+// core; 0 is not set.
+message JobAmounts {
+  int64 memory_bytes = 1;
+  int64 cpu_millicores = 2;
 }
 
 message CheckResults {
@@ -486,6 +511,14 @@ message RecipeJob {
   // the Job with its settings' default size; a worker that does not know this
   // field gives the Job no size.
   string size_group = 10;
+  // The memory, in bytes, and the CPU, in thousandths of a core, the team asks
+  // for the Job's node in its contract; 0 when it asks for none. The memory
+  // takes the place of the size's memory request and limit, the CPU of its CPU
+  // request. The worker refuses a Run that asks for more than the maximum Job
+  // size of its settings (job_size_over_maximum). A worker that does not know
+  // the two fields runs the Job with its size.
+  int64 asked_memory_bytes = 11;
+  int64 asked_cpu_millicores = 12;
 }
 
 message RecipeContainer {

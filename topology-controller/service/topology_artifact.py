@@ -29,6 +29,8 @@ _OPTIONAL_STRING_FIELDS = (
     "manifest_unique_id", "manifest_release_id",
 )
 
+_OPTIONAL_NUMBER_FIELDS = ("timeout_seconds", "memory_bytes", "cpu_millicores")
+
 
 def topology_artifact_key(tenant_id: str, release_id: str) -> str:
     """The S3 object key of a release's topology artifact."""
@@ -42,8 +44,8 @@ def _artifact_node(node: Mapping) -> dict:
     upstreams an empty list (upstreams sorted), and an empty secret_ref,
     image_digest, relation_name, seed_columns_hash, materialized,
     manifest_unique_id or manifest_release_id, an unset full_refresh
-    (anything but a bool), an empty seed_columns, or an undeclared
-    timeout_seconds, is left out."""
+    (anything but a bool), an empty seed_columns, or a timeout_seconds,
+    memory_bytes or cpu_millicores that is not above 0, is left out."""
     out = {name: str(node.get(name) or "") for name in _STRING_FIELDS}
     out["test_count"] = int(node.get("test_count") or 0)
     out["upstream_unique_ids"] = sorted(str(u) for u in node.get("upstream_unique_ids") or [])
@@ -51,9 +53,10 @@ def _artifact_node(node: Mapping) -> dict:
         value = node.get(name) or ""
         if value:
             out[name] = str(value)
-    timeout_seconds = int(node.get("timeout_seconds") or 0)
-    if timeout_seconds > 0:
-        out["timeout_seconds"] = timeout_seconds
+    for name in _OPTIONAL_NUMBER_FIELDS:
+        number = int(node.get(name) or 0)
+        if number > 0:
+            out[name] = number
     full_refresh = node.get("full_refresh")
     if isinstance(full_refresh, bool):
         out["full_refresh"] = full_refresh

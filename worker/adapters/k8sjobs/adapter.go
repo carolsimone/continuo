@@ -532,7 +532,8 @@ func heldJobOf(job *batchv1.Job) ports.HeldJob {
 	a := job.Annotations
 	h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], Run: job.Labels[recipe.RunLabel], CreatedAt: job.CreationTimestamp.Time,
 		StopOnStartError: a[annotationStopOnStartError] == "true",
-		SizeKey:          jobsize.Key{Project: a[annotationProject], Group: pkgmodel.SizeGroup(a[annotationSizeGroup])}}
+		SizeKey: jobsize.Key{Project: a[annotationProject], Group: pkgmodel.SizeGroup(a[annotationSizeGroup]),
+			MemoryAsked: a[annotationMemoryAsked] == "true"}}
 	h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
 	h.Inputs = decodeFiles(a[annotationInputs])
 	h.Outputs = decodeFiles(a[annotationOutputs])

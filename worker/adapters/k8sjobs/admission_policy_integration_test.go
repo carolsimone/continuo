@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/testdeps"
 	"github.com/carolsimone/continuo/worker/adapters/internal/apiservertest"
@@ -519,7 +520,7 @@ func TestTheAdmissionPolicyAndTheWorkerAgreeOnTheDeadlines(t *testing.T) {
 		job := dbtRunJob(t, f.ns, func(j *batchv1.Job) { j.Spec.ActiveDeadlineSeconds = built.Spec.ActiveDeadlineSeconds })
 		err := dryRun(f.worker, job)
 		assert.Equal(t, c.admitted, err == nil, "the policy and %+v: %v", c, err)
-		refusal, refused := worker.Check(r)
+		refusal, refused := worker.Check(r, pkgmodel.MaxJobSizes{})
 		assert.Equal(t, c.admitted, r.Check() == nil && !refused, "the worker and %+v: %v, %s", c, r.Check(), refusal.Text)
 	}
 }
@@ -594,7 +595,7 @@ func TestTheAdmissionPolicyReadsAnImageAsTheWorkerDoes(t *testing.T) {
 			for _, image := range images {
 				r := recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: "image", Kind: recipe.KindTask, StartTimeoutSeconds: 60, DeadlineSeconds: 60},
 					Containers: []recipe.Container{{Name: "c", Image: image, Profile: recipe.ProfileBase}}}
-				refusal, refused := worker.Check(r)
+				refusal, refused := worker.Check(r, pkgmodel.MaxJobSizes{})
 				err := dryRun(admin, dbtRunJob(t, ns, func(j *batchv1.Job) { mainContainer(j).Image = image }))
 				assert.Equal(t, !refused, err == nil, "%s: the worker says %q, the policy says %v", image, refusal.Text, err)
 			}

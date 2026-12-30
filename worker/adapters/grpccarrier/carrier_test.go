@@ -71,6 +71,7 @@ type fakeEC struct {
 	afterWelcome []*workerv1.ToWorker
 	renewals     [][]byte
 	checks       []*workerv1.CheckResults
+	maximums     []*workerv1.MaxJobSizes
 	progress     []*workerv1.Progress
 	snapshotEnds int
 	exits        []*workerv1.Exit
@@ -217,6 +218,9 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 		}
 		if c := m.GetChecks(); c != nil {
 			f.checks = append(f.checks, c)
+		}
+		if most := m.GetMaxJobSizes(); most != nil {
+			f.maximums = append(f.maximums, most)
 		}
 		if p := m.GetProgress(); p != nil {
 			f.progress = append(f.progress, p)
@@ -626,4 +630,35 @@ func TestCheckResultsAndRunChecksCrossTheCarrier(t *testing.T) {
 	assert.Nil(t, got[2].GetCheckedAt(), "a check that has not run has no time")
 	assert.Equal(t, []any{"network_policy", false, checks.NetworkPolicyOff().Problem, true},
 		[]any{got[3].GetCheck(), got[3].GetPassed(), got[3].GetProblem(), got[3].GetOff()}, "a check that is off says so, with its reason")
+}
+
+// The maximum Job size reaches execution-controller in Hello, unset while the
+// worker cannot tell it, and in a message of its own after Welcome.
+func TestTheMaximumJobSizeCrossesTheCarrier(t *testing.T) {
+	most := func(ml int64) *pkgmodel.MaxJobSizes {
+		return &pkgmodel.MaxJobSizes{Default: pkgmodel.JobAmounts{CPUMillicores: 4000, MemoryBytes: 8 << 30},
+			Projects: map[string]pkgmodel.JobAmounts{"ml": {MemoryBytes: ml}}}
+	}
+	f := startFakeEC(t)
+	for _, told := range []*pkgmodel.MaxJobSizes{most(32 << 30), nil} {
+		stream, _ := openStream(t, f)
+		require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker",
+			ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}, MaxJobSizes: told}}))
+		_, err := stream.Recv()
+		require.NoError(t, err)
+		require.NoError(t, stream.Send(protocol.Outgoing{MaxJobSizes: most(64 << 30)}))
+	}
+
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.maximums) == 2
+	}, 10*time.Second, 10*time.Millisecond)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	hello := f.hellos[0].GetMaxJobSizes()
+	assert.Equal(t, []int64{4000, 8 << 30, 32 << 30, 0}, []int64{hello.GetDefault().GetCpuMillicores(), hello.GetDefault().GetMemoryBytes(),
+		hello.GetProjects()["ml"].GetMemoryBytes(), hello.GetProjects()["ml"].GetCpuMillicores()})
+	assert.Nil(t, f.hellos[1].GetMaxJobSizes(), "a worker that cannot tell its maximum tells none")
+	assert.Equal(t, int64(64<<30), f.maximums[0].GetProjects()["ml"].GetMemoryBytes())
 }

@@ -51,7 +51,7 @@ func stampedExtras(r recipe.Recipe) recipe.Recipe {
 // container, the folder and the output: the stamp would vouch for a file whose
 // writer runs a command no policy checks.
 func TestAStampOnAnOutputAContainerWithoutARoleWritesIsRefused(t *testing.T) {
-	refusal, refused := workerRules.Check(stampedExtras(compileJob()))
+	refusal, refused := workerRules.Check(stampedExtras(compileJob()), pkgmodel.MaxJobSizes{})
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalStampRefused, refusal.Rule)
 	assert.Equal(t, "container compile-extras writes the folder shared, which holds the output compile-extras the recipe asks to stamp, "+
@@ -65,7 +65,7 @@ func TestAStampOnAnOutputAContainerWithoutARoleWritesIsRefused(t *testing.T) {
 func TestAStampOnAnOutputAContainerWithoutARoleWritesIsRefusedInAFixsJob(t *testing.T) {
 	r := stampedExtras(compileJob())
 	r.Job.Fix = true
-	refusal, refused := workerRules.Check(r)
+	refusal, refused := workerRules.Check(r, pkgmodel.MaxJobSizes{})
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalStampRefused, refusal.Rule)
 }

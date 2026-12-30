@@ -37,7 +37,8 @@ class PythonNodeFields:
     sorted read-name order and `csv_source` the csv uri, empty for every other
     kind. `script` is empty for a kind that carries none, `secret_ref` empty
     when the node names none, `primary_key` and `assets` empty when it has none,
-    and `timeout_seconds` None when it declares no task timeout.
+    `timeout_seconds` None when it declares no task timeout, and `memory_bytes` and
+    `cpu_millicores` None when it asks for no memory and no CPU.
     """
     schema: str
     table: str
@@ -58,6 +59,8 @@ class PythonNodeFields:
     primary_key: list[str]
     assets: list[str]
     timeout_seconds: int | None
+    memory_bytes: int | None
+    cpu_millicores: int | None
 
 
 def _project(projection_input: dict) -> tuple[str, str]:
@@ -107,7 +110,7 @@ def build_python_node(
     content_hash = fold3(source_hash, shared_code_hash, config_hash)
 
     # The contract entry the code bundle's read set names (docs/read-contract.md):
-    # the entry's parsed fields, hash fields and timeout excluded, with
+    # the entry's parsed fields, hash fields, timeout, memory and CPU excluded, with
     # `script`, `secret_ref`, `mode_type`, `primary_key` and `assets` only where
     # they apply or differ from the default, serialized deterministically for the
     # code bundle and the remediation LLM. The hashed code projection rides beside
@@ -165,6 +168,8 @@ def build_python_node(
         csv_source=fields.csv_source,
         secret_ref=fields.secret_ref,
         timeout_seconds=fields.timeout_seconds,
+        memory_bytes=fields.memory_bytes,
+        cpu_millicores=fields.cpu_millicores,
         declared_columns=len(columns),
         projection=projection,
     )

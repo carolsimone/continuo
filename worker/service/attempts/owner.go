@@ -149,6 +149,9 @@ type Owner struct {
 	rules rules.Rules
 	// policy is the customer's policy file every Run's recipe must also pass.
 	policy ports.Policy
+	// maxJobSize is the most memory and CPU a team may ask for one of its nodes:
+	// while the worker cannot tell it, every new Run is refused not_ready.
+	maxJobSize ports.MaxJobSize
 	// pause is the customer's pause switch: while it is on, every new Run is
 	// refused not_ready.
 	pause ports.Pause
@@ -303,6 +306,12 @@ func WithRules(r rules.Rules) Option { return func(o *Owner) { o.rules = r } }
 // refuses every such Run not_ready.
 func WithPolicy(p ports.Policy) Option { return func(o *Owner) { o.policy = p } }
 
+// WithMaxJobSize refuses every Run that is not sent again whose node asks for more
+// than m allows its project (rules.Rules.Check, job_size_over_maximum), and,
+// while the worker cannot tell the maximum, every such Run as not_ready, naming
+// the check. Without it no size is over the maximum.
+func WithMaxJobSize(m ports.MaxJobSize) Option { return func(o *Owner) { o.maxJobSize = m } }
+
 // WithPause refuses every Run that is not sent again as not_ready, naming the
 // pause, while p says the customer paused the worker or the worker cannot
 // tell whether they did. The Jobs the owner follows run on, and Stops,
@@ -349,7 +358,7 @@ func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals 
 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
-	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, pause: notPaused{}, live: noLiveOutput{}, numbers: noLiveNumbers{},
+	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, maxJobSize: noMaxJobSize{}, pause: notPaused{}, live: noLiveOutput{}, numbers: noLiveNumbers{},
 		copies: noLogCopies{}, bucket: noCheck{pkgmodel.WorkerCheckLogBucket}, folder: noCheck{pkgmodel.WorkerCheckFileFolder}, startUp: noStartUpChecks{}, export: noSpanExport{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
@@ -384,6 +393,12 @@ func (noPolicy) Current() (policy.File, error) {
 }
 
 func (noPolicy) Changed() <-chan struct{} { return nil }
+
+// noMaxJobSize is the maximum Job size of an owner given none: it bounds nothing.
+type noMaxJobSize struct{}
+
+func (noMaxJobSize) Current() (pkgmodel.MaxJobSizes, error) { return pkgmodel.MaxJobSizes{}, nil }
+func (noMaxJobSize) Changed() <-chan struct{}               { return nil }
 
 // notPaused is the pause switch of an owner given none: it is never on.
 type notPaused struct{}
@@ -792,11 +807,12 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		return
 	}
 	file, missing := o.policy.Current()
+	most, untold := o.maxJobSize.Current()
 	// The connector reports the same judgement (checks.Judge names the check
 	// checks.Blocker names), with the pause first and the clock last, which are
 	// refused above: while the worker is not paused and its clock is within its
 	// limit, a not_ready refusal names the check the worker reports failed.
-	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), o.folder.Result(), checks.PolicyFile(missing)); blocked {
+	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), o.folder.Result(), checks.PolicyFile(missing), checks.MaxJobSize(untold)); blocked {
 		o.refuseNotReady(recordLog, number, run, blocker)
 		return
 	}
@@ -817,7 +833,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// The rules judge every recipe the worker may create a Job from; a Run of
 	// another attempt that names a Job the worker holds is judged like any
 	// other.
-	if refusal, refused := o.rules.Check(run.Recipe); refused {
+	if refusal, refused := o.rules.Check(run.Recipe, most); refused {
 		recordLog.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
 		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: refusal.Rule, PlatformText: refusal.Sentence()})

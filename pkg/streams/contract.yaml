@@ -123,6 +123,15 @@ streams:
         group: release-controller-table-check-completed
         const: ReleaseControllerTableCheckCompleted
 
+  - name: worker.max_job_size.told:v1
+    const: WorkerMaxJobSizeToldV1
+    description: The maximum Job size an admin set in the tenant's worker's settings (worker.maxJobSize), the most memory and CPU a team may ask for one of its nodes, for every project and for one project. execution-controller writes it each time the worker tells it, when it connects and when it changes, in the transaction that stores it. release-controller keeps the latest of each tenant, by the time it was told, and rejects a release whose nodes ask for more. Carries the event envelope, naming the worker's tenant.
+    producers: [execution-controller]
+    consumers:
+      - component: release-controller
+        group: release-controller-worker-max-job-size-told
+        const: ReleaseControllerWorkerMaxJobSizeTold
+
   - name: seed.build.requested:v1
     const: SeedBuildRequestedV1
     description: release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs, each with the roles of the seed's project (project_name), or the releasing project's verify role in a fix's release check. Carries the event envelope, naming the tenant the leg runs for.
@@ -371,6 +380,10 @@ vocabularies:
         const: UnbuildableCrossProjectUpstream
         healable: false
         description: a changed node reads an upstream that is absent from the candidate topology, so the candidate schema cannot build it.
+      - value: job_size_over_maximum
+        const: JobSizeOverMaximum
+        healable: false
+        description: a node of the releasing project asks in its contract for more memory or CPU than the maximum Job size of its project; the detail names each such node, what it asks for, the maximum and the setting an admin raises it with (worker.maxJobSize).
       - value: nothing_to_validate
         const: NothingToValidate
         healable: false
@@ -658,6 +671,9 @@ vocabularies:
       - value: deadline_over_cap
         const: DeadlineOverCap
         description: the recipe gives its Job a deadline, its machine timeout included, longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
+      - value: job_size_over_maximum
+        const: JobSizeOverMaximum
+        description: the recipe carries more memory or CPU, asked for by a team in its node's contract, than the maximum Job size of the recipe's project in the worker's settings (the key maxJobSize of the ConfigMap WORKER_SETTINGS_CONFIGMAP names), so the worker creates no Job; the text names both and the setting an admin raises the maximum with.
       - value: folder_refused
         const: FolderRefused
         description: a container that does not carry every secret role of a container with a role writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
@@ -690,8 +706,8 @@ vocabularies:
       start-up checks: they keep the worker from taking work until every one of
       them has passed at once since the worker started, and a later failure is
       reported without stopping work.
-      pause, log_bucket, file_folder, policy_file and clock keep the worker from
-      taking work whenever they fail.
+      pause, log_bucket, file_folder, policy_file, max_job_size and clock keep
+      the worker from taking work whenever they fail.
       node_telemetry never keeps the worker from taking work.
       A check the worker's settings switch off never runs, never keeps the
       worker from taking work and is reported as off, with the reason.
@@ -723,6 +739,9 @@ vocabularies:
       - value: policy_file
         const: PolicyFile
         description: the customer's policy file is in its ConfigMap and reads.
+      - value: max_job_size
+        const: MaxJobSize
+        description: the maximum Job size, the most memory and CPU a team may ask for one of its nodes, reads in the worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP, the key maxJobSize, which the chart writes from worker.maxJobSize); it fails while the ConfigMap is missing and while the key holds no size the worker can read, and while it fails the worker takes no new Run and its running Jobs finish.
       - value: clock
         const: Clock
         description: the worker's clock is within 10 seconds of continuo's database clock, which execution-controller's heartbeat carries.
@@ -749,7 +768,7 @@ vocabularies:
 
   - name: size_group
     const: SizeGroup
-    description: Which Job size the Job of a recipe runs with. A recipe names the group, never a CPU or memory number; the worker's settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES, the chart's worker.jobSizes and worker.projectJobSizes) say what each group's containers request and may use. Travels as the `size_group` of a recipe's Job (pkg/recipe, pkg/proto/worker/v1).
+    description: Which Job size the Job of a recipe runs with. A recipe names the group, never its CPU or memory numbers; the worker's settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES, the chart's worker.jobSizes and worker.projectJobSizes) say what each group's containers request and may use. The memory and the CPU a team asks for its node in the node's contract travel beside the group and take the place of the group's. Travels as the `size_group` of a recipe's Job (pkg/recipe, pkg/proto/worker/v1).
     values:
       - value: dbt
         const: Dbt

@@ -755,6 +755,26 @@ worker:
   #     sales:
   #       compile: {requests: {memory: 2Gi}, limits: {memory: 4Gi}}
   projectJobSizes: {}
+  # The most memory and CPU a team may ask for one of its nodes (dbt
+  # meta.memory and meta.cpu, or the memory and cpu of a Python node's
+  # contract). default holds for every project, and projects for one project, by
+  # the name it releases under: a value left out there is the default's, and
+  # default must set both. A release with a node that asks for more is rejected
+  # with the node, what it asks for and this setting, and the worker refuses
+  # such a Job as a second check. It bounds only what teams ask for, never the
+  # sizes set above. The values have the form of the Job sizes, each above 0.
+  # Example, for a project that trains models:
+  #   maxJobSize:
+  #     projects:
+  #       ml: {memory: 64Gi}
+  # The chart writes it into the ConfigMap <fullname>-worker-settings (key
+  # maxJobSize), which the worker watches by name and tells
+  # execution-controller: a change applies within seconds, with no restart.
+  # While that ConfigMap is missing, or its key holds no maximum the worker can
+  # read, the worker takes no new Run.
+  maxJobSize:
+    default: {cpu: "4", memory: 8Gi}
+    projects: {}
   # The files the worker's Jobs read and write go through the worker, so no
   # Job pod needs continuo's storage keys for them. Each Job whose recipe names inputs
   # gets a stage-in step, which reads them (such as a dbt task's parse cache)

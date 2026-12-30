@@ -26,7 +26,7 @@ import (
 // seedToParsing advances a release from Received to Parsing via
 // ReceiveCandidate → AdvanceQueue → HandleCompileResult(ok).
 // imageTags must have exactly one entry: {changedProject: imageTag}. Returns the deps and fakeStore.
-func seedToParsing(t *testing.T, releaseID string, imageTags map[string]string) (*handlers.Deps, *fakeStore) {
+func seedToParsing(t testing.TB, releaseID string, imageTags map[string]string) (*handlers.Deps, *fakeStore) {
 	t.Helper()
 	if len(imageTags) != 1 {
 		t.Fatal("seedToParsing: imageTags must have exactly one entry {project: tag}")

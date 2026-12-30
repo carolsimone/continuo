@@ -1,11 +1,14 @@
 package k8ssettings
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // The switch reads as Kubernetes users write a boolean, with the spaces a
@@ -44,4 +47,17 @@ func TestALongValueIsQuotedInPart(t *testing.T) {
 	require.Error(t, err)
 	assert.Less(t, len(err.Error()), 200)
 	assert.Contains(t, err.Error(), "is no boolean")
+}
+
+// The maximum Job size is read under binaryData too, and what is wrong with a
+// long value is kept only in part.
+func TestTheMaximumIsReadUnderBinaryDataAndALongProblemIsKeptInPart(t *testing.T) {
+	m := newMaxJobSize("worker-settings", slog.New(slog.DiscardHandler))
+	got, err := m.maxOf(&corev1.ConfigMap{BinaryData: map[string][]byte{MaxJobSizeKey: []byte(`{"default":{"cpu":"2","memory":"2Gi"}}`)}})
+	require.NoError(t, err)
+	assert.Equal(t, pkgmodel.MaxJobSizes{Default: pkgmodel.JobAmounts{CPUMillicores: 2000, MemoryBytes: 2 << 30}}, got)
+
+	_, err = m.maxOf(&corev1.ConfigMap{Data: map[string]string{MaxJobSizeKey: `{"` + strings.Repeat("y", 1<<20) + `":1}`}})
+	require.Error(t, err)
+	assert.Less(t, len(err.Error()), 700)
 }

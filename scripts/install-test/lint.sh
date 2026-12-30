@@ -2953,6 +2953,35 @@ paused_deployment="$(helm template continuo "$CHART" --kube-version "$KUBE_VERSI
   || { echo "FAIL: worker.paused changes the worker's Deployment, so turning the pause on would roll its pod"; exit 1; }
 refuse_render "/worker/paused': got string, want boolean" --set-string worker.paused=yes
 
+echo "--- the maximum Job size (worker.maxJobSize)"
+# The chart writes worker.maxJobSize into the worker's settings ConfigMap, as
+# JSON, so that raising it rolls no pod. Values without it, as an upgrade with
+# --reuse-values from an older chart gives, write no key, and the worker then
+# uses its built-in maximum. A value the worker could not read, which would keep
+# it from every new Run, fails the render.
+max_job_size() { # <helm arguments>: the key maxJobSize of the settings ConfigMap
+  helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --show-only templates/worker/settings.yaml "$@" \
+    | uv run --project scripts python -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["data"].get("maxJobSize"))'
+}
+got=$(max_job_size)
+[ "$got" = '{"default":{"cpu":"4","memory":"8Gi"},"projects":{}}' ] \
+  || { echo "FAIL: the default maximum Job size does not reach the settings ConfigMap, got: ${got}"; exit 1; }
+got=$(max_job_size --set worker.maxJobSize.projects.ml.memory=64Gi --set worker.maxJobSize.default.cpu=0.5)
+[ "$got" = '{"default":{"cpu":0.5,"memory":"8Gi"},"projects":{"ml":{"memory":"64Gi"}}}' ] \
+  || { echo "FAIL: worker.maxJobSize does not reach the settings ConfigMap as set, got: ${got}"; exit 1; }
+got=$(max_job_size --set worker.maxJobSize=null)
+[ "$got" = 'None' ] \
+  || { echo "FAIL: without worker.maxJobSize the settings ConfigMap must hold no key maxJobSize, got: ${got}"; exit 1; }
+raised_deployment="$(helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --show-only templates/worker/deployment.yaml --set worker.maxJobSize.default.memory=16Gi)"
+[ "$raised_deployment" = "$(cat "${tmp}/worker-deployment.yaml")" ] \
+  || { echo "FAIL: worker.maxJobSize changes the worker's Deployment, so raising it would roll its pod"; exit 1; }
+refuse_render "/worker/maxJobSize': additional properties 'ml' not allowed" --set worker.maxJobSize.ml.memory=64Gi
+refuse_render "/worker/maxJobSize/default': additional properties 'limits' not allowed" --set worker.maxJobSize.default.limits.memory=1Gi
+refuse_render "/worker/maxJobSize/projects/ml/memory': 'lots' does not match" --set worker.maxJobSize.projects.ml.memory=lots
+refuse_render 'worker.maxJobSize.projects.ml.memory="65Ti" is no whole number of Ki, Mi, Gi, Ti, k, M, G or T up to 64Ti' --set worker.maxJobSize.projects.ml.memory=65Ti
+refuse_render 'worker.maxJobSize.default.cpu is 0, so no node could ask for any' --set worker.maxJobSize.default.cpu=0
+refuse_render 'worker.maxJobSize.default sets no memory' --set worker.maxJobSize.default.memory=null
+
 echo "--- deploy/continuo-worker, the chart of the worker alone"
 bash scripts/install-test/lint-worker-chart.sh
 

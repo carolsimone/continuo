@@ -86,6 +86,11 @@ type Connector struct {
 	// not ready; noPolicy, which holds none, when the connector was given
 	// none.
 	policy ports.Policy
+	// maxJobSize is the most memory and CPU a team may ask for one of its nodes,
+	// which the worker tells execution-controller, and which makes the worker not
+	// ready while it cannot be told; one that is empty, and never told, when the
+	// connector was given none.
+	maxJobSize ports.MaxJobSize
 	// pause is the customer's pause switch, which makes the worker not ready
 	// while it is on; one that is never on when the connector was given none.
 	pause ports.Pause
@@ -142,6 +147,12 @@ func WithClock(gauge *clock.Gauge) Option { return func(c *Connector) { c.clock 
 // WithPolicy reports the worker not ready, naming the check policy_file,
 // while p holds no policy file, in Hello and as soon as p changes.
 func WithPolicy(p ports.Policy) Option { return func(c *Connector) { c.policy = p } }
+
+// WithMaxJobSize tells execution-controller the maximum Job size m holds, in
+// Hello and as soon as m changes, and reports the worker not ready, naming the
+// check max_job_size, while the worker cannot tell it. Without it the worker
+// tells none.
+func WithMaxJobSize(m ports.MaxJobSize) Option { return func(c *Connector) { c.maxJobSize = m } }
 
 // WithPause reports the worker not ready, naming the check pause, while p says
 // the customer paused it or the worker cannot tell whether they did, in Hello
@@ -209,7 +220,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, pause: notPaused{}, bucket: passingCheck{pkgmodel.WorkerCheckLogBucket}, folder: passingCheck{pkgmodel.WorkerCheckFileFolder},
+		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, maxJobSize: noMaxJobSize{}, pause: notPaused{}, bucket: passingCheck{pkgmodel.WorkerCheckLogBucket}, folder: passingCheck{pkgmodel.WorkerCheckFileFolder},
 		telemetry: passingCheck{pkgmodel.WorkerCheckNodeTelemetry}, startUp: noStartUpChecks{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
 		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}, stamps: &stamp.Keyring{}}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
@@ -471,10 +482,12 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 	doneUpTo := c.attempts.DoneUpTo()
 	// told is the check results this connection was last told, Hello's first.
 	told := c.checks(c.clock.Read())
+	// toldMost is the maximum Job size it was last told, nil while none.
+	toldMost := c.most()
 	if err := stream.Send(protocol.Outgoing{Hello: &protocol.Hello{
 		WorkerID: c.cfg.WorkerID, Version: c.cfg.Version,
 		ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}, RecipeVersions: []uint32{workerprotocol.RecipeVersion},
-		JobCapacity: c.cfg.JobCapacity, DoneUpTo: doneUpTo, CheckResults: told, SentAt: c.now(),
+		JobCapacity: c.cfg.JobCapacity, DoneUpTo: doneUpTo, CheckResults: told, MaxJobSizes: toldMost, SentAt: c.now(),
 	}}); err != nil {
 		c.noteCertificate(err)
 		return false, fmt.Errorf("send Hello: %w", err)
@@ -625,6 +638,18 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 		}
 	}
 	tell(measured)
+	// tellMost queues the maximum Job size now, when it differs from what the
+	// connection was last told. One the queue has no room for is told at the
+	// next heartbeat.
+	tellMost := func() {
+		now := c.most()
+		if now == nil || (toldMost != nil && toldMost.Equal(*now)) {
+			return
+		}
+		if queue(protocol.Outgoing{MaxJobSizes: now}) {
+			toldMost = now
+		}
+	}
 	renew := renewal{id: id}
 	c.askRenewal(&renew, queue)
 	ticker := time.NewTicker(c.cfg.Heartbeat)
@@ -660,6 +685,9 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			}
 		case <-c.policy.Changed():
 			tell(c.checks(c.clock.Read()))
+		case <-c.maxJobSize.Changed():
+			tell(c.checks(c.clock.Read()))
+			tellMost()
 		case <-c.pause.Changed():
 			tell(c.checks(c.clock.Read()))
 		case <-c.bucket.Changed():
@@ -674,6 +702,7 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			return true, fmt.Errorf("the control stream ended: %w", err)
 		case <-ticker.C:
 			queue(protocol.Outgoing{Heartbeat: &protocol.Heartbeat{KubernetesAnswers: true}})
+			tellMost()
 			c.askRenewal(&renew, queue)
 		case err := <-sendErr:
 			return true, fmt.Errorf("send on the control stream: %w", err)
@@ -905,18 +934,30 @@ func (c *Connector) noteClock(hb protocol.Heartbeat, arrived time.Time) protocol
 // checks is the worker's check results while its clock reads r: the start-up
 // checks as their service holds them, the pause as its switch says, the
 // customer's bucket, the file folder and node telemetry as their checks say,
-// the policy file as the policy port holds it and the clock, judged together
-// (checks.Judge).
+// the policy file and the maximum Job size as their ports hold them and the
+// clock, judged together (checks.Judge).
 func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
 	_, policyProblem := c.policy.Current()
+	_, mostProblem := c.maxJobSize.Current()
 	clockCheck := checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})
 	if r.Off() {
 		clockCheck = checks.Fail(pkgmodel.WorkerCheckClock, "the clock is "+r.String()+", more than "+workerprotocol.ClockOffsetLimit.String()+" off", time.Time{})
 	}
-	report := checks.Judge(c.startUp.Board(), checks.Pause(c.pause.Paused()), c.bucket.Result(), c.folder.Result(), checks.PolicyFile(policyProblem), clockCheck,
+	report := checks.Judge(c.startUp.Board(), checks.Pause(c.pause.Paused()), c.bucket.Result(), c.folder.Result(), checks.PolicyFile(policyProblem),
+		checks.MaxJobSize(mostProblem), clockCheck,
 		c.telemetry.Result())
 	return protocol.CheckResults{Ready: report.Ready, FailedCheck: string(report.Blocker.Check),
 		ClockOffset: r.Offset, ClockOffsetKnown: r.Known, Results: report.Results}
+}
+
+// most is the maximum Job size to tell execution-controller, nil while the
+// worker cannot tell it or was given none.
+func (c *Connector) most() *pkgmodel.MaxJobSizes {
+	most, err := c.maxJobSize.Current()
+	if err != nil || most.Equal(pkgmodel.MaxJobSizes{}) {
+		return nil
+	}
+	return &most
 }
 
 // passingCheck is a check a connector was given none of, the bucket check, the
@@ -951,6 +992,12 @@ func (noPolicy) Current() (policy.File, error) {
 }
 
 func (noPolicy) Changed() <-chan struct{} { return nil }
+
+// noMaxJobSize is the maximum Job size of a connector given none: it is empty.
+type noMaxJobSize struct{}
+
+func (noMaxJobSize) Current() (pkgmodel.MaxJobSizes, error) { return pkgmodel.MaxJobSizes{}, nil }
+func (noMaxJobSize) Changed() <-chan struct{}               { return nil }
 
 // notPaused is the pause switch of a connector given none: it is never on.
 type notPaused struct{}

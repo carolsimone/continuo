@@ -39,7 +39,7 @@ func task(image string, deadline uint32) recipe.Recipe {
 // checkBeforeMask is rs.Check of r with masking left out: a mask_missing
 // refusal, the last rule Check applies, counts as none.
 func checkBeforeMask(rs rules.Rules, r recipe.Recipe) (rules.Refusal, bool) {
-	refusal, refused := rs.Check(r)
+	refusal, refused := rs.Check(r, pkgmodel.MaxJobSizes{})
 	if refused && refusal.Rule == pkgmodel.WorkerRefusalMaskMissing {
 		return rules.Refusal{}, false
 	}
@@ -128,6 +128,43 @@ func TestADeadlineOverTheWorkersMaximumIsRefused(t *testing.T) {
 	assert.False(t, refused, refusal.Text)
 }
 
+// What a team's node asks for may not be over the maximum of the recipe's own
+// project: a Job over it is refused with job_size_over_maximum, naming the
+// project, both sizes and the setting an admin raises, and one at it passes. A
+// Job whose node asks for nothing is never over it, whatever its size group's
+// size.
+func TestANodeThatAsksForMoreThanItsProjectsMaximumIsRefused(t *testing.T) {
+	most := pkgmodel.MaxJobSizes{Default: pkgmodel.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 4000},
+		Projects: map[string]pkgmodel.JobAmounts{"ml": {MemoryBytes: 64 << 30}}}
+	asking := func(memory, cpu int64) recipe.Recipe {
+		r := task("ghcr.io/acme/sales@"+digest, 60)
+		r.Containers[0].Roles = nil
+		r.Job.Asked = pkgmodel.JobAmounts{MemoryBytes: memory, CPUMillicores: cpu}
+		return r
+	}
+	for name, c := range map[string]struct {
+		memory, cpu int64
+		text        string
+	}{
+		"memory": {32 << 30, 0,
+			"the node asks for 32Gi of memory, the maximum for project sales is 8Gi; an admin can raise it (worker.maxJobSize)"},
+		"CPU": {0, 4001,
+			"the node asks for 4001m of CPU, the maximum for project sales is 4; an admin can raise it (worker.maxJobSize)"},
+	} {
+		refusal, refused := limited.Check(asking(c.memory, c.cpu), most)
+		require.True(t, refused, name)
+		assert.Equal(t, pkgmodel.WorkerRefusalJobSizeOverMaximum, refusal.Rule, name)
+		assert.Equal(t, c.text, refusal.Text, name)
+	}
+
+	ml := asking(32<<30, 0)
+	ml.Job.Project = "ml"
+	for name, r := range map[string]recipe.Recipe{"at the maximum": asking(8<<30, 4000), "nothing asked for": asking(0, 0), "a project with its own maximum": ml} {
+		refusal, refused := limited.Check(r, most)
+		assert.False(t, refused, "%s: %s", name, refusal.Text)
+	}
+}
+
 // A container's role must map to a Secret for the recipe's project: a role
 // the project does not map, a project the settings do not name, and an API
 // Secret the project may not use are refused with unknown_secret_role,
@@ -150,7 +187,7 @@ func TestARoleTheProjectDoesNotMapIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := task(image, 60)
 			c.change(&r)
-			refusal, refused := limited.Check(r)
+			refusal, refused := limited.Check(r, pkgmodel.MaxJobSizes{})
 			require.True(t, refused)
 			assert.Equal(t, pkgmodel.WorkerRefusalUnknownSecretRole, refusal.Rule)
 			assert.Equal(t, c.text, refusal.Text)
@@ -169,11 +206,11 @@ func TestARoleTheProjectDoesNotMapIsRefused(t *testing.T) {
 }
 
 // The rules are checked in one order, and the first rule a recipe breaks
-// names its refusal: the digest, then the repository, then the deadline,
-// then the secret roles, then the shared folders.
+// names its refusal: the digest, then the repository, then the deadline, then
+// the size its node asks for, then the secret roles, then the shared folders.
 func TestTheFirstRuleARecipeBreaksNamesItsRefusal(t *testing.T) {
 	both := task("ghcr.io/acmeevil/sales:v1", 9999)
-	refusal, _ := limited.Check(both)
+	refusal, _ := limited.Check(both, pkgmodel.MaxJobSizes{})
 	assert.Equal(t, pkgmodel.WorkerRefusalImageWithoutDigest, refusal.Rule)
 
 	refusal, _ = checkBeforeMask(limited, task("ghcr.io/acmeevil/sales@"+digest, 9999))
@@ -181,16 +218,22 @@ func TestTheFirstRuleARecipeBreaksNamesItsRefusal(t *testing.T) {
 
 	folders := withPrep(dbtTask())
 	folders.Job.DeadlineSeconds = 9999
+	folders.Job.Asked = pkgmodel.JobAmounts{MemoryBytes: 2 << 30}
 	open := rules.Rules{AllowedImages: []string{"acme", "ghcr.io/carolsimone"}, MaxDeadlineSeconds: 3600}
-	refusal, _ = open.Check(folders)
+	most := pkgmodel.MaxJobSizes{Default: pkgmodel.JobAmounts{MemoryBytes: 1 << 30}}
+	refusal, _ = open.Check(folders, most)
 	assert.Equal(t, pkgmodel.WorkerRefusalDeadlineOverCap, refusal.Rule)
 
 	folders.Job.DeadlineSeconds = 3600
-	refusal, _ = open.Check(folders)
+	refusal, _ = open.Check(folders, most)
+	assert.Equal(t, pkgmodel.WorkerRefusalJobSizeOverMaximum, refusal.Rule)
+
+	folders.Job.Asked = pkgmodel.JobAmounts{}
+	refusal, _ = open.Check(folders, most)
 	assert.Equal(t, pkgmodel.WorkerRefusalUnknownSecretRole, refusal.Rule)
 
 	open.SecretRoles = limited.SecretRoles
-	refusal, _ = open.Check(folders)
+	refusal, _ = open.Check(folders, pkgmodel.MaxJobSizes{})
 	assert.Equal(t, pkgmodel.WorkerRefusalFolderRefused, refusal.Rule)
 }
 
@@ -198,15 +241,15 @@ func TestTheFirstRuleARecipeBreaksNamesItsRefusal(t *testing.T) {
 // allow nothing, so a worker given no settings refuses every recipe rather
 // than run any.
 func TestTheZeroRulesRefuseEveryRecipe(t *testing.T) {
-	refusal, refused := rules.Rules{}.Check(task("ghcr.io/acme/sales@"+digest, 60))
+	refusal, refused := rules.Rules{}.Check(task("ghcr.io/acme/sales@"+digest, 60), pkgmodel.MaxJobSizes{})
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalImageNotAllowed, refusal.Rule)
 
-	refusal, refused = rules.Rules{AllowedImages: []string{"ghcr.io/acme"}}.Check(task("ghcr.io/acme/sales@"+digest, 60))
+	refusal, refused = rules.Rules{AllowedImages: []string{"ghcr.io/acme"}}.Check(task("ghcr.io/acme/sales@"+digest, 60), pkgmodel.MaxJobSizes{})
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalDeadlineOverCap, refusal.Rule)
 
-	refusal, refused = rules.Rules{AllowedImages: []string{"ghcr.io/acme"}, MaxDeadlineSeconds: 60}.Check(task("ghcr.io/acme/sales@"+digest, 60))
+	refusal, refused = rules.Rules{AllowedImages: []string{"ghcr.io/acme"}, MaxDeadlineSeconds: 60}.Check(task("ghcr.io/acme/sales@"+digest, 60), pkgmodel.MaxJobSizes{})
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalUnknownSecretRole, refusal.Rule, "no setting maps a role")
 }
@@ -220,7 +263,7 @@ func TestEveryGoldenRecipePassesTheChartsDefaultRules(t *testing.T) {
 	require.NotEmpty(t, paths)
 	for _, p := range paths {
 		name := strings.TrimSuffix(filepath.Base(p), ".recipe.json")
-		refusal, refused := workerRules.Check(golden(t, name))
+		refusal, refused := workerRules.Check(golden(t, name), pkgmodel.MaxJobSizes{})
 		assert.False(t, refused, "%s: %s", name, refusal.Sentence())
 	}
 }

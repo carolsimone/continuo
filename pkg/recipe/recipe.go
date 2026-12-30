@@ -222,10 +222,14 @@ type Job struct {
 	// fix's code.
 	Project string
 	// SizeGroup names which Job size of the worker's settings the containers
-	// run with, never a CPU or memory number: the worker looks it up with the
+	// run with, never its CPU or memory numbers: the worker looks it up with the
 	// Job's project. A recipe with none, or with one the worker does not know,
 	// runs with the settings' default size.
 	SizeGroup model.SizeGroup
+	// Asked is the memory and the CPU the team asks for the Job's node in its
+	// contract. Its memory takes the place of the memory request and limit of
+	// the Job's size, its CPU of the CPU request; a field of 0 asks for nothing.
+	Asked model.JobAmounts
 	// Labels go on the Job and on its pod.
 	Labels map[string]string
 	// MachineTimeoutSeconds is how long the Job may wait, from its creation,

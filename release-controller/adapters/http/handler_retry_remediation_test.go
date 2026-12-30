@@ -210,6 +210,7 @@ func (u *fakeUoW) ProductionPointerRepo() repository.ProductionPointerRepository
 	return u.productionPointer
 }
 func (u *fakeUoW) PromotionSequenceRepo() repository.PromotionSequenceRepository { return nil }
+func (u *fakeUoW) MaxJobSizeRepo() repository.MaxJobSizeRepository               { return nil }
 func (u *fakeUoW) OutboxRepo() pkgoutbox.Repository                              { return u.outbox }
 func (u *fakeUoW) MessageProcessingRepo() messageprocessing.Repository           { return nil }
 func (u *fakeUoW) Begin(context.Context) error                                   { return nil }

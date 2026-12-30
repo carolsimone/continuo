@@ -64,6 +64,11 @@ type Node struct {
 	SeedColumnsHash string `json:"seed_columns_hash,omitempty"`
 	// TimeoutSeconds is the node's declared task timeout; 0 when it declares none.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+	// MemoryBytes and CPUMillicores are the memory, in bytes, and the CPU, in
+	// thousandths of a core, the node's contract asks for its Jobs; 0 when it
+	// asks for none.
+	MemoryBytes   int64 `json:"memory_bytes,omitempty"`
+	CPUMillicores int64 `json:"cpu_millicores,omitempty"`
 	// Materialized is the dbt materialization of a dbt node (`seed`, `view`,
 	// `table`, ...); empty for a node that declares none.
 	Materialized string `json:"materialized,omitempty"`
@@ -119,8 +124,8 @@ func Key(tenantID, releaseID string) string {
 // each node's upstream ids sorted, object keys sorted, compact separators,
 // UTF-8 text without HTML escaping, secret_ref, image_digest, relation_name,
 // seed_columns_hash and materialized omitted when empty, seed_columns omitted
-// when it holds no column, full_refresh omitted when nil, timeout_seconds
-// omitted when not above 0, schema_version set to SchemaVersion, no trailing newline.
+// when it holds no column, full_refresh omitted when nil, timeout_seconds,
+// memory_bytes and cpu_millicores omitted when not above 0, schema_version set to SchemaVersion, no trailing newline.
 // encoding/json writes the line and paragraph separators U+2028 and U+2029 as
 // six-character escape sequences, so a writer in another language must too.
 func CanonicalJSON(d Document) ([]byte, error) {
@@ -159,6 +164,12 @@ func CanonicalJSON(d Document) ([]byte, error) {
 		}
 		if n.TimeoutSeconds > 0 {
 			node["timeout_seconds"] = n.TimeoutSeconds
+		}
+		if n.MemoryBytes > 0 {
+			node["memory_bytes"] = n.MemoryBytes
+		}
+		if n.CPUMillicores > 0 {
+			node["cpu_millicores"] = n.CPUMillicores
 		}
 		if n.Materialized != "" {
 			node["materialized"] = n.Materialized

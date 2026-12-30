@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
 	messageprocessing "github.com/carolsimone/continuo/pkg/messageprocessing"
 	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
@@ -116,6 +117,7 @@ type fakeStore struct {
 	lastSeq            int64
 	productionPointers map[string]*release.ProductionPointer
 	entries            []*pkgoutbox.Entry
+	maxJobSizes        map[string]toldMaxJobSize
 	// racing holds checks another submission commits between a transaction's
 	// Load and its Create: invisible to Load, they land in releases the
 	// moment a Create for their id runs, as a concurrent winner's insert does.
@@ -129,6 +131,7 @@ func newFakeStore() *fakeStore {
 	return &fakeStore{
 		releases:           map[string]*releasecheck.Check{},
 		productionPointers: map[string]*release.ProductionPointer{},
+		maxJobSizes:        map[string]toldMaxJobSize{},
 		topologies:         newFakeTopologies(),
 	}
 }
@@ -502,6 +505,41 @@ func (f *fakePromotionSequenceRepo) Next(_ context.Context) (int64, error) {
 
 var _ repository.PromotionSequenceRepository = (*fakePromotionSequenceRepo)(nil)
 
+// --- fakeMaxJobSizeRepo ---
+
+// toldMaxJobSize is one tenant's maximum Job size and when it was told.
+type toldMaxJobSize struct {
+	toldAt time.Time
+	most   pkg_model.MaxJobSizes
+}
+
+type fakeMaxJobSizeRepo struct{ store *fakeStore }
+
+func (f *fakeMaxJobSizeRepo) Save(_ context.Context, tenantID string, toldAt time.Time, most pkg_model.MaxJobSizes) error {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	if kept, ok := f.store.maxJobSizes[tenantID]; !ok || kept.toldAt.Before(toldAt) {
+		f.store.maxJobSizes[tenantID] = toldMaxJobSize{toldAt: toldAt, most: most}
+	}
+	return nil
+}
+
+func (f *fakeMaxJobSizeRepo) Get(_ context.Context, tenantID string) (pkg_model.MaxJobSizes, bool, error) {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	kept, ok := f.store.maxJobSizes[tenantID]
+	return kept.most, ok, nil
+}
+
+var _ repository.MaxJobSizeRepository = (*fakeMaxJobSizeRepo)(nil)
+
+// The fake meets the same contract as the Postgres adapter.
+func TestFakeMaxJobSizeRepo_Contract(t *testing.T) {
+	repositorytest.RunMaxJobSizeContract(t, func(*testing.T) repository.MaxJobSizeRepository {
+		return &fakeMaxJobSizeRepo{store: newFakeStore()}
+	})
+}
+
 // --- fakeProductionPointerRepo ---
 
 type fakeProductionPointerRepo struct {
@@ -696,7 +734,7 @@ var _ ports.TopologyArtifactStore = (*fakeTopologies)(nil)
 // putTopology writes topo as releaseID's artifact through d.Topologies — the
 // object topology-controller writes for a parsed check — and returns its
 // reference.
-func putTopology(t *testing.T, d *handlers.Deps, releaseID string, topo release.Topology) release.TopologyRef {
+func putTopology(t testing.TB, d *handlers.Deps, releaseID string, topo release.Topology) release.TopologyRef {
 	t.Helper()
 	ref, err := d.Topologies.Write(context.Background(), releaseID, topo)
 	require.NoError(t, err)
@@ -725,7 +763,7 @@ func (storeOutage) HTTPStatusCode() int { return 503 }
 // seedProd writes topo as release releaseID's topology artifact through the
 // Deps' artifact store and makes releaseID the live release, simulating a prior
 // promotion. Handler tests use it to exercise the diff against production.
-func seedProd(t *testing.T, deps *handlers.Deps, store *fakeStore, releaseID string, topo release.Topology, at time.Time) {
+func seedProd(t testing.TB, deps *handlers.Deps, store *fakeStore, releaseID string, topo release.Topology, at time.Time) {
 	t.Helper()
 	ref, err := deps.Topologies.Write(context.Background(), releaseID, topo)
 	require.NoError(t, err)
@@ -744,6 +782,7 @@ type fakeUoW struct {
 	live     *fakeLiveReleaseRepo
 	pointers *fakeProductionPointerRepo
 	seq      *fakePromotionSequenceRepo
+	most     *fakeMaxJobSizeRepo
 	outbox   *fakeOutbox
 	msgProc  fakeMessageProcessing
 }
@@ -754,6 +793,7 @@ func newFakeUoW(store *fakeStore) *fakeUoW {
 		live:     &fakeLiveReleaseRepo{store: store},
 		pointers: &fakeProductionPointerRepo{store: store},
 		seq:      &fakePromotionSequenceRepo{store: store},
+		most:     &fakeMaxJobSizeRepo{store: store},
 		outbox:   &fakeOutbox{store: store},
 	}
 }
@@ -764,6 +804,7 @@ func (f *fakeUoW) ProductionPointerRepo() repository.ProductionPointerRepository
 func (f *fakeUoW) PromotionSequenceRepo() repository.PromotionSequenceRepository {
 	return f.seq
 }
+func (f *fakeUoW) MaxJobSizeRepo() repository.MaxJobSizeRepository     { return f.most }
 func (f *fakeUoW) OutboxRepo() pkgoutbox.Repository                    { return f.outbox }
 func (f *fakeUoW) MessageProcessingRepo() messageprocessing.Repository { return f.msgProc }
 func (f *fakeUoW) Begin(_ context.Context) error                       { return nil }

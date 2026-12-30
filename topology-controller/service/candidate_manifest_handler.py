@@ -154,6 +154,10 @@ def _artifact_entry(node: ManifestNode) -> dict:
         entry["manifest_release_id"] = node.manifest_release_id
     if node.timeout_seconds:
         entry["timeout_seconds"] = node.timeout_seconds
+    if node.memory_bytes:
+        entry["memory_bytes"] = node.memory_bytes
+    if node.cpu_millicores:
+        entry["cpu_millicores"] = node.cpu_millicores
     if node.relation_name:
         entry["relation_name"] = node.relation_name
     if node.seed_columns_hash:

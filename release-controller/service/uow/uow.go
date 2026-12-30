@@ -16,6 +16,7 @@ type UnitOfWork interface {
 	LiveReleaseRepo() repository.LiveReleaseRepository
 	ProductionPointerRepo() repository.ProductionPointerRepository
 	PromotionSequenceRepo() repository.PromotionSequenceRepository
+	MaxJobSizeRepo() repository.MaxJobSizeRepository
 	OutboxRepo() pkgoutbox.Repository
 	MessageProcessingRepo() messageprocessing.Repository
 	Begin(ctx context.Context) error

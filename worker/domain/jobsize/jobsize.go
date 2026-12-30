@@ -1,15 +1,15 @@
 // Package jobsize holds how much CPU and memory each container of the worker's
 // Jobs requests and how much it may use. A recipe names a size group
-// (recipe.Job.SizeGroup) and never a number: the worker looks the numbers up in
-// its settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES) by the group and
-// the recipe's project.
+// (recipe.Job.SizeGroup), and the worker looks the numbers up in its settings
+// (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES) by the group and the recipe's
+// project. The only numbers a recipe holds are those the team's node asks for
+// itself (recipe.Job.Asked), which replace the settings' field by field.
 package jobsize
 
 import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -27,6 +27,23 @@ type Size struct {
 func (s Size) over(under Size) Size {
 	return Size{CPURequest: first(s.CPURequest, under.CPURequest), CPULimit: first(s.CPULimit, under.CPULimit),
 		MemoryRequest: first(s.MemoryRequest, under.MemoryRequest), MemoryLimit: first(s.MemoryLimit, under.MemoryLimit)}
+}
+
+// asking is s for a node that asks for the amounts a: its memory is both what
+// the container requests and the most it may use, its CPU only what the
+// container requests. A CPU limit under the CPU asked for rises to it, because
+// Kubernetes refuses a container that requests more than its limit.
+func (s Size) asking(a model.JobAmounts) Size {
+	if a.MemoryBytes > 0 {
+		s.MemoryRequest, s.MemoryLimit = &a.MemoryBytes, &a.MemoryBytes
+	}
+	if a.CPUMillicores > 0 {
+		s.CPURequest = &a.CPUMillicores
+		if s.CPULimit != nil && *s.CPULimit < a.CPUMillicores {
+			s.CPULimit = &a.CPUMillicores
+		}
+	}
+	return s
 }
 
 func first(a, b *int64) *int64 {
@@ -62,6 +79,12 @@ func Defaults() Settings {
 	}}
 }
 
+// DefaultMax is the maximum Job size of a worker whose settings name none, the
+// default of the chart's worker.maxJobSize.
+func DefaultMax() model.MaxJobSizes {
+	return model.MaxJobSizes{Default: model.JobAmounts{CPUMillicores: 4000, MemoryBytes: 8192 * mebibyte}}
+}
+
 // steps are continuo's own steps in a Job's pod: each copies files, so its size
 // is fixed and a large Job's size is not reserved for it.
 var steps = []string{recipe.MaskSetupContainer, recipe.StageInContainer, recipe.StageOutContainer}
@@ -74,13 +97,13 @@ const (
 )
 
 // Of is the size of the container of the name in the Job j: the one its key
-// looks up. One of continuo's own steps has a fixed size and the CPU limit of
-// its Job, because a namespace whose ResourceQuota names limits.cpu admits no
+// looks up, with what j's node asks for in place of it (asking). One of
+// continuo's own steps has a fixed size and the CPU limit of its Job, because a namespace whose ResourceQuota names limits.cpu admits no
 // pod with a container that has none. A dependents drop, whose pod must start
 // within 20 seconds of its Job's creation, and every Job of Unreserved settings
 // request nothing, so they never wait for room on a full cluster.
 func (s Settings) Of(j recipe.Job, container string) Size {
-	out := s.lookup(KeyOf(j))
+	out := s.lookup(KeyOf(j)).asking(j.Asked)
 	if slices.Contains(steps, container) {
 		cpu, request, limit := stepCPURequest, stepMemoryRequest, stepMemoryLimit
 		if out.CPULimit != nil {
@@ -144,51 +167,35 @@ func (s Settings) Check() error {
 // check refuses a request over its limit, naming the size as named.
 func (s Size) check(named string) error {
 	if s.CPURequest != nil && s.CPULimit != nil && *s.CPURequest > *s.CPULimit {
-		return fmt.Errorf("%s requests %s of CPU, over its limit of %s", named, cpuText(*s.CPURequest), cpuText(*s.CPULimit))
+		return fmt.Errorf("%s requests %s of CPU, over its limit of %s", named, model.CPUText(*s.CPURequest), model.CPUText(*s.CPULimit))
 	}
 	if s.MemoryRequest != nil && s.MemoryLimit != nil && *s.MemoryRequest > *s.MemoryLimit {
-		return fmt.Errorf("%s requests %s of memory, over its limit of %s", named, memoryText(*s.MemoryRequest), memoryText(*s.MemoryLimit))
+		return fmt.Errorf("%s requests %s of memory, over its limit of %s", named, model.MemoryText(*s.MemoryRequest), model.MemoryText(*s.MemoryLimit))
 	}
 	return nil
 }
 
-// cpuText is thousandths of a core as Kubernetes writes them: whole cores, else
-// thousandths ("1", "250m").
-func cpuText(milli int64) string {
-	if milli%1000 == 0 {
-		return strconv.FormatInt(milli/1000, 10)
-	}
-	return strconv.FormatInt(milli, 10) + "m"
-}
-
-// memoryText is bytes in the largest unit of 1024 that holds them whole ("2Gi",
-// "400Mi"), or in bytes.
-func memoryText(bytes int64) string {
-	units := []string{"", "Ki", "Mi", "Gi", "Ti"}
-	i := 0
-	for ; i < len(units)-1 && bytes != 0 && bytes%1024 == 0; i++ {
-		bytes /= 1024
-	}
-	return strconv.FormatInt(bytes, 10) + units[i]
-}
-
-// Key is what the size of a Job's containers was looked up by: the project and
-// the size group its recipe names.
+// Key is where the size of a Job's containers comes from: the project and the
+// size group its recipe names, by which it is looked up, and whether the Job's
+// node asks for its memory itself.
 type Key struct {
-	Project string
-	Group   model.SizeGroup
+	Project     string
+	Group       model.SizeGroup
+	MemoryAsked bool
 }
 
-// KeyOf is what the sizes of the Job j are looked up by.
-func KeyOf(j recipe.Job) Key { return Key{Project: j.Project, Group: j.SizeGroup} }
+// KeyOf is where the sizes of the Job j come from.
+func KeyOf(j recipe.Job) Key {
+	return Key{Project: j.Project, Group: j.SizeGroup, MemoryAsked: j.Asked.MemoryBytes > 0}
+}
 
 // KilledText says that the container of the name was killed at its memory
 // limit, limit as Kubernetes writes it, in one sentence for people: the Job by
-// its size group and its project, the limit, and the chart setting an admin
-// raises it with, a group of a project in worker.projectJobSizes, any other size
-// in worker.jobSizes. No setting raises the limit of one of continuo's own
-// steps, so its sentence names the step and none. It is empty for a container
-// with no limit.
+// its size group and its project, the limit, and what raises it: the node's own
+// memory when the node asks for it, otherwise the chart setting an admin raises
+// it with, a group of a project in worker.projectJobSizes, any other size in
+// worker.jobSizes. Nothing raises the limit of one of continuo's own steps, so
+// its sentence names the step alone. It is empty for a container with no limit.
 func (k Key) KilledText(container, limit string) string {
 	if limit == "" {
 		return ""
@@ -205,6 +212,9 @@ func (k Key) KilledText(container, limit string) string {
 	}
 	if slices.Contains(steps, container) {
 		return fmt.Sprintf("the %s step of the %s was killed at its memory limit of %s, which is fixed", container, job, limit)
+	}
+	if k.MemoryAsked {
+		return fmt.Sprintf("the %s was killed at its memory limit of %s, which its node asks for; the team can ask for more (the node's memory)", job, limit)
 	}
 	return fmt.Sprintf("the %s was killed at its memory limit of %s; an admin can raise it (%s)", job, limit, setting)
 }
