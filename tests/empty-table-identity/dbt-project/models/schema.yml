@@ -1,0 +1,23 @@
+sources:
+  - name: identity_raw
+    schema: identity_raw
+    tables:
+      - name: orders
+
+# The contracts give code and amount a larger size than the SQL does (varchar(2)
+# and decimal(10,2)), and make id required. dbt-duckdb refuses a contract whose
+# sizes differ from the SQL's, so there both are equal.
+models:
+  - name: t_contract
+    config: &enforced
+      contract: {enforced: true}
+    columns: &columns
+      - {name: id, data_type: integer, constraints: [{type: not_null}]}
+      - {name: code, data_type: "{{ 'varchar' if target.type == 'duckdb' else 'varchar(10)' }}"}
+      - {name: amount, data_type: "{{ 'decimal(10,2)' if target.type == 'duckdb' else 'decimal(12,2)' }}"}
+  - name: v_contract
+    config: *enforced
+    columns: *columns
+  - name: i_contract
+    config: *enforced
+    columns: *columns

@@ -26,13 +26,15 @@
 # its node lacks it — it silently validates against the OLD runner instead of
 # failing at all.
 #
-# This check extracts the full image ref from every location above, and from
-# the base image of the python-node e2e fixture, and fails unless they are all
-# one identical string.
+# This check extracts the full image ref from every location above, from the
+# base image of the python-node e2e fixture and from the one of the identity
+# test (tests/empty-table-identity), and fails unless they are all one identical
+# string.
 #
 # Scope note: every hand-maintained location here pins a bare `repo:tag` ref.
 # It is the one of the postgres engine (the default/e2e engine), except in the
-# guide on contracts, which writes `<engine>` for every engine. The only
+# guide on contracts, which writes `<engine>` for every engine, and in the
+# identity test, which writes `${ENGINE}`. The only
 # place an operator can legitimately move to a `tag@sha256:digest` pin is
 # `deploy/continuo/values.yaml`'s `validation.imageTag` (see its comment).
 # REF_RE captures that optional `@...` suffix rather than stopping at the
@@ -134,6 +136,12 @@ record "scripts/lib/registry.sh (VALIDATION_IMAGE_REF)" \
 # the very ref the validation image does.
 record "tests/e2e/fixtures/py-probe/Dockerfile (FROM)" \
   "$(extract_all_refs "${REPO_ROOT}/tests/e2e/fixtures/py-probe/Dockerfile" | head -1)"
+
+# The identity test builds its empty tables with the runtime a release check
+# runs, on every engine: its Dockerfile writes ${ENGINE} where the others write
+# postgres.
+record "tests/empty-table-identity/Dockerfile (FROM)" \
+  "$(sed 's/continuo-python-runtime-${ENGINE}:/continuo-python-runtime-postgres:/' "${REPO_ROOT}/tests/empty-table-identity/Dockerfile" 2>/dev/null | grep -oE "$REF_RE" | head -1)"
 
 # A team builds its image on the one the guide on contracts names. The guide
 # writes <engine> where the others write postgres.

@@ -9,6 +9,8 @@ name: ci-sharded
 #   - topology-controller-image: topology-controller's production image for
 #     both platforms, when topology-controller changes,
 #   - trino-seed-load: continuo-dbt's seed load macro against a real Trino,
+#   - empty-table-identity: the empty tables of a release check against the
+#     tables of a production run, one job per warehouse engine,
 #   - images: every image of the e2e stack, built once and pushed to the
 #     GitHub Container Registry,
 #   - expire-images: deletes that registry's old images (CI_IMAGES_KEEP_DAYS),
@@ -316,6 +318,35 @@ jobs:
         run: |
           docker compose --profile trino-seed-load down --remove-orphans --volumes
           docker compose --profile duckdb-seed-load down --remove-orphans --volumes
+
+  empty-table-identity:
+    # Builds the two small projects of tests/empty-table-identity as production
+    # does and as a release check does, on each warehouse engine continuo
+    # supports, and compares the tables. A new engine is added to the matrix
+    # (TestEveryWarehouseEngineRunsTheIdentityTest in pkg/deploycheck). It is
+    # skipped on a docs-only pull request.
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [postgres, trino, duckdb]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Compare the empty tables with production's
+        run: make test-empty-table-identity ENGINE=${{ matrix.engine }}
+
+      - name: Warehouse logs
+        if: failure()
+        run: docker compose --profile trino-seed-load --profile duckdb-seed-load --profile empty-table-identity logs --tail 200
+
+      - name: Tear down
+        if: always()
+        run: docker compose --profile trino-seed-load --profile duckdb-seed-load --profile empty-table-identity down --remove-orphans --volumes
 
   images:
     # Builds every image of docker-bake.hcl's e2e group (the build services of
@@ -645,7 +676,7 @@ jobs:
     # many shards the plan made, both in the e2e-durations artifact, which the
     # e2e-durations workflow reads to refresh tests/e2e/durations.json; a
     # docs-only pull request runs no shard and records none.
-    needs: [changes, checks, plan, go-tests, topology-controller-image, trino-seed-load, images, expire-images, e2e, install]
+    needs: [changes, checks, plan, go-tests, topology-controller-image, trino-seed-load, empty-table-identity, images, expire-images, e2e, install]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

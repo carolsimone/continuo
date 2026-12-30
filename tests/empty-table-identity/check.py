@@ -1,0 +1,87 @@
+"""Builds both projects as a release check does today: every table empty, in a
+candidate schema, with the commands execution-controller writes into the Jobs of
+a release check (execution-controller/adapters/recipes) and the operation
+release-controller chooses for each kind of node (ValidationOpFor)."""
+import json
+import subprocess
+import tarfile
+from collections.abc import Mapping, Sequence
+from graphlib import TopologicalSorter
+from pathlib import Path
+
+import python_project
+from commands import CommandFailed, dbt, runtime
+from warehouse import Warehouse
+
+RUNTIME_PYTHON = "/usr/local/bin/python3"
+
+
+class ReleaseCheck:
+    def __init__(self, engine: str, warehouse: Warehouse, folder: Path, schema: str = "_candidate_identity") -> None:
+        self._engine = engine
+        self._warehouse = warehouse
+        self._folder = folder
+        self.schema = schema
+        # Why each table that could not be built was not.
+        self.failed: dict[str, str] = {}
+        self._schema_operation("drop_schema")
+        self._schema_operation("ensure_schema")
+
+    def drop_schema(self) -> None:
+        self._schema_operation("drop_schema")
+
+    def run(self) -> None:
+        """Build every node of both projects, each after the nodes it reads. A
+        node that cannot be built is left out, as its Job's failure leaves it."""
+        for node, compiled in self._compile():
+            self._attempt(node["alias"], self._build_seed if node["resource_type"] == "seed" else self._build_from_sql, node, compiled)
+        for python_node in python_project.NODES:
+            self._attempt(python_node.table, self.build_python_node, python_node)
+
+    def build_python_node(self, node: python_project.Node, columns: Mapping[str, str] = python_project.COLUMNS) -> None:
+        contract = self._folder / f"{node.table}.odcs.yaml"
+        contract.write_text(python_project.contract(node, columns))
+        spec = self._folder / f"{node.table}.spec.json"
+        spec.write_text(subprocess.run([RUNTIME_PYTHON, str(Path(__file__).parent / "validation_spec.py"), str(contract)],
+                                       capture_output=True, text=True, check=True).stdout)
+        reads = [(python_project.SCHEMA, "v_orders")] if node.kind == "python-node" else []
+        self._validation("build_from_columns", node.table, {"CANDIDATE_SPEC_PATH": str(spec)}, reads)
+
+    def _compile(self) -> list[tuple[dict, str]]:
+        """Compile the project against production, and return its nodes with their
+        compiled code, each after the nodes it reads."""
+        folder = self._folder / "compile"
+        manifest, archive = folder / "target" / "manifest.json", folder / "target" / "compiled-code.tar"
+        dbt(["continuo-dbt", f"--manifest={manifest}", f"--compiled-code={archive}", "--", "dbt", "compile"], folder)
+        nodes = json.loads(manifest.read_text())["nodes"]
+        self._relations = {name: (node["schema"], node["alias"]) for name, node in nodes.items()}
+        with tarfile.open(archive) as members:
+            code = {member.name.removesuffix(".sql"): members.extractfile(member).read().decode() for member in members}
+        order = TopologicalSorter({name: [up for up in node["depends_on"].get("nodes", []) if up in nodes] for name, node in nodes.items()})
+        return [(nodes[name], code.get(name, "")) for name in order.static_order()]
+
+    def _build_seed(self, node: dict, _: str) -> None:
+        folder = self._folder / f"seed-{node['alias']}"
+        work = folder / "work"
+        dbt(["continuo-dbt", f"--workdir={work}", f"--empty-seed={self._engine}", "--", "dbt", "seed", "--select", node["alias"]],
+            folder, {"DBT_TARGET_SCHEMA": self.schema})
+
+    def _build_from_sql(self, node: dict, compiled: str) -> None:
+        sql = self._folder / f"{node['alias']}.sql"
+        sql.write_text(compiled)
+        self._validation("build_from_sql", node["alias"], {"CANDIDATE_SQL_PATH": str(sql)},
+                         [self._relations[up] for up in node["depends_on"]["nodes"] if up in self._relations])
+
+    def _attempt(self, table: str, build, *arguments) -> None:
+        try:
+            build(*arguments)
+        except CommandFailed as failure:
+            self.failed[table] = str(failure).strip()
+
+    def _validation(self, operation: str, table: str, staged: Mapping[str, str], reads: Sequence[tuple[str, str]]) -> None:
+        runtime(["validation-op"], {
+            "VALIDATION_OP": operation, "DBT_TARGET_SCHEMA": self.schema, "NODE_ID": f"{python_project.SCHEMA}.{table}",
+            "TABLE_NAME": table, "CANDIDATE_TABLES": json.dumps(reads), **staged})
+
+    def _schema_operation(self, operation: str) -> None:
+        runtime(["validation-op"], {"VALIDATION_OP": operation, "DBT_TARGET_SCHEMA": self.schema})

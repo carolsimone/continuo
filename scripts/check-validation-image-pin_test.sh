@@ -26,6 +26,10 @@ write_fixture() {
   printf 'FROM %s\nCOPY contracts/ /app/contracts/\n' "$ref" \
     > "$dir/tests/e2e/fixtures/py-probe/Dockerfile"
 
+  mkdir -p "$dir/tests/empty-table-identity"
+  printf 'ARG ENGINE\nFROM ghcr.io/carolsimone/continuo-python-runtime-${ENGINE}:%s\n' "$tag" \
+    > "$dir/tests/empty-table-identity/Dockerfile"
+
   printf 'services:\n  execution-controller:\n    environment:\n      - VALIDATION_IMAGE=localhost:5001/%s\n  worker:\n    environment:\n      - CONTINUO_IMAGES=localhost:5001/%s\n' "$ref" "$ref" \
     > "$dir/docker-compose.yml"
 
@@ -143,6 +147,14 @@ printf 'FROM scratch\n' > "$tmp/fixture-missing/tests/e2e/fixtures/py-probe/Dock
 out="$(bash "$G" "$tmp/fixture-missing" 2>&1)"; rc=$?
 assert "py-probe fixture losing its pin is caught" "[ $rc -ne 0 ]"
 assert "py-probe missing pin names the location" "[[ \"\$out\" == *'py-probe/Dockerfile'* ]]"
+
+# --- the identity test lags --------------------------------------------------
+# It would compare the tables of an older release check than the one that runs.
+write_fixture "$tmp/identity-drift" "v0.2.0"
+sed -i.bak 's/v0.2.0/v0.1.0/' "$tmp/identity-drift/tests/empty-table-identity/Dockerfile"
+out="$(bash "$G" "$tmp/identity-drift" 2>&1)"; rc=$?
+assert "the identity test's runtime drifting is caught" "[ $rc -ne 0 ]"
+assert "the identity test's drift names its Dockerfile" "[[ \"\$out\" == *'tests/empty-table-identity/Dockerfile'* ]]"
 
 # --- the guide on contracts lags --------------------------------------------
 # It names the base image for every engine, and a team builds its image on it.

@@ -1,0 +1,42 @@
+"""Runs the commands a Job's containers run, each with the environment of its pod."""
+import json
+import logging
+import os
+import subprocess
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+DBT_PROJECT = Path(__file__).parent / "dbt-project"
+_RESULT_BEGIN, _RESULT_END = "===CONTINUO_VALIDATION_RESULT_BEGIN===", "===CONTINUO_VALIDATION_RESULT_END==="
+
+
+class CommandFailed(Exception):
+    pass
+
+
+def dbt(command: Sequence[str], folder: Path, env: Mapping[str, str] | None = None) -> None:
+    """Run a command of the team's dbt image in the image's project, which it
+    only reads: dbt writes its target and its log under folder."""
+    _run(command, {"PATH": f"/opt/team/bin:{os.environ['PATH']}", "DBT_TARGET_PATH": str(folder / "target"),
+                   "DBT_LOG_PATH": str(folder / "log"), "DBT_SEND_ANONYMOUS_USAGE_STATS": "false", **(env or {})}, DBT_PROJECT)
+
+
+def runtime(command: Sequence[str], env: Mapping[str, str]) -> None:
+    """Run a command of the runtime image."""
+    _run(["continuo-runtime", *command], env, Path("/app"))
+
+
+def _run(command: Sequence[str], env: Mapping[str, str], folder: Path) -> None:
+    done = subprocess.run(command, cwd=folder, env={**os.environ, **env}, capture_output=True, text=True, check=False)
+    if done.returncode:
+        logger.info("%s exited %d:\n%s%s", " ".join(command), done.returncode, done.stdout, done.stderr)
+        raise CommandFailed(_message(done.stdout) or (done.stdout + done.stderr)[-2000:])
+
+
+def _message(output: str) -> str:
+    """The message of the runtime's result block, if output holds one."""
+    if _RESULT_BEGIN not in output:
+        return ""
+    return json.loads(output.split(_RESULT_BEGIN)[1].split(_RESULT_END)[0])["message"]

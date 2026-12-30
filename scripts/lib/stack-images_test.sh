@@ -120,14 +120,14 @@ run BUILD_BATCH=0
 assert "a BUILD_BATCH that is not a positive number fails before it builds, naming it" "[ $rc -ne 0 ] && ! grep -q '^build' '$tmp/log' && grep -q 'BUILD_BATCH must be a positive whole number, got 0' '$tmp/out'"
 
 run COMPOSE_PROFILES=trino-seed-load
-assert "with a compose profile on, it builds the profile's services with compose too" "[ $rc -eq 0 ] && grep -q '^compose build seed-load-tests$' '$tmp/log'"
-assert "the compose build runs after every bake run" "[ \"\$(tail -1 '$tmp/log')\" = 'compose build seed-load-tests' ]"
+assert "with a compose profile on, it builds the profile's services with compose too" "[ $rc -eq 0 ] && grep -q '^compose build empty-table-identity-trino seed-load-tests$' '$tmp/log'"
+assert "the compose build runs after every bake run" "[ \"\$(tail -1 '$tmp/log')\" = 'compose build empty-table-identity-trino seed-load-tests' ]"
 
 run COMPOSE_PROFILES=trino-seed-load SKIP_IMAGE_BUILD=1
 assert "in skip mode a profile service the bake file does not build fails" "[ $rc -ne 0 ] && grep -q 'seed-load-tests' '$tmp/out' && grep -q 'COMPOSE_PROFILES' '$tmp/out'"
 
 run COMPOSE_PROFILES=trino-seed-load STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42
-assert "in pull mode a profile service the bake file does not build fails before it pulls" "[ $rc -ne 0 ] && ! grep -q '^pull' '$tmp/log' && grep -q 'COMPOSE_PROFILES.*: seed-load-tests\\.' '$tmp/out'"
+assert "in pull mode a profile service the bake file does not build fails before it pulls" "[ $rc -ne 0 ] && ! grep -q '^pull' '$tmp/log' && grep -q 'COMPOSE_PROFILES.*: empty-table-identity-trino seed-load-tests\\.' '$tmp/out'"
 
 run SKIP_IMAGE_BUILD=1
 assert "with SKIP_IMAGE_BUILD=1 and every image there it passes" "[ $rc -eq 0 ]"

@@ -46,6 +46,7 @@ type composeBuild struct {
 	Context    string
 	Dockerfile string
 	Target     string
+	Args       map[string]string
 }
 
 func (b *composeBuild) UnmarshalYAML(node *yaml.Node) error {
@@ -54,14 +55,15 @@ func (b *composeBuild) UnmarshalYAML(node *yaml.Node) error {
 		return nil
 	}
 	var long struct {
-		Context    string `yaml:"context"`
-		Dockerfile string `yaml:"dockerfile"`
-		Target     string `yaml:"target"`
+		Context    string            `yaml:"context"`
+		Dockerfile string            `yaml:"dockerfile"`
+		Target     string            `yaml:"target"`
+		Args       map[string]string `yaml:"args"`
 	}
 	if err := node.Decode(&long); err != nil {
 		return err
 	}
-	b.Context, b.Dockerfile, b.Target = long.Context, long.Dockerfile, long.Target
+	b.Context, b.Dockerfile, b.Target, b.Args = long.Context, long.Dockerfile, long.Target, long.Args
 	return nil
 }
 
