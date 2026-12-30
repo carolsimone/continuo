@@ -16,8 +16,9 @@ func ReportFromDomain(cmd command.DeployTask, r model.Report) pkgevents.TaskStat
 	p := pkgevents.TaskStatusReport{
 		RunID: cmd.RunID, TaskID: cmd.TaskID, Attempt: num.ClampInt32(cmd.Attempt), JobName: cmd.JobName,
 		Status: r.Status, QueuedAt: r.QueuedAt, JobCreatedAt: r.Telemetry.JobCreatedAt, PodHasMachineAt: r.Telemetry.PodHasMachineAt,
-		PodName: r.Telemetry.PodName, MachineName: r.Telemetry.MachineName, MainContainerStartedAt: r.Telemetry.MainContainerStartedAt,
-		CodeStartedAt: r.Telemetry.CodeStartedAt, RuntimeExitedAt: r.Telemetry.RuntimeExitedAt,
+		PodName: r.Telemetry.PodName, MachineName: r.Telemetry.MachineName, MemoryLimitBytes: r.Telemetry.MemoryLimitBytes,
+		MainContainerStartedAt: r.Telemetry.MainContainerStartedAt,
+		CodeStartedAt:          r.Telemetry.CodeStartedAt, RuntimeExitedAt: r.Telemetry.RuntimeExitedAt,
 		NodeTelemetry: pkgevents.NodeTelemetryOf(r.NodeTelemetry), StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 		ExecutionSeconds: r.ExecutionSeconds, ExitCode: r.ExitCode,
 		ErrorMessage: r.ErrorMessage, LogS3Key: r.LogKey, RunResultsURI: r.RunResultsKey,
@@ -34,7 +35,7 @@ func ReportFromDomain(cmd command.DeployTask, r model.Report) pkgevents.TaskStat
 func ReportToDomain(p pkgevents.TaskStatusReport) model.Report {
 	return model.Report{
 		Status: p.Status, QueuedAt: p.QueuedAt, Telemetry: workerconn.Telemetry{JobCreatedAt: p.JobCreatedAt,
-			PodHasMachineAt: p.PodHasMachineAt, PodName: p.PodName, MachineName: p.MachineName,
+			PodHasMachineAt: p.PodHasMachineAt, PodName: p.PodName, MachineName: p.MachineName, MemoryLimitBytes: p.MemoryLimitBytes,
 			MainContainerStartedAt: p.MainContainerStartedAt, CodeStartedAt: p.CodeStartedAt, RuntimeExitedAt: p.RuntimeExitedAt},
 		NodeTelemetry: p.NodeTelemetry.ToDomain(), StartedAt: p.StartedAt, FinishedAt: p.FinishedAt,
 		ExecutionSeconds: p.ExecutionSeconds, ExitCode: p.ExitCode, FailureReason: pkgmodel.FailureReason(p.FailureReason),

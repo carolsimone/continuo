@@ -81,7 +81,7 @@ func RunAttemptContract(t *testing.T, newStore func(t *testing.T) AttemptStore) 
 		other := dispatched(taskID, 1, &run.AttemptTelemetry{JobCreatedAt: at(1610), PodName: "orders-a"})
 		require.NoError(t, store.SaveAttempt(ctx, first, *at(1700)))
 		require.NoError(t, store.SaveAttempt(ctx, other, *at(1700)))
-		seconds, code := 5.25, int32(1)
+		seconds, code, limit := 5.25, int32(1), int64(1<<30)
 		class, reason, message := string(model.FailureClassTask), string(model.FailureReasonExitCode), "exit 1"
 		logKey, results, cache, why := "logs/0.log", "s3://results/0.json", "miss", "no parse yet"
 		saved := run.Attempt{TaskID: taskID, Number: 0, JobName: "job-renamed", Status: run.AttemptFailed,
@@ -90,7 +90,7 @@ func RunAttemptContract(t *testing.T, newStore func(t *testing.T) AttemptStore) 
 			ExecutionSeconds: &seconds, ExitCode: &code,
 			LogS3Key: &logKey, RunResultsURI: &results, ParseCache: &cache, ParseCacheReason: &why,
 			Telemetry: &run.AttemptTelemetry{TaskReadyAt: at(8000), JobCreatedAt: at(1620), PodHasMachineAt: at(2020),
-				PodName: "orders-b", MachineName: "machine-1"},
+				PodName: "orders-b", MachineName: "machine-1", MemoryLimitBytes: &limit},
 		}
 
 		require.NoError(t, store.SaveAttempt(ctx, saved, *at(9350)))
@@ -165,7 +165,9 @@ func RunAttemptContract(t *testing.T, newStore func(t *testing.T) AttemptStore) 
 			{Position: 4, Kind: "CREATE", Table: `"bench"."marts"."orders"`, SentAfter: 5337512 * time.Microsecond, Time: 12200 * time.Millisecond, Rows: &rows},
 			{Position: 4, Kind: "SELECT", SentAfter: 5337512 * time.Microsecond, Failed: true},
 		}
+		limit := int64(512 << 20)
 		telemetry := run.AttemptTelemetry{JobCreatedAt: at(1620), PodName: "orders-a", MachineName: "machine-1", MainContainerStartedAt: at(4318),
+			MemoryLimitBytes: &limit,
 			Measured: model.NodeTelemetry{RuntimeStart: &start, WarehouseTime: &warehouse,
 				QueryTotals: []model.QueryTotals{{Kind: "SELECT", Count: 3, Time: 12 * time.Millisecond}, {Kind: "CREATE", Count: 1, Time: 12200 * time.Millisecond}},
 				Queries:     queries}}

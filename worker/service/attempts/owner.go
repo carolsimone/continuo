@@ -5,13 +5,14 @@
 // what the worker holds of an attempt and starts nothing), follows each Job
 // from the watch's copy, reading it live before a step that cannot be
 // undone, tells what it knows of each attempt as it happens (when its Job was
-// created, its pod, the machine the pod runs on and since when, when its main
-// container started, and what the telemetry process in that container tells:
-// when the node's code started and its runtime exited), ends an attempt that
-// cannot start or one of whose time limits passed (its wait for a machine, its
-// start, its deadline), and once an attempt ended delivers its
-// log, seals its exit record on the Job, with what its node telemetry adds up
-// to, and sends it until execution-controller answers that it stored it. A
+// created and the memory limit of its main container, its pod, the machine the
+// pod runs on and since when, when its main container started, and what the
+// telemetry process in that container tells: when the node's code started and
+// its runtime exited), ends an attempt that cannot start or one of whose time
+// limits passed (its wait for a machine, its start, its deadline), and once an
+// attempt ended delivers its log, seals its exit record on the Job, with what
+// its node telemetry adds up to, and sends it until execution-controller answers
+// that it stored it. A
 // stored record's Job is deleted after the debugging window. It lists every
 // attempt it holds in a snapshot (Snapshot) and keeps the worker's "done up to"
 // (attempt.Ledger). What it must remember lives on the Jobs, so a restarted
@@ -833,18 +834,18 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// A name the worker holds for another attempt is taken, even while that
 	// attempt's Job is gone and the worker has not let go of it yet: a Job
 	// created now would be one the worker does not follow.
-	var createdAt time.Time
+	var created ports.HeldJob
 	var adopted bool
 	var err error
 	if holds {
 		err = fmt.Errorf("%w: the worker holds Job %s for attempt %s", ports.ErrNameTaken, run.Recipe.Job.Name, h.attempt)
 	} else {
-		createdAt, adopted, err = o.create(ctx, run, number)
+		created, adopted, err = o.create(ctx, run, number)
 	}
 	jobCreatedAt := o.now()
 	if adopted {
 		// The worker did not see the call return that created this Job.
-		jobCreatedAt = createdAt
+		jobCreatedAt = created.CreatedAt
 	}
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		// The worker is stopping: the creation was cut, not refused on every
@@ -880,9 +881,9 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	o.ledger.Acted(number)
 	h, ok := o.held[j.Name]
 	if !ok {
-		h = &held{name: j.Name, attempt: run.Attempt, run: runID, task: run.TaskAttempt, intent: number, createdAt: createdAt,
+		h = &held{name: j.Name, attempt: run.Attempt, run: runID, task: run.TaskAttempt, intent: number, createdAt: created.CreatedAt,
 			limits: attempt.LimitsOf(j), stopOnStartError: j.StopOnStartError, sizeKey: jobsize.KeyOf(j), inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
-			facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt}}}
+			facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt, MemoryLimitBytes: created.MemoryLimitBytes}}}
 		o.held[j.Name] = h
 	}
 	// Told in the step that starts to follow the attempt: a periodic check in
@@ -902,8 +903,9 @@ func (o *Owner) acted(n uint64) {
 var errStartByPassed = errors.New("the Run's start-by time passed before its Job could be created")
 
 // create creates the Run's Job, trying again with a growing wait while
-// Kubernetes refuses it, CreateTries times in all, and returns when the Job
-// was created: an adopted Job's wait for a machine counts from its own creation.
+// Kubernetes refuses it, CreateTries times in all, and returns the Job as
+// Kubernetes holds it: an adopted Job's wait for a machine counts from its own
+// creation.
 // It runs only for an attempt the worker does not follow yet: no try starts
 // after the Run's start-by time (errStartByPassed); a Job an earlier failed
 // try left in Kubernetes is adopted instead (savedByAFailedTry). The start-by
@@ -914,7 +916,7 @@ var errStartByPassed = errors.New("the Run's start-by time passed before its Job
 // accepted, or, when execution-controller already failed
 // the attempt unanswered, deleted by the Stop it wrote, which reaches the
 // worker before the retry's Run.
-func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (time.Time, bool, error) {
+func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (ports.HeldJob, bool, error) {
 	wait := o.cfg.CreateBackoff
 	bounded := !run.StartBy.IsZero()
 	var err error
@@ -923,24 +925,24 @@ func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (t
 			if try > 1 {
 				return o.savedByAFailedTry(ctx, run)
 			}
-			return time.Time{}, false, errStartByPassed
+			return ports.HeldJob{}, false, errStartByPassed
 		}
-		createdAt, adopted, createErr := o.jobs.Create(ctx, run.Attempt, number, run.Recipe, run.TaskAttempt)
+		created, adopted, createErr := o.jobs.Create(ctx, run.Attempt, number, run.Recipe, run.TaskAttempt)
 		err = createErr
 		if err == nil || errors.Is(err, ports.ErrNameTaken) {
-			return createdAt, adopted, err
+			return created, adopted, err
 		}
 		if try < o.cfg.CreateTries {
 			o.logger.Warn("Creating the Job failed; trying again", "job_name", run.Recipe.Job.Name, "try", try, "error", err)
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
-				return time.Time{}, false, ctx.Err()
+				return ports.HeldJob{}, false, ctx.Err()
 			}
 			wait *= 2
 		}
 	}
-	return time.Time{}, false, err
+	return ports.HeldJob{}, false, err
 }
 
 // savedByAFailedTry returns the Job of the Run's attempt that a failed try may
@@ -948,17 +950,17 @@ func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (t
 // adopted, listing the worker's Jobs until Kubernetes answers; it returns
 // errStartByPassed when there is none. The next try would have adopted such a
 // Job, so the Run is not refused beside it.
-func (o *Owner) savedByAFailedTry(ctx context.Context, run *protocol.Run) (time.Time, bool, error) {
+func (o *Owner) savedByAFailedTry(ctx context.Context, run *protocol.Run) (ports.HeldJob, bool, error) {
 	jobs, ok := o.listUntilAnswered(ctx, o.logger.With("attempt", run.Attempt))
 	if !ok {
-		return time.Time{}, false, ctx.Err()
+		return ports.HeldJob{}, false, ctx.Err()
 	}
 	for _, j := range jobs {
 		if j.Attempt == run.Attempt && j.Name == run.Recipe.Job.Name {
-			return j.CreatedAt, true, nil
+			return j, true, nil
 		}
 	}
-	return time.Time{}, false, errStartByPassed
+	return ports.HeldJob{}, false, errStartByPassed
 }
 
 // noJob answers, with rec, a Run the worker acted on without creating a

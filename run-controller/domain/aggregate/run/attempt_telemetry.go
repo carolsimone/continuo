@@ -9,11 +9,11 @@ import (
 
 // AttemptTelemetry is the part of an attempt's node telemetry run-controller
 // keeps beside the attempt: the moments the attempt itself does not hold, where
-// its pod ran, and what the rest of it adds up to. TaskReadyAt is set at the
-// attempt's dispatch, on run-controller's clock; reports tell the rest, the
-// moments in continuo's server time, and until then a moment is nil and a name
-// empty. It is for showing people where the attempt's time went (package stages):
-// nothing is decided from it.
+// its pod ran and how much memory it might use, and what the rest of it adds up
+// to. TaskReadyAt is set at the attempt's dispatch, on run-controller's clock;
+// reports tell the rest, the moments in continuo's server time, and until then a
+// moment is nil and a name empty. It is for showing people where the attempt's
+// time went (package stages): nothing is decided from it.
 type AttemptTelemetry struct {
 	// TaskReadyAt is when the attempt's task was ready to be dispatched: its
 	// continuo lease wait starts there and ends at the dispatch. It is the time
@@ -29,6 +29,9 @@ type AttemptTelemetry struct {
 	// machine it runs on.
 	PodName     string
 	MachineName string
+	// MemoryLimitBytes is the memory limit of the attempt's main container, as
+	// its Job in Kubernetes gave it; nil while no report has told it.
+	MemoryLimitBytes *int64
 	// MainContainerStartedAt, CodeStartedAt and RuntimeExitedAt are when the
 	// pod's main container started, when the node's runtime handed over to the
 	// node's code, and when the runtime exited, as the pod told them. The
@@ -62,6 +65,7 @@ func (t AttemptTelemetry) with(rep AttemptReport) AttemptTelemetry {
 	if t.PodHasMachineAt == nil && t.PodName == pod {
 		t.PodHasMachineAt = rep.PodHasMachineAt
 	}
+	t.MemoryLimitBytes = cmp.Or(t.MemoryLimitBytes, rep.MemoryLimitBytes)
 	t.MainContainerStartedAt = cmp.Or(t.MainContainerStartedAt, rep.MainContainerStartedAt)
 	t.CodeStartedAt = cmp.Or(t.CodeStartedAt, rep.CodeStartedAt)
 	t.RuntimeExitedAt = cmp.Or(t.RuntimeExitedAt, rep.RuntimeExitedAt)

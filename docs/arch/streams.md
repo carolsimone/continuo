@@ -1542,7 +1542,7 @@ The envelope (`producer`
 `execution-controller`, `schema_version` 1, `event_id` the outbox row's id,
 `tenant_id` the tenant of the dispatch the attempt came from) travels beside a
 JSON `payload` of `{run_id, task_id, attempt, job_name,
-status, queued_at, job_created_at, pod_has_machine_at, pod_name, machine_name,
+status, queued_at, job_created_at, pod_has_machine_at, memory_limit_bytes, pod_name, machine_name,
 main_container_started_at, code_started_at, runtime_exited_at, node_telemetry,
 started_at, finished_at, execution_seconds, exit_code,
 failure_class, failure_reason, error_message, log_s3_key, run_results_uri,
@@ -1563,13 +1563,16 @@ the attempt so far, with an unknown fact omitted and times in UTC.
 `job_created_at` is when the attempt's Job was created and `pod_has_machine_at`
 when its pod got a machine; `pod_name` and `machine_name` name the pod and the
 machine it runs on.
-`run-controller` stores the four with the attempt (`attempt_telemetry`).
+`memory_limit_bytes` is how much memory the attempt's main container may use, as
+its Job says in Kubernetes; it is told with `job_created_at`, and omitted when
+the worker told none.
+`run-controller` stores the five with the attempt (`attempt_telemetry`).
 `main_container_started_at` is when `mask` started in the attempt's main
 container, `code_started_at` when the node's runtime handed over to the node's
 code, and `runtime_exited_at` when the runtime exited, as the telemetry process
 in the pod told the worker; the last one is known at the attempt's end.
 execution-controller writes another `queued` or `running` report
-each time the worker tells it one of these seven.
+each time the worker tells it one of these eight.
 `node_telemetry`, which only the report of an attempt's end carries, is what the
 rest of its node telemetry adds up to (`pkg/events.NodeTelemetry`):
 `{cpu_time_seconds, memory_peak_bytes, runtime_start_seconds,

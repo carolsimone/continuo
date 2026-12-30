@@ -1784,7 +1784,7 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
     expect(Array.from(container.querySelectorAll('.run-attempts .stages-card'), (card) => [
       card.querySelector('.stages-card__what')!.textContent, card.querySelector('.stages-card__where')!.textContent,
     ])).toEqual([
-      ['attempt 1 · 48.300s', 'pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s · memory peak 393.8 MiB'],
+      ['attempt 1 · 48.300s', 'pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s · memory peak 393.8 MiB of 1 GiB'],
       ['attempt 2 · 9.000s so far', 'pod orders-t1-r1-b9q4z · machine machine-2'],
     ]);
 
@@ -1977,7 +1977,7 @@ describe('NodeDetailPage — live numbers of an attempt that runs', () => {
     expect(page.stages().slice(-3))
       .toEqual([['dbt start', '3.100s'], ['warehouse time · 1 query', '10.051s so far'], ['dbt work', '849ms']]);
     expect(page.uses()).toEqual([
-      'memory now 640.0 MiB', 'memory peak so far 671.0 MiB', 'CPU so far 2.310s',
+      'memory now 640.0 MiB', 'memory peak so far 671.0 MiB of 2 GiB', 'CPU so far 2.310s',
       expect.stringMatching(/^read at .*\d:09:10/), 'query 2 (CREATE) running 9.800s',
     ]);
     expect(page.queries()).toEqual([['1', 'SELECT']]);

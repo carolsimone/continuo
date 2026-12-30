@@ -46,6 +46,7 @@ func TestTaskStatusReport_CarriesTheNodeTelemetry(t *testing.T) {
 	assert.Equal(t, at("2026-10-20T23:01:24.318Z"), p.MainContainerStartedAt)
 	assert.Equal(t, at("2026-10-20T23:01:32.655Z"), p.CodeStartedAt)
 	assert.Equal(t, at("2026-10-20T23:01:51.902Z"), p.RuntimeExitedAt)
+	assert.Equal(t, int64(1<<30), p.MemoryLimitBytes)
 	assert.Equal(t, measured(), p.NodeTelemetry.ToDomain())
 	assert.Equal(t, p.NodeTelemetry, events.NodeTelemetryOf(measured()))
 
@@ -53,6 +54,7 @@ func TestTaskStatusReport_CarriesTheNodeTelemetry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, at("2026-10-20T23:01:24.318Z"), failed.MainContainerStartedAt)
 	assert.Nil(t, failed.RuntimeExitedAt)
+	assert.Zero(t, failed.MemoryLimitBytes, "a report that names no limit")
 	assert.Nil(t, failed.NodeTelemetry.ToDomain())
 	assert.Nil(t, events.NodeTelemetryOf(nil))
 }

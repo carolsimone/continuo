@@ -41,7 +41,7 @@ func measured() attempt.Record {
 	started := time.Date(2026, 12, 25, 8, 0, 40, 123_456_789, time.UTC)
 	return attempt.Record{Attempt: "a-1", Intent: 7, Ending: pkgmodel.WorkerEndingNone, JobSucceeded: true,
 		Telemetry: attempt.Telemetry{JobCreatedAt: started.Add(-4 * time.Second), PodHasMachineAt: started.Add(-3 * time.Second), PodName: "job-1-x",
-			MachineName: "machine-1", MainContainerStartedAt: started, CodeStartedAt: started.Add(time.Second), RuntimeExitedAt: started.Add(9 * time.Second)},
+			MachineName: "machine-1", MemoryLimitBytes: 1 << 30, MainContainerStartedAt: started, CodeStartedAt: started.Add(time.Second), RuntimeExitedAt: started.Add(9 * time.Second)},
 		NodeTelemetry: pkgmodel.NodeTelemetry{CPUTime: new(4 * time.Second), MemoryPeakBytes: new(int64(26406912)),
 			RuntimeStart: new(1250 * time.Millisecond), WarehouseTime: new(6 * time.Second), RuntimeWork: new(1750 * time.Millisecond),
 			QueryTotals: []pkgmodel.QueryTotals{{Kind: "INSERT", Count: 1, Time: 5 * time.Second, Rows: new(int64(1200))}, {Kind: "SHOW", Count: 2, Time: time.Second}},

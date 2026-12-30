@@ -47,6 +47,7 @@ function toTelemetry(t: any) {
     machine_name: t.machine_name || null,
     cpu_time_milliseconds: numberOrNull(t.cpu_time_milliseconds),
     memory_peak_bytes: numberOrNull(t.memory_peak_bytes),
+    memory_limit_bytes: numberOrNull(t.memory_limit_bytes),
     query_count: knowsQueries
       ? (t.query_totals ?? []).reduce((sum: number, kind: any) => sum + Number(kind.count ?? 0), 0)
       : null,

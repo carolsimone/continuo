@@ -19,7 +19,7 @@ import (
 // fakeJobs keeps the read contract of ports.Jobs that the Kubernetes adapter
 // keeps against a real API server (k8sjobs.TestTheAdapterKeepsTheReadContract).
 func TestFakeJobsKeepsTheReadContract(t *testing.T) {
-	jobstest.RunReadContract(t, func(*testing.T) jobstest.Cluster { return newFakeJobs() })
+	jobstest.RunReadContract(t, func(*testing.T) jobstest.Cluster { return newLimitedJobs() })
 }
 
 // waitingOn is what a Job shows while its pod's main container waits, for
@@ -440,5 +440,5 @@ func TestAStopsWaitEndsOnALiveRead(t *testing.T) {
 // The fake keeps the contract of Adopt the Kubernetes adapter keeps against a
 // real API server (adapters/k8sjobs, TestTheAdapterKeepsTheAdoptContract).
 func TestFakeJobsKeepsTheAdoptContract(t *testing.T) {
-	jobstest.RunAdoptContract(t, func(*testing.T) jobstest.AdoptCluster { return newFakeJobs() })
+	jobstest.RunAdoptContract(t, func(*testing.T) jobstest.AdoptCluster { return newLimitedJobs() })
 }

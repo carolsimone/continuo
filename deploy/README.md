@@ -492,8 +492,10 @@ and `default` fills in only what a group leaves out.
 
 Keep the memory request near what your Jobs really use. When it is far below,
 Kubernetes can put too many Jobs on one machine, and the machine itself runs out
-of memory. [OBSERVABILITY.md](OBSERVABILITY.md#cpu-and-memory-per-table) shows
-how to read the memory each table used.
+of memory. The page of a node shows the most memory each attempt used beside the
+limit it had, such as `memory peak 217.0 MiB of 1 GiB`.
+[OBSERVABILITY.md](OBSERVABILITY.md#cpu-and-memory-per-table) shows how to read
+the memory of all tables at once.
 
 ### A project that needs more
 

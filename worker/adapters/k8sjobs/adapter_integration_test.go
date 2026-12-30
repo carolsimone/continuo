@@ -146,13 +146,13 @@ func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
 	ctx := context.Background()
 	r := readGoldenRecipe(t, "dbt-run")
 
-	createdAt, adopted, err := jobs.Create(ctx, "a-1", 1041, r, nil)
+	held, adopted, err := jobs.Create(ctx, "a-1", 1041, r, nil)
 	require.NoError(t, err)
 	assert.False(t, adopted)
 	created, err := admin.BatchV1().Jobs(s.Namespace).Get(ctx, r.Job.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	assert.True(t, createdAt.Equal(created.CreationTimestamp.Time),
-		"Create returns the Job's own creation time %s, not %s", created.CreationTimestamp.Time, createdAt)
+	assert.True(t, held.CreatedAt.Equal(created.CreationTimestamp.Time),
+		"Create returns the Job's own creation time %s, not %s", created.CreationTimestamp.Time, held.CreatedAt)
 	assert.Equal(t, s.WorkerID, created.Labels[recipe.WorkerLabel])
 	assert.Equal(t, s.WorkerID, created.Labels[recipe.JobNetworkLabel])
 	assert.Equal(t, s.WorkerID, created.Spec.Template.Labels[recipe.JobNetworkLabel],
@@ -172,8 +172,8 @@ func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
 	again, adopted, err := jobs.Create(ctx, "a-1", 1042, r, nil)
 	require.NoError(t, err)
 	assert.True(t, adopted, "a Run sent again adopts its attempt's Job")
-	assert.True(t, again.Equal(created.CreationTimestamp.Time),
-		"an adopted Job's start timeout counts from its own creation %s, not %s", created.CreationTimestamp.Time, again)
+	assert.True(t, again.CreatedAt.Equal(created.CreationTimestamp.Time),
+		"an adopted Job's start timeout counts from its own creation %s, not %s", created.CreationTimestamp.Time, again.CreatedAt)
 
 	other := r
 	other.Job.Labels = maps.Clone(r.Job.Labels)

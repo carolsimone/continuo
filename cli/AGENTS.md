@@ -22,7 +22,8 @@ All four exit 7 (`maintenance`) in maintenance mode.
 `schedule list` emits each schedule's `cron` (empty while it has none), `version` (0 while it has none), `has_cron`, `paused`, `next_fire_at`, `model_count` and `cron_words` beside its last run.
 
 The `run` group reads and acts on one run by id: `run show` (the run and the status, attempt, failure class and reason and node-lease wait of each task), `run graph`, `run attempts`, `run queries`, `run cancel`, `run rerun`, `run rebase-preview` and `run rebase`.
-`run attempts` prints where the time of each attempt went (`telemetry`): its stages and their lengths as `run-controller` returns them, never worked out in the CLI, the times they come from, the attempt's pod and machine, its CPU time, its memory peak and its queries added up per kind.
+`run attempts` prints where the time of each attempt went (`telemetry`): its stages and their lengths as `run-controller` returns them, never worked out in the CLI, the times they come from, the attempt's pod and machine, its CPU time, its memory peak, its memory limit and its queries added up per kind.
+The memory limit prints only when `run-controller` returns one, so an attempt with no known limit never reads `of 0 MiB`.
 A stage whose length is `unknown` prints no `milliseconds`, and a number that was not measured is left out (`not measured` with `--human`), so neither reads as 0.
 `run queries <task-id> <attempt>` prints the query list of one attempt as `run-controller` returns it (`ListAttemptQueries`), with `state`, which says why a list is not there; a missing list is an answer (exit 0), and an attempt that does not exist is `not_found`.
 `schedule runs` lists a schedule's completed runs, newest first.

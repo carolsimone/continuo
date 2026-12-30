@@ -20,7 +20,7 @@ describe('withLiveNumbers', () => {
       ],
       whole_milliseconds: 23_000, end_recorded_at: null,
       pod_name: 'orders-t1-r1-b9q4z', machine_name: 'machine-2',
-      cpu_time_milliseconds: 2_310, memory_peak_bytes: 703_594_496, query_count: 1,
+      cpu_time_milliseconds: 2_310, memory_peak_bytes: 703_594_496, memory_limit_bytes: 2_147_483_648, query_count: 1,
       live: LIVE_NUMBERS,
     });
   });

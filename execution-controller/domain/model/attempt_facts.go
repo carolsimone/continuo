@@ -19,10 +19,10 @@ import (
 // personal data. An attempt that has ended is observed no more, so nothing
 // fills them in again.
 type AttemptFacts struct {
-	// Telemetry is the attempt's moments and where its pod ran, and NodeTelemetry
-	// what the rest of its node telemetry adds up to, nil until the exit record
-	// tells it. Its query list stays only until a report has told it
-	// (Deployment.RecordReport).
+	// Telemetry is the attempt's moments, where its pod ran and how much memory it
+	// might use, and NodeTelemetry what the rest of its node telemetry adds up to,
+	// nil until the exit record tells it. Its query list stays only until a report
+	// has told it (Deployment.RecordReport).
 	Telemetry     workerconn.Telemetry
 	NodeTelemetry *pkgmodel.NodeTelemetry
 	// StartedAt is when the main container started.

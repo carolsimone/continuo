@@ -16,6 +16,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 - Every Job has a CPU request, a memory request and a memory limit, which you set by the kind of work: `worker.jobSizes`, with `default` and the size groups `dbt`, `compile`, `python-node`, `python-csv`, `python-api` and `validation`. `worker.projectJobSizes` gives single projects a size of their own. Until now a Job had none of the three, so Kubernetes put any number of Jobs on one machine, and a Job that took too much memory could take the whole machine down, continuo included. Now only the Job is killed. No Job has a CPU limit unless you set one. CPU is a number of cores or thousandths of one (`0.5`, `500m`), memory a whole number of a unit (`512Mi`, `2Gi`). A name that is no size group, a value in any other form and a request over its limit fail the render, and the worker refuses to start on them. [Job sizes](../README.md#job-sizes) says how to size an install. MINOR.
 - A Job killed at its memory limit says so, with the limit and the setting that raises it, for example `the compile Job of project sales was killed at its memory limit of 2Gi; an admin can raise it (worker.projectJobSizes)`. Its control plane shows that sentence as the message of the task, or as the reason a release check was rejected. MINOR.
+- The worker tells its control plane the memory limit of each Job it creates, and the control plane shows it beside the most memory the Job used: `memory peak 217.0 MiB of 1 GiB`. No value changes. PATCH.
 
 ### Breaking
 

@@ -47,6 +47,7 @@ func ParseTaskStatusReport(msg goredis.XMessage) (events.AttemptReported, error)
 		PodHasMachineAt:        p.PodHasMachineAt,
 		PodName:                reported(p.PodName),
 		MachineName:            reported(p.MachineName),
+		MemoryLimitBytes:       reported(p.MemoryLimitBytes),
 		MainContainerStartedAt: p.MainContainerStartedAt,
 		CodeStartedAt:          p.CodeStartedAt,
 		RuntimeExitedAt:        p.RuntimeExitedAt,
@@ -65,10 +66,12 @@ func ParseTaskStatusReport(msg goredis.XMessage) (events.AttemptReported, error)
 	}}, nil
 }
 
-// reported is s as a reported fact: nil when the report leaves it empty.
-func reported(s string) *string {
-	if s == "" {
+// reported is v as a reported fact: nil when the report leaves it out, which its
+// zero value stands for.
+func reported[T comparable](v T) *T {
+	var none T
+	if v == none {
 		return nil
 	}
-	return &s
+	return &v
 }

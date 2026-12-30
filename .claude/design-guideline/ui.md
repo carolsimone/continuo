@@ -1913,7 +1913,10 @@ Rules:
   where the stage lies in the whole time, over an axis of at most six round times,
   and, under a hairline, the names of the pod and the machine in monospace and, once
   the attempt has ended, its CPU time and its memory peak (`393.8 MiB`, always in
-  MiB, so that two attempts compare). The stage a running attempt
+  MiB, so that two attempts compare) with the memory limit of that attempt behind it
+  (`393.8 MiB of 1 GiB`). The limit is grey, not bold, and in the unit it was set in: whole
+  GiB, else MiB. When it is not known, the peak stands alone. The median of the node has no
+  limit. The stage a running attempt
   is in has a tinted line (`.stage-row--current`, `#f5f3ff`). When the task's first
   attempt has a continuo lease wait, a later attempt keeps its line, which reads
   `—` and `first attempt only`. The hollow bar of an unknown stage covers the time
@@ -1921,7 +1924,7 @@ Rules:
 - **The live Stages card** stands above the live output on the node page, for the
   attempt that runs. Its runtime is split as the pod tells it, and one line under the
   head (`.stages-card__live`) says what the main container uses: `memory now 151.0 MiB`,
-  `memory peak so far 210.0 MiB`, `CPU so far 12.605s`, `read at 12:06:54` and `query 15
+  `memory peak so far 210.0 MiB of 2 GiB`, `CPU so far 12.605s`, `read at 12:06:54` and `query 15
   (INSERT) running 610ms`. Where the card has no room for all five, the last ones go to
   the next line, each as a whole. The history row of the attempt beneath shows the same
   numbers. Its query list is open from the start, the slowest first. When the reader

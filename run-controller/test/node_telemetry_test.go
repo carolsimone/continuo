@@ -120,7 +120,7 @@ func TestNodeTelemetry_TheFinalReportsNumbersAndQueriesComeBackFromTheReads(t *t
 		TaskReadyAt:       stamp(19, 850), JobCreatedAt: stamp(20, 987), PodHasMachineAt: stamp(21, 356),
 		MainContainerStartedAt: stamp(24, 318), CodeStartedAt: stamp(32, 655), RuntimeExitedAt: stamp(51, 902),
 		EndRecordedAt: stamp(52, 120),
-		PodName:       "service-1-e2e-schema-ftable-e-7f3e1a2b-x7k2m", MachineName: "machine-1",
+		PodName:       "service-1-e2e-schema-ftable-e-7f3e1a2b-x7k2m", MachineName: "machine-1", MemoryLimitBytes: new(int64(1 << 30)),
 		CpuTimeMilliseconds: new(int64(6412)), MemoryPeakBytes: new(int64(412876800)), QueryTotals: totals,
 	}
 	attempts, err := runClient.ListRunAttempts(ctx, &runv1.ListRunAttemptsRequest{RunId: runID})

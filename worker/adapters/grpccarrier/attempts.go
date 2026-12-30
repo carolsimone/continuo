@@ -234,7 +234,7 @@ func progressToProto(p protocol.Progress) *workerv1.Progress {
 
 func telemetryToProto(t attempt.Telemetry) *workerv1.AttemptTelemetry {
 	return &workerv1.AttemptTelemetry{JobCreatedAt: timestampOf(t.JobCreatedAt), PodHasMachineAt: timestampOf(t.PodHasMachineAt),
-		PodName: t.PodName, MachineName: t.MachineName, MainContainerStartedAt: timestampOf(t.MainContainerStartedAt),
+		PodName: t.PodName, MachineName: t.MachineName, MemoryLimitBytes: t.MemoryLimitBytes, MainContainerStartedAt: timestampOf(t.MainContainerStartedAt),
 		CodeStartedAt: timestampOf(t.CodeStartedAt), RuntimeExitedAt: timestampOf(t.RuntimeExitedAt)}
 }
 

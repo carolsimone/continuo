@@ -184,9 +184,9 @@ func TestListRunAttempts_MapsEveryField(t *testing.T) {
 }
 
 // Every attempt comes with its stages, worked out at the time it is read, the
-// moments they come from, where its pod ran, what its main container used and its
-// queries added up. A number that was not measured is unset, never 0. An attempt
-// that was refused has none of it.
+// moments they come from, where its pod ran, what its main container used and might
+// use, and its queries added up. A number that was not measured is unset, never 0.
+// An attempt that was refused has none of it.
 func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 	after := func(ms int) *time.Time { return ptr(base.Add(time.Duration(ms) * time.Millisecond)) }
 	stamp := func(ms int) *timestamppb.Timestamp { return timestamppb.New(*after(ms)) }
@@ -204,7 +204,7 @@ func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 			Telemetry: &run.AttemptTelemetry{
 				JobCreatedAt: after(100), PodHasMachineAt: after(500),
 				MainContainerStartedAt: after(2318), CodeStartedAt: after(10655), RuntimeExitedAt: after(29902),
-				PodName: "orders-r2-k5m1p", MachineName: "machine-1",
+				PodName: "orders-r2-k5m1p", MachineName: "machine-1", MemoryLimitBytes: ptr(int64(1 << 30)),
 				Measured: model.NodeTelemetry{
 					CPUTime: ptr(6412 * time.Millisecond), MemoryPeakBytes: ptr(int64(412876800)),
 					RuntimeStart: ptr(8086 * time.Millisecond), WarehouseTime: ptr(16300 * time.Millisecond), RuntimeWork: ptr(3197 * time.Millisecond),
@@ -218,7 +218,7 @@ func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 		"running": {
 			Attempt: 1, Status: "running", DispatchedAt: *after(9350), StartedAt: after(12000),
 			Telemetry: &run.AttemptTelemetry{JobCreatedAt: after(9500), PodHasMachineAt: after(9900),
-				PodName: "orders-r1-b9q4z", MachineName: "machine-2"},
+				PodName: "orders-r1-b9q4z", MachineName: "machine-2", MemoryLimitBytes: ptr(int64(2 << 30))},
 		},
 		"lost with its machine": {
 			Attempt: 1, Status: "failed", FailureReason: ptr("node_lost"), DispatchedAt: *after(9350), EndRecordedAt: after(40000),
@@ -258,7 +258,7 @@ func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 			WholeMilliseconds: 32100,
 			JobCreatedAt:      stamp(100), PodHasMachineAt: stamp(500), EndRecordedAt: stamp(32100),
 			MainContainerStartedAt: stamp(2318), CodeStartedAt: stamp(10655), RuntimeExitedAt: stamp(29902),
-			PodName: "orders-r2-k5m1p", MachineName: "machine-1",
+			PodName: "orders-r2-k5m1p", MachineName: "machine-1", MemoryLimitBytes: ptr(int64(1 << 30)),
 			CpuTimeMilliseconds: ptr(int64(6412)), MemoryPeakBytes: ptr(int64(412876800)),
 			QueryTotals: []*runv1.QueryTotals{
 				{Kind: "SELECT", Count: 2, Milliseconds: 300.512, Rows: ptr(int64(14))},
@@ -274,7 +274,7 @@ func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 			},
 			WholeMilliseconds: 50650,
 			JobCreatedAt:      stamp(9500), PodHasMachineAt: stamp(9900),
-			PodName: "orders-r1-b9q4z", MachineName: "machine-2",
+			PodName: "orders-r1-b9q4z", MachineName: "machine-2", MemoryLimitBytes: ptr(int64(2 << 30)),
 		},
 		"lost with its machine": {
 			Stages: []*runv1.AttemptStage{
@@ -491,7 +491,7 @@ func TestListNodeTasks_CarriesEveryAttemptAndWhereItsTimeWent(t *testing.T) {
 		{
 			TaskID: taskID, Attempt: 1, JobName: "orders-r1", Status: "running", DispatchedAt: *after(9350), StartedAt: after(12000),
 			Telemetry: &run.AttemptTelemetry{JobCreatedAt: after(9500), PodHasMachineAt: after(9900),
-				PodName: "orders-r1-b9q4z", MachineName: "machine-2"},
+				PodName: "orders-r1-b9q4z", MachineName: "machine-2", MemoryLimitBytes: ptr(int64(2 << 30))},
 		},
 	}
 	store.putAttempts(tenantA, runID, attempts...)
@@ -520,7 +520,7 @@ func TestListNodeTasks_CarriesEveryAttemptAndWhereItsTimeWent(t *testing.T) {
 		},
 		WholeMilliseconds: 50650,
 		JobCreatedAt:      timestamppb.New(*after(9500)), PodHasMachineAt: timestamppb.New(*after(9900)),
-		PodName: "orders-r1-b9q4z", MachineName: "machine-2",
+		PodName: "orders-r1-b9q4z", MachineName: "machine-2", MemoryLimitBytes: ptr(int64(2 << 30)),
 	}
 	assert.True(t, proto.Equal(want, got[1].GetTelemetry()), "want %v, got %v", want, got[1].GetTelemetry())
 

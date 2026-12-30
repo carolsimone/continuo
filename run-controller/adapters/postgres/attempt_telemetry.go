@@ -16,7 +16,7 @@ import (
 // no row in attempt_telemetry.
 const (
 	attemptTelemetryColumns = `k.task_id IS NOT NULL AS keeps_telemetry, k.task_ready_at, k.job_created_at, k.pod_has_machine_at,
-		       COALESCE(k.pod_name, '') AS pod_name, COALESCE(k.machine_name, '') AS machine_name,
+		       COALESCE(k.pod_name, '') AS pod_name, COALESCE(k.machine_name, '') AS machine_name, k.memory_limit_bytes,
 		       k.main_container_started_at, k.code_started_at, k.runtime_exited_at,
 		       k.cpu_time_seconds, k.memory_peak_bytes, k.runtime_start_seconds, k.warehouse_time_seconds, k.runtime_work_seconds,
 		       k.query_totals`
@@ -32,6 +32,7 @@ type attemptTelemetryRow struct {
 	PodHasMachineAt        *time.Time `db:"pod_has_machine_at"`
 	PodName                string     `db:"pod_name"`
 	MachineName            string     `db:"machine_name"`
+	MemoryLimitBytes       *int64     `db:"memory_limit_bytes"`
 	MainContainerStartedAt *time.Time `db:"main_container_started_at"`
 	CodeStartedAt          *time.Time `db:"code_started_at"`
 	RuntimeExitedAt        *time.Time `db:"runtime_exited_at"`
@@ -49,7 +50,7 @@ func (r attemptTelemetryRow) telemetry() (*run.AttemptTelemetry, error) {
 		return nil, err
 	}
 	return &run.AttemptTelemetry{TaskReadyAt: r.TaskReadyAt, JobCreatedAt: r.JobCreatedAt, PodHasMachineAt: r.PodHasMachineAt,
-		PodName: r.PodName, MachineName: r.MachineName,
+		PodName: r.PodName, MachineName: r.MachineName, MemoryLimitBytes: r.MemoryLimitBytes,
 		MainContainerStartedAt: r.MainContainerStartedAt, CodeStartedAt: r.CodeStartedAt, RuntimeExitedAt: r.RuntimeExitedAt,
 		Measured: measured}, nil
 }

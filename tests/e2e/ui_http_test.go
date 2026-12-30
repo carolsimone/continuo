@@ -133,7 +133,8 @@ func verifyUIHTTPAPI(t *testing.T, ctx context.Context, runID string) {
 }
 
 // uiAttempt is what the tests read of an attempt in the ui's HTTP API: where its time
-// went, where its pod ran, what its main container used and how many queries it sent.
+// went, where its pod ran, what its main container used, how much memory that container
+// could use and how many queries it sent.
 type uiAttempt struct {
 	Telemetry struct {
 		Stages []struct {
@@ -146,6 +147,7 @@ type uiAttempt struct {
 		MachineName         string `json:"machine_name"`
 		CPUTimeMilliseconds *int64 `json:"cpu_time_milliseconds"`
 		MemoryPeakBytes     *int64 `json:"memory_peak_bytes"`
+		MemoryLimitBytes    *int64 `json:"memory_limit_bytes"`
 		QueryCount          *int64 `json:"query_count"`
 	} `json:"telemetry"`
 }

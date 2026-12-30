@@ -20,7 +20,8 @@ const TaskStatusReportSchemaVersion = 1
 // failed report names its FailureReason and the FailureClass that
 // reason is filed under. JobCreatedAt is when the attempt's Job was created and
 // PodHasMachineAt when its pod got its machine; PodName and MachineName name
-// the two. MainContainerStartedAt is when the attempt's main container started,
+// the two. MemoryLimitBytes is the memory limit of the attempt's main container.
+// MainContainerStartedAt is when the attempt's main container started,
 // CodeStartedAt when the node's code did, and RuntimeExitedAt when the node's
 // runtime exited. Each of these is absent until the worker has told it.
 //
@@ -40,6 +41,7 @@ type TaskStatusReport struct {
 	PodHasMachineAt        *time.Time          `json:"pod_has_machine_at,omitempty"`
 	PodName                string              `json:"pod_name,omitempty"`
 	MachineName            string              `json:"machine_name,omitempty"`
+	MemoryLimitBytes       int64               `json:"memory_limit_bytes,omitempty"`
 	MainContainerStartedAt *time.Time          `json:"main_container_started_at,omitempty"`
 	CodeStartedAt          *time.Time          `json:"code_started_at,omitempty"`
 	RuntimeExitedAt        *time.Time          `json:"runtime_exited_at,omitempty"`

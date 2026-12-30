@@ -119,7 +119,8 @@ func TestTaskAttemptReadRepository_PagesWithAStableOrder(t *testing.T) {
 }
 
 // An attempt is read with the moments its stages come from: when its task was
-// ready, when its Job was created and its pod got its machine, and when
+// ready, when its Job was created and its pod got its machine, its own memory
+// limit, which a later report that names none leaves, and when
 // run-controller recorded its end, which an attempt still going on does not
 // have though it has reported. An attempt that keeps no node telemetry is read
 // with none.
@@ -133,12 +134,13 @@ func TestTaskAttemptReadRepository_ReadsWhenThePartsOfAnAttemptHappened(t *testi
 	created, hasMachine := ready.Add(120*time.Millisecond), ready.Add(520*time.Millisecond)
 	clock.set(ready.Add(10 * time.Second))
 	f.reportOn(t, clock, run.AttemptReport{TaskID: task, Attempt: 0, Status: run.AttemptRunning, JobCreatedAt: &created,
-		PodHasMachineAt: &hasMachine, PodName: ptr("orders-x7k2m"), MachineName: ptr("machine-1")})
+		PodHasMachineAt: &hasMachine, PodName: ptr("orders-x7k2m"), MachineName: ptr("machine-1"), MemoryLimitBytes: ptr(int64(1 << 30))})
 	failed := clock.set(ready.Add(time.Minute))
 	f.reportOn(t, clock, run.AttemptReport{TaskID: task, Attempt: 0, Status: run.AttemptFailed, FailureReason: model.FailureReasonOOMKilled})
 	retryCreated := failed.Add(80 * time.Millisecond)
 	clock.set(failed.Add(10 * time.Second))
-	f.reportOn(t, clock, run.AttemptReport{TaskID: task, Attempt: 1, Status: run.AttemptQueued, JobCreatedAt: &retryCreated})
+	f.reportOn(t, clock, run.AttemptReport{TaskID: task, Attempt: 1, Status: run.AttemptQueued, JobCreatedAt: &retryCreated,
+		MemoryLimitBytes: ptr(int64(2 << 30))})
 	insertAttemptRow(t, db, storedAttempt{TaskID: task, Attempt: 2, Status: "running"})
 
 	rows, _, err := postgres.NewTaskAttemptReadRepository(db).ListRunAttempts(context.Background(), tenant, f.r.RunID(), nil, 50, 0)
@@ -154,6 +156,7 @@ func TestTaskAttemptReadRepository_ReadsWhenThePartsOfAnAttemptHappened(t *testi
 	assertTime(t, hasMachine, first.Telemetry.PodHasMachineAt, "the first attempt's pod has its machine")
 	assert.Equal(t, "orders-x7k2m", first.Telemetry.PodName)
 	assert.Equal(t, "machine-1", first.Telemetry.MachineName)
+	assert.Equal(t, ptr(int64(1<<30)), first.Telemetry.MemoryLimitBytes)
 
 	assertTime(t, failed, &retry.DispatchedAt, "the retry's dispatch")
 	assert.Nil(t, retry.EndRecordedAt, "the retry reported, and has not ended")
@@ -162,6 +165,7 @@ func TestTaskAttemptReadRepository_ReadsWhenThePartsOfAnAttemptHappened(t *testi
 	assertTime(t, retryCreated, retry.Telemetry.JobCreatedAt, "the retry's Job created")
 	assert.Nil(t, retry.Telemetry.PodHasMachineAt)
 	assert.Empty(t, retry.Telemetry.PodName)
+	assert.Equal(t, ptr(int64(2<<30)), retry.Telemetry.MemoryLimitBytes, "each attempt keeps the limit of its own Job")
 
 	assert.Nil(t, keepsNone.Telemetry)
 	for _, a := range rows {

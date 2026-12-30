@@ -49,7 +49,10 @@ var contractDigests = map[uint32]string{
 	// Its size_group needs none either: a worker that does not know it gives
 	// the Job no size, as it gives every Job, and a worker that reads none runs
 	// the Job with its settings' default size.
-	20: "sha256:3efbfd3f9bcba547e481e67808ffeffc96747ee1111c9f23e9f173fc752db8d3",
+	// AttemptTelemetry's memory_limit_bytes needs none: an execution-controller
+	// that hears of no limit reports none, and one that does not know the field
+	// drops it.
+	20: "sha256:7e156ef6159d448248a04f6b7f48ce8d4ac72f8a78ad87e899dc863796a5b185",
 }
 
 // A change to the worker protocol's messages or service comes with a new

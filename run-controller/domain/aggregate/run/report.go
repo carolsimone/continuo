@@ -115,7 +115,8 @@ func NextStopCheckAfter(checksSent int) time.Duration {
 // running, succeeded, failed or stopped; a failed report carries its
 // FailureReason. JobCreatedAt and PodHasMachineAt are when the attempt's Job
 // was created and when its pod got its machine, and PodName and MachineName name
-// the two. MainContainerStartedAt, CodeStartedAt and RuntimeExitedAt are when the
+// the two. MemoryLimitBytes is the memory limit of its main container.
+// MainContainerStartedAt, CodeStartedAt and RuntimeExitedAt are when the
 // node's main container started, when its runtime handed over to the node's code
 // and when the runtime exited, as the pod told them. These five moments are in
 // continuo's server time. NodeTelemetry is what the rest of the attempt's node
@@ -131,6 +132,7 @@ type AttemptReport struct {
 	PodHasMachineAt        *time.Time
 	PodName                *string
 	MachineName            *string
+	MemoryLimitBytes       *int64
 	MainContainerStartedAt *time.Time
 	CodeStartedAt          *time.Time
 	RuntimeExitedAt        *time.Time

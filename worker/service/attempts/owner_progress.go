@@ -12,8 +12,8 @@ import (
 
 // facts are what the worker knows of an attempt it follows that its Progress
 // messages tell: the start of its main container, nil until a read showed it,
-// and its telemetry, the moments on the worker's clock. They live in memory
-// only: a restarted worker reads them again from Kubernetes and, when the pod still
+// and its telemetry, the moments on the worker's clock and the memory limit of
+// its Job. They live in memory only: a restarted worker reads them again from Kubernetes and, when the pod still
 // sends, has what the pod told from its next send, which tells it all again.
 type facts struct {
 	running   *protocol.ContainerRunning
@@ -88,7 +88,7 @@ func (o *Owner) KeepTelemetry(from telemetry.Sender, request telemetry.Request) 
 // create j just now, so it missed when the call that created it returned: the
 // Job's creation time stands for that.
 func telemetryOf(j ports.HeldJob) attempt.Telemetry {
-	return attempt.Telemetry{JobCreatedAt: j.CreatedAt}
+	return attempt.Telemetry{JobCreatedAt: j.CreatedAt, MemoryLimitBytes: j.MemoryLimitBytes}
 }
 
 // progressOf is a Progress of the attempt h that tells the intent the worker

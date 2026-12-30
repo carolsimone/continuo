@@ -108,6 +108,7 @@ func TestParseTaskStatusReport_ReadsTheNodeTelemetry(t *testing.T) {
 	assert.Equal(t, &coding, running.Report.CodeStartedAt)
 	assert.Nil(t, running.Report.RuntimeExitedAt)
 	assert.Nil(t, running.Report.NodeTelemetry)
+	assert.Nil(t, running.Report.MemoryLimitBytes, "the report names no limit, which is not a limit of 0")
 
 	ended, err := ParseTaskStatusReport(reportEntry(t, "node_telemetry"))
 	require.NoError(t, err)
