@@ -92,7 +92,9 @@ type Config struct {
 	// release checks before the gate fails the try as timed out:
 	// RELEASE_CHECK_TIMEOUT plus the install's machine timeout
 	// (JOB_MACHINE_TIMEOUT_SECONDS), so a check whose Job waits for a machine is
-	// not given up while the Job may still get one. It is measured from when a
+	// not given up while the Job may still get one. That covers one such wait: a
+	// check runs its Jobs one stage after the other, and one several of whose
+	// stages wait long can still time out. It is measured from when a
 	// check left the release queue and started running, so a backlog never
 	// spends it; when no status can be read at all, it is measured from when the
 	// gate submitted the checks instead.
@@ -166,9 +168,9 @@ const defaultPROpeningGracePeriod = 10 * time.Minute
 const defaultReleaseControllerURL = "http://release-controller:8088"
 
 // defaultReleaseCheckTimeout bounds how long a release check is polled for
-// a terminal verdict, its wait for a machine left out. It comfortably exceeds the compile, parse and validate
-// stages a healthy check completes in, while still failing a try whose check
-// wedges rather than polling forever.
+// a terminal verdict, its wait for a machine left out. It comfortably exceeds
+// the compile, parse and validate stages a healthy check completes in, while
+// still failing a try whose check wedges rather than polling forever.
 const defaultReleaseCheckTimeout = 20 * time.Minute
 
 // defaultReleaseCheckPollInterval paces the gate poller. Fifteen seconds keeps

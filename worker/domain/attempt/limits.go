@@ -79,10 +79,10 @@ func (l Limits) passedSinceCreation(obs Observation, reached Reached, age, grace
 	switch {
 	case !reached.Started && age >= l.Start && len(obs.Pods) == 0:
 		return Judged{Ending: pkgmodel.WorkerEndingStartTimeout,
-			Text: fmt.Sprintf("%s after the Job was created, the Job had no pod: %s", l.Start, noPodReason)}, true
+			Text: fmt.Sprintf("%s after the Job was created, the Job had no pod: %s", inMinutes(l.Start), noPodReason)}, true
 	case !reached.Started && age >= l.Start:
 		return Judged{Ending: pkgmodel.WorkerEndingStartTimeout,
-			Text: fmt.Sprintf("no container of the pod had started %s after the Job was created", l.Start)}, true
+			Text: fmt.Sprintf("no container of the pod had started %s after the Job was created", inMinutes(l.Start))}, true
 	case age >= l.Deadline+grace:
 		return ranPastDeadline("Job", l.Deadline), true
 	}

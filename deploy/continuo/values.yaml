@@ -1728,9 +1728,10 @@ components:
       RELEASE_CONTROLLER_URL: http://release-controller:8088
       # How long a fix waits for one of its release checks to
       # reach a verdict, with execution.machineTimeoutMinutes on top, so a
-      # check whose Job waits for a machine is not given up. Counted from when
-      # that check leaves the release queue and starts running, so a backlog
-      # never spends it.
+      # check whose Job waits for a machine is not given up. That covers one
+      # such wait: raise this one when several Jobs of a check wait long.
+      # Counted from when that check leaves the release queue and starts
+      # running, so a backlog never spends it.
       RELEASE_CHECK_TIMEOUT: "20m"
       RELEASE_CHECK_POLL_INTERVAL: "15s"
       # The folder of the install's remediation files

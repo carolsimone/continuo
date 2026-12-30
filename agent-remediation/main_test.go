@@ -294,8 +294,8 @@ func TestMain_LoopHealthFailsWhenTheLoopStopsBeating(t *testing.T) {
 }
 
 // TestMain_RunnerGetsTheConfiguredReleaseCheckTimeout: both the gate's budget
-// and the verifying try's deadline come from RELEASE_CHECK_TIMEOUT. A zero in
-// either would time out every release check that is running.
+// and the verifying try's deadline come from Config.ReleaseCheckTimeout. A zero
+// in either would time out every release check that is running.
 func TestMain_RunnerGetsTheConfiguredReleaseCheckTimeout(t *testing.T) {
 	cfg := config.Config{
 		ReleaseCheckTimeout: 37 * time.Minute,
