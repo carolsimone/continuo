@@ -38,10 +38,6 @@ const (
 	noPodsQuota = "e2e-no-pods"
 )
 
-// everyMachine selects each machine of the cluster in a kubectl command:
-// Kubernetes labels every one with its host name.
-const everyMachine = "--selector=kubernetes.io/hostname"
-
 // TestE2E_StartFailure_AMissingImageIsRetriedWithoutOverlap proves that a start
 // failure is retried until the task's budget is spent, and that an attempt's
 // Job is created only once no pod of the attempt before it can run:
@@ -361,35 +357,6 @@ func waitForAttemptToEnd(t *testing.T, ctx context.Context, clients *testClients
 		return taskEnded(ctx, clients, a.taskID)
 	}, fmt.Sprintf("Timeout waiting for the task of %s to end", neverStartsTable))
 	return seen
-}
-
-// cordonMachines cordons every machine of the cluster, so none takes a new
-// pod, and returns how many there are. The pods that run already run on. The
-// machines are uncordoned when the test ends. deploy-worker.sh and
-// cleanup-worker.sh uncordon them too, in case a killed test run left them
-// cordoned.
-func cordonMachines(t *testing.T, ctx context.Context) int {
-	t.Helper()
-	t.Cleanup(func() { uncordonMachines(t) })
-	out, err := kubectlOut(ctx, "cordon", everyMachine)
-	require.NoError(t, err, "cordon the machines: %s", out)
-	names, err := kubectlOut(ctx, "get", "nodes", "-o", "jsonpath={.items[*].metadata.name}")
-	require.NoError(t, err, names)
-	machines := strings.Fields(names)
-	t.Logf("the machines take no new pod: %s", strings.Join(machines, ", "))
-	return len(machines)
-}
-
-// uncordonMachines lets every machine of the cluster take new pods again. A
-// machine left cordoned would keep every later test's pods waiting, so a
-// failure to uncordon one fails the test.
-func uncordonMachines(t *testing.T) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if out, err := kubectlOut(ctx, "uncordon", everyMachine); err != nil {
-		t.Errorf("uncordon the machines: %v: %s", err, out)
-	}
 }
 
 // takeSecretAway deletes the Secret name of the namespace the Jobs run in, and

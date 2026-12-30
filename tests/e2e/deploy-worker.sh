@@ -18,6 +18,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/registry
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/versions.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/kindnet.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tenants.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/machines.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -136,11 +137,12 @@ prepare_namespace() {
 
     # The dormant-node e2e test applies the e2e-no-pods ResourceQuota, which
     # forbids every new pod in the namespace, and deletes it when it ends; the
-    # machine-timeout and node-deadline ones cordon every machine, so it takes
-    # no new pod, and uncordon it. Undo what a killed test run left behind, or no
-    # pod could start here, the worker's included.
+    # machine-timeout and node-deadline ones cordon the machines, so none takes
+    # a new pod, and uncordon them. Undo what a killed test run left behind, or
+    # no pod could start here, the worker's included. A machine the suite did not
+    # cordon stays as it is.
     kubectl delete resourcequota e2e-no-pods -n "${ns}" --ignore-not-found=true >&2
-    kubectl uncordon --selector=kubernetes.io/hostname >&2 || {
+    uncordon_suite_machines >&2 || {
         log_error "Failed to uncordon the machines"
         exit 1
     }
