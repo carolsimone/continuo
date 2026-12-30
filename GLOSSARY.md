@@ -338,6 +338,14 @@ _Avoid_: table dump, row output
 A computer of a cluster, on which Kubernetes runs pods. Kubernetes calls it a node.
 _Avoid_: node (a node is what continuo builds; the failure reason `node_lost` keeps Kubernetes's word), host, server
 
+**Job size**:
+The CPU and memory a Job gets: what Kubernetes reserves for it on a machine, and the most memory it may use. It depends on what the Job runs, such as dbt, a Python node or a release check's compile, and a team can ask for more for one of its nodes.
+_Avoid_: resources (alone), resource class, pod size, Job capacity (how many Jobs may run at once)
+
+**Maximum Job size**:
+The most CPU and memory a team may ask for one of its nodes, set by an admin for each project. A release that asks for more is rejected.
+_Avoid_: quota, cap, resource limit, memory limit (the most memory one Job may use)
+
 ### Where a task's time goes
 
 **Stage**:
