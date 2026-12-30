@@ -147,7 +147,7 @@ func masked(command ...string) []string {
 }
 
 // newJob returns the recipe of a check Job of kind, run for project (whose
-// secret roles its containers' roles map to), with the validation size and the
+// secret roles its containers' roles map to), with the size group validation and the
 // check Jobs' time limits.
 func newJob(kind, project string) recipe.Recipe {
 	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: kind, Kind: kind, Project: project, SizeGroup: model.SizeGroupValidation,

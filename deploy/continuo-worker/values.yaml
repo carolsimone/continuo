@@ -216,14 +216,16 @@ worker:
   # ResourceQuota names limits.cpu, Kubernetes refuses every pod with a
   # container that has no CPU limit, so set default.limits.cpu there.
   # CPU is a number of cores or thousandths of one (0.5 or 500m), memory a whole
-  # number of a unit (512Mi, 2Gi). A name that is no size group, a value
-  # Kubernetes cannot read and a request over its limit fail the render, and the
-  # worker refuses to start on them. The drop of a seed's dependents requests
-  # nothing, whatever is set here, since it must start within 20 seconds, and
-  # continuo's own steps, which copy the files of a Job in and out, have a fixed
-  # size (10m and 32Mi requested, at most 256Mi). The worker reads the sizes at
-  # start, so a change applies with helm upgrade, which restarts it, to the Jobs
-  # it creates from then on (WORKER_JOB_SIZES).
+  # number of a unit (512Mi, 2Gi; 1536Mi, not 1.5Gi). A name that is no size
+  # group, a value in any other form and a request over its limit fail the
+  # render, and the worker refuses to start on them. Two kinds of Job request
+  # nothing, whatever is set here, and so never wait for room: the drop of a
+  # seed's dependents, which must start within 20 seconds, and the worker's own
+  # check Jobs, without which it takes no work. continuo's own steps, which copy
+  # the files of a Job in and out, have a fixed size (10m and 32Mi requested, at
+  # most 256Mi). The worker reads the sizes at start, so a change applies with
+  # helm upgrade, which restarts it, to the Jobs it creates from then on
+  # (WORKER_JOB_SIZES).
   jobSizes:
     default:     {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
     dbt:         {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}

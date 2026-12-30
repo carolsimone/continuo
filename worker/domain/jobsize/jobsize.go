@@ -42,6 +42,8 @@ type Settings struct {
 	Default  Size
 	Groups   map[model.SizeGroup]Size
 	Projects map[string]map[model.SizeGroup]Size
+	// unreserved makes every request zero (Unreserved).
+	unreserved bool
 }
 
 const mebibyte = int64(1) << 20
@@ -74,9 +76,9 @@ const (
 // Of is the size of the container of the name in the Job j: the one its key
 // looks up. One of continuo's own steps has a fixed size and the CPU limit of
 // its Job, because a namespace whose ResourceQuota names limits.cpu admits no
-// pod with a container that has none. A dependents drop requests nothing: its
-// pod must start within 20 seconds of its Job's creation, so it never waits for
-// room on a full cluster.
+// pod with a container that has none. A dependents drop, whose pod must start
+// within 20 seconds of its Job's creation, and every Job of Unreserved settings
+// request nothing, so they never wait for room on a full cluster.
 func (s Settings) Of(j recipe.Job, container string) Size {
 	out := s.lookup(KeyOf(j))
 	if slices.Contains(steps, container) {
@@ -86,11 +88,18 @@ func (s Settings) Of(j recipe.Job, container string) Size {
 		}
 		out = Size{CPURequest: &cpu, CPULimit: out.CPULimit, MemoryRequest: &request, MemoryLimit: &limit}
 	}
-	if j.Kind == recipe.KindDependentsDrop {
+	if s.unreserved || j.Kind == recipe.KindDependentsDrop {
 		var cpu, memory int64
 		out.CPURequest, out.MemoryRequest = &cpu, &memory
 	}
 	return out
+}
+
+// Unreserved is s for Jobs that ask for no room: every request is zero, and
+// every limit stays.
+func (s Settings) Unreserved() Settings {
+	s.unreserved = true
+	return s
 }
 
 // lookup is the size k names. Each value comes from the size of the group in

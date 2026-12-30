@@ -417,18 +417,21 @@ A worker one minor version older than its `execution-controller` can know no siz
 | `validation` | a node's validation, a seed's check, the table check, the schema Jobs, the dependents drop, and the worker's own check Jobs | 250m | 128Mi | 1Gi |
 | `default` | every value the others leave out | 250m | 256Mi | 1Gi |
 
-Two kinds of container do not take these numbers:
+Three kinds of container do not take these numbers:
 
 - **continuo's own steps** (`mask-setup`, `stage-in` and `stage-out`), which copy files, request 10m of CPU and 32Mi and may use 256Mi, in every Job.
   They take the CPU limit of their Job when it has one, since a namespace whose quota names `limits.cpu` admits no pod with a container that has none, and never request more than it.
 - **A dependents drop** requests nothing, whatever the settings say, with the group's limits, because its pod must start within 20 seconds of its Job's creation and so never waits for room on a full cluster.
-  The worker writes the requests as zero, since Kubernetes gives a container with a limit and no request a request equal to the limit.
+- **The worker's check Jobs** request nothing either (`jobsize.Settings.Unreserved`), since the worker takes no work until its checks have passed, and a check Job that waited for room on a full cluster would fail 2 minutes after its creation.
+
+Where a container requests nothing, the worker writes the requests as zero, since Kubernetes gives a container with a limit and no request a request equal to the limit.
 
 When Kubernetes killed a container at its limit, the exit record says `out_of_memory`, and its platform text is one sentence that names the Job by its size group and its project, the limit, and the chart setting that raises it (`jobsize.Key.KilledText`): `the compile Job of project sales was killed at its memory limit of 2Gi; an admin can raise it (worker.projectJobSizes)`.
 A Job of no project names `worker.jobSizes`, and one of continuo's own steps names itself and no setting, since its limit is fixed.
 The worker reads the limit from the pod, and the project and the size group from the Job's notes, so a worker restarted with other settings still names the limit the container ran with.
+Kubernetes gives the same reason, `OOMKilled`, when the machine itself ran out of memory before the kubelet evicted a pod, and the worker cannot tell the two apart, so the sentence names the limit then too.
 `execution-controller` puts the sentence first in the attempt's message and decides what follows: a task's attempt fails `oom_killed` and is retried with the same size, while a Job of a release check is not run again and the release is rejected `job_out_of_memory` (see "The worker's attempts" in `components/execution-controller.md`).
-The worker's check Jobs run at the size of the group `validation`, at most 8 at once, and one killed at its limit fails its check with its exit code, 137.
+The worker's check Jobs run with the limits of the group `validation`, at most 8 at once, and one killed at its limit fails its check with its exit code, 137.
 
 ## Where an attempt flows
 

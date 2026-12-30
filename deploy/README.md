@@ -531,9 +531,10 @@ fixed, so the message of such a step names no setting.
   memory limit.
 
 continuo's own steps in a Job, which copy its files in and out, have a fixed
-size: they request `10m` and `32Mi` and use at most `256Mi`. The Job that drops
-the tables that depend on a seed requests nothing, since it must start within 20
-seconds.
+size: they request `10m` and `32Mi` and use at most `256Mi`. Two kinds of Job
+request nothing, so they start on a full cluster too: the drop of the tables that
+depend on a seed, which must start within 20 seconds, and the worker's own
+checks, without which the worker takes no work.
 
 ## Outbound traffic
 

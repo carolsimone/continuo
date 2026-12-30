@@ -293,16 +293,19 @@ func TestExit_ACreateThatGotNoMachineFailsItsLegAtOnce(t *testing.T) {
 
 // A create whose Job was killed at its memory limit is not tried again, since
 // every try has the same limit: its leg fails at once, and the leg's result says
-// so with the worker's sentence.
+// so with the worker's sentence alone, whatever the container printed; the try
+// keeps both.
 func TestExit_ACreateKilledForMemoryFailsItsLegAtOnce(t *testing.T) {
 	f := newFixture(t)
 	release := f.gatedLeg(t)
 	first := f.tries(t, model.ModeSchemaCreate, release)[0]
-	record := killedForMemory("ensure-schema", "the validation Job of project shop was killed at its memory limit of 1Gi; an admin can raise it (worker.projectJobSizes)", "")
+	record := killedForMemory("ensure-schema", "the validation Job of project shop was killed at its memory limit of 1Gi; an admin can raise it (worker.projectJobSizes)", "connecting to the warehouse")
 
 	require.NoError(t, f.svc.Exit(context.Background(), acme, first.ID(), record))
 
-	assert.Len(t, f.tries(t, model.ModeSchemaCreate, release), 1, "a Job killed for memory is not run again")
+	tries := f.tries(t, model.ModeSchemaCreate, release)
+	require.Len(t, tries, 1, "a Job killed for memory is not run again")
+	assert.Equal(t, record.PlatformText+"\nconnecting to the warehouse", *tries[0].ErrorMessage())
 	assert.Equal(t, map[string]string{"model.shop.orders": "skipped", "model.shop.daily": "skipped"}, f.legStatuses(t, release))
 	results := f.legResults(t, release)
 	require.NotEmpty(t, results)

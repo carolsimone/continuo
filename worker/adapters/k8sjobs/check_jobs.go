@@ -42,11 +42,14 @@ var _ ports.CheckJobs = (*Jobs)(nil)
 // of 10 minutes once finished; and the pod every Job of the worker runs
 // (podSpec), without the pod token, which only a task's Job has, each container
 // leaving the end of its log as its termination message when it fails, which
-// mask masked in the pod.
+// mask masked in the pod. Its containers request no CPU and no memory: the
+// worker takes no work until its checks passed, and on a full cluster a check
+// Job that waited for room would fail at its start timeout.
 func CheckJobOf(s Settings, r recipe.Recipe, name string, now time.Time) *batchv1.Job {
 	labels := map[string]string{checks.JobLabel: s.WorkerID, recipe.JobNetworkLabel: s.WorkerID, checkJobLabel: name,
 		"app": "dbt-job", "continuo.dev/check": r.Job.Kind}
 	backoffLimit, ttl, deadline := int32(0), checkJobTTL, int64(r.Job.DeadlineSeconds)
+	s.Sizes = s.Sizes.Unreserved()
 	spec := podSpec(s, r, "", now.Add(time.Duration(r.Job.DeadlineSeconds)*time.Second))
 	for i := range spec.InitContainers {
 		spec.InitContainers[i].TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError

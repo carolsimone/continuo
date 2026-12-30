@@ -49,7 +49,7 @@ const defaultSize = "default"
 // (jobsize.Defaults). WORKER_PROJECT_JOB_SIZES is a JSON object from each
 // project's name to such an object, with no default; unset names no project. The
 // chart writes them from worker.jobSizes and worker.projectJobSizes. A value the
-// worker cannot apply stops it at startup: no JSON object, a name that is no
+// worker cannot apply stops it at startup: no JSON object, null at any level, a name that is no
 // size group, a project with no name, an unknown field, a value that matches no
 // pattern (JobCPUPattern, JobMemoryPattern) or is over its maximum, a limit of
 // zero, and sizes jobsize.Settings.Check refuses. Names are read in order, so one
@@ -85,6 +85,9 @@ func parseProjectJobSizes(raw []byte) (map[string]map[model.SizeGroup]jobsize.Si
 	if err := json.Unmarshal(raw, &projects); err != nil {
 		return nil, fmt.Errorf("not a JSON object of projects to their sizes: %w", err)
 	}
+	if projects == nil {
+		return nil, errors.New("not a JSON object of projects to their sizes: null")
+	}
 	var out map[string]map[model.SizeGroup]jobsize.Size
 	for _, project := range slices.Sorted(maps.Keys(projects)) {
 		if project == "" {
@@ -108,6 +111,9 @@ func parseJobSizes(raw []byte, withDefault bool) (map[model.SizeGroup]jobsize.Si
 	var sizes map[string]map[string]map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &sizes); err != nil {
 		return nil, jobsize.Size{}, fmt.Errorf("not a JSON object of size groups to their sizes: %w", err)
+	}
+	if sizes == nil {
+		return nil, jobsize.Size{}, errors.New("not a JSON object of size groups to their sizes: null")
 	}
 	var fallback jobsize.Size
 	groups := map[model.SizeGroup]jobsize.Size{}
@@ -143,6 +149,9 @@ func sizeNames(withDefault bool) string {
 
 func parseJobSize(parts map[string]map[string]json.RawMessage) (jobsize.Size, error) {
 	var out jobsize.Size
+	if parts == nil {
+		return jobsize.Size{}, errors.New("null is no size")
+	}
 	for _, part := range slices.Sorted(maps.Keys(parts)) {
 		cpu, memory := &out.CPURequest, &out.MemoryRequest
 		switch part {
@@ -151,6 +160,9 @@ func parseJobSize(parts map[string]map[string]json.RawMessage) (jobsize.Size, er
 			cpu, memory = &out.CPULimit, &out.MemoryLimit
 		default:
 			return jobsize.Size{}, fmt.Errorf("%q is neither requests nor limits", part)
+		}
+		if parts[part] == nil {
+			return jobsize.Size{}, fmt.Errorf("%s is null, not an object of cpu and memory", part)
 		}
 		for _, name := range slices.Sorted(maps.Keys(parts[part])) {
 			var err error

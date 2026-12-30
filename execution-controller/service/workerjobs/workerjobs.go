@@ -263,6 +263,12 @@ func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deploym
 	}
 	s.deps.Logger.Error("Creating a candidate schema failed and is not tried again; its leg fails", "candidate_schema", job.CandidateSchema,
 		"release_id", job.ReleaseID, "leg", job.Gates, "tries", job.Try, "reason", reason, "message", message)
+	if reason == pkgmodel.FailureReasonOOMKilled {
+		// The leg's result carries the worker's sentence alone, as it does for a
+		// node's Job (validation.failureFields); the try's message holds the last
+		// lines of its log too.
+		message = d.Facts().Message
+	}
 	return validation.FailSchemaGate(ctx, st.Deployments, st.Outbox, st.Aggregates, d.ReleaseCheck(), model.Mode(job.Gates),
 		validation.SchemaFailure{Message: message, Reason: reason}, s.now())
 }

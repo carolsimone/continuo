@@ -92,6 +92,16 @@ func TestADependentsDropAsksForNoRoom(t *testing.T) {
 	assert.Equal(t, jobsize.Size{CPURequest: n(0), MemoryRequest: n(0), MemoryLimit: n(256 * mebibyte)}, settings().Of(drop, recipe.MaskSetupContainer))
 }
 
+// Settings with no reserved room give every Job requests of zero, its fixed
+// steps too, and keep the limits, for the worker's check Jobs, which must start
+// on a full cluster.
+func TestUnreservedSettingsAskForNoRoom(t *testing.T) {
+	check := job("images", "", model.SizeGroupValidation)
+	unreserved := settings().Unreserved()
+	assert.Equal(t, jobsize.Size{CPURequest: n(0), MemoryRequest: n(0), MemoryLimit: n(1024 * mebibyte)}, unreserved.Of(check, "validation"))
+	assert.Equal(t, jobsize.Size{CPURequest: n(0), MemoryRequest: n(0), MemoryLimit: n(256 * mebibyte)}, unreserved.Of(check, recipe.MaskSetupContainer))
+}
+
 // The settings must give every Job a CPU request, a memory request and a
 // memory limit, and no request over its limit once every value is looked up:
 // the error names the setting, the size and the values.
