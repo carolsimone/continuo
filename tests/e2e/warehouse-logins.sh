@@ -233,11 +233,12 @@ make_schemas() {
 
 case "$WAREHOUSE_ENGINE" in
   postgres) postgres_logins ;;
-  duckdb) lake_catalog ;;
+  trino) make_schemas ;;
+  duckdb)
+    lake_catalog
+    make_schemas
+    ;;
 esac
-if [ "$WAREHOUSE_ENGINE" != postgres ]; then
-  make_schemas
-fi
 
 secret_of() { # secret_of <name> <login>
   settings_of "$2" | kubectl create secret generic "$1" -n "$NAMESPACE" --from-env-file=/dev/stdin \

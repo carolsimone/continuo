@@ -45,7 +45,9 @@ the three engines at the same time, in the `empty-table-identity` job of
 
 The image starts from the runtime image that a release check runs on the engine,
 at the version the install runs (`scripts/check-validation-image-pin.sh` holds
-the two together). It adds the team's dbt and `continuo-dbt`.
+the two together). It adds the team's dbt and `continuo-dbt`. The two projects of
+the schema check test ([`tests/e2e/fixtures/schema-check`](../e2e/fixtures/schema-check/README.md))
+build on it too.
 
 ## The projects
 

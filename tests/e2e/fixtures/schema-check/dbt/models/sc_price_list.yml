@@ -4,4 +4,4 @@ models:
       contract: {enforced: true}
     columns:
       - {name: id, data_type: integer}
-      - {name: price, data_type: "decimal(5,2)"}
+      - {name: unit_price, data_type: "decimal(5,2)"}

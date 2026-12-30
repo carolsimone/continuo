@@ -12,8 +12,9 @@ name: warehouse-e2e
 #   - every night, on main;
 #   - before a release of continuo: release.yml calls it, and publishes no
 #     chart when it fails;
-#   - on a pull request that changes the test, its projects, or how the stack
-#     starts on another engine, so a case is turned on for every engine at once;
+#   - on a pull request that changes the test, its projects, their base image or
+#     a script that only prepares the warehouse, so a case is turned on for every
+#     engine at once;
 #   - by hand.
 on:
   schedule:

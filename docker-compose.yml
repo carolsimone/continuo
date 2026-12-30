@@ -173,7 +173,9 @@ services:
       - "8082:8082"   # Health check HTTP
       # Every host port this file publishes is below Linux's ephemeral range
       # (32768-60999), so an outgoing connection never holds it when compose
-      # publishes it: the gRPC ports 5005N are published on 2005N.
+      # publishes it: the gRPC ports 5005N are published on 2005N. The one
+      # exception is Trino's on a stack no script named a port for, which
+      # Docker picks (seed-load-trino).
       - "20051:50051" # gRPC
     networks:
       - default

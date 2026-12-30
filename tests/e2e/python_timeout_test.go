@@ -44,12 +44,12 @@ const (
 	// own `continuo-runtime packages` prints, given to pack with
 	// --image-packages: the image the command runs in is the image the
 	// release names. The CLI logs to stderr. $1 is the project name.
-	// --dialect postgres matches the e2e stack's warehouse engine.
+	// $2 is the e2e stack's warehouse engine.
 	packBundleScript = `set -eu
 work="$(mktemp -d)"
 tar -x -C "$work"
 continuo-runtime packages > "$work/image-packages.json"
-continuo-runtime pack "$work/contracts" --project "$1" --repo-root "$work" --image-packages "$work/image-packages.json" --dialect postgres --out "$work/odcs-bundle.json" >&2
+continuo-runtime pack "$work/contracts" --project "$1" --repo-root "$work" --image-packages "$work/image-packages.json" --dialect "$2" --out "$work/odcs-bundle.json" >&2
 cat "$work/odcs-bundle.json"`
 
 	// hashContractsScript prints the relation and content_hash of every node
@@ -121,7 +121,7 @@ func TestE2E_PythonNodeTimeout_ReachesRunControllerThroughTheRuntimeCLI(t *testi
 // package list of image.
 func packBundleWithRuntime(t *testing.T, ctx context.Context, image, project string, fixture fs.FS, root string) []byte {
 	t.Helper()
-	bundle := runRuntimeOverFixture(t, ctx, image, fixture, root, packBundleScript, project)
+	bundle := runRuntimeOverFixture(t, ctx, image, fixture, root, packBundleScript, project, getEnv("WAREHOUSE_ENGINE", "postgres"))
 	require.NotEmpty(t, bundle, "continuo-runtime pack in %s wrote no bundle", image)
 	return bundle
 }
@@ -153,10 +153,25 @@ func parseRuntimeHashes(out string) map[string]string {
 func runRuntimeOverFixture(t *testing.T, ctx context.Context, image string, fixture fs.FS, root, script string, args ...string) []byte {
 	t.Helper()
 
-	var archive bytes.Buffer
-	tw := tar.NewWriter(&archive)
 	tree, err := fs.Sub(fixture, root)
 	require.NoError(t, err)
+
+	argv := append([]string{"run", "--rm", "-i", "--entrypoint", "sh", image, "-c", script, "sh"}, args...)
+	cmd := exec.CommandContext(ctx, "docker", argv...) //nolint:gosec // script and args are test constants; image is one setup recorded in .image-digests, or one the test built
+	cmd.Stdin = tarOf(t, tree)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	require.NoError(t, cmd.Run(),
+		"continuo-runtime in %s failed (an image built on a runtime older than 0.13.0 reads no .odcs.yaml file; rebuild it with scripts/setup.sh): %s",
+		image, stderr.String())
+	return stdout.Bytes()
+}
+
+// tarOf returns every folder and file of tree as a tar archive.
+func tarOf(t *testing.T, tree fs.FS) *bytes.Buffer {
+	t.Helper()
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
 	require.NoError(t, fs.WalkDir(tree, ".", func(name string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || name == "." {
 			return walkErr
@@ -173,18 +188,9 @@ func runRuntimeOverFixture(t *testing.T, ctx context.Context, image string, fixt
 		}
 		_, err = tw.Write(body)
 		return err
-	}), "archive the fixture under %s", root)
+	}), "archive the files")
 	require.NoError(t, tw.Close())
-
-	argv := append([]string{"run", "--rm", "-i", "--entrypoint", "sh", image, "-c", script, "sh"}, args...)
-	cmd := exec.CommandContext(ctx, "docker", argv...) //nolint:gosec // script and args are test constants; image is one setup recorded in .image-digests
-	cmd.Stdin = &archive
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	require.NoError(t, cmd.Run(),
-		"continuo-runtime in %s failed (an image built on a runtime older than 0.13.0 reads no .odcs.yaml file; rebuild it with scripts/setup.sh): %s",
-		image, stderr.String())
-	return stdout.Bytes()
+	return &archive
 }
 
 // requireBundledTimeout asserts the bundle's contract at contractPath carries

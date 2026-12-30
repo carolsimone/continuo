@@ -15,7 +15,7 @@
 #             Postgres, its tables are in MinIO
 
 # The host port of seed-load-trino in an e2e stack. It is below Linux's
-# ephemeral range, like every host port docker-compose.yml publishes.
+# ephemeral range, so no outgoing connection holds it when compose publishes it.
 E2E_TRINO_HOST_PORT=28080
 
 warehouse_engine_env_file="${WAREHOUSE_ENGINE_ENV_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/.env}"

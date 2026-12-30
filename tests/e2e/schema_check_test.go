@@ -1,7 +1,6 @@
 package e2e
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"embed"
@@ -14,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -42,14 +42,20 @@ const (
 
 	schemaCheckReleaseWait  = 10 * time.Minute
 	schemaCheckScheduleWait = 10 * time.Minute
-
-	// packReleaseScript builds the odcs-bundle.json of the project $1 from the
-	// contracts and scripts of the image it runs in, as the CI of a team does.
-	packReleaseScript = `set -eu
-continuo-runtime packages > /tmp/image-packages.json
-continuo-runtime pack /app/contracts --project "$1" --repo-root /app --image-packages /tmp/image-packages.json --dialect "$ENGINE" --out /tmp/odcs-bundle.json >&2
-cat /tmp/odcs-bundle.json`
 )
+
+// schemaCheckProject is one of the two projects the test releases. kind is the
+// kind its release declares, "" for a dbt project, which declares none, and
+// repositoryID and repository are what the token of its CI says.
+type schemaCheckProject struct {
+	name, kind, repositoryID, repository string
+}
+
+// schemaCheckProjects holds the two projects by the folder of their files.
+var schemaCheckProjects = map[string]schemaCheckProject{
+	"dbt":    {schemaCheckDbtProject, "", e2eDbtRepositoryID, "carolsimone/continuo-demo"},
+	"python": {schemaCheckPythonProject, "python", e2ePyRepositoryID, "carolsimone/continuo-py-demo"},
+}
 
 //go:embed fixtures/schema-check/Dockerfile fixtures/schema-check/warehouse.py
 //go:embed fixtures/schema-check/dbt fixtures/schema-check/python fixtures/schema-check/releases
@@ -155,7 +161,7 @@ func schemaCheckCases() []schemaCheckCase {
 		{
 			name:     "node-below-too-small",
 			waitsFor: 1437,
-			outcome:  isRejected("sc_price_list", "price", "(12,2)"),
+			outcome:  isRejected("sc_price_list", "unit_price", "(12,2)"),
 		},
 		{
 			name:     "filter",
@@ -193,18 +199,21 @@ func schemaCheckCases() []schemaCheckCase {
 			waitsFor: 1439,
 			outcome:  goesLive(),
 			before: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
+				s.oldRows = s.count(t, ctx, `SELECT count(*) FROM e2e_schema.sc_payments WHERE id = 1`)
 				s.load(t, ctx, fmt.Sprintf(`UPDATE e2e_raw.schema_check_pause SET seconds = %d`, schemaCheckPauseSeconds))
 				s.oldRun = s.startSchedule(t)
 			},
 			whenLive: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
 				require.Equal(t, "running", runTaskStatus(ctx, s.clients, s.oldRun, "sc_payments"),
 					"the run of the old code is still in progress when the release goes live")
-				s.waitForGreenRun(t, ctx, s.oldRun, s.live)
+				s.waitForGreenRun(t, ctx, s.oldRun)
 				s.load(t, ctx, `UPDATE e2e_raw.schema_check_pause SET seconds = 0`,
 					`INSERT INTO e2e_raw.schema_check_payments VALUES (2, 'LONGVALUE')`)
 			},
 			afterRun: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
 				s.requireRows(t, ctx, `SELECT code FROM e2e_schema.sc_payments WHERE id = 2`, []string{"LONGVALUE"})
+				require.Equal(t, s.oldRows+2, s.count(t, ctx, `SELECT count(*) FROM e2e_schema.sc_payments WHERE id = 1`),
+					"the table keeps its rows, and the old run and the next one added one each")
 			},
 		},
 		{
@@ -212,7 +221,8 @@ func schemaCheckCases() []schemaCheckCase {
 			waitsFor: 1439,
 			outcome:  goesLive(),
 			before: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
-				s.sql(t, ctx, warehouseLoginOf(schemaCheckPythonProject),
+				// The person signs in with a login that is none of continuo's.
+				s.sql(t, ctx, "",
 					`CREATE VIEW e2e_schema.sc_fees_by_hand AS SELECT id, fee FROM e2e_schema.sc_fees`)
 				s.load(t, ctx, `INSERT INTO e2e_raw.schema_check_fees VALUES (2, 1234567.89)`)
 			},
@@ -249,7 +259,7 @@ func schemaCheckColumnsOf(engine, table string) string {
 // and their whole schedule runs green. Each case then releases one of the two
 // projects with a few files changed. After each release that goes live without
 // a warning the whole schedule runs again, and every node is green. A rejected
-// release leaves the live files as they were, and so does a case that fails.
+// release leaves the live files as they were.
 func TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -270,7 +280,7 @@ func TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand(t *testing.T) {
 		require.Equal(t, "promoted", ended.status, "the first release of the %s project: %s", part, ended.message)
 		require.Empty(t, ended.warnings, "the first release of the %s project has no warning", part)
 	}
-	s.runSchedule(t, ctx, s.live)
+	s.runSchedule(t, ctx)
 
 	for _, c := range schemaCheckCases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -315,13 +325,10 @@ func (s *schemaCheckStack) runCase(t *testing.T, ctx context.Context, c schemaCh
 		c.whenLive(t, ctx, s)
 	}
 	if len(want.says) == 0 {
-		s.runSchedule(t, ctx, files)
+		s.runSchedule(t, ctx)
 	}
 	if c.afterRun != nil {
 		c.afterRun(t, ctx, s)
-	}
-	if !t.Failed() {
-		s.live = files
 	}
 }
 
@@ -338,8 +345,10 @@ type schemaCheckStack struct {
 	// and releaseID names the last release that went live.
 	live      fstest.MapFS
 	releaseID string
-	// oldRun is a run started before a release.
-	oldRun uuid.UUID
+	// oldRun is a run started before a release, and oldRows how many rows a
+	// table had before it.
+	oldRun  uuid.UUID
+	oldRows int
 }
 
 // newSchemaCheckStack builds the image both projects build on, empties the
@@ -365,7 +374,7 @@ func newSchemaCheckStack(t *testing.T, ctx context.Context, clients *testClients
 	s.load(t, ctx,
 		`CREATE TABLE e2e_raw.schema_check_orders (id integer, country varchar(10), code varchar(10), amount decimal(12,2))`,
 		`INSERT INTO e2e_raw.schema_check_orders VALUES (1, 'DE', 'ab', 60000.00), (2, 'DE', 'cd', 60000.00), (3, 'TEST', 'ef', 1.00)`,
-		`CREATE TABLE e2e_raw.schema_check_prices (id integer, price decimal(12,2))`,
+		`CREATE TABLE e2e_raw.schema_check_prices (id integer, unit_price decimal(12,2))`,
 		`INSERT INTO e2e_raw.schema_check_prices VALUES (1, 9.99)`,
 		`CREATE TABLE e2e_raw.schema_check_hook_calls (hook varchar(20))`,
 		`CREATE TABLE e2e_raw.schema_check_payments (id integer, code varchar(10))`,
@@ -396,11 +405,10 @@ func (s *schemaCheckStack) restore(t *testing.T) {
 		schemaCheckDbtProject, schemaCheckPythonProject); err != nil {
 		t.Errorf("cleanup: delete the production pointers of the two projects: %v", err)
 	}
-	if s.engine != "postgres" {
-		return
-	}
 	s.dropTables(t, ctx)
-	restoreDefaultTopologyAfter(t, s.clients, s.releaseID)
+	if s.engine == "postgres" {
+		restoreDefaultTopologyAfter(t, s.clients, s.releaseID)
+	}
 }
 
 // overlay copies the files of folder, in the test's fixtures, into files under
@@ -461,23 +469,20 @@ type schemaCheckRelease struct {
 func (s *schemaCheckStack) release(t *testing.T, ctx context.Context, name, part string, files fstest.MapFS) schemaCheckRelease {
 	t.Helper()
 	started := time.Now()
-	project, repositoryID, repository := schemaCheckDbtProject, e2eDbtRepositoryID, "carolsimone/continuo-demo"
-	if part == "python" {
-		project, repositoryID, repository = schemaCheckPythonProject, e2ePyRepositoryID, "carolsimone/continuo-py-demo"
-	}
+	project := schemaCheckProjects[part]
 	tag := name + "-" + uuid.NewString()[:8]
 	releaseID := "e2e-sc-" + tag
-	image := "localhost:5001/" + project + ":" + tag
+	image := "localhost:5001/" + project.name + ":" + tag
 
 	dockerBuild(t, ctx, schemaCheckContext(t, files), "--build-arg", "BASE="+s.base, "--target", part, "-t", image, "-")
-	digest := pushToLocalRegistry(t, ctx, project, tag)
+	digest := pushToLocalRegistry(t, ctx, project.name, tag)
 
-	body := map[string]any{"project": project, "release_id": releaseID, "image_tag": tag, "image_digest": digest}
-	if part == "python" {
-		body["kind"], body["image_tag"] = "python", image
-		putODCSBundle(t, ctx, s.clients, project, releaseID, packRelease(t, ctx, image, project))
+	body := map[string]any{"project": project.name, "release_id": releaseID, "image_tag": tag, "image_digest": digest}
+	if project.kind == "python" {
+		body["kind"], body["image_tag"] = project.kind, image
+		putODCSBundle(t, ctx, s.clients, project.name, releaseID, packBundleWithRuntime(t, ctx, image, project.name, files, part))
 	}
-	token := mintCIToken(t, repositoryID, repository, releaseID)
+	token := mintCIToken(t, project.repositoryID, project.repository, releaseID)
 	status, answer := submitPublicRelease(t, s.clients, token, body)
 	require.Equal(t, http.StatusAccepted, status, "send the release %s: %v", releaseID, answer)
 
@@ -490,9 +495,9 @@ func (s *schemaCheckStack) release(t *testing.T, ctx context.Context, name, part
 	}, func() string { return fmt.Sprintf("the release %s has not ended: it is %s", releaseID, ended.status) })
 	ended.warnings = warningsOf(t, getPublicRelease(t, s.clients, token, releaseID))
 	t.Logf("release %s of %s ended %s after %s; message: %q; warnings: %q",
-		releaseID, project, ended.status, time.Since(started).Round(time.Second), ended.message, ended.warnings)
+		releaseID, project.name, ended.status, time.Since(started).Round(time.Second), ended.message, ended.warnings)
 	if ended.status == "promoted" {
-		s.releaseID = releaseID
+		s.live, s.releaseID = files, releaseID
 	}
 	return ended
 }
@@ -513,8 +518,9 @@ func rejectionOf(detail map[string]any) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-// warningsOf is the list of warnings in what the public API answers about a
-// release, as JSON: "" when the answer has no list or an empty one.
+// warningsOf is the list warnings of what the public API answers about a
+// release, as JSON. It is "" when the list is empty, and when the answer has no
+// such list, as an API that knows no warnings gives.
 func warningsOf(t *testing.T, release map[string]any) string {
 	t.Helper()
 	warnings, _ := release["warnings"].([]any)
@@ -535,27 +541,27 @@ func (s *schemaCheckStack) startSchedule(t *testing.T) uuid.UUID {
 }
 
 // waitForGreenRun waits until every task of the run succeeded, and requires
-// that the run has one task for each node of files.
-func (s *schemaCheckStack) waitForGreenRun(t *testing.T, ctx context.Context, runID uuid.UUID, files fstest.MapFS) {
+// that the run has one task for each node of the live projects.
+func (s *schemaCheckStack) waitForGreenRun(t *testing.T, ctx context.Context, runID uuid.UUID) {
 	t.Helper()
-	waitForTasksToSucceed(t, ctx, s.clients, runID, schemaCheckTables(files), schemaCheckScheduleWait)
+	waitForTasksToSucceed(t, ctx, s.clients, runID, schemaCheckTables(s.live), schemaCheckScheduleWait)
 	var ran []string
 	require.NoError(t, s.clients.runControllerDB.SelectContext(ctx, &ran, `SELECT table_name FROM tasks WHERE run_id = $1`, runID))
-	require.ElementsMatch(t, schemaCheckTables(files), ran, "the nodes run %s ran", runID)
+	require.ElementsMatch(t, schemaCheckTables(s.live), ran, "the nodes run %s ran", runID)
 }
 
-// runSchedule runs the whole schedule on the live release, whose files are
-// files, and requires that every node is green.
-func (s *schemaCheckStack) runSchedule(t *testing.T, ctx context.Context, files fstest.MapFS) {
+// runSchedule runs the whole schedule on the live release and requires that
+// every node is green.
+func (s *schemaCheckStack) runSchedule(t *testing.T, ctx context.Context) {
 	t.Helper()
 	waitForRunControllerToApply(t, ctx, s.clients, s.releaseID, schemaCheckSchedule, 2*time.Minute)
 	started := time.Now()
-	s.waitForGreenRun(t, ctx, s.startSchedule(t), files)
+	s.waitForGreenRun(t, ctx, s.startSchedule(t))
 	t.Logf("the whole schedule ran green in %s", time.Since(started).Round(time.Second))
 }
 
-// logsOfRelease is the text of the logs of every task run since the last
-// release went live.
+// logsOfRelease is the text of the first attempt's log of every task run since
+// the last release went live.
 func (s *schemaCheckStack) logsOfRelease(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	var tasks []uuid.UUID
@@ -563,7 +569,8 @@ func (s *schemaCheckStack) logsOfRelease(t *testing.T, ctx context.Context) stri
 		`SELECT task_id FROM tasks JOIN runs USING (run_id) WHERE runs.release_id = $1`, s.releaseID))
 	var text strings.Builder
 	for _, task := range tasks {
-		_, body := getUILog(t, ctx, s.clients, fmt.Sprintf("/api/attempts/%s/0/log", task))
+		status, body := getAttemptLog(t, ctx, s.clients, task)
+		require.Equal(t, http.StatusOK, status, "the log of task %s: %s", task, body)
 		text.WriteString(body + "\n")
 	}
 	return text.String()
@@ -580,6 +587,14 @@ func (s *schemaCheckStack) load(t *testing.T, ctx context.Context, statements ..
 func (s *schemaCheckStack) requireRows(t *testing.T, ctx context.Context, query string, rows ...[]string) {
 	t.Helper()
 	require.ElementsMatch(t, rows, s.sql(t, ctx, "", query)[0], "%s", query)
+}
+
+// count returns the one number query gives.
+func (s *schemaCheckStack) count(t *testing.T, ctx context.Context, query string) int {
+	t.Helper()
+	n, err := strconv.Atoi(s.sql(t, ctx, "", query)[0][0][0])
+	require.NoError(t, err, "%s", query)
+	return n
 }
 
 // sql runs statements in the warehouse, one after another, and returns the
@@ -600,8 +615,11 @@ func (s *schemaCheckStack) sql(t *testing.T, ctx context.Context, role string, s
 		args = append(args, "-e", setting)
 	}
 	args = append(args, s.base, "/opt/team/bin/python", "-c", string(script))
+	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // the test's own arguments
+	cmd.Stdin = bytes.NewReader(input)
+	out, err := cmd.Output()
+	require.NoError(t, err, "run %v in the warehouse: %s", statements, exitStderr(err))
 	var rows [][][]string
-	out := dockerRun(t, ctx, bytes.NewReader(input), args...)
 	require.NoError(t, json.Unmarshal(out, &rows), "the rows of %v: %s", statements, out)
 	require.Len(t, rows, len(statements), "one list of rows for each of %v", statements)
 	if asRole {
@@ -657,39 +675,9 @@ func schemaCheckContext(t *testing.T, files fstest.MapFS) *bytes.Buffer {
 	t.Helper()
 	dockerfile, err := schemaCheckRepo.ReadFile(path.Join(schemaCheckFixtures, "Dockerfile"))
 	require.NoError(t, err)
-	var archive bytes.Buffer
-	w := tar.NewWriter(&archive)
-	add := func(name string, body []byte) {
-		require.NoError(t, w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body))}))
-		_, err := w.Write(body)
-		require.NoError(t, err)
-	}
-	add("Dockerfile", dockerfile)
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		add(name, files[name].Data)
-	}
-	require.NoError(t, w.Close())
-	return &archive
-}
-
-// packRelease is the odcs-bundle.json of project, packed in its own image.
-func packRelease(t *testing.T, ctx context.Context, image, project string) []byte {
-	t.Helper()
-	return dockerRun(t, ctx, nil, "run", "--rm", "--entrypoint", "sh", image, "-c", packReleaseScript, "pack", project)
-}
-
-// dockerRun runs a docker command with input on its standard input and returns
-// its standard output. A command that fails fails the test with what it wrote
-// to its standard error.
-func dockerRun(t *testing.T, ctx context.Context, input *bytes.Reader, args ...string) []byte {
-	t.Helper()
-	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // the test's own arguments
-	if input != nil {
-		cmd.Stdin = input
-	}
-	out, err := cmd.Output()
-	require.NoError(t, err, "docker %s: %s", args[0], exitStderr(err))
-	return out
+	tree := maps.Clone(files)
+	tree["Dockerfile"] = &fstest.MapFile{Data: dockerfile}
+	return tarOf(t, tree)
 }
 
 // dockerBuild builds an image with args, reading the build context from
@@ -708,7 +696,9 @@ func dockerBuild(t *testing.T, ctx context.Context, archive *bytes.Buffer, args 
 
 // pushToLocalRegistry pushes localhost:5001/<repository>:<tag> to the local
 // registry, has the kind node pull it, so a Job does not spend its start
-// timeout on the pull, and returns the digest the registry holds it under.
+// timeout on the pull, and returns the digest the registry holds it under. The
+// image was built here, for one platform, so Docker records the digest it
+// pushed, and the node pulls by that digest.
 func pushToLocalRegistry(t *testing.T, ctx context.Context, repository, tag string) string {
 	t.Helper()
 	image := "localhost:5001/" + repository + ":" + tag

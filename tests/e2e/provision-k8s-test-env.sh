@@ -93,7 +93,7 @@ chmod 600 "${REPO_ROOT}/kubeconfig/kubeconfig.yaml"
 # The e2e workers, both tenants', with what they and their Jobs need, from
 # the one script that deploys them (deploy-worker.sh), which make e2e and CI's
 # ci-sharded run too. It needs the compose stack up, as make e2e-test does: it
-# gives each project its warehouse logins on the compose Postgres.
+# gives each project its warehouse logins on the stack's warehouse.
 log_info "Deploying the workers..."
 bash "${SCRIPT_DIR}/deploy-worker.sh" || {
     log_error "Failed to deploy the workers"

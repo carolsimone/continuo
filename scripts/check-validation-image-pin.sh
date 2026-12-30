@@ -70,13 +70,13 @@ DIGEST_SUFFIX_RE='@sha256:[0-9a-f]{64}$'
 
 # Prints file $1 with a ref that names its engine by a placeholder (<engine>,
 # ${ENGINE}, ${WAREHOUSE_ENGINE}) written as the postgres engine's.
-of_postgres() {
+engine_refs_as_postgres() {
   sed -E 's/continuo-python-runtime-(<engine>|\$\{[A-Z_]*ENGINE\}):/continuo-python-runtime-postgres:/' "$1" 2>/dev/null
 }
 
 # Prints every ref matching REF_RE in $1, one per line (possibly none).
 extract_all_refs() {
-  of_postgres "$1" | grep -oE "$REF_RE"
+  engine_refs_as_postgres "$1" | grep -oE "$REF_RE"
 }
 
 # Prints the first ref on a line of $1 that matches the extended regex $2
@@ -85,7 +85,7 @@ extract_all_refs() {
 # ghcr.io instead of from the registry kind pulls from, so the location counts
 # as having no pin.
 extract_registry_copy_ref() {
-  of_postgres "$1" | grep -E "$2" | grep -oE "localhost:5001/${REF_RE}" | head -1 | sed 's#^localhost:5001/##'
+  engine_refs_as_postgres "$1" | grep -E "$2" | grep -oE "localhost:5001/${REF_RE}" | head -1 | sed 's#^localhost:5001/##'
 }
 
 names=()
@@ -136,7 +136,7 @@ record "Makefile" "$(extract_all_refs "${REPO_ROOT}/Makefile" | head -1)"
 # scripts/setup.sh and tests/e2e/provision-k8s-test-env.sh pull and push the
 # image through push_job_images, which reads this one assignment.
 record "scripts/lib/registry.sh (VALIDATION_IMAGE_REF)" \
-  "$(of_postgres "${REPO_ROOT}/scripts/lib/registry.sh" | grep -E '^VALIDATION_IMAGE_REF=' | grep -oE "$REF_RE" | head -1)"
+  "$(engine_refs_as_postgres "${REPO_ROOT}/scripts/lib/registry.sh" | grep -E '^VALIDATION_IMAGE_REF=' | grep -oE "$REF_RE" | head -1)"
 
 # The python-node e2e fixture is a project's image: it builds FROM the same
 # runtime image and packs its contracts with that image's runtime, so it pins
@@ -164,7 +164,7 @@ record "docker-compose.yml (execution-controller VALIDATION_IMAGE)" \
 record "docker-compose.yml (worker CONTINUO_IMAGES)" \
   "$(extract_registry_copy_ref "${REPO_ROOT}/docker-compose.yml" 'CONTINUO_IMAGES=')"
 record "tests/e2e/k8s/worker-deployment.yaml (CONTINUO_IMAGES)" \
-  "$(of_postgres "${REPO_ROOT}/tests/e2e/k8s/worker-deployment.yaml" | grep -A1 -E 'name: CONTINUO_IMAGES' | grep -oE "localhost:5001/${REF_RE}" | head -1 | sed 's#^localhost:5001/##')"
+  "$(engine_refs_as_postgres "${REPO_ROOT}/tests/e2e/k8s/worker-deployment.yaml" | grep -A1 -E 'name: CONTINUO_IMAGES' | grep -oE "localhost:5001/${REF_RE}" | head -1 | sed 's#^localhost:5001/##')"
 
 # The recipe builder's tests set the validation image for every test
 # (helpers_test.go) and assert that a validation Job's main container runs it

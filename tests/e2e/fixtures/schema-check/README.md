@@ -22,8 +22,12 @@ This one runs the whole stack.
    the live files with the files of `releases/<case>` on top, in an image of its
    own.
 5. After each release that goes live without a warning, the whole schedule runs
-   again, and every node must be green. A rejected release changes nothing, and
-   neither does a case that failed: the next case starts from the files before it.
+   again, and every node must be green. A rejected release changes nothing: the
+   next case starts from the files that are live.
+
+A warning is an entry of the list `warnings` in the answer of
+`GET /api/v1/releases/{id}`. The API has no such list until #1437, so until then
+the test sees no warning.
 
 ## The cases
 
@@ -50,8 +54,8 @@ last column here.
 
 ## Run it
 
-The test runs on the engine the stack was set up for. The default is Postgres.
-On another engine, name it when you set the stack up:
+The test runs on the engine the stack was set up for. Name it when you set the
+stack up:
 
 ```bash
 WAREHOUSE_ENGINE=trino bash scripts/setup.sh    # or duckdb
@@ -61,8 +65,9 @@ bash tests/e2e/deploy-worker.sh
 docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_SchemaCheck_' /app/tests/e2e/...
 ```
 
-`setup.sh` writes the engine into `.env`, so the later commands use it too. On
-Trino and DuckDB run only this test: the SQL of every other test's project is
+`setup.sh` writes the engine into `.env`, so the later commands use it too, and
+so does the next `setup.sh` that names none. Name `postgres` to go back. On Trino
+and DuckDB run only this test: the SQL of every other test's project is
 Postgres's.
 
 | Engine | The stack's warehouse | How a Job reaches it |
@@ -74,7 +79,9 @@ Postgres's.
 In CI the test runs on Postgres with the rest of the e2e suite, on every pull
 request (`ci-sharded.yml`). `warehouse-e2e.yml` runs it on Trino and DuckDB every
 night, before a release of continuo (`release.yml`), and on a pull request that
-changes the test or how the stack starts on another engine.
+changes the test, its projects, their base image or a script that only prepares
+the warehouse (`paths` in that file). A change of the rest of the stack, such as
+`docker-compose.yml`, is tested there the next night.
 
 ## The files
 
