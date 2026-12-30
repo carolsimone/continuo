@@ -1,4 +1,4 @@
-name: schema_check
+name: schema_check_dbt
 version: '1.0.0'
 config-version: 2
 profile: schema_check
@@ -8,11 +8,11 @@ flags:
   send_anonymous_usage_stats: false
 
 models:
-  schema_check:
+  schema_check_dbt:
     +materialized: table
     +tags: ["schema-check"]
     +meta: {owner: "test", criticality: "CORE"}
 snapshots:
-  schema_check:
+  schema_check_dbt:
     +tags: ["schema-check"]
     +meta: {owner: "test", criticality: "CORE"}
