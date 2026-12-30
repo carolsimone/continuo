@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [trino, duckdb]
+        engine: [trino, duckdb, postgres]
     env:
       WAREHOUSE_ENGINE: ${{ matrix.engine }}
     steps:
