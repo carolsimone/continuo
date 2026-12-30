@@ -75,6 +75,15 @@
     "note": "Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used 1.3 GiB. Set `memory: 2Gi` on this node."
   },
   {
+    "case": "a memory peak halfway between two tenths is rounded up",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "succeeded", "started": true, "memory_limit_bytes": 2147483648, "memory_peak_bytes": 1342177280}
+    ],
+    "note": "Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used 1.3 GiB. Set `memory: 2Gi` on this node."
+  },
+  {
     "case": "every try was killed",
     "project": "ml",
     "attempts": [

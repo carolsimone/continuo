@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
@@ -131,12 +132,14 @@ func (a attemptEntry) memoryLimit() int64 {
 	return *a.Telemetry.MemoryLimitBytes
 }
 
-// memoryUsed renders an amount of memory a container used: 1.3 GiB, or 921.6 MiB below 1 GiB.
+// memoryUsed renders an amount of memory a container used: 1.3 GiB, or 921.6 MiB below 1 GiB,
+// a half rounded up as the ui does.
 func memoryUsed(bytes int64) string {
+	unit, name := float64(mib), "MiB"
 	if bytes >= gib {
-		return fmt.Sprintf("%.1f GiB", float64(bytes)/gib)
+		unit, name = gib, "GiB"
 	}
-	return fmt.Sprintf("%.1f MiB", float64(bytes)/mib)
+	return fmt.Sprintf("%.1f %s", math.Round(float64(bytes)/unit*10)/10, name)
 }
 
 // memorySetting renders bytes as the memory setting of a node takes it, a whole number of Gi
