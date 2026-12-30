@@ -53,8 +53,8 @@ func EffectiveTimeout(declaredSeconds *int, d TaskDefaults) (timeout time.Durati
 // Retryable reports whether a failed attempt of class may be followed by
 // another while its task has retries left. A task's own failure, a resource
 // kill, a platform loss and a start error can pass on the next try; a timeout
-// would take as long again and an invalid dispatch can never run, so neither
-// is retried.
+// would take as long again, and an invalid dispatch can never run or its Job can
+// get no more memory, so neither is retried.
 func Retryable(class model.FailureClass) bool {
 	switch class {
 	case model.FailureClassTask, model.FailureClassResource, model.FailureClassInfra, model.FailureClassStart:

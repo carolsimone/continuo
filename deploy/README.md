@@ -545,7 +545,8 @@ worker:
 - **It also bounds what continuo gives a task after a memory kill**
   ([What happens at the memory limit](#what-happens-at-the-memory-limit)).
 - **It does not bound your own sizes.** Those in `worker.jobSizes` and
-  `worker.projectJobSizes` may be larger.
+  `worker.projectJobSizes` may be larger. A task killed at such a size gets no more
+  memory and is not tried again, so set the maximum above your own sizes.
 - **Keep it below your largest machine.** A Job that asks for more than any
   machine has waits `execution.machineTimeoutMinutes` and then fails
   `machine_timeout`.

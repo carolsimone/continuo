@@ -1182,7 +1182,7 @@ A report is cumulative: it carries every fact execution-controller knows of the 
      `TaskGraph.Node` reads the task's node from the run's release, the next attempt is added `dispatched` under its own Job name (`ComputeJobName` at attempt n+1) and due for its first check 5 minutes later, the task becomes `dispatched` at that attempt, and a `TaskDispatched` of it is recorded with the timeout the run's release gives the node and with how many of those failed attempts ended `oom_killed` (`run.MemoryKills`), so an attempt after a memory kill gets twice the memory.
      `oom_killed_at_maximum` is of class `invalid`: its Job had the most memory a Job of the project can get, so the task fails.
      The task never shows `failed` while it has an attempt to come, nothing below it is skipped, and it keeps its node's write lease.
-   - **`failed`, final** — any other failure: class `timeout` (it would take as long again) or `invalid` (the dispatch can never run), or a retried class with the budget spent.
+   - **`failed`, final** — any other failure: class `timeout` (it would take as long again) or `invalid` (the dispatch can never run, or its Job can get no more memory), or a retried class with the budget spent.
      The task becomes `failed` and counts terminal.
      On a run whose `planned_at` is set, `TaskGraph.PendingDescendants` walks the run's release edges down from the task through pending, undispatched tasks only, `TaskCollection.MarkSkipped` sets them `skipped`, and the number it changed is added to `terminal_task_count`.
 

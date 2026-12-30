@@ -40,12 +40,17 @@ func memoryNotes(attempts []attemptEntry) []noteEntry {
 
 // memoryNote says which of the attempts of one task were killed for their memory, how much
 // the task got after that and which setting to change. It is empty when none was killed, and
-// while there is nothing to advise yet. The ui's note says the same (memory-note.ts), and
-// testdata/memory_notes.json holds the cases of both.
+// until the memory limit of an attempt after the first kill is known, unless no attempt goes
+// on. The ui's note says the same (memory-note.ts), and testdata/memory_notes.json holds the
+// cases of both.
 func memoryNote(attempts []attemptEntry) string {
 	var said []string
 	var killedAt int64
+	moreIsKnown := false
 	for _, a := range attempts {
+		if len(said) > 0 && a.memoryLimit() > 0 {
+			moreIsKnown = true
+		}
 		if a.FailureReason != reasonMemoryKill && a.FailureReason != reasonMemoryKillAtMaximum {
 			continue
 		}
@@ -69,8 +74,7 @@ func memoryNote(attempts []attemptEntry) string {
 		return ""
 	}
 
-	last := attempts[len(attempts)-1]
-	if last.goesOn() && last.memoryLimit() == 0 {
+	if attempts[len(attempts)-1].goesOn() && !moreIsKnown {
 		return ""
 	}
 	enough, known := largestNotKilled(attempts)

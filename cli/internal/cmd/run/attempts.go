@@ -141,8 +141,8 @@ Output (stdout, JSON):
   the attempts had, such as "Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used
   1.3 GiB.", and which setting to change, such as memory: 2Gi. Try 1 is attempt 0.
   Tell the user to change that setting: without it, the next run of the node starts with
-  the smaller memory again. memory_notes is omitted when there is no such task, and leaves
-  out a task whose next attempt has no memory limit yet.
+  the smaller memory again. memory_notes is omitted when it is empty. While a task goes on,
+  it has a note as soon as the memory limit of an attempt after the first kill is known.
   The output is ONE page of at most 200 attempts, in that order. total_count counts every
   attempt the filter matches: when it exceeds the length of "attempts", the list is
   truncated, so name a task-id to read one task's attempts; memory_notes then leaves out

@@ -592,7 +592,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		assert.Equal(t, []string{fmt.Sprintf("0:failed:%s:%s", model.FailureClassInvalid, model.FailureReasonOOMKilledAtMaximum)}, ended.attempts)
 		message := attemptError(t, ctx, clients, taskID, 0)
 		assert.True(t, strings.HasPrefix(message, fmt.Sprintf(
-			"the python-api Job of project %s was killed at its memory limit of %s, the maximum for the project; an admin can raise it (worker.maxJobSize)", pyE2EProject, pyAPIMemoryLimit)),
+			"the python-api Job of project %s was killed at its memory limit of %s, the most it can get; an admin can raise the maximum for the project (worker.maxJobSize)", pyE2EProject, pyAPIMemoryLimit)),
 			"the message says that no Job of the project gets more, and which setting raises it: %q", message)
 
 		limits, note := memoryOfAttempts(t, ctx, runID, taskID)

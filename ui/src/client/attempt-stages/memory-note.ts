@@ -14,13 +14,16 @@ const GIB = 2 ** 30;
 
 // memoryNote says which of the attempts of one task were killed for their memory, how much the
 // task got after that and which setting to change, with the setting between backticks. project
-// is the task's. It is empty when none was killed, and while there is nothing to advise yet.
-// The CLI's note says the same (cli/internal/cmd/run/memory_note.go), and the file
-// testdata/memory_notes.json beside it holds the cases of both.
+// is the task's. It is empty when none was killed, and until the memory limit of an attempt
+// after the first kill is known, unless no attempt goes on. The CLI's note says the same
+// (cli/internal/cmd/run/memory_note.go), and the file testdata/memory_notes.json beside it
+// holds the cases of both.
 export function memoryNote(attempts: TaskAttempt[], project: string): string {
   const said: string[] = [];
   let killedAt = 0;
+  let moreIsKnown = false;
   for (const a of attempts) {
+    if (said.length > 0 && limitOf(a) > 0) moreIsKnown = true;
     const atMaximum = a.failure_reason === MEMORY_KILL_AT_MAXIMUM;
     if (!atMaximum && a.failure_reason !== MEMORY_KILL) continue;
     const limit = limitOf(a);
@@ -34,8 +37,7 @@ export function memoryNote(attempts: TaskAttempt[], project: string): string {
   }
   if (said.length === 0) return '';
 
-  const last = attempts[attempts.length - 1];
-  if (isLiveAttempt(last) && limitOf(last) === 0) return '';
+  if (isLiveAttempt(attempts[attempts.length - 1]) && !moreIsKnown) return '';
   const enough = largestNotKilled(attempts);
   if (enough) said.push(memoryOfTry(enough));
   if (enough && limitOf(enough) > killedAt) {

@@ -156,7 +156,7 @@ func (s Settings) Of(j recipe.Job, container string) Size {
 
 // own is the size of the containers of the Job j that are not continuo's steps
 // before any memory kill: the one its key looks up, with what its node asks for.
-func (s Settings) own(j recipe.Job) Size { return s.lookup(keyOf(j)).asking(j.Asked) }
+func (s Settings) own(j recipe.Job) Size { return s.lookup(recipeKey(j)).asking(j.Asked) }
 
 // UpTo is s for the Jobs of a project whose maximum Job size is most: memory
 // kills raise a Job's memory no further.
@@ -238,14 +238,14 @@ type Key struct {
 	AtMaximum bool
 }
 
-// keyOf is the part of the Job j's key its recipe alone gives.
-func keyOf(j recipe.Job) Key {
+// recipeKey is the part of the Job j's key its recipe alone gives.
+func recipeKey(j recipe.Job) Key {
 	return Key{Project: j.Project, Group: j.SizeGroup, MemoryAsked: j.Asked.MemoryBytes > 0}
 }
 
 // KeyOf is where the sizes of the Job j come from.
 func (s Settings) KeyOf(j recipe.Job) Key {
-	k := keyOf(j)
+	k := recipeKey(j)
 	own := s.own(j)
 	if limit := own.raised(j.MemoryKills, s.mostMemory).MemoryLimit; limit != nil {
 		k.MemoryRaised = *limit > *own.MemoryLimit
@@ -289,7 +289,7 @@ func (k Key) KilledText(container, limit string) string {
 		return fmt.Sprintf("the %s step of the %s was killed at its memory limit of %s, which is fixed", container, job, limit)
 	}
 	if k.CanGetNoMore(container) {
-		return fmt.Sprintf("the %s was killed at its memory limit of %s, the maximum for the project; an admin can raise it (worker.maxJobSize)", job, limit)
+		return fmt.Sprintf("the %s was killed at its memory limit of %s, the most it can get; an admin can raise the maximum for the project (worker.maxJobSize)", job, limit)
 	}
 	if k.MemoryRaised {
 		return fmt.Sprintf("the %s was killed at its memory limit of %s, which continuo raised after an earlier memory kill; the team can ask for more (the node's memory)", job, limit)

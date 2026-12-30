@@ -307,7 +307,7 @@ func TestTheTextOfAMemoryKillNamesTheJobItsLimitAndTheSetting(t *testing.T) {
 		"memory raised after a kill": {jobsize.Key{Project: "ml", Group: model.SizeGroupPythonNode, MemoryAsked: true, MemoryRaised: true}, "python-job", "4Gi",
 			"the python-node Job of project ml was killed at its memory limit of 4Gi, which continuo raised after an earlier memory kill; the team can ask for more (the node's memory)"},
 		"at the project's maximum": {jobsize.Key{Project: "ml", Group: model.SizeGroupPythonNode, MemoryRaised: true, AtMaximum: true}, "python-job", "8Gi",
-			"the python-node Job of project ml was killed at its memory limit of 8Gi, the maximum for the project; an admin can raise it (worker.maxJobSize)"},
+			"the python-node Job of project ml was killed at its memory limit of 8Gi, the most it can get; an admin can raise the maximum for the project (worker.maxJobSize)"},
 		"one of continuo's own steps, at the project's maximum": {jobsize.Key{Project: "sales", Group: model.SizeGroupCompile, AtMaximum: true}, recipe.StageInContainer, "256Mi",
 			"the stage-in step of the compile Job of project sales was killed at its memory limit of 256Mi, which is fixed"},
 		"one of continuo's own steps": {compile, recipe.StageInContainer, "256Mi",

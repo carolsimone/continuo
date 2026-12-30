@@ -264,9 +264,14 @@ func failureReasons(ctx context.Context, tx *sqlx.Tx, tenantID string, taskID uu
 		ORDER BY attempt`, tenantID, taskID, string(run.AttemptFailed)); err != nil {
 		return nil, fmt.Errorf("read the failures of task_id %s: %w", taskID, err)
 	}
-	out := make([]model.FailureReason, len(reasons))
-	for i, r := range reasons {
+	return reasonsOf(reasons), nil
+}
+
+// reasonsOf are the stored failure reasons as the domain names them.
+func reasonsOf(stored []string) []model.FailureReason {
+	out := make([]model.FailureReason, len(stored))
+	for i, r := range stored {
 		out[i] = model.FailureReason(r)
 	}
-	return out, nil
+	return out
 }

@@ -66,7 +66,7 @@ func TestAnAttemptKilledAtItsProjectsMaximumSaysSo(t *testing.T) {
 		"twice the memory": {1, 2 * gibibyte, "2Gi", pkgmodel.WorkerEndingOutOfMemory,
 			"the dbt Job of project sales was killed at its memory limit of 2Gi, which continuo raised after an earlier memory kill; the team can ask for more (the node's memory)"},
 		"the maximum": {2, 3 * gibibyte, "3Gi", pkgmodel.WorkerEndingOutOfMemoryAtMaximum,
-			"the dbt Job of project sales was killed at its memory limit of 3Gi, the maximum for the project; an admin can raise it (worker.maxJobSize)"},
+			"the dbt Job of project sales was killed at its memory limit of 3Gi, the most it can get; an admin can raise the maximum for the project (worker.maxJobSize)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			jobs := newLimitedJobs()

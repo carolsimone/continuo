@@ -163,7 +163,7 @@ Handing one attempt of a task to the component that runs it.
 _Avoid_: send, enqueue, schedule
 
 **Failure class**:
-Why an attempt failed, in the words that decide whether it is tried again: the task's own code, resources, infrastructure, a pod that never started, a timeout, or an invalid request.
+Why an attempt failed, in the words that decide whether it is tried again: the task's own code, resources, infrastructure, a pod that never started, a timeout, or a failure that no retry can pass.
 _Avoid_: error type, failure kind
 
 **Seed reload**:

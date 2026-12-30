@@ -986,7 +986,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   A task without attempts has no expander.
   A task of which an attempt ended `oom_killed` or `oom_killed_at_maximum` has a note (`MemoryNote`): how much memory its attempts had, and which setting to change, as in ``Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used 1.3 GiB. Set `memory: 2Gi` on this node.`` or `Killed at 8 GiB, the maximum for project ml. An admin can raise it (worker.maxJobSize).`
   It stands in a row of its own under the task's row while the task's block is closed, and at the head of the block while it is open, so nobody has to open a task to see it.
-  It appears as soon as the memory limit of the attempt after the kill is known, and it stays when that attempt succeeded.
+  It appears as soon as the memory limit of the attempt after the first kill is known, and it stays from then on, whatever follows.
   The history table of a node's page shows the same note under each task it holds for.
   `memoryNote` (`src/client/attempt-stages/memory-note.ts`) writes it from the task's attempts alone; `continuo run attempts` says the same (see `components/cli.md`), and the tests of both read `cli/internal/cmd/run/testdata/memory_notes.json`.
   An expander is a button in the first cell of its row (`RowToggle`), here, on a project's header, in a node's history, in the block itself, on a line of an attempt's card and on the Remediation tab, and says what it opens (`Attempts of orders`, `Nodes of core`, `Stages of attempt 2`, `Queries of attempt 2`) and whether that is open.

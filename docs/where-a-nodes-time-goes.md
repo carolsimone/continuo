@@ -184,8 +184,8 @@ limit it had:
 memory peak 217.0 MiB of 1 GiB
 ```
 
-- **Each attempt has its own limit.** An attempt after a memory kill has twice the
-  limit of the one before, and each shows the one it ran with.
+- **Each attempt has its own limit.** An attempt after a memory kill has up to
+  twice the limit of the one before, and each shows the one it ran with.
 - **You see it while the node runs too:** `memory peak so far 217.0 MiB of 1 GiB`.
 - **When the limit is not known, the highest memory stands alone.** That is so for an
   attempt that ran before continuo set or kept memory limits.

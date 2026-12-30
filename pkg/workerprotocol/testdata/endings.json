@@ -42,8 +42,8 @@
       "at_maximum": true,
       "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
       "pods": [{"phase": "Failed", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 137, "reason": "OOMKilled", "finished_at": "2026-12-06T10:04:51Z", "memory_limit": "8Gi"}}],
-      "ending": "out_of_memory_at_maximum", "platform_text": "the dbt Job of project sales was killed at its memory limit of 8Gi, the maximum for the project; an admin can raise it (worker.maxJobSize)", "failure_reason": "oom_killed_at_maximum", "failed_container": "dbt-job",
-      "message": "the dbt Job of project sales was killed at its memory limit of 8Gi, the maximum for the project; an admin can raise it (worker.maxJobSize)"
+      "ending": "out_of_memory_at_maximum", "platform_text": "the dbt Job of project sales was killed at its memory limit of 8Gi, the most it can get; an admin can raise the maximum for the project (worker.maxJobSize)", "failure_reason": "oom_killed_at_maximum", "failed_container": "dbt-job",
+      "message": "the dbt Job of project sales was killed at its memory limit of 8Gi, the most it can get; an admin can raise the maximum for the project (worker.maxJobSize)"
     },
     {
       "name": "the stage-in step of a Job at its project's maximum Job size runs out of memory",

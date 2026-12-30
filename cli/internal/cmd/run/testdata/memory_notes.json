@@ -55,6 +55,26 @@
     "note": "Try 1 was killed at 1 GiB. Try 2 was killed at 2 GiB. Try 3 has 4 GiB. Set `memory: 4Gi` on this node."
   },
   {
+    "case": "the second try was killed too and the third has no memory limit yet",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 2147483648},
+      {"status": "dispatched"}
+    ],
+    "note": "Try 1 was killed at 1 GiB. Try 2 was killed at 2 GiB. Set `memory` on this node to more than 2 GiB."
+  },
+  {
+    "case": "the second try failed for another reason and the third has no memory limit yet",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "failed", "failure_reason": "exit_code", "started": true, "memory_limit_bytes": 2147483648, "memory_peak_bytes": 1395864371},
+      {"status": "queued"}
+    ],
+    "note": "Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used 1.3 GiB. Set `memory: 2Gi` on this node."
+  },
+  {
     "case": "every try was killed",
     "project": "ml",
     "attempts": [

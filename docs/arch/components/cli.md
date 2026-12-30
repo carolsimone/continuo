@@ -162,7 +162,8 @@ The memory limit is known from the creation of the attempt's Job on.
 A try is an attempt counted from 1.
 The advice names the limit of the attempt that succeeded, else the largest one tried; when that one was killed too, it says to set more than that.
 After a kill at the maximum of its project the note names the maximum and the admin's setting: `Killed at 8 GiB, the maximum for project ml. An admin can raise it (worker.maxJobSize).`
-There is no note while the next attempt has no known memory limit yet, for a task of which nobody told a limit (a kill at the maximum has its note then too), and for the last task of a truncated page, whose later attempts may be missing; `memory_notes` is left out when it would be empty.
+The note knows the limit alone, so it says the same of a size an admin set above the maximum.
+There is no note until the memory limit of an attempt after the first kill is known, unless no attempt goes on, for a task of which nobody told a limit (a kill at the maximum has its note then too), and for the last task of a truncated page, whose later attempts may be missing; `memory_notes` is left out when it would be empty.
 With `--human` the note stands under the last attempt of its task.
 The ui shows the same notes (`memoryNote` in `ui/src/client/attempt-stages/memory-note.ts`), and the tests of both read one list of cases, `cli/internal/cmd/run/testdata/memory_notes.json`.
 The split of the runtime, the CPU time and the memory peak come with the attempt's end: only once an attempt has ended does a `runtime` with no split read `runtime (no breakdown)`, whether its length is known or not, and only then is the line with the CPU time there, when the attempt can have got to its runtime.
