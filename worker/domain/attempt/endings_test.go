@@ -28,7 +28,10 @@ type endingsTable struct {
 	SizeGroup string `json:"size_group"`
 	Cases     []struct {
 		Name string `json:"name"`
-		Job  struct {
+		// AtMaximum is true for a Job whose memory limit is its project's maximum
+		// Job size.
+		AtMaximum bool `json:"at_maximum"`
+		Job       struct {
 			Present      bool   `json:"present"`
 			Succeeded    bool   `json:"succeeded"`
 			FailedReason string `json:"failed_reason"`
@@ -100,6 +103,8 @@ func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 	created := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	for _, c := range table.Cases {
 		t.Run(c.Name, func(t *testing.T) {
+			key := key
+			key.AtMaximum = c.AtMaximum
 			o := attempt.Observation{JobPresent: c.Job.Present, JobSucceeded: c.Job.Succeeded,
 				JobFailed: c.Job.FailedReason != "", JobFailureReason: c.Job.FailedReason}
 			var reached attempt.Reached

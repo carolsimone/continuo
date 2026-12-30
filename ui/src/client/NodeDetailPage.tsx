@@ -13,6 +13,7 @@ import type { LiveNews } from './live-output/live-output';
 import LiveOutputPanel from './live-output/LiveOutputPanel';
 import { attemptLogHref } from './attempt-log';
 import AttemptsRow from './attempt-stages/AttemptsRow';
+import { memoryNote } from './attempt-stages/memory-note';
 import { p95WholeTime, wholeMedianText } from './attempt-stages/medians';
 import StagesCard from './attempt-stages/StagesCard';
 import { SystemCells, SystemHeads } from './attempt-stages/SystemColumns';
@@ -65,9 +66,10 @@ function ImageTag({ image }: { image: string }) {
 // its attempts went, on the scale of longest, the time of the longest task of the
 // history. The date links to the task's run, above the run's schedule, as one history mixes
 // the runs of several. The rest of the row opens and closes the table of every attempt
-// beneath it, which openAttempts keeps, and medians are the node's.
-function NodeRunRow({ run: r, longest, medians, openAttempts }: {
+// beneath it, which openAttempts keeps, and medians are the node's. project is the node's.
+function NodeRunRow({ run: r, project, longest, medians, openAttempts }: {
   run: NodeRun;
+  project: string;
   longest: number;
   medians: NodeMedians | undefined;
   openAttempts: OpenAttempts;
@@ -77,13 +79,19 @@ function NodeRunRow({ run: r, longest, medians, openAttempts }: {
   const newest = latestAttempt(attempts);
   const toggle = newest && (() => openAttempts.toggleTask(r.task_id, newest.attempt));
   const isOpen = openAttempts.taskOf(r.task_id) !== undefined;
+  const note = memoryNote(attempts, project);
+  const rowClass = [
+    isOpen ? 'remediation-group--open' : '',
+    isOpen || note !== '' ? 'nodes-row--no-border' : '',
+    newest ? '' : 'nodes-row--static',
+  ].filter(Boolean).join(' ');
   const created = formatTime(r.created_at);
   const logHref = attemptLogHref(r, r.task_status === 'succeeded' || r.task_status === 'failed' || r.task_status === 'cancelled');
 
   return (
     <Fragment>
       <tr
-        className={newest ? (isOpen ? 'nodes-row--no-border remediation-group--open' : '') : 'nodes-row--static'}
+        className={rowClass}
         onClick={toggle}
       >
         <td>
@@ -115,6 +123,7 @@ function NodeRunRow({ run: r, longest, medians, openAttempts }: {
         columns={HISTORY_COLUMNS}
         liveOutput={false}
         medians={medians}
+        note={note}
       />
     </Fragment>
   );
@@ -569,7 +578,7 @@ export default function NodeDetailPage() {
                   </thead>
                   <tbody>
                     {runs.map(r => (
-                      <NodeRunRow key={r.task_id} run={r} longest={longest} medians={medians} openAttempts={openAttempts} />
+                      <NodeRunRow key={r.task_id} run={r} project={project} longest={longest} medians={medians} openAttempts={openAttempts} />
                     ))}
                   </tbody>
                 </table>

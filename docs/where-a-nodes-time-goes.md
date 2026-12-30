@@ -174,15 +174,18 @@ Kubernetes. So it is shorter.
 
 Your admin sets how much memory a node's container may use: its **memory limit**. A
 container that needs more is killed, and the attempt fails with the reason
-`oom_killed`. So an attempt shows the highest memory its container used beside the
+`oom_killed`. continuo then runs the node again with twice the memory, and tells you
+under the task which setting to change: see
+[when a node needs more memory than it has](contracts.md#when-a-node-needs-more-memory-than-it-has).
+So an attempt shows the highest memory its container used beside the
 limit it had:
 
 ```text
 memory peak 217.0 MiB of 1 GiB
 ```
 
-- **Each attempt has its own limit.** When your admin raised the limit between two
-  attempts, each shows the one it ran with.
+- **Each attempt has its own limit.** An attempt after a memory kill has twice the
+  limit of the one before, and each shows the one it ran with.
 - **You see it while the node runs too:** `memory peak so far 217.0 MiB of 1 GiB`.
 - **When the limit is not known, the highest memory stands alone.** That is so for an
   attempt that ran before continuo set or kept memory limits.

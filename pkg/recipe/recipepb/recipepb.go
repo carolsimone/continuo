@@ -24,7 +24,7 @@ func ToProto(r recipe.Recipe) *workerv1.Recipe {
 		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels, MachineTimeoutSeconds: r.Job.MachineTimeoutSeconds,
 		StartTimeoutSeconds: r.Job.StartTimeoutSeconds, DeadlineSeconds: r.Job.DeadlineSeconds, StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix,
 		Project: r.Job.Project, SizeGroup: string(r.Job.SizeGroup),
-		AskedMemoryBytes: r.Job.Asked.MemoryBytes, AskedCpuMillicores: r.Job.Asked.CPUMillicores,
+		AskedMemoryBytes: r.Job.Asked.MemoryBytes, AskedCpuMillicores: r.Job.Asked.CPUMillicores, MemoryKills: r.Job.MemoryKills,
 	}}
 	for _, c := range r.Containers {
 		pc := &workerv1.RecipeContainer{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command,
@@ -57,7 +57,7 @@ func FromProto(r *workerv1.Recipe) recipe.Recipe {
 		Name: j.GetName(), Kind: j.GetKind(), Labels: j.GetLabels(), MachineTimeoutSeconds: j.GetMachineTimeoutSeconds(),
 		StartTimeoutSeconds: j.GetStartTimeoutSeconds(), DeadlineSeconds: j.GetDeadlineSeconds(), StopOnStartError: j.GetStopOnStartError(), Fix: j.GetFix(),
 		Project: j.GetProject(), SizeGroup: model.SizeGroup(j.GetSizeGroup()),
-		Asked: model.JobAmounts{MemoryBytes: j.GetAskedMemoryBytes(), CPUMillicores: j.GetAskedCpuMillicores()},
+		Asked: model.JobAmounts{MemoryBytes: j.GetAskedMemoryBytes(), CPUMillicores: j.GetAskedCpuMillicores()}, MemoryKills: j.GetMemoryKills(),
 	}}
 	for _, c := range r.GetContainers() {
 		rc := recipe.Container{Name: c.GetName(), Init: c.GetInit(), Image: c.GetImage(), Command: c.GetCommand(),

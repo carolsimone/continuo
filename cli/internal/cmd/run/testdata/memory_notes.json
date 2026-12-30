@@ -1,0 +1,156 @@
+[
+  {
+    "case": "no attempt was killed for its memory",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "dbt_error", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "succeeded", "started": true, "memory_limit_bytes": 1073741824}
+    ],
+    "note": ""
+  },
+  {
+    "case": "the second try has no memory limit yet",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "dispatched"}
+    ],
+    "note": ""
+  },
+  {
+    "case": "the second try goes on",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "running", "started": true, "memory_limit_bytes": 2147483648}
+    ],
+    "note": "Try 1 was killed at 1 GiB. Try 2 has 2 GiB. Set `memory: 2Gi` on this node."
+  },
+  {
+    "case": "the second try succeeded",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "succeeded", "started": true, "memory_limit_bytes": 2147483648, "memory_peak_bytes": 1395864371}
+    ],
+    "note": "Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used 1.3 GiB. Set `memory: 2Gi` on this node."
+  },
+  {
+    "case": "the second try succeeded and nobody measured its memory",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 536870912},
+      {"status": "succeeded", "started": true, "memory_limit_bytes": 1073741824}
+    ],
+    "note": "Try 1 was killed at 512 MiB. Try 2 ran with 1 GiB. Set `memory: 1Gi` on this node."
+  },
+  {
+    "case": "the second try was killed too and the third goes on",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 2147483648},
+      {"status": "queued", "memory_limit_bytes": 4294967296}
+    ],
+    "note": "Try 1 was killed at 1 GiB. Try 2 was killed at 2 GiB. Try 3 has 4 GiB. Set `memory: 4Gi` on this node."
+  },
+  {
+    "case": "every try was killed",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 2147483648},
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 4294967296}
+    ],
+    "note": "Try 1 was killed at 1 GiB. Try 2 was killed at 2 GiB. Try 3 was killed at 4 GiB. Set `memory` on this node to more than 4 GiB."
+  },
+  {
+    "case": "the only try was killed at the maximum",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed_at_maximum", "started": true, "memory_limit_bytes": 8589934592}
+    ],
+    "note": "Killed at 8 GiB, the maximum for project ml. An admin can raise it (worker.maxJobSize)."
+  },
+  {
+    "case": "the second try was killed at the maximum",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 4294967296},
+      {"status": "failed", "failure_reason": "oom_killed_at_maximum", "started": true, "memory_limit_bytes": 8589934592}
+    ],
+    "note": "Try 1 was killed at 4 GiB. Try 2 was killed at 8 GiB, the maximum for project ml. An admin can raise it (worker.maxJobSize)."
+  },
+  {
+    "case": "nobody told the limit of the try killed at the maximum",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed_at_maximum", "started": true}
+    ],
+    "note": "Killed at its memory limit, the maximum for project ml. An admin can raise it (worker.maxJobSize)."
+  },
+  {
+    "case": "the second try failed for another reason and the third succeeded with the same memory",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "failed", "failure_reason": "evicted", "started": true, "memory_limit_bytes": 2147483648},
+      {"status": "succeeded", "started": true, "memory_limit_bytes": 2147483648, "memory_peak_bytes": 1395864371}
+    ],
+    "note": "Try 1 was killed at 1 GiB. Try 3 ran with 2 GiB and used 1.3 GiB. Set `memory: 2Gi` on this node."
+  },
+  {
+    "case": "the second try was stopped",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "stopped", "started": true, "memory_limit_bytes": 2147483648}
+    ],
+    "note": "Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB. Set `memory: 2Gi` on this node."
+  },
+  {
+    "case": "no machine had room for the second try",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 8589934592},
+      {"status": "failed", "failure_reason": "machine_timeout", "memory_limit_bytes": 17179869184}
+    ],
+    "note": "Try 1 was killed at 8 GiB. Set `memory` on this node to more than 8 GiB."
+  },
+  {
+    "case": "the second try succeeded with the memory the first was killed at",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1073741824},
+      {"status": "succeeded", "started": true, "memory_limit_bytes": 1073741824, "memory_peak_bytes": 966367641}
+    ],
+    "note": "Try 1 was killed at 1 GiB. Try 2 ran with 1 GiB and used 921.6 MiB. Set `memory` on this node to more than 1 GiB."
+  },
+  {
+    "case": "nobody told the limit of the killed try",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true},
+      {"status": "succeeded", "started": true, "memory_limit_bytes": 2147483648}
+    ],
+    "note": "Try 1 was killed at its memory limit. Try 2 ran with 2 GiB. Set `memory: 2Gi` on this node."
+  },
+  {
+    "case": "nobody told a limit",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true},
+      {"status": "succeeded", "started": true}
+    ],
+    "note": ""
+  },
+  {
+    "case": "a limit that is a whole number of neither unit",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1000000000},
+      {"status": "succeeded", "started": true, "memory_limit_bytes": 2000000000}
+    ],
+    "note": "Try 1 was killed at 953.7 MiB. Try 2 ran with 1907.3 MiB. Set `memory: 1908Mi` on this node."
+  }
+]

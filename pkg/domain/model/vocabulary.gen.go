@@ -577,6 +577,8 @@ const (
 	WorkerEndingKilledBySignal WorkerEnding = "killed_by_signal"
 	// WorkerEndingOutOfMemory — a container of the pod, init or main, was killed at its memory limit (OOMKilled).
 	WorkerEndingOutOfMemory WorkerEnding = "out_of_memory"
+	// WorkerEndingOutOfMemoryAtMaximum — a container of a task's pod was killed at its memory limit (OOMKilled), and that limit is the project's maximum Job size (worker.maxJobSize) or above it, so no later attempt gets more memory. A kill of one of continuo's own steps, whose limit is fixed, and one of any other Job is out_of_memory.
+	WorkerEndingOutOfMemoryAtMaximum WorkerEnding = "out_of_memory_at_maximum"
 	// WorkerEndingEvicted — the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
 	WorkerEndingEvicted WorkerEnding = "evicted"
 	// WorkerEndingNodeLost — no pod of the attempt can run again, yet the worker's last read showed how none of them ended, and the Job did not report success.
@@ -617,6 +619,7 @@ func WorkerEndings() []WorkerEnding {
 		WorkerEndingNone,
 		WorkerEndingKilledBySignal,
 		WorkerEndingOutOfMemory,
+		WorkerEndingOutOfMemoryAtMaximum,
 		WorkerEndingEvicted,
 		WorkerEndingNodeLost,
 		WorkerEndingVanished,
@@ -644,6 +647,8 @@ func (v WorkerEnding) IsValid() bool {
 	case WorkerEndingKilledBySignal:
 		return true
 	case WorkerEndingOutOfMemory:
+		return true
+	case WorkerEndingOutOfMemoryAtMaximum:
 		return true
 	case WorkerEndingEvicted:
 		return true
@@ -1669,7 +1674,7 @@ type FailureReason string
 const (
 	// FailureReasonExitCode — a container of the pod, init or main, exited with a non-zero code.
 	FailureReasonExitCode FailureReason = "exit_code"
-	// FailureReasonOOMKilled — a container of the pod, init or main, was killed at its memory limit.
+	// FailureReasonOOMKilled — a container of the pod, init or main, was killed at its memory limit. run-controller retries a task's attempt with twice the memory, up to the project's maximum Job size.
 	FailureReasonOOMKilled FailureReason = "oom_killed"
 	// FailureReasonEvicted — the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (the worker's WORKER_SCRATCH_SIZE_LIMIT); a retry that writes as much is evicted again.
 	FailureReasonEvicted FailureReason = "evicted"
@@ -1705,6 +1710,8 @@ const (
 	FailureReasonDeadlineExceeded FailureReason = "deadline_exceeded"
 	// FailureReasonDbtNothingToDo — dbt exited 0 having matched no node ("Nothing to do"), so nothing was built.
 	FailureReasonDbtNothingToDo FailureReason = "dbt_nothing_to_do"
+	// FailureReasonOOMKilledAtMaximum — a container of a task's pod was killed at its memory limit, which is the project's maximum Job size (worker.maxJobSize) or above it, so no retry gets more memory; an admin can raise the maximum.
+	FailureReasonOOMKilledAtMaximum FailureReason = "oom_killed_at_maximum"
 	// FailureReasonInvalidNodeType — the dispatch names a node type the node_type vocabulary does not declare.
 	FailureReasonInvalidNodeType FailureReason = "invalid_node_type"
 	// FailureReasonMalformedDispatch — a field of the dispatch holds a value execution-controller cannot run: an operation it does not know, no image, a Job name that is not a Kubernetes name, a timeout below one second, or a known_status other than dispatched, queued or running; or no command builds the node.
@@ -1765,6 +1772,7 @@ func FailureReasons() []FailureReason {
 		FailureReasonStartTimeout,
 		FailureReasonDeadlineExceeded,
 		FailureReasonDbtNothingToDo,
+		FailureReasonOOMKilledAtMaximum,
 		FailureReasonInvalidNodeType,
 		FailureReasonMalformedDispatch,
 		FailureReasonJobNameCollision,
@@ -1826,6 +1834,8 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonDeadlineExceeded:
 		return true
 	case FailureReasonDbtNothingToDo:
+		return true
+	case FailureReasonOOMKilledAtMaximum:
 		return true
 	case FailureReasonInvalidNodeType:
 		return true
@@ -1907,6 +1917,8 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonDeadlineExceeded:
 		return FailureClassTimeout
 	case FailureReasonDbtNothingToDo:
+		return FailureClassInvalid
+	case FailureReasonOOMKilledAtMaximum:
 		return FailureClassInvalid
 	case FailureReasonInvalidNodeType:
 		return FailureClassInvalid

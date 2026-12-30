@@ -84,6 +84,20 @@ func RetriesUsed(reasons []model.FailureReason) int32 {
 	return used
 }
 
+// MemoryKills counts the failures among reasons, the failure reasons of a task's
+// failed attempts, that were kills at the attempt's memory limit (oom_killed).
+// The task's next attempt gets twice the memory for each. An eviction is none:
+// the machine ran out, not the attempt.
+func MemoryKills(reasons []model.FailureReason) int32 {
+	var kills int32
+	for _, r := range reasons {
+		if r == model.FailureReasonOOMKilled {
+			kills++
+		}
+	}
+	return kills
+}
+
 // NextCheckAfter is how long run-controller waits, from now, before it asks
 // execution-controller about an attempt in status s that has already been
 // asked about checksSent times. An attempt still dispatched is asked about

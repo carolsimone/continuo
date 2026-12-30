@@ -519,6 +519,13 @@ message RecipeJob {
   // the two fields runs the Job with its size.
   int64 asked_memory_bytes = 11;
   int64 asked_cpu_millicores = 12;
+  // How many earlier attempts of the task, in the same run, were killed at
+  // their memory limit. The worker doubles the memory request and the memory
+  // limit of the size once for each, the asked memory included, up to the
+  // maximum Job size of its settings and never below the size itself; the CPU
+  // does not change. 0 for a task's first attempt and for every other Job. A
+  // worker that does not know this field runs the Job with its size.
+  int32 memory_kills = 13;
 }
 
 message RecipeContainer {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/carolsimone/continuo/cli/internal/config"
@@ -19,6 +20,7 @@ const attemptsPageSize = runview.PageSize
 
 type attemptEntry struct {
 	TaskID           string          `json:"task_id"`
+	ProjectName      string          `json:"project_name,omitempty"`
 	Attempt          int32           `json:"attempt"`
 	JobName          string          `json:"job_name"`
 	Status           string          `json:"status"`
@@ -36,14 +38,18 @@ type attemptEntry struct {
 	RunResultsURI    string          `json:"run_results_uri,omitempty"`
 }
 
+// statusSucceeded is the status of an attempt that succeeded, as the server names it.
+const statusSucceeded = "succeeded"
+
 // goesOn tells an attempt that has not ended.
 func (a attemptEntry) goesOn() bool {
 	return a.Status == "dispatched" || a.Status == "queued" || a.Status == "running"
 }
 
 type attemptsPayload struct {
-	Attempts   []attemptEntry `json:"attempts"`
-	TotalCount int32          `json:"total_count"`
+	Attempts    []attemptEntry `json:"attempts"`
+	MemoryNotes []noteEntry    `json:"memory_notes,omitempty"`
+	TotalCount  int32          `json:"total_count"`
 }
 
 // NewAttemptsCommand builds `continuo run attempts <run-id> [task-id]`.
@@ -56,8 +62,8 @@ func NewAttemptsCommand(factory RunClientFactory, cfg *config.Config, stdout, st
 Use when the user asks why a task failed, how often it was retried, how long an
 attempt took and where that time went (waiting for continuo, waiting for
 Kubernetes, starting dbt or Python, waiting for the warehouse, or working), how much
-CPU time and memory it used, how close it came to its memory limit, or where its logs
-and results are. "run show" gives each task's latest failure; this lists every attempt
+CPU time and memory it used, how close it came to its memory limit, how much memory a
+node needs after a memory kill, or where its logs and results are. "run show" gives each task's latest failure; this lists every attempt
 with its timings and error, and "run queries" lists the queries of one attempt.
 
 Arguments:
@@ -66,7 +72,8 @@ Arguments:
              only that task's attempts are listed. A blank value is refused.
 
 Output (stdout, JSON):
-  {"attempts":[{"task_id":string,"attempt":number,"job_name":string,"status":string,
+  {"attempts":[{"task_id":string,"project_name":string,"attempt":number,
+                "job_name":string,"status":string,
                 "failure_class":string,"failure_reason":string,"exit_code":number,
                 "dispatched_at":string,"queued_at":string,"started_at":string,
                 "finished_at":string,"execution_seconds":number,
@@ -81,6 +88,7 @@ Output (stdout, JSON):
                              "query_totals":[{"kind":string,"count":number,
                                               "milliseconds":number,"rows":number}]},
                 "error_message":string,"log_s3_key":string,"run_results_uri":string}],
+   "memory_notes":[{"task_id":string,"note":string}],
    "total_count":number}
   Attempts are ordered by task id, then attempt number (0-based). status is one of
   dispatched|queued|running|succeeded|failed|stopped. failure_class and failure_reason
@@ -126,9 +134,19 @@ Output (stdout, JSON):
   ends a container that needs more. It is known once the attempt's Job was created, also
   while the attempt goes on, and is omitted when continuo was not told it.
   telemetry is omitted for an attempt that was refused before its dispatch.
+  memory_notes has one entry for each task of which an attempt was killed for its memory
+  (failure_reason oom_killed or oom_killed_at_maximum), also when a later attempt
+  succeeded. After such a kill the task's next attempt gets twice the memory, up to the
+  maximum of its project; a kill at that maximum is not retried. note says how much memory
+  the attempts had, such as "Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used
+  1.3 GiB.", and which setting to change, such as memory: 2Gi. Try 1 is attempt 0.
+  Tell the user to change that setting: without it, the next run of the node starts with
+  the smaller memory again. memory_notes is omitted when there is no such task, and leaves
+  out a task whose next attempt has no memory limit yet.
   The output is ONE page of at most 200 attempts, in that order. total_count counts every
   attempt the filter matches: when it exceeds the length of "attempts", the list is
-  truncated, so name a task-id to read one task's attempts.
+  truncated, so name a task-id to read one task's attempts; memory_notes then leaves out
+  the last task of the page, whose later attempts may be missing.
   An unknown run, or a task the run does not have, lists nothing and exits 0.
 
 Errors:
@@ -137,7 +155,7 @@ Errors:
   internal   (exit 6)  unexpected server error`,
 		Example: "  continuo run attempts 0b6f4a52-3c1d-4d7e-9a0b-1f2e3d4c5b6a\n  continuo run attempts 0b6f4a52-3c1d-4d7e-9a0b-1f2e3d4c5b6a 7c9e6679-7425-40de-944b-e07fc1f90ae7",
 		Annotations: map[string]string{
-			"output_schema": `{"attempts":[{"task_id":"string","attempt":"number","job_name":"string","status":"string","failure_class":"string","failure_reason":"string","exit_code":"number","dispatched_at":"string","queued_at":"string","started_at":"string","finished_at":"string","execution_seconds":"number","telemetry":{"stages":[{"stage":"string","state":"string","milliseconds":"number"}],"whole_milliseconds":"number","task_ready_at":"string","job_created_at":"string","pod_has_machine_at":"string","main_container_started_at":"string","code_started_at":"string","runtime_exited_at":"string","end_recorded_at":"string","pod_name":"string","machine_name":"string","cpu_time_milliseconds":"number","memory_peak_bytes":"number","memory_limit_bytes":"number","query_totals":[{"kind":"string","count":"number","milliseconds":"number","rows":"number"}]},"error_message":"string","log_s3_key":"string","run_results_uri":"string"}],"total_count":"number"}`,
+			"output_schema": `{"attempts":[{"task_id":"string","project_name":"string","attempt":"number","job_name":"string","status":"string","failure_class":"string","failure_reason":"string","exit_code":"number","dispatched_at":"string","queued_at":"string","started_at":"string","finished_at":"string","execution_seconds":"number","telemetry":{"stages":[{"stage":"string","state":"string","milliseconds":"number"}],"whole_milliseconds":"number","task_ready_at":"string","job_created_at":"string","pod_has_machine_at":"string","main_container_started_at":"string","code_started_at":"string","runtime_exited_at":"string","end_recorded_at":"string","pod_name":"string","machine_name":"string","cpu_time_milliseconds":"number","memory_peak_bytes":"number","memory_limit_bytes":"number","query_totals":[{"kind":"string","count":"number","milliseconds":"number","rows":"number"}]},"error_message":"string","log_s3_key":"string","run_results_uri":"string"}],"memory_notes":[{"task_id":"string","note":"string"}],"total_count":"number"}`,
 			"exit_codes":    `[0,2,5,6]`,
 		},
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -190,6 +208,7 @@ func toAttemptsPayload(resp *runv1.ListRunAttemptsResponse) attemptsPayload {
 	for _, a := range resp.GetAttempts() {
 		p.Attempts = append(p.Attempts, attemptEntry{
 			TaskID:           a.GetTaskId(),
+			ProjectName:      a.GetProjectName(),
 			Attempt:          a.GetAttempt(),
 			JobName:          a.GetJobName(),
 			Status:           a.GetStatus(),
@@ -207,17 +226,30 @@ func toAttemptsPayload(resp *runv1.ListRunAttemptsResponse) attemptsPayload {
 			RunResultsURI:    a.GetRunResultsUri(),
 		})
 	}
+	p.MemoryNotes = memoryNotes(wholeTasks(p))
 	return p
+}
+
+// wholeTasks are the attempts of p without those of its last task when p is truncated: the
+// rest of that task's attempts may be on the next page.
+func wholeTasks(p attemptsPayload) []attemptEntry {
+	n := len(p.Attempts)
+	if n == 0 || int(p.TotalCount) <= n {
+		return p.Attempts
+	}
+	last := p.Attempts[n-1].TaskID
+	return p.Attempts[:slices.IndexFunc(p.Attempts, func(a attemptEntry) bool { return a.TaskID == last })]
 }
 
 // humanAttempts writes one line per attempt to w, and under it where its time
 // went, what its main container used and might use, its queries added up and where
-// its pod ran.
+// its pod ran. The memory note of a task follows its last attempt.
 func humanAttempts(w io.Writer, p attemptsPayload) error {
 	if _, err := fmt.Fprintf(w, "%d of %d attempts\n", len(p.Attempts), p.TotalCount); err != nil {
 		return err
 	}
-	for _, a := range p.Attempts {
+	notes := p.MemoryNotes
+	for i, a := range p.Attempts {
 		line := fmt.Sprintf("  %s  attempt %d  %s", a.TaskID, a.Attempt, a.Status)
 		if a.FailureClass != "" {
 			line += fmt.Sprintf("  %s %s", a.FailureClass, a.FailureReason)
@@ -226,6 +258,11 @@ func humanAttempts(w io.Writer, p attemptsPayload) error {
 			for _, l := range a.Telemetry.lines(a.goesOn()) {
 				line += "\n    " + l
 			}
+		}
+		endsTask := i == len(p.Attempts)-1 || p.Attempts[i+1].TaskID != a.TaskID
+		if endsTask && len(notes) > 0 && notes[0].TaskID == a.TaskID {
+			line += fmt.Sprintf("\n  %s  %s", a.TaskID, notes[0].Note)
+			notes = notes[1:]
 		}
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err

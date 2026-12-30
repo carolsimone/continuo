@@ -76,6 +76,7 @@ func TestDispatchProblem(t *testing.T) {
 		"no timeout":           {func(c *command.DeployTask) { c.TimeoutSeconds = 0 }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 		"memory below zero":    {func(c *command.DeployTask) { c.Asked.MemoryBytes = -1 }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 		"CPU below zero":       {func(c *command.DeployTask) { c.Asked.CPUMillicores = -1 }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
+		"memory kills below 0": {func(c *command.DeployTask) { c.MemoryKills = -1 }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 		"unknown operation":    {func(c *command.DeployTask) { c.Operation = "seed_everything" }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 	} {
 		cmd := validDispatch()

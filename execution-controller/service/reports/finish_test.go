@@ -54,6 +54,9 @@ func TestFailureMessage_AMemoryKillComesBeforeTheLogsMessage(t *testing.T) {
 	f := model.AttemptFacts{Reason: pkgmodel.FailureReasonOOMKilled, Message: killed, LogMessage: "12:04:03  1 of 1 START sql table model"}
 	assert.Equal(t, killed+"\n12:04:03  1 of 1 START sql table model", FailureMessage(f, 4096))
 
+	f.Reason = pkgmodel.FailureReasonOOMKilledAtMaximum
+	assert.Equal(t, killed+"\n12:04:03  1 of 1 START sql table model", FailureMessage(f, 4096), "a kill at the project's maximum too")
+
 	f.LogMessage = ""
 	assert.Equal(t, killed, FailureMessage(f, 4096), "an attempt with no log says it alone")
 }

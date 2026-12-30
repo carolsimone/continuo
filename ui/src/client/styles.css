@@ -1878,6 +1878,14 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 /* In a node's history the words of the first cell start further left: 8px, 12px of chevron
    and its 8px gap. */
 .times-table > tbody > tr.remediation-group__body > td { padding: 0 8px 12px 28px; }
+/* What a memory kill of a task led to: a line under the task's row, or on top of its attempts
+   while they are open, which starts where the words of the row do. */
+.nodes-table tbody tr.memory-note-row > td { padding: 7px 14px 9px 34px; }
+.times-table > tbody > tr.memory-note-row > td { padding: 7px 8px 9px 28px; }
+.memory-note { display: flex; align-items: baseline; gap: 8px; }
+.memory-note__text { margin: 0; font-size: 12px; line-height: 1.5; color: #475569; }
+.memory-note__text code { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 11.5px; color: #1e293b; white-space: nowrap; }
+.run-attempts > .memory-note { padding: 8px 12px 2px; }
 .remediation-tries, .run-attempts {
   background: #f8fafc;
   border-left: 3px solid #c7d2fe;

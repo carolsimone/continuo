@@ -126,7 +126,7 @@ settings are optional:
 
 | Setting | What it does | Values |
 |---|---|---|
-| `memory` | The memory kept free for the Job, and the most it may use. A Job that uses more is killed. | A whole number of `Mi` or `Gi`, from `64Mi` to `1Ti` (`1024Gi`) |
+| `memory` | The memory kept free for the Job, and the most it may use. A Job that uses more is killed, and [runs again with twice the memory](#when-a-node-needs-more-memory-than-it-has). | A whole number of `Mi` or `Gi`, from `64Mi` to `1Ti` (`1024Gi`) |
 | `cpu` | The CPU kept free for the Job. The Job may use more while nobody else needs it. | A number of cores with at most three decimals (`2`, `0.5`), or thousandths of a core (`500m`), from `50m` to `64` |
 
 In a Python contract they are two properties:
@@ -178,6 +178,30 @@ What follows from it:
 - When the admin raises the maximum, send the same release again. When they
   lower it below what a live node asks for, the node's next task fails, and its
   message says the same.
+
+### When a node needs more memory than it has
+
+When a node's task is killed for its memory, continuo runs it again with twice
+the memory. It doubles the memory after each such kill, as long as the task has
+retries left, up to the most your platform team allows for the project. With the
+default of two retries, a node of `1Gi` gets `2Gi` and then `4Gi`.
+
+This only helps the run that goes on. The next run starts with the node's own size
+again and is killed again first. So the run page, the node page and `continuo run
+attempts` tell you what to set, also when the task succeeded in the end:
+
+> Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used 1.3 GiB. Set
+> `memory: 2Gi` on this node.
+
+A task that was killed with the most memory its project can get is not run again.
+Its admin can raise the maximum:
+
+> Killed at 8 GiB, the maximum for project ml. An admin can raise it
+> (worker.maxJobSize).
+
+A task that failed for another reason runs again with the same memory. A release
+check does not run a killed Job again: the release is rejected as
+`job_out_of_memory`.
 
 ## What continuo fills in
 

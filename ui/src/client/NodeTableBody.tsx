@@ -13,6 +13,7 @@ import {
 } from './detail-page-helpers';
 import { attemptLogHref } from './attempt-log';
 import AttemptsRow from './attempt-stages/AttemptsRow';
+import { memoryNote } from './attempt-stages/memory-note';
 import { TaskTime } from './attempt-stages/TimeCell';
 import { longestOf, runtimeName } from './attempt-stages/stages';
 import type { OpenAttempts } from './attempt-stages/useOpenAttempts';
@@ -157,11 +158,13 @@ export default function NodeTableBody({
                 const expandable = openAttempts !== undefined && latest !== undefined;
                 const toggle = expandable ? () => openAttempts.toggleTask(task.task_id, latest.attempt) : undefined;
                 const isOpen = expandable && openAttempts.taskOf(task.task_id) !== undefined;
+                const note = expandable ? memoryNote(attempts, task.project_name) : '';
                 const rowClass = [
                   isSelected ? 'nodes-row--selected' : '',
                   !isSelected && isRunning ? 'nodes-row--active' : '',
                   expandable ? 'remediation-group' : '',
-                  isOpen ? 'remediation-group--open nodes-row--no-border' : '',
+                  isOpen ? 'remediation-group--open' : '',
+                  isOpen || note !== '' ? 'nodes-row--no-border' : '',
                   !interactive && !expandable ? 'nodes-row--static' : '',
                 ].filter(Boolean).join(' ');
 
@@ -246,6 +249,7 @@ export default function NodeTableBody({
                         openAttempts={openAttempts}
                         columns={COLUMNS}
                         liveOutput
+                        note={note}
                       />
                     )}
                   </Fragment>

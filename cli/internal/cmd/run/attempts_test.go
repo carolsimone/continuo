@@ -19,7 +19,7 @@ func attemptsFake() *fakeRunClient {
 	return &fakeRunClient{attemptPgs: []*runv1.ListRunAttemptsResponse{{
 		TotalCount: 4,
 		Attempts: []*runv1.TaskAttempt{{
-			TaskId: testTaskID, Attempt: 0, JobName: "job-0", Status: "failed", FailureClass: "task",
+			TaskId: testTaskID, ProjectName: "sales", Attempt: 0, JobName: "job-0", Status: "failed", FailureClass: "task",
 			FailureReason: "dbt_error", ExitCode: 2, DispatchedAt: ts(2026, 10, 27, 9, 0), QueuedAt: ts(2026, 10, 27, 9, 1),
 			StartedAt: ts(2026, 10, 27, 9, 2), FinishedAt: ts(2026, 10, 27, 9, 3), ExecutionSeconds: 61.5,
 			ErrorMessage: "boom", LogS3Key: "logs/x", RunResultsUri: "results/x",
@@ -294,7 +294,10 @@ func TestRunAttempts_AnEmptyRunPrintsAnEmptyListNotNull(t *testing.T) {
 }
 
 func TestRunAttempts_OutputMatchesItsSchema(t *testing.T) {
-	stdout, _, exit := execute(t, NewAttemptsCommand, attemptsFake(), testRunID)
+	fake := attemptsFake()
+	killed := noteNamed(t, "the only try was killed at the maximum").attemptsOf("55555555-5555-4555-8555-555555555555")
+	fake.attemptPgs[0].Attempts = append(fake.attemptPgs[0].Attempts, killed...)
+	stdout, _, exit := execute(t, NewAttemptsCommand, fake, testRunID)
 	require.Equal(t, 0, exit)
 
 	cmd := NewAttemptsCommand(nil, &config.Config{}, nil, nil)

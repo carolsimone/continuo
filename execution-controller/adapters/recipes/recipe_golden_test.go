@@ -151,6 +151,19 @@ func TestTheRecipeOfEachDbtTaskIsItsGoldenRecipe(t *testing.T) {
 	}
 }
 
+// The recipe of a task's attempt says how many attempts before it were killed
+// for their memory, whatever the node runs, and names no amount of memory for
+// it: the worker works the amount out.
+func TestATasksRecipeSaysHowManyAttemptsWereKilledForTheirMemory(t *testing.T) {
+	for name, spec := range map[string]deploy.JobSpec{"dbt": goldenDbtRun(t), "python": goldenPythonRun(t)} {
+		spec.MemoryKills = 2
+		plan, err := goldenBuilder().TaskRecipe(spec)
+		require.NoError(t, err, name)
+		assert.Equal(t, int32(2), plan.Recipe.Job.MemoryKills, name)
+		assert.Zero(t, plan.Recipe.Job.Asked, name)
+	}
+}
+
 // The recipe of each Python kind is its golden recipe, which the worker turns
 // into a Job.
 func TestTheRecipeOfEachPythonKindIsItsGoldenRecipe(t *testing.T) {

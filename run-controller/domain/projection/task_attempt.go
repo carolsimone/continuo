@@ -16,6 +16,8 @@ import (
 // of a task that was never dispatched. A fact not reported yet is nil.
 type TaskAttempt struct {
 	TaskID uuid.UUID
+	// ProjectName is the project of the task.
+	ProjectName string
 	// Attempt is the 0-based attempt number.
 	Attempt int
 	JobName string

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useEffect } from 'react';
-import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
+import { render, cleanup, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useLocation, useNavigate, useParams } from 'react-router';
 import NodeDetailPage from '../../src/client/NodeDetailPage';
@@ -1790,6 +1790,27 @@ describe("NodeDetailPage — where the time of each attempt went", () => {
 
     fireEvent.click(row);
     expect(container.querySelector('.run-attempts')).toBeNull();
+  });
+
+  it('says under a run what a memory kill of its task led to, also when the task succeeded', async () => {
+    const limit = (memory_limit_bytes: number, over: Partial<AttemptTelemetry> = {}) => ({ ...EVERY_STAGE_KNOWN, memory_limit_bytes, ...over });
+    serve(mkRun({ attempt: 1, attempts: [
+      anAttempt({ status: 'failed', failure_class: 'resource', failure_reason: 'oom_killed', started_at: '2026-05-10T10:00:05Z', telemetry: limit(2 ** 30) }),
+      anAttempt({ attempt: 1, started_at: '2026-05-10T10:01:05Z', telemetry: limit(2 ** 31, { memory_peak_bytes: 1.3 * 2 ** 30 }) }),
+    ] }));
+    renderPage();
+    const row = await rowOf('Cron run');
+    expect(row.nextElementSibling!.textContent)
+      .toBe('memoryTry 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used 1.3 GiB. Set memory: 2Gi on this node.');
+
+    cleanup();
+    serve(mkRun({ task_status: 'failed', attempts: [
+      anAttempt({ status: 'failed', failure_class: 'invalid', failure_reason: 'oom_killed_at_maximum', started_at: '2026-05-10T10:00:05Z', telemetry: limit(2 ** 33) }),
+    ] }));
+    renderPage();
+    // The node page is of project svc.
+    expect((await rowOf('Cron run')).nextElementSibling!.textContent)
+      .toBe('memoryKilled at 8 GiB, the maximum for project svc. An admin can raise it (worker.maxJobSize).');
   });
 
   it('stays a table row with cells, and opens from a button in its first cell', async () => {

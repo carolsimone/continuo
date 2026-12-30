@@ -793,7 +793,7 @@ describe('proto wire: run.proto', () => {
   it('ListRunAttempts response decodes every attempt', () => {
     const method = runMethod('ListRunAttempts');
     const attempt = {
-      task_id: 'task-1', attempt: 2, job_name: 'core-sales-orders-2', status: 'failed',
+      task_id: 'task-1', project_name: 'core', attempt: 2, job_name: 'core-sales-orders-2', status: 'failed',
       failure_class: 'user_code', failure_reason: 'compile_error', exit_code: 1,
       dispatched_at: { seconds: '100', nanos: 0 },
       queued_at: { seconds: '101', nanos: 0 },

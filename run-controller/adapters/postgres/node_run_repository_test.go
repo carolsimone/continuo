@@ -310,6 +310,7 @@ func TestNodeRunRepository_List_CarriesTheLatestAttemptsFacts(t *testing.T) {
 	assert.Equal(t, 1, gotX[0].Attempt)
 	latestX := gotX[0].LatestAttempt()
 	require.NotNil(t, latestX)
+	assert.Equal(t, svc, latestX.ProjectName)
 	assert.Equal(t, 1, latestX.Attempt)
 	require.NotNil(t, latestX.LogS3Key)
 	assert.Equal(t, logB, *latestX.LogS3Key)

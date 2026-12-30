@@ -225,7 +225,7 @@ func (f *fakeJobs) print(pod string, c attempt.Container, log string) {
 	}
 }
 
-func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (held ports.HeldJob, adopted bool, err error) {
+func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt, most pkgmodel.JobAmounts) (held ports.HeldJob, adopted bool, err error) {
 	f.mu.Lock()
 	delay := f.createDelay
 	f.mu.Unlock()
@@ -268,10 +268,20 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 	for _, out := range r.Outputs {
 		outputs = append(outputs, recipe.File{ID: out.ID, Optional: out.Optional, StampName: out.StampName, Archive: out.Archive})
 	}
+	// The Job's memory is worked out as the adapter works it out, from a size
+	// whose limit is memoryLimit.
+	var size jobsize.Size
+	if f.memoryLimit > 0 {
+		size.MemoryLimit = &f.memoryLimit
+	}
+	sizes, limit := jobsize.Settings{Default: size}.UpTo(most), int64(0)
+	if raised := sizes.Of(r.Job, "").MemoryLimit; raised != nil {
+		limit = *raised
+	}
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Task: task, Intent: intent, CreatedAt: time.Now(),
 		Limits:           attempt.LimitsOf(r.Job),
-		SizeKey:          jobsize.KeyOf(r.Job),
-		MemoryLimitBytes: f.memoryLimit,
+		SizeKey:          sizes.KeyOf(r.Job),
+		MemoryLimitBytes: limit,
 		StopOnStartError: r.Job.StopOnStartError, Inputs: inputs, Outputs: outputs}, live: attempt.Observation{JobPresent: true}, copied: attempt.Observation{JobPresent: true}}
 	return f.jobs[name].held, false, nil
 }

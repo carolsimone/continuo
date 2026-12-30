@@ -56,10 +56,10 @@ type attemptReadRow struct {
 	attemptTelemetryRow
 }
 
-// taskAttempt is the attempt the row holds, one of the task taskID; refused is
-// true when that task was never dispatched. A row that holds no attempt is an
-// error.
-func (r attemptReadRow) taskAttempt(taskID uuid.UUID, refused bool) (projection.TaskAttempt, error) {
+// taskAttempt is the attempt the row holds, one of the task taskID of the project
+// projectName; refused is true when that task was never dispatched. A row that holds
+// no attempt is an error.
+func (r attemptReadRow) taskAttempt(taskID uuid.UUID, projectName string, refused bool) (projection.TaskAttempt, error) {
 	if r.Attempt == nil || r.JobName == nil || r.Status == nil || r.DispatchedAt == nil {
 		return projection.TaskAttempt{}, fmt.Errorf("read an attempt of task %s: the row holds none", taskID)
 	}
@@ -72,7 +72,7 @@ func (r attemptReadRow) taskAttempt(taskID uuid.UUID, refused bool) (projection.
 		return projection.TaskAttempt{}, fmt.Errorf("read attempt %d of task %s: %w", *r.Attempt, taskID, err)
 	}
 	return projection.TaskAttempt{
-		TaskID: taskID, Attempt: *r.Attempt, JobName: *r.JobName, Status: *r.Status, Refused: refused,
+		TaskID: taskID, ProjectName: projectName, Attempt: *r.Attempt, JobName: *r.JobName, Status: *r.Status, Refused: refused,
 		FailureClass: r.FailureClass, FailureReason: r.FailureReason, ExitCode: r.ExitCode,
 		DispatchedAt: *r.DispatchedAt, EndRecordedAt: r.endRecordedAt(),
 		QueuedAt: r.QueuedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Telemetry: telemetry,
@@ -93,8 +93,9 @@ func (r attemptReadRow) endRecordedAt() *time.Time {
 
 // runAttemptRow is one attempt of a run and its task.
 type runAttemptRow struct {
-	TaskID  uuid.UUID `db:"task_id"`
-	Refused bool      `db:"refused"`
+	TaskID      uuid.UUID `db:"task_id"`
+	ProjectName string    `db:"project_name"`
+	Refused     bool      `db:"refused"`
 	attemptReadRow
 }
 
@@ -117,12 +118,12 @@ func (r *TaskAttemptReadRepository) ListRunAttempts(
 	var rows []runAttemptRow
 	if err := r.db.SelectContext(ctx, &rows, `
 		WITH a AS (
-			SELECT a.tenant_id, a.task_id, t.dispatched_at IS NULL AS refused,
+			SELECT a.tenant_id, a.task_id, t.project_name, t.dispatched_at IS NULL AS refused,
 			       `+attemptReadColumns+filter+`
 			ORDER BY a.task_id, a.attempt
 			LIMIT $4 OFFSET $5
 		)
-		SELECT a.task_id, a.refused,
+		SELECT a.task_id, a.project_name, a.refused,
 		       `+attemptReadColumns+`,
 		       `+attemptTelemetryColumns+`
 		FROM a `+attemptTelemetryJoin+`
@@ -132,7 +133,7 @@ func (r *TaskAttemptReadRepository) ListRunAttempts(
 
 	out := make([]projection.TaskAttempt, 0, len(rows))
 	for _, row := range rows {
-		attempt, err := row.taskAttempt(row.TaskID, row.Refused)
+		attempt, err := row.taskAttempt(row.TaskID, row.ProjectName, row.Refused)
 		if err != nil {
 			return nil, 0, err
 		}

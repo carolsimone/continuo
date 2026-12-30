@@ -259,7 +259,8 @@ const NAMES_ITS_IMAGE = 'project-py.analytics.py_daily_kpis';
 export const imageTagOf = (nodeId: string): string =>
   nodeId === NAMES_ITS_IMAGE ? 'ghcr.io/acme/analytics-platform/py-daily-kpis:1.14.2' : 'mock-1';
 
-// The memory a main container may use, and how long the mock's install keeps query lists.
+// The memory the main container of a first attempt may use, and how long the mock's install
+// keeps query lists.
 const MEMORY_LIMIT_BYTES = 2048 * MIB;
 const QUERY_LISTS_KEPT_MS = 7 * DAY;
 
@@ -304,9 +305,10 @@ function usesOf(nodeId: string, nodeType: NodeType, lengths: Record<AttemptStage
 }
 
 // buildAttempt gives one attempt of a node in a run its times: readyAt is when its task was
-// ready to be dispatched, or, for a later attempt, when the one before it ended.
+// ready to be dispatched, or, for a later attempt, when the one before it ended. memoryKills
+// is how many attempts before it were killed for their memory: each doubles its memory limit.
 function buildAttempt(
-  runId: string, nodeId: string, nodeType: NodeType, attempt: number, readyAt: number, now: number, how: AttemptCase,
+  runId: string, nodeId: string, nodeType: NodeType, attempt: number, memoryKills: number, readyAt: number, now: number, how: AttemptCase,
 ): MockAttempt {
   const lengths = stageLengths(nodeId, runId);
   const split = !how.current && !how.unknown && nodeId !== ON_DBT_V2;
@@ -350,7 +352,7 @@ function buildAttempt(
       machine_name: hasMachine ? `worker-${1 + (lengths.runtime % 3)}` : '',
       ...(measured ? usesOf(nodeId, nodeType, lengths, how) : { cpu_time_milliseconds: null, memory_peak_bytes: null }),
       // The worker tells the limit once it has created the attempt's Job.
-      memory_limit_bytes: reached.includes('kubernetes_wait') && !unknown('continuo_wait') ? MEMORY_LIMIT_BYTES : null,
+      memory_limit_bytes: reached.includes('kubernetes_wait') && !unknown('continuo_wait') ? MEMORY_LIMIT_BYTES * 2 ** memoryKills : null,
     },
     query_list: queryListOf(how, split, finishedAt, now),
     queries: split ? buildQueries(
@@ -406,7 +408,8 @@ function buildRun(
     const next = (how: AttemptCase) => {
       const last = attempts[attempts.length - 1];
       const readyAt = last ? endOf(last) : created.getTime() + i * 5_000;
-      attempts.push(buildAttempt(runId, nodeId, types.get(nodeId)!, attempts.length, readyAt, now, how));
+      const memoryKills = attempts.filter((a) => a.failure_reason === 'oom_killed').length;
+      attempts.push(buildAttempt(runId, nodeId, types.get(nodeId)!, attempts.length, memoryKills, readyAt, now, how));
     };
     if (status === 'succeeded') {
       next({ status: 'succeeded', unknown: oldest ? NOTHING_KEPT : undefined });

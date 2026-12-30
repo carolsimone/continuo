@@ -39,9 +39,11 @@ type DeployTaskDTO struct {
 	// MemoryBytes and CPUMillicores are the memory and the CPU the node asks
 	// for, stored so the attempt's recipe, written only once the attempt has
 	// Job capacity, names them.
-	MemoryBytes   int64  `json:"memory_bytes,omitempty"`
-	CPUMillicores int64  `json:"cpu_millicores,omitempty"`
-	ContentHash   string `json:"content_hash,omitempty"`
+	MemoryBytes   int64 `json:"memory_bytes,omitempty"`
+	CPUMillicores int64 `json:"cpu_millicores,omitempty"`
+	// MemoryKills is stored for the same reason: the attempt's recipe names it.
+	MemoryKills int32  `json:"memory_kills,omitempty"`
+	ContentHash string `json:"content_hash,omitempty"`
 	// DependentsCheck is stored in the shape the dispatch carried it, so a Job
 	// created or adopted after a restart still runs the check.
 	DependentsCheck *pkgevents.DependentsCheck `json:"dependents_check,omitempty"`
@@ -78,6 +80,7 @@ func DeployTaskFromDomain(c command.DeployTask) DeployTaskDTO {
 		TimeoutSeconds:  c.TimeoutSeconds,
 		MemoryBytes:     c.Asked.MemoryBytes,
 		CPUMillicores:   c.Asked.CPUMillicores,
+		MemoryKills:     c.MemoryKills,
 		ContentHash:     c.ContentHash,
 		DependentsCheck: pkgevents.DependentsCheckOf(c.DependentsCheck),
 
@@ -108,6 +111,7 @@ func (d DeployTaskDTO) ToDomain() command.DeployTask {
 		Operation:       d.Operation,
 		TimeoutSeconds:  d.TimeoutSeconds,
 		Asked:           pkgmodel.JobAmounts{MemoryBytes: d.MemoryBytes, CPUMillicores: d.CPUMillicores},
+		MemoryKills:     d.MemoryKills,
 		ContentHash:     d.ContentHash,
 		DependentsCheck: d.DependentsCheck.ToDomain(),
 

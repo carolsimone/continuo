@@ -167,13 +167,14 @@ var refusalReasons = map[pkgmodel.WorkerRefusal]pkgmodel.FailureReason{
 // leave the reason to the exit code, and stopped makes the attempt stopped
 // (stoppedByWorker).
 var classifiedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
-	pkgmodel.WorkerEndingNone:             "",
-	pkgmodel.WorkerEndingKilledBySignal:   "",
-	pkgmodel.WorkerEndingStopped:          "",
-	pkgmodel.WorkerEndingOutOfMemory:      pkgmodel.FailureReasonOOMKilled,
-	pkgmodel.WorkerEndingEvicted:          pkgmodel.FailureReasonEvicted,
-	pkgmodel.WorkerEndingDeadlineExceeded: pkgmodel.FailureReasonDeadlineExceeded,
-	pkgmodel.WorkerEndingNodeLost:         pkgmodel.FailureReasonNodeLost,
+	pkgmodel.WorkerEndingNone:                 "",
+	pkgmodel.WorkerEndingKilledBySignal:       "",
+	pkgmodel.WorkerEndingStopped:              "",
+	pkgmodel.WorkerEndingOutOfMemory:          pkgmodel.FailureReasonOOMKilled,
+	pkgmodel.WorkerEndingOutOfMemoryAtMaximum: pkgmodel.FailureReasonOOMKilledAtMaximum,
+	pkgmodel.WorkerEndingEvicted:              pkgmodel.FailureReasonEvicted,
+	pkgmodel.WorkerEndingDeadlineExceeded:     pkgmodel.FailureReasonDeadlineExceeded,
+	pkgmodel.WorkerEndingNodeLost:             pkgmodel.FailureReasonNodeLost,
 }
 
 // ReasonOfEnding returns the failure reason the worker's ending e stands
@@ -257,7 +258,8 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 	r.fileFacts(&f)
 	// Of a container killed at its memory limit Kubernetes says only OOMKilled;
 	// the worker names the Job, the limit and the setting that raises it.
-	explained := (f.Reason != "" && decidedEnding(r.Ending)) || (f.Reason == "" && r.Ending == pkgmodel.WorkerEndingOutOfMemory)
+	killedForMemory := r.Ending == pkgmodel.WorkerEndingOutOfMemory || r.Ending == pkgmodel.WorkerEndingOutOfMemoryAtMaximum
+	explained := (f.Reason != "" && decidedEnding(r.Ending)) || (f.Reason == "" && killedForMemory)
 	if f.Message == "" || (explained && r.PlatformText != "") {
 		f.Message = r.PlatformText
 	}

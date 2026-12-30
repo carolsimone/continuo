@@ -1317,6 +1317,17 @@ Rules:
   failed, `skipped` → skipped. Do not map a new lifecycle vocabulary through
   the release fallback and let everything land on grey.
 
+A task killed for its memory has a note (`MemoryNote`), in one place at a time:
+
+- **The task is closed:** in a row of its own under the task's row
+  (`.memory-note-row`), which spans the table. The task's row drops its bottom
+  border (`nodes-row--no-border`), so the two read as one.
+- **The task is open:** at the head of its `.run-attempts` block, above the
+  attempts.
+
+It is plain text (`.memory-note__text`) behind the small label `memory`, never a
+banner: the task may have succeeded. The setting to change stands in `code`.
+
 The run page's node table uses the same block, as `.run-attempts`, for the
 attempts of one task, and so does the node page's history table; both render the
 expansion row with `AttemptsRow`. The task's row is the parent, and the expansion

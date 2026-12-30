@@ -443,7 +443,8 @@ describe('the mock of the ui API', () => {
     expect([unseen.answer.state, usedBy(unseen)]).toEqual(['no_breakdown', [null, null, null]]);
     const live = attempts.filter((a) => ['running', 'queued'].includes(a.attempt.status));
     // The worker tells the limit once it has created the Job.
-    for (const { attempt } of live) expect(attempt.telemetry.memory_limit_bytes).toBe(2 * 1024 ** 3);
+    // The attempt after a memory kill gets twice the memory, and the one after a lost machine as much.
+    expect(live.map(({ attempt }) => attempt.telemetry.memory_limit_bytes)).toEqual([4, 2, 2].map((gib) => gib * 1024 ** 3));
     expect(live.map((a) => [a.answer.state, a.answer.totals, usedBy(a)])).toEqual(
       Array.from({ length: 3 }, () => ['not_ended', [], [null, null, null]]),
     );

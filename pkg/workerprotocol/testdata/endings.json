@@ -38,6 +38,24 @@
       "message": "the dbt Job of project sales was killed at its memory limit of 1Gi; an admin can raise it (worker.projectJobSizes)"
     },
     {
+      "name": "the main container runs out of memory at its project's maximum Job size",
+      "at_maximum": true,
+      "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
+      "pods": [{"phase": "Failed", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 137, "reason": "OOMKilled", "finished_at": "2026-12-06T10:04:51Z", "memory_limit": "8Gi"}}],
+      "ending": "out_of_memory_at_maximum", "platform_text": "the dbt Job of project sales was killed at its memory limit of 8Gi, the maximum for the project; an admin can raise it (worker.maxJobSize)", "failure_reason": "oom_killed_at_maximum", "failed_container": "dbt-job",
+      "message": "the dbt Job of project sales was killed at its memory limit of 8Gi, the maximum for the project; an admin can raise it (worker.maxJobSize)"
+    },
+    {
+      "name": "the stage-in step of a Job at its project's maximum Job size runs out of memory",
+      "at_maximum": true,
+      "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
+      "pods": [{"phase": "Failed",
+        "inits": [{"name": "stage-in", "started_at": "2026-12-06T10:02:05Z", "terminated": true, "exit_code": 137, "reason": "OOMKilled", "finished_at": "2026-12-06T10:02:08Z", "memory_limit": "256Mi"}],
+        "main": {"name": "dbt-job"}}],
+      "ending": "out_of_memory", "platform_text": "the stage-in step of the dbt Job of project sales was killed at its memory limit of 256Mi, which is fixed", "failure_reason": "oom_killed", "failed_container": "stage-in",
+      "message": "the stage-in step of the dbt Job of project sales was killed at its memory limit of 256Mi, which is fixed"
+    },
+    {
       "name": "a container with no memory limit is killed because its machine ran out of memory",
       "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
       "pods": [{"phase": "Failed", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 137, "reason": "OOMKilled", "finished_at": "2026-12-06T10:04:51Z"}}],

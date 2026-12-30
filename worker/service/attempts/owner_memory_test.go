@@ -11,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports/jobstest"
+	"github.com/carolsimone/continuo/worker/service/ports/settingstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,6 +40,54 @@ func TestAnAttemptKilledForItsMemoryNamesItsJobItsLimitAndTheSetting(t *testing.
 
 			rec := r.nextExit(t)
 			assert.Equal(t, attempt.Record{Ending: pkgmodel.WorkerEndingOutOfMemory, PlatformText: want},
+				attempt.Record{Ending: rec.Ending, PlatformText: rec.PlatformText})
+		})
+	}
+}
+
+// A Run that follows a memory kill gets twice the memory, up to its project's
+// maximum, and an attempt killed at that maximum ends with a word of its own and
+// the setting that raises it. The Job keeps what it was created with, so the word
+// is the same once the maximum was raised and the worker restarted.
+func TestAnAttemptKilledAtItsProjectsMaximumSaysSo(t *testing.T) {
+	const gibibyte = int64(1) << 30
+	killedAt := func(limit string) attempt.Observation {
+		o := ended(137)
+		o.Pods[0].Main.Reason, o.Pods[0].Main.MemoryLimit = "OOMKilled", limit
+		return o
+	}
+	for name, c := range map[string]struct {
+		kills    int32
+		limit    int64
+		text     string
+		want     pkgmodel.WorkerEnding
+		sentence string
+	}{
+		"twice the memory": {1, 2 * gibibyte, "2Gi", pkgmodel.WorkerEndingOutOfMemory,
+			"the dbt Job of project sales was killed at its memory limit of 2Gi, which continuo raised after an earlier memory kill; the team can ask for more (the node's memory)"},
+		"the maximum": {2, 3 * gibibyte, "3Gi", pkgmodel.WorkerEndingOutOfMemoryAtMaximum,
+			"the dbt Job of project sales was killed at its memory limit of 3Gi, the maximum for the project; an admin can raise it (worker.maxJobSize)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			jobs := newLimitedJobs()
+			settings := settingstest.NewFake()
+			settings.Hold(pkgmodel.MaxJobSizes{Default: pkgmodel.JobAmounts{MemoryBytes: gibibyte},
+				Projects: map[string]pkgmodel.JobAmounts{"sales": {MemoryBytes: 3 * gibibyte}}})
+			r := startWith(t, jobs, attempts.Config{}, attempts.WithSettings(settings))
+			intent := run(1, "a-1", "job-1")
+			intent.Run.Recipe.Job.SizeGroup, intent.Run.Recipe.Job.MemoryKills = pkgmodel.SizeGroupDbt, c.kills
+			require.NoError(t, r.owner.Take(context.Background(), intent))
+			accepted := r.next(t).Progress
+			require.NotNil(t, accepted, "the Run is accepted")
+			assert.Equal(t, c.limit, accepted.Telemetry.MemoryLimitBytes)
+			settings.Hold(mostMemory(64 * gibibyte))
+			r.stop()
+			r = startWith(t, jobs, attempts.Config{}, attempts.WithSettings(settings))
+
+			jobs.set("job-1", killedAt(c.text), "")
+
+			rec := r.nextExit(t)
+			assert.Equal(t, attempt.Record{Ending: c.want, PlatformText: c.sentence},
 				attempt.Record{Ending: rec.Ending, PlatformText: rec.PlatformText})
 		})
 	}

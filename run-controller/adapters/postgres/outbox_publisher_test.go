@@ -435,3 +435,18 @@ func TestOutboxPublisher_RendersPlanReasonAndDependentsCheck(t *testing.T) {
 	assert.True(t, skip)
 	assert.Nil(t, entry)
 }
+
+// The dispatch of an attempt that follows a memory kill says how many came
+// before it; every other dispatch says nothing of it.
+func TestOutboxPublisher_RendersTheMemoryKillsBeforeTheAttempt(t *testing.T) {
+	payloadOf := func(kills int32) string {
+		entry, _, err := postgres.TranslateRunEventForTest(run.TaskDispatched{ID: uuid.New(), TenantID: "default",
+			ScheduleName: "daily", TaskID: uuid.New(), Attempt: 2, MemoryKills: kills}, uuid.Nil)
+		require.NoError(t, err)
+		_, wire, err := pkgoutbox.UnwrapTenant(entry.Payload)
+		require.NoError(t, err)
+		return string(wire)
+	}
+	assert.Contains(t, payloadOf(2), `"memory_kills":2`)
+	assert.NotContains(t, payloadOf(0), "memory_kills")
+}

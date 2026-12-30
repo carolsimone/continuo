@@ -71,6 +71,7 @@ func TestTaskAttemptReadRepository_ListsARunsAttemptsByTaskThenNumber(t *testing
 
 	i := slices.Index(attemptKeys(rows), attemptKey(tasks[0], 0))
 	got := rows[i]
+	assert.Equal(t, "svc", got.ProjectName)
 	assert.Equal(t, "failed", got.Status)
 	assert.Equal(t, "job-"+tasks[0].String()[:8]+"-0", got.JobName)
 	assert.Equal(t, "job", *got.FailureClass)

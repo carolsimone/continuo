@@ -21,7 +21,8 @@ func FailureMessage(f model.AttemptFacts, maxLen int) string {
 	switch {
 	case f.LogMessage == "":
 		return TruncateMessage(f.Message, maxLen)
-	case f.Reason == pkgmodel.FailureReasonDeadlineExceeded, f.Reason == pkgmodel.FailureReasonOOMKilled:
+	case f.Reason == pkgmodel.FailureReasonDeadlineExceeded, f.Reason == pkgmodel.FailureReasonOOMKilled,
+		f.Reason == pkgmodel.FailureReasonOOMKilledAtMaximum:
 		return TruncateMessage(f.Message+"\n"+f.LogMessage, maxLen)
 	default:
 		return f.LogMessage

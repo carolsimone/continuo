@@ -542,7 +542,9 @@ worker:
   `<fullname>-worker-settings`.
 - **A maximum you lower** also holds for the live nodes: the worker refuses a Job
   that asks for more, and its task fails without a retry.
-- **It bounds only what teams ask for.** Your own sizes in `worker.jobSizes` and
+- **It also bounds what continuo gives a task after a memory kill**
+  ([What happens at the memory limit](#what-happens-at-the-memory-limit)).
+- **It does not bound your own sizes.** Those in `worker.jobSizes` and
   `worker.projectJobSizes` may be larger.
 - **Keep it below your largest machine.** A Job that asks for more than any
   machine has waits `execution.machineTimeoutMinutes` and then fails
@@ -550,14 +552,21 @@ worker:
 
 ### What happens at the memory limit
 
-- **A task** fails `oom_killed` and is tried again with the same memory while it
-  has retries left (`runs.taskMaxRetries`).
+- **A task** fails `oom_killed` and is tried again with twice the memory, request
+  and limit, while it has retries left (`runs.taskMaxRetries`). With the default
+  of 2 retries, a Job of `1Gi` gets `2Gi` and then `4Gi`. After any other failure
+  it is tried again with the same memory. The next run starts with the normal size
+  again, and the run page, the node page and `continuo run attempts` say which
+  setting to change.
+- **A task killed at the maximum of its project** (`worker.maxJobSize`) fails
+  `oom_killed_at_maximum` and is not tried again.
 - **A release check** is not tried again. The release is rejected with the reason
   `job_out_of_memory`.
 
-Both say which Job it was, its limit and the setting that raises it: `the
+Each message says which Job it was, its limit and the setting that raises it: `the
 compile Job of project sales was killed at its memory limit of 2Gi; an admin can
-raise it (worker.projectJobSizes)`. The limit of continuo's own steps in a Job is
+raise it (worker.projectJobSizes)`. The message of a Job whose memory continuo
+raised names the node's own `memory`. The limit of continuo's own steps in a Job is
 fixed, so the message of such a step names no setting.
 
 ### Quotas and limit ranges in the namespace of the Jobs

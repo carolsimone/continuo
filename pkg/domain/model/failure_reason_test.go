@@ -13,6 +13,11 @@ func TestFailureReason_EveryReasonNamesADeclaredClass(t *testing.T) {
 	if got := FailureReasonOOMKilled.Class(); got != FailureClassResource {
 		t.Fatalf("oom_killed class = %q, want resource", got)
 	}
+	// A larger try can pass after a memory kill, except at the project's maximum
+	// Job size, where running the task again changes nothing.
+	if got := FailureReasonOOMKilledAtMaximum.Class(); got != FailureClassInvalid {
+		t.Fatalf("oom_killed_at_maximum class = %q, want invalid", got)
+	}
 	if got := FailureReason("unknown").Class(); got != "" {
 		t.Fatalf("an undeclared reason has class %q, want none", got)
 	}

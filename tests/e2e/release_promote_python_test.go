@@ -40,9 +40,10 @@ const (
 
 	// pyAPIMemoryLimit is the memory limit WORKER_PROJECT_JOB_SIZES of
 	// k8s/worker-deployment.yaml gives the python-api Jobs of pyE2EProject, and
-	// pyAPIHoldMiB how many MiB the py_api script takes to pass it.
+	// pyAPIHoldMiB how many MiB the py_api script takes: more than that limit, and
+	// less than twice the limit with the harness beside it.
 	pyAPIMemoryLimit = "512Mi"
-	pyAPIHoldMiB     = "1024"
+	pyAPIHoldMiB     = "640"
 
 	// pyCsvSourceKey is the S3 key the py_csv node's contract points at
 	// (s3://<e2eS3Bucket>/pyCsvSourceKey). Seeded from pyCsvFixtureData before
@@ -376,7 +377,9 @@ func promotePythonContractRelease(t *testing.T, ctx context.Context, clients *te
 // logs is masked in its log; with the Secret deleted the pod cannot start and
 // the run fails rather than hanging. With a Secret that makes the script take
 // more memory than its project's python-api Jobs may use, its container is
-// killed, and the node running beside it on the same machine succeeds.
+// killed, its second attempt has twice the memory and succeeds, and so does the
+// node running beside it on the same machine; killed at the maximum of its
+// project, it fails after one attempt.
 func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -546,7 +549,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		t.Log("✅ a missing continuo-api-* Secret fails the run instead of hanging it")
 	})
 
-	t.Run("a node over its memory limit is killed alone", func(t *testing.T) {
+	t.Run("a node over its memory limit runs again with twice the memory", func(t *testing.T) {
 		createAPISecret(t, ctx, map[string]string{"PROBE_HOLD_MIB": pyAPIHoldMiB})
 		defer deleteAPISecret(t, ctx)
 		reports := startStreamTap(t, ctx, clients.redisClient, streams.TaskStatusUpdatedV1)
@@ -555,22 +558,75 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		besideID, besideSchedule := startPythonNodeRun(t, ctx, clients, "py_probe")
 		defer cleanupSingleNodeRun(t, ctx, clients, besideID, besideSchedule)
 
-		ended := waitForTaskEnded(t, ctx, clients, taskOfRun(t, ctx, clients, runID, "py_api"), "py_api", 5*time.Minute)
-		assert.Equal(t, "failed", ended.status)
-		// Each retry runs with the same memory, so each is killed too.
-		var want []string
-		for n := range ended.maxRetries + 1 {
-			want = append(want, fmt.Sprintf("%d:failed:%s:%s", n, model.FailureClassResource, model.FailureReasonOOMKilled))
-		}
-		assert.Equal(t, want, ended.attempts, "every attempt is killed at its memory limit")
+		taskID := taskOfRun(t, ctx, clients, runID, "py_api")
+		ended := waitForTaskEnded(t, ctx, clients, taskID, "py_api", 5*time.Minute)
+		assert.Equal(t, "succeeded", ended.status)
+		assert.Equal(t, []string{
+			fmt.Sprintf("0:failed:%s:%s", model.FailureClassResource, model.FailureReasonOOMKilled), "1:succeeded",
+		}, ended.attempts, "the attempt after the memory kill has enough")
 		failed := waitForReport(t, ctx, reports, runID, model.AttemptStatusFailed)
 		assert.True(t, strings.HasPrefix(failed.ErrorMessage, fmt.Sprintf(
 			"the python-api Job of project %s was killed at its memory limit of %s; an admin can raise it (worker.projectJobSizes)", pyE2EProject, pyAPIMemoryLimit)),
 			"the message says first which Job was killed, at which limit, and which setting raises it: %q", failed.ErrorMessage)
 
+		limits, note := memoryOfAttempts(t, ctx, runID, taskID)
+		assert.Equal(t, []int64{512 << 20, 1 << 30}, limits, "the second attempt has twice the memory of the first")
+		assert.Regexp(t, "^Try 1 was killed at 512 MiB\\. Try 2 ran with 1 GiB and used [0-9.]+ [MG]iB\\. Set `memory: 1Gi` on this node\\.$", note)
+
 		verifySchedulerSucceeded(t, ctx, clients, besideID)
-		t.Log("✅ a node over its memory limit was killed, and the node beside it succeeded")
+		t.Log("✅ a node over its memory limit was killed and succeeded with twice the memory, and the node beside it succeeded")
 	})
+
+	t.Run("a node killed at the maximum of its project is not run again", func(t *testing.T) {
+		createAPISecret(t, ctx, map[string]string{"PROBE_HOLD_MIB": pyAPIHoldMiB})
+		defer deleteAPISecret(t, ctx)
+		// Whatever happens, the suite goes on with the chart's maximum.
+		defer setMaxMemory(t, context.Background(), clients, defaultMaxMemory, defaultMaxMemoryBytes)
+		setMaxMemory(t, ctx, clients, pyAPIMemoryLimit, 512<<20)
+		runID, scheduleName := startPythonNodeRun(t, ctx, clients, "py_api")
+		defer cleanupSingleNodeRun(t, ctx, clients, runID, scheduleName)
+
+		taskID := taskOfRun(t, ctx, clients, runID, "py_api")
+		ended := waitForTaskEnded(t, ctx, clients, taskID, "py_api", 5*time.Minute)
+		assert.Equal(t, "failed", ended.status)
+		assert.Equal(t, []string{fmt.Sprintf("0:failed:%s:%s", model.FailureClassInvalid, model.FailureReasonOOMKilledAtMaximum)}, ended.attempts)
+		message := attemptError(t, ctx, clients, taskID, 0)
+		assert.True(t, strings.HasPrefix(message, fmt.Sprintf(
+			"the python-api Job of project %s was killed at its memory limit of %s, the maximum for the project; an admin can raise it (worker.maxJobSize)", pyE2EProject, pyAPIMemoryLimit)),
+			"the message says that no Job of the project gets more, and which setting raises it: %q", message)
+
+		limits, note := memoryOfAttempts(t, ctx, runID, taskID)
+		assert.Equal(t, []int64{512 << 20}, limits)
+		assert.Equal(t, fmt.Sprintf("Killed at 512 MiB, the maximum for project %s. An admin can raise it (worker.maxJobSize).", pyE2EProject), note)
+		t.Log("✅ a node killed at the maximum of its project failed after one attempt")
+	})
+}
+
+// memoryOfAttempts is what `continuo run attempts` prints about the memory of the one task of
+// the run: the memory limit of each attempt in bytes, and the memory note.
+func memoryOfAttempts(t *testing.T, ctx context.Context, runID, taskID uuid.UUID) (limits []int64, note string) {
+	t.Helper()
+	var printed struct {
+		Attempts []struct {
+			ProjectName string `json:"project_name"`
+			Telemetry   struct {
+				MemoryLimitBytes int64 `json:"memory_limit_bytes"`
+			} `json:"telemetry"`
+		} `json:"attempts"`
+		MemoryNotes []struct {
+			TaskID string `json:"task_id"`
+			Note   string `json:"note"`
+		} `json:"memory_notes"`
+	}
+	env := []string{"CONTINUO_RUN_CONTROLLER_ADDR=" + getEnv("RUN_CONTROLLER_HOST", "run-controller") + ":50051"}
+	runCLI(t, ctx, buildCLI(t, ctx), env, &printed, "run", "attempts", runID.String())
+	for _, a := range printed.Attempts {
+		assert.Equal(t, pyE2EProject, a.ProjectName)
+		limits = append(limits, a.Telemetry.MemoryLimitBytes)
+	}
+	require.Len(t, printed.MemoryNotes, 1, "one task of the run was killed for its memory")
+	assert.Equal(t, taskID.String(), printed.MemoryNotes[0].TaskID)
+	return limits, printed.MemoryNotes[0].Note
 }
 
 // createAPISecret (re)creates the py_api node's continuo-api-* Secret in the

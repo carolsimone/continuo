@@ -151,7 +151,7 @@ func TestListRunAttempts_MapsEveryField(t *testing.T) {
 	runID, taskID := uuid.New(), uuid.New()
 	store.putAttempts(tenantA, runID,
 		projection.TaskAttempt{
-			TaskID: taskID, Attempt: 1, JobName: "job-1", Status: "failed",
+			TaskID: taskID, ProjectName: "sales", Attempt: 1, JobName: "job-1", Status: "failed",
 			FailureClass: ptr("task"), FailureReason: ptr("exit_nonzero"), ExitCode: ptr(137),
 			DispatchedAt: base, QueuedAt: ptr(base.Add(time.Second)), StartedAt: ptr(base.Add(2 * time.Second)),
 			FinishedAt: ptr(base.Add(3 * time.Second)), ExecutionSeconds: ptr(1.5),
@@ -167,6 +167,7 @@ func TestListRunAttempts_MapsEveryField(t *testing.T) {
 	assert.Equal(t, int32(1), resp.GetTotalCount())
 	a := resp.GetAttempts()[0]
 	assert.Equal(t, taskID.String(), a.GetTaskId())
+	assert.Equal(t, "sales", a.GetProjectName())
 	assert.Equal(t, int32(1), a.GetAttempt())
 	assert.Equal(t, "job-1", a.GetJobName())
 	assert.Equal(t, "failed", a.GetStatus())

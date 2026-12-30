@@ -92,7 +92,9 @@ import (
 // also accepts one that does not know a recipe's size group: such a worker
 // gives the Job no CPU or memory size. And it accepts one that tells no memory
 // limit of an attempt (AttemptTelemetry's memory_limit_bytes): the attempt's
-// memory peak is then shown alone.
+// memory peak is then shown alone. And it accepts one that does not know how
+// many attempts of a task were killed for their memory (RecipeJob's
+// memory_kills): such a worker gives the next attempt no more memory.
 // A change to the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of

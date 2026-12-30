@@ -228,6 +228,51 @@ func TestAttemptRepository_LockQuestionCarriesTheSizeTheNodeAsksFor(t *testing.T
 	})
 }
 
+// The number of memory kills is read from the stored attempts, so it survives a
+// restart of run-controller: a question about an attempt re-sends it as the
+// attempt's first dispatch carried it, counting the earlier attempts of the task
+// that were killed for their memory and no other failure. The next run of the
+// node counts none.
+func TestAttemptRepository_LockQuestionCarriesTheMemoryKillsBeforeTheAttempt(t *testing.T) {
+	const node = "e2e_schema.ftable_a"
+	db := newTestDB(t)
+	tenant := storeFailureSchedule(t, db)
+	start := func() statusFlow {
+		return statusFlow{db: db, tenant: tenant, r: startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)}
+	}
+	killsOf := func(f statusFlow, n int32) (kills int32) {
+		f.makeDue(t)
+		inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
+			q, found, err := u.Attempts().LockQuestion(context.Background(), f.keyOf(node, n), u.Clock().Now())
+			require.NoError(t, err)
+			require.True(t, found)
+			kills = q.MemoryKills
+		})
+		return kills
+	}
+
+	f := start()
+	assert.Zero(t, killsOf(f, 0), "a task's first attempt")
+	f.report(t, node, 0, run.AttemptFailed, model.FailureReasonOOMKilled)
+	assert.Equal(t, int32(1), f.dispatchedMemoryKills(t, node, 1))
+	assert.Equal(t, int32(1), killsOf(f, 1))
+	f.report(t, node, 1, run.AttemptFailed, model.FailureReasonEvicted)
+	assert.Equal(t, int32(1), f.dispatchedMemoryKills(t, node, 2))
+	assert.Equal(t, int32(1), killsOf(f, 2), "an eviction is no memory kill")
+
+	// The run ends once both of its first tasks spent their attempts.
+	f.report(t, node, 2, run.AttemptFailed, model.FailureReasonOOMKilled)
+	for n := range int32(3) {
+		f.report(t, "e2e_schema.ftable_b", n, run.AttemptFailed, model.FailureReasonExitCode)
+	}
+	status, _ := f.run(t)
+	require.Equal(t, run.RunStatusFailed, status)
+
+	next := start()
+	assert.Zero(t, next.dispatchedMemoryKills(t, node, 0))
+	assert.Zero(t, killsOf(next, 0), "the next run starts at the node's own size")
+}
+
 // An attempt another transaction holds is skipped, not waited for.
 func TestAttemptRepository_LockQuestionSkipsAnAttemptAnotherTransactionHolds(t *testing.T) {
 	ctx := context.Background()

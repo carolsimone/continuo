@@ -198,6 +198,7 @@ func (s *Server) ListRunAttempts(ctx context.Context, req *runv1.ListRunAttempts
 func toProtoAttempt(a runreads.Attempt) *runv1.TaskAttempt {
 	out := &runv1.TaskAttempt{
 		TaskId:        a.TaskID.String(),
+		ProjectName:   a.ProjectName,
 		Attempt:       num.ClampInt32(a.Attempt),
 		JobName:       a.JobName,
 		Status:        a.Status,

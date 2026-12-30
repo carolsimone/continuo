@@ -97,6 +97,10 @@ type TaskDispatched struct {
 	// OverridesFullRefreshSetting is true when the seed's load overrides its
 	// +full_refresh: false; false on every other task.
 	OverridesFullRefreshSetting bool
+	// MemoryKills is how many attempts of the task before this one were killed at
+	// their memory limit (MemoryKills); the worker doubles the attempt's memory
+	// once for each.
+	MemoryKills int32
 	// ReleaseID is the release the run runs on.
 	ReleaseID string
 	// TaskReadyAt is when the attempt's task was ready to be dispatched, nil

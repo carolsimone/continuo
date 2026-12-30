@@ -137,7 +137,7 @@ func TestRecordAttemptReport_ARetryableFailureDispatchesTheNextAttempt(t *testin
 	assert.Equal(t, []run.DomainEvent{run.TaskDispatched{
 		ID: r.RunID(), TenantID: r.TenantID(), ScheduleName: "e2e-schedule-failure", TaskID: id, Attempt: 1,
 		KnownStatus: run.AttemptDispatched, Node: node, JobName: jobName, Operation: model.OperationRun,
-		Timeout: 24 * time.Hour, ReleaseID: "R5", DispatchedAt: reportAt,
+		Timeout: 24 * time.Hour, ReleaseID: "R5", DispatchedAt: reportAt, MemoryKills: 1,
 	}}, events, "a retry waits for no lease, so its dispatch tells no task ready")
 	first, _ := attemptOf(t, tc, r, "ftable_a", 0)
 	assert.Equal(t, run.AttemptFailed, first.Status)
@@ -153,6 +153,48 @@ func TestRecordAttemptReport_ARetryableFailureDispatchesTheNextAttempt(t *testin
 	assert.Equal(t, int32(1), tc.attempts[id])
 	assert.Empty(t, tc.skipped)
 	assert.Zero(t, r.TerminalTaskCount())
+}
+
+// Each retry's dispatch says how many attempts of the task were killed at
+// their memory limit before it, so the worker gives it twice the memory for each.
+// Any other failure, an eviction among them, adds none, and takes none away.
+func TestRecordAttemptReport_ARetrySaysHowManyAttemptsWereKilledForTheirMemory(t *testing.T) {
+	const killed, exited, evicted, offline = model.FailureReasonOOMKilled, model.FailureReasonExitCode,
+		model.FailureReasonEvicted, model.FailureReasonControlPlaneUnavailable
+	for name, c := range map[string]struct {
+		failures []model.FailureReason
+		want     []int32
+	}{
+		"one kill":                       {[]model.FailureReason{killed}, []int32{1}},
+		"two kills":                      {[]model.FailureReason{killed, killed}, []int32{1, 2}},
+		"a kill, then another failure":   {[]model.FailureReason{killed, exited}, []int32{1, 1}},
+		"another failure, then a kill":   {[]model.FailureReason{exited, killed}, []int32{0, 1}},
+		"an eviction":                    {[]model.FailureReason{evicted}, []int32{0}},
+		"a kill, then continuo was away": {[]model.FailureReason{killed, offline, offline}, []int32{1, 1, 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, tc, g := startedFailureRun(t)
+			var got []int32
+			for n, reason := range c.failures {
+				for _, d := range dispatchesOf(report(t, r, tc, g, "ftable_a", int32(n), run.AttemptFailed, reason)) {
+					got = append(got, d.MemoryKills)
+				}
+			}
+			assert.Equal(t, c.want, got)
+		})
+	}
+}
+
+// The memory kills of one task are its own: another task of the run starts and
+// retries with none.
+func TestRecordAttemptReport_AnotherTasksMemoryKillsDoNotCount(t *testing.T) {
+	r, tc, g := startedFailureRun(t)
+	report(t, r, tc, g, "ftable_a", 0, run.AttemptFailed, model.FailureReasonOOMKilled)
+
+	events := dispatchesOf(report(t, r, tc, g, "ftable_b", 0, run.AttemptFailed, model.FailureReasonExitCode))
+
+	require.Len(t, events, 1)
+	assert.Zero(t, events[0].MemoryKills)
 }
 
 // A failure the task retries does not end it, so the report returns no
@@ -224,10 +266,12 @@ func TestRecordAttemptReport_AnOfflineOrNotReadyWorkerUsesTheRetryBudget(t *test
 }
 
 // A failure run-controller would never retry fails the task at once, budget or not: a
-// timeout would take as long again, and an invalid dispatch can never run.
+// timeout would take as long again, an invalid dispatch can never run, and a
+// kill at the project's maximum Job size leaves no more memory to give.
 func TestRecordAttemptReport_ANonRetryableFailureFailsTheTaskWithBudgetLeft(t *testing.T) {
 	for _, reason := range []model.FailureReason{model.FailureReasonMachineTimeout, model.FailureReasonStartTimeout, model.FailureReasonDeadlineExceeded,
-		model.FailureReasonDbtNothingToDo, model.FailureReasonJobNameCollision, model.FailureReasonImageContractMismatch} {
+		model.FailureReasonDbtNothingToDo, model.FailureReasonJobNameCollision, model.FailureReasonImageContractMismatch,
+		model.FailureReasonOOMKilledAtMaximum} {
 		t.Run(string(reason), func(t *testing.T) {
 			r, tc, g := startedFailureRun(t)
 			report(t, r, tc, g, "ftable_a", 0, run.AttemptSucceeded, "")

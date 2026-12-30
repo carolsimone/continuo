@@ -721,8 +721,9 @@ worker:
   # used or not: a Job whose requests fit on no machine waits
   # (deploy/README.md, "Job sizes", says how to size an install). A container
   # that uses more memory than its limit is killed, alone: a task's attempt
-  # fails oom_killed, and a release check is rejected with the Job, its limit
-  # and this setting. A container over a CPU limit is slowed down; by default
+  # fails oom_killed and the next one gets twice the memory, up to maxJobSize,
+  # and a release check is rejected with the Job, its limit and this setting. A
+  # container over a CPU limit is slowed down; by default
   # none has one. A value a group leaves out is taken from default, which must
   # set requests.cpu, requests.memory and limits.memory. In a namespace whose
   # ResourceQuota names limits.cpu, Kubernetes refuses every pod with a
@@ -761,8 +762,9 @@ worker:
   # the name it releases under: a value left out there is the default's, and
   # default must set both. A release with a node that asks for more is rejected
   # with the node, what it asks for and this setting, and the worker refuses
-  # such a Job as a second check. It bounds only what teams ask for, never the
-  # sizes set above. The values have the form of the Job sizes, each above 0.
+  # such a Job as a second check. It is also the most memory a task gets after a
+  # memory kill: one killed there is not tried again. It never bounds the sizes
+  # set above. The values have the form of the Job sizes, each above 0.
   # Example, for a project that trains models:
   #   maxJobSize:
   #     projects:

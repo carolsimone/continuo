@@ -2,10 +2,14 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/events"
@@ -67,6 +71,26 @@ func (f statusFlow) outboxRows(t *testing.T) int {
 	var n int
 	require.NoError(t, f.db.Get(&n, `SELECT count(*) FROM run_controller_outbox WHERE aggregate_id = $1`, f.r.RunID()))
 	return n
+}
+
+// dispatchedMemoryKills reads how many memory kills the stored dispatch of
+// attempt n of the run's task at key says came before it.
+func (f statusFlow) dispatchedMemoryKills(t *testing.T, key string, n int32) int32 {
+	t.Helper()
+	var payloads [][]byte
+	require.NoError(t, f.db.Select(&payloads, `SELECT payload FROM run_controller_outbox WHERE aggregate_id = $1 AND event_type = $2`,
+		f.r.RunID(), streams.TaskDispatchV1))
+	for _, raw := range payloads {
+		_, wire, err := pkgoutbox.UnwrapTenant(raw)
+		require.NoError(t, err)
+		var d pkgevents.TaskDispatch
+		require.NoError(t, json.Unmarshal(wire, &d))
+		if d.NodeKey == key && d.Attempt == n {
+			return d.MemoryKills
+		}
+	}
+	require.FailNow(t, "no dispatch is stored", "%s attempt %d", key, n)
+	return 0
 }
 
 // Creating a run stores attempt 0 of each ready task dispatched, due for its

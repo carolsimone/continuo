@@ -230,6 +230,12 @@ type Job struct {
 	// contract. Its memory takes the place of the memory request and limit of
 	// the Job's size, its CPU of the CPU request; a field of 0 asks for nothing.
 	Asked model.JobAmounts
+	// MemoryKills is how many earlier attempts of the task, in the same run, were
+	// killed at their memory limit. The worker doubles the memory request and the
+	// memory limit of the Job's size once for each, up to the project's maximum Job
+	// size; 0, on a task's first attempt and on every Job of no task, runs the Job
+	// with its size.
+	MemoryKills int32
 	// Labels go on the Job and on its pod.
 	Labels map[string]string
 	// MachineTimeoutSeconds is how long the Job may wait, from its creation,

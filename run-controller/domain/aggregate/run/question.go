@@ -22,6 +22,9 @@ type Question struct {
 	JobName      string
 	Node         topology.Node
 	Spec         DispatchSpec
+	// MemoryKills is how many attempts of the task before this one were killed at
+	// their memory limit, as the attempt's first dispatch carried it.
+	MemoryKills int32
 	// Timeout is the timeout the attempt stores (Attempt.Timeout), zero when
 	// it stores none.
 	Timeout time.Duration
@@ -54,6 +57,7 @@ func (q Question) Dispatch(d TaskDefaults) (TaskDispatched, time.Duration) {
 		Timeout:         q.timeout(d),
 
 		OverridesFullRefreshSetting: q.Spec.OverridesFullRefreshSetting,
+		MemoryKills:                 q.MemoryKills,
 
 		ReleaseID:    q.ReleaseID,
 		TaskReadyAt:  q.TaskReadyAt,

@@ -119,12 +119,12 @@ func (r *Run) RecordAttemptReport(
 	case AttemptSucceeded:
 		return r.endTask(ctx, tasks, graph, rep.TaskID, task, TaskStatusSucceeded, d, now)
 	case AttemptFailed:
-		retry, err := r.retryFollows(ctx, tasks, rep, task)
+		retry, memoryKills, err := r.retryFollows(ctx, tasks, rep, task)
 		if err != nil {
 			return nil, "", err
 		}
 		if retry {
-			events, err := r.dispatchNextAttempt(ctx, tasks, graph, rep.TaskID, task, d, now)
+			events, err := r.dispatchNextAttempt(ctx, tasks, graph, rep.TaskID, task, memoryKills, d, now)
 			return events, "", err
 		}
 		return r.endTask(ctx, tasks, graph, rep.TaskID, task, TaskStatusFailed, d, now)
@@ -138,16 +138,18 @@ func (r *Run) RecordAttemptReport(
 // attempt is followed by another attempt: on a running run, when its class is
 // Retryable and the task's failed attempts, this one included, used no more
 // of its retry budget than MaxRetries allows (RetriesUsed: a failure caused
-// by an outage on continuo's control plane uses none).
-func (r *Run) retryFollows(ctx context.Context, tasks TaskCollection, rep AttemptReport, task TaskAttemptState) (bool, error) {
+// by an outage on continuo's control plane uses none). memoryKills is how many of
+// them were killed at their memory limit (MemoryKills), which the next attempt's
+// dispatch carries.
+func (r *Run) retryFollows(ctx context.Context, tasks TaskCollection, rep AttemptReport, task TaskAttemptState) (retry bool, memoryKills int32, err error) {
 	if r.status != RunStatusRunning || !Retryable(rep.FailureReason.Class()) {
-		return false, nil
+		return false, 0, nil
 	}
 	reasons, err := tasks.FailureReasons(ctx, rep.TaskID)
 	if err != nil {
-		return false, fmt.Errorf("read the failures of task %s: %w", rep.TaskID, err)
+		return false, 0, fmt.Errorf("read the failures of task %s: %w", rep.TaskID, err)
 	}
-	return RetriesUsed(reasons) <= task.MaxRetries, nil
+	return RetriesUsed(reasons) <= task.MaxRetries, MemoryKills(reasons), nil
 }
 
 // moveTask writes status and attempt n on the task and stamps r's progress
@@ -204,9 +206,10 @@ func (r *Run) endTask(ctx context.Context, tasks TaskCollection, graph TaskGraph
 // dispatchNextAttempt adds the attempt after the task's current one,
 // dispatched and due for its first check, makes the task dispatched at it and
 // records its TaskDispatched, built from the node the run's release holds and
-// the task's stored spec. The task keeps the write lease it holds on its node.
+// the task's stored spec, with memoryKills. The task keeps the write lease it
+// holds on its node.
 func (r *Run) dispatchNextAttempt(ctx context.Context, tasks TaskCollection, graph TaskGraph, taskID uuid.UUID,
-	task TaskAttemptState, d TaskDefaults, now time.Time) ([]DomainEvent, error) {
+	task TaskAttemptState, memoryKills int32, d TaskDefaults, now time.Time) ([]DomainEvent, error) {
 	node, found, err := graph.Node(ctx, r.release.ReleaseID, task.NodeKey)
 	if err != nil {
 		return nil, fmt.Errorf("read node %s of release %s: %w", task.NodeKey, r.release.ReleaseID, err)
@@ -227,7 +230,9 @@ func (r *Run) dispatchNextAttempt(ctx context.Context, tasks TaskCollection, gra
 	if err := r.moveTask(ctx, tasks, taskID, TaskStatusDispatched, next, now); err != nil {
 		return nil, err
 	}
-	return []DomainEvent{r.dispatchEvent(attempt, node, task.Spec)}, nil
+	dispatched := r.dispatchEvent(attempt, node, task.Spec)
+	dispatched.MemoryKills = memoryKills
+	return []DomainEvent{dispatched}, nil
 }
 
 // finalizeWhenEveryTaskEnded finalizes r when every task has ended, the plan

@@ -1,0 +1,80 @@
+import { isLiveAttempt } from '../detail-page-helpers';
+import type { FailureReason } from '../../server/generated/vocabulary.gen';
+import type { TaskAttempt } from '../types';
+import { formatMemory, formatMemoryLimit } from './stages';
+
+// The two reasons of an attempt that was killed for its memory. The task gets another attempt
+// with twice the memory after the first, and none after the second, whose Job had the most
+// memory a Job of its project can get.
+const MEMORY_KILL: FailureReason = 'oom_killed';
+const MEMORY_KILL_AT_MAXIMUM: FailureReason = 'oom_killed_at_maximum';
+
+const MIB = 2 ** 20;
+const GIB = 2 ** 30;
+
+// memoryNote says which of the attempts of one task were killed for their memory, how much the
+// task got after that and which setting to change, with the setting between backticks. project
+// is the task's. It is empty when none was killed, and while there is nothing to advise yet.
+// The CLI's note says the same (cli/internal/cmd/run/memory_note.go), and the file
+// testdata/memory_notes.json beside it holds the cases of both.
+export function memoryNote(attempts: TaskAttempt[], project: string): string {
+  const said: string[] = [];
+  let killedAt = 0;
+  for (const a of attempts) {
+    const atMaximum = a.failure_reason === MEMORY_KILL_AT_MAXIMUM;
+    if (!atMaximum && a.failure_reason !== MEMORY_KILL) continue;
+    const limit = limitOf(a);
+    killedAt = Math.max(killedAt, limit);
+    const at = limit > 0 ? formatMemoryLimit(limit) : 'its memory limit';
+    if (atMaximum) {
+      const who = attempts.length === 1 ? 'Killed' : `Try ${a.attempt + 1} was killed`;
+      return [...said, `${who} at ${at}, the maximum for project ${project}.`, 'An admin can raise it (worker.maxJobSize).'].join(' ');
+    }
+    said.push(`Try ${a.attempt + 1} was killed at ${at}.`);
+  }
+  if (said.length === 0) return '';
+
+  const last = attempts[attempts.length - 1];
+  if (isLiveAttempt(last) && limitOf(last) === 0) return '';
+  const enough = largestNotKilled(attempts);
+  if (enough) said.push(memoryOfTry(enough));
+  if (enough && limitOf(enough) > killedAt) {
+    said.push(`Set \`memory: ${memorySetting(limitOf(enough))}\` on this node.`);
+  } else if (killedAt > 0) {
+    said.push(`Set \`memory\` on this node to more than ${formatMemoryLimit(killedAt)}.`);
+  } else {
+    return '';
+  }
+  return said.join(' ');
+}
+
+// largestNotKilled is the attempt that succeeded, or else the one with the most memory of those
+// that were not killed for it, the last one when several had as much. An attempt whose limit
+// nobody told, or that ended before its main container started, shows nothing about memory and
+// does not count.
+function largestNotKilled(attempts: TaskAttempt[]): TaskAttempt | undefined {
+  let best: TaskAttempt | undefined;
+  for (const a of attempts) {
+    if (a.failure_reason === MEMORY_KILL || limitOf(a) === 0 || (!a.started_at && !isLiveAttempt(a))) continue;
+    if (a.status === 'succeeded' || !best || limitOf(a) >= limitOf(best)) best = a;
+  }
+  return best;
+}
+
+// memoryOfTry says how much memory an attempt has, or had and used.
+function memoryOfTry(a: TaskAttempt): string {
+  const limit = formatMemoryLimit(limitOf(a));
+  if (isLiveAttempt(a)) return `Try ${a.attempt + 1} has ${limit}.`;
+  const peak = a.telemetry?.memory_peak_bytes ?? null;
+  return `Try ${a.attempt + 1} ran with ${limit}${peak === null ? '' : ` and used ${memoryUsed(peak)}`}.`;
+}
+
+// limitOf is the memory limit of an attempt's main container, 0 when nobody told it.
+const limitOf = (a: TaskAttempt): number => a.telemetry?.memory_limit_bytes ?? 0;
+
+// memoryUsed writes an amount of memory a container used: 1.3 GiB, or 921.6 MiB below 1 GiB.
+const memoryUsed = (bytes: number): string => (bytes >= GIB ? `${(bytes / GIB).toFixed(1)} GiB` : formatMemory(bytes));
+
+// memorySetting writes an amount of memory as the memory setting of a node takes it, a whole
+// number of Gi or Mi: 2Gi, and 954Mi for the 953.7 MiB that are a whole number of neither.
+const memorySetting = (bytes: number): string => (bytes % GIB === 0 ? `${bytes / GIB}Gi` : `${Math.ceil(bytes / MIB)}Mi`);
