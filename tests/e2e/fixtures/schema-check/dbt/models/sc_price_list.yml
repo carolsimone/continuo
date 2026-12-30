@@ -1,0 +1,7 @@
+models:
+  - name: sc_price_list
+    config:
+      contract: {enforced: true}
+    columns:
+      - {name: id, data_type: integer}
+      - {name: price, data_type: "decimal(5,2)"}

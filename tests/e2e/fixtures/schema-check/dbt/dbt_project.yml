@@ -1,0 +1,18 @@
+name: schema_check
+version: '1.0.0'
+config-version: 2
+profile: schema_check
+
+flags:
+  # A Job has no way to the internet.
+  send_anonymous_usage_stats: false
+
+models:
+  schema_check:
+    +materialized: table
+    +tags: ["schema-check"]
+    +meta: {owner: "test", criticality: "CORE"}
+snapshots:
+  schema_check:
+    +tags: ["schema-check"]
+    +meta: {owner: "test", criticality: "CORE"}

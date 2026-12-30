@@ -482,6 +482,10 @@ test-topology:
 #   curl: the registry and kind wiring, the digest read from the registry, the
 #   record of every image, the content tags of the python fixture images and
 #   the pull of every recorded image onto each kind node.
+# - lib/warehouse-engine_test.sh runs scripts/lib/warehouse-engine.sh, which
+#   gives the setup and e2e scripts the stack's warehouse engine and port: the
+#   caller's engine, else the env file's, else postgres, an unknown one refused,
+#   and what setup writes into the env file.
 # - lib/common_test.sh runs scripts/lib/common.sh, the helpers the setup and
 #   e2e scripts share, with stub docker and curl: each helper is defined, and
 #   the waits retry the given probe, fail when it never answers and stop at its
@@ -745,6 +749,7 @@ guards:
 	bash scripts/check-validation-image-pin.sh
 	bash scripts/check-validation-image-pin_test.sh
 	bash scripts/lib/registry_test.sh
+	bash scripts/lib/warehouse-engine_test.sh
 	bash scripts/lib/kindnet_test.sh
 	bash scripts/lib/stack-images_test.sh
 	bash scripts/check-stack-images.sh

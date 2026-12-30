@@ -12,6 +12,10 @@ name: release
 #   3. install-test  — the reusable kind install gate, run against the
 #                      freshly tagged images. A failing install blocks the
 #                      chart publish.
+#      warehouse-e2e  — beside the jobs above, the reusable schema check test,
+#                      on Trino over Iceberg and on DuckDB over DuckLake, with
+#                      images built from the tagged commit. A failing one
+#                      blocks the chart publish too.
 #   4. publish-chart — for each chart, continuo and continuo-worker (the
 #                      worker alone, for a customer's cluster): record the
 #                      digest of every continuo image in it
@@ -154,12 +158,19 @@ jobs:
     with:
       image_tag: ${{ github.ref_name }}
 
+  warehouse-e2e:
+    # Of the tagged commit, so push-only: see the workflow_dispatch comment
+    # above. It needs no published image, so it starts at once.
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/warehouse-e2e.yml
+
   publish-chart:
     # Tag-derived, so push-only: see the workflow_dispatch comment above.
     if: github.event_name == 'push'
     needs:
       - retag-images
       - install-test
+      - warehouse-e2e
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

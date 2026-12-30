@@ -1,0 +1,23 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: e2e_schema.sc_rates
+name: sc_rates
+version: "0"
+team: {name: test}
+customProperties:
+  - {vendor: continuo, property: kind, value: python-node}
+  - {vendor: continuo, property: script, value: scripts/copy_rows.py}
+  - {vendor: continuo, property: modeType, value: replace}
+  - {vendor: continuo, property: schedule, value: schema-check}
+  - {vendor: continuo, property: criticality, value: CORE}
+  - vendor: continuo
+    property: readQueries
+    value:
+      rows: select id, rate, currency from e2e_raw.schema_check_rates
+schema:
+  - name: sc_rates
+    physicalType: table
+    properties:
+      - {name: id, physicalType: INTEGER, required: true}
+      - {name: rate, physicalType: "DECIMAL(12,2)"}
+      - {name: currency, physicalType: VARCHAR(3)}

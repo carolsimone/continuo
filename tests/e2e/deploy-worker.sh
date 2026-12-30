@@ -211,16 +211,16 @@ deploy_worker() {
     }
 
     # The Job network policy, which kind's kindnet enforces: Job pods reach
-    # only DNS, the worker's file and telemetry ports and the compose Postgres and MinIO at
+    # only DNS, the worker's file and telemetry ports and the warehouse and MinIO at
     # the docker bridge's gateway, so the worker's network policy check passes.
     # shellcheck disable=SC2016 # envsubst reads the variables' names, not their values.
-    WORKER_NAMESPACE="${ns}" envsubst '${DOCKER_BRIDGE_IP} ${WORKER_NAMESPACE}' < job-network-policy.yaml | kubectl apply -f - || {
+    WORKER_NAMESPACE="${ns}" envsubst '${DOCKER_BRIDGE_IP} ${WAREHOUSE_PORT} ${WORKER_NAMESPACE}' < job-network-policy.yaml | kubectl apply -f - || {
         log_error "Failed to apply the Job network policy in ${ns}"
         exit 1
     }
 
     # shellcheck disable=SC2016 # envsubst reads the variables' names, not their values.
-    WORKER_SECRET_ROLES="${roles}" WORKER_NAMESPACE="${ns}" envsubst '${DOCKER_BRIDGE_IP} ${WORKER_SECRET_ROLES} ${WORKER_NAMESPACE}' < worker-deployment.yaml | registry_pin_refs "${SCRIPT_DIR}/.image-digests" | kubectl apply -f - || {
+    WORKER_SECRET_ROLES="${roles}" WORKER_NAMESPACE="${ns}" envsubst '${DOCKER_BRIDGE_IP} ${WAREHOUSE_ENGINE} ${WORKER_SECRET_ROLES} ${WORKER_NAMESPACE}' < worker-deployment.yaml | registry_pin_refs "${SCRIPT_DIR}/.image-digests" | kubectl apply -f - || {
         log_error "Failed to apply the worker manifest in ${ns}"
         exit 1
     }
@@ -267,7 +267,8 @@ pinned_worker_chart() {
 # and the worker certificate authority from the worker PKI above, each
 # project's secret roles, the policy file of k8s/worker-policy.yaml, the
 # compose MinIO's bucket, the compose receiver stub-otlp as the address its
-# spans go to, the Job network's destinations, and a CPU request of 10m for
+# spans go to, the stack's warehouse engine (scripts/lib/warehouse-engine.sh),
+# the Job network's destinations, and a CPU request of 10m for
 # every size group, so its Jobs do not wait for a core. Helm refuses to
 # take over an object no release of it owns, such as a worker a deploy of
 # k8s/worker-deployment.yaml left in that namespace: the install then stops,
@@ -301,6 +302,7 @@ install_worker_chart() {
         --set global.imageRepositoryPrefix="${CONTINUO_IMAGE_REPOSITORY}" \
         --set global.imageTag=latest \
         --set global.teamImagePrefix="${REGISTRY_HOST}" \
+        --set validation.engine="${WAREHOUSE_ENGINE}" \
         --set validation.imageTag="${VALIDATION_IMAGE_REF##*:}" \
         --set-json "worker.recipes.allowedImages=[\"${REGISTRY_HOST}\"]" \
         --set worker.executionController.address=execution-controller:50057 \
@@ -315,7 +317,7 @@ install_worker_chart() {
         --set worker.nodeTelemetryExport.endpoint="http://${DOCKER_BRIDGE_IP}:9300" \
         --set worker.nodeTelemetryExport.headersSecret=worker-telemetry-headers \
         "${job_cpu[@]}" \
-        --set-json "networkPolicy.jobs.destinations=[{\"cidr\":\"${DOCKER_BRIDGE_IP}/32\",\"ports\":[5432,9000]}]" || {
+        --set-json "networkPolicy.jobs.destinations=[{\"cidr\":\"${DOCKER_BRIDGE_IP}/32\",\"ports\":[${WAREHOUSE_PORT},9000]}]" || {
         log_error "Failed to install the chart continuo-worker in ${ns}; when Helm names an object it may not take over, run tests/e2e/cleanup-worker.sh, which deletes the namespace ${ns}, and deploy again"
         exit 1
     }

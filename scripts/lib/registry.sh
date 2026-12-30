@@ -10,10 +10,14 @@
 # /etc/containerd/certs.d, which kind's node images read), so every image is
 # named localhost:5001/<repository>, on the host and in kind.
 #
-# Source it after scripts/lib/common.sh. scripts/setup.sh and
+# Source it after scripts/lib/common.sh. It sources warehouse-engine.sh: the
+# validation image is the one of the stack's warehouse engine. scripts/setup.sh and
 # tests/e2e/provision-k8s-test-env.sh call registry_start,
 # registry_attach_cluster, push_job_images, registry_pull_on_cluster and
 # registry_compose_env, in that order.
+
+# WAREHOUSE_ENGINE.
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/warehouse-engine.sh"
 
 REGISTRY_CONTAINER="continuo-registry"
 REGISTRY_IMAGE="registry:3.1.2"
@@ -52,9 +56,10 @@ CONTINUO_JOB_IMAGES="continuo-dbt:latest s3-sidecar:latest continuo-worker:lates
 # with global.imageRegistry localhost:5001 and global.imageRepositoryPrefix
 # ghcr.io/carolsimone (tests/e2e/deploy-worker.sh).
 CONTINUO_IMAGE_REPOSITORY=ghcr.io/carolsimone
-# The validation image, published by continuo-python-runtime, pulled and
-# pushed by push_job_images under its own name.
-VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.25.0"
+# The validation image of the stack's warehouse engine, published by
+# continuo-python-runtime, pulled and pushed by push_job_images under its own
+# name.
+VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-${WAREHOUSE_ENGINE}:v0.25.0"
 
 # The manifest types a pushed image can have: an index (a containerd image
 # store pushes one) or a single manifest, in the OCI or the Docker format. The

@@ -24,9 +24,11 @@ empty_table_identity:
     duckdb:
       type: duckdb
       path: ":memory:"
-      extensions: [ducklake, postgres_scanner]
-      settings:
+      # DuckDB finds each extension in the image, and downloads none, when it
+      # starts with this folder.
+      config_options:
         extension_directory: "{{ env_var('DUCKDB_EXTENSION_DIRECTORY') }}"
+      extensions: [ducklake, postgres_scanner]
       attach:
         - path: "ducklake:postgres:dbname={{ env_var('DUCKDB_CATALOG_DB') }} host={{ env_var('DUCKDB_CATALOG_HOST') }} user={{ env_var('DUCKDB_CATALOG_USER') }} password={{ env_var('DUCKDB_CATALOG_PASSWORD') }}"
           alias: lake

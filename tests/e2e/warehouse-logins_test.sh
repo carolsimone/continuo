@@ -2,8 +2,9 @@
 # shellcheck disable=SC2016,SC2034 # assert evals each check, written in single quotes, and the checks read rc, out, err, sql and secrets
 # Tests tests/e2e/warehouse-logins.sh with docker and kubectl replaced by stubs
 # on PATH, so it needs neither the compose Postgres nor a kind cluster. The
-# docker stub keeps the SQL the script sends to psql; the kubectl stub keeps
-# each Secret's name and login. Each case writes its own projects file.
+# docker stub keeps the SQL the script sends to psql, and the schema and the
+# settings of each validation container; the kubectl stub keeps each Secret's
+# name and settings. Each case writes its own projects file.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="${HERE}/warehouse-logins.sh"
@@ -16,27 +17,30 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "${WORK}/bin"
 cat >"${WORK}/bin/docker" <<'STUB'
 #!/usr/bin/env bash
-cat >"${STUB_SQL}"
+if [ "$1" = run ]; then
+  { printf '%s ' "$@"; tr '\n' ' '; echo; } >>"${STUB_RUNS}"
+else
+  cat >"${STUB_SQL}"
+fi
 STUB
 cat >"${WORK}/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = create ]; then
-  user=""
-  for a in "$@"; do
-    case "$a" in --from-literal=POSTGRES_USER=*) user="${a#--from-literal=POSTGRES_USER=}" ;; esac
-  done
-  echo "$4 $user" >>"${STUB_SECRETS}"
+  echo "$4 $(tr '\n' ' ')" >>"${STUB_SECRETS}"
 fi
 exit 0
 STUB
 chmod +x "${WORK}/bin/docker" "${WORK}/bin/kubectl"
 
-# run_with <projects file content>: runs the script on it; sets rc, out, err.
+# run_with <projects file content> [engine]: runs the script on it for the
+# engine, postgres by default; sets rc, out, err.
 run_with(){
   printf '%s\n' "$1" >"${WORK}/projects"
   : >"${WORK}/sql"
   : >"${WORK}/secrets"
-  PATH="${WORK}/bin:${PATH}" STUB_SQL="${WORK}/sql" STUB_SECRETS="${WORK}/secrets" \
+  : >"${WORK}/runs"
+  PATH="${WORK}/bin:${PATH}" STUB_SQL="${WORK}/sql" STUB_SECRETS="${WORK}/secrets" STUB_RUNS="${WORK}/runs" \
+    WAREHOUSE_ENGINE="${2:-postgres}" \
     PROJECTS_FILE="${WORK}/projects" DOCKER_BRIDGE_IP=10.0.0.1 \
     bash "$SCRIPT" >"${WORK}/out" 2>"${WORK}/err"
   rc=$?
@@ -51,6 +55,8 @@ run_with 'sales spark -'
 assert "a kind other than dbt or python is refused" '[ $rc -ne 0 ] && [[ $err == *"project sales has kind '"'"'spark'"'"', not dbt or python"* ]] && [ ! -s "${WORK}/sql" ]'
 run_with 'sales dbt crm'
 assert "a read of no project of the file is refused" '[ $rc -ne 0 ] && [[ $err == *"sales reads '"'"'crm'"'"', which is no project of ${WORK}/projects"* ]] && [ ! -s "${WORK}/sql" ]'
+run_with 'sales dbt - everywhere'
+assert "a fourth field other than every-engine is refused" '[ $rc -ne 0 ] && [[ $err == *"project sales has the fourth field '"'"'everywhere'"'"'"* ]] && [ ! -s "${WORK}/sql" ]'
 run_with 'sales dbt schema:Raw-Data'
 assert "a schema read of no schema name is refused" '[ $rc -ne 0 ] && [[ $err == *"sales reads '"'"'schema:Raw-Data'"'"', no schema name"* ]] && [ ! -s "${WORK}/sql" ]'
 
@@ -81,10 +87,31 @@ assert "the event trigger gives the group SELECT on the tables each member creat
 assert "no grant is tied to the login that created the schema" '[[ $sql != *"session_user"* ]]'
 secrets="$(cat "${WORK}/secrets")"
 assert "each project's two Secrets name its two logins" \
-  '[[ $secrets == *"continuo-warehouse-sales continuo_wh_sales"* ]] && [[ $secrets == *"continuo-warehouse-verify-sales continuo_wh_sales_verify"* ]] && [[ $secrets == *"continuo-warehouse-verify-py-1 continuo_wh_py_1_verify"* ]]'
+  '[[ $secrets == *"continuo-warehouse-sales POSTGRES_HOST=10.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=continuo_dbt POSTGRES_USER=continuo_wh_sales POSTGRES_PASSWORD=local-continuo_wh_sales "* ]] && [[ $secrets == *"continuo-warehouse-verify-sales "*" POSTGRES_USER=continuo_wh_sales_verify "* ]] && [[ $secrets == *"continuo-warehouse-verify-py-1 "*" POSTGRES_USER=continuo_wh_py_1_verify "* ]]'
 assert "WORKER_SECRET_ROLES maps a dbt project's two warehouse roles only" \
   '[[ $out == *"\"crm\":{\"warehouse\":{\"secret\":\"continuo-warehouse-crm\"},\"warehouse_verify\":{\"secret\":\"continuo-warehouse-verify-crm\"}}"* ]]'
 assert "WORKER_SECRET_ROLES maps a python project's csv_source with its keys and api_secret" \
   '[[ $out == *"\"py-1\":{"*"\"csv_source\":{\"secret\":\"continuo-job-s3\",\"keys\":{"*"\"S3_ENDPOINT_URL\":\"http://10.0.0.1:9000\""*"\"api_secret\":[\"continuo-api-probe\"]}"* ]]'
+
+echo "--- on another engine only the projects that run on every engine get Secrets, with that engine's settings"
+projects='sales dbt -
+both dbt schema:e2e_raw every-engine
+py-both python schema:e2e_raw every-engine'
+run_with "$projects" trino
+secrets="$(cat "${WORK}/secrets")"
+runs="$(cat "${WORK}/runs")"
+assert "the script succeeds on Trino and sends Postgres nothing" '[ $rc -eq 0 ] && [ ! -s "${WORK}/sql" ]'
+assert "a project whose SQL is Postgres's gets no Secret and no role" '[[ $secrets != *sales* ]] && [[ $out != *sales* ]]'
+assert "a project's Secrets open Trino at its published port" \
+  '[[ $secrets == *"continuo-warehouse-both TRINO_HOST=10.0.0.1 TRINO_PORT=28080 TRINO_CATALOG=iceberg TRINO_USER=continuo_wh_both TRINO_HTTP_SCHEME=http "* ]] && [[ $secrets == *"continuo-warehouse-verify-both TRINO_HOST=10.0.0.1 "* ]]'
+assert "WORKER_SECRET_ROLES maps both projects" '[[ $out == *"\"both\":{\"warehouse\":"* ]] && [[ $out == *"\"py-both\":{"*"\"csv_source\""* ]]'
+assert "the validation image of the engine makes both schemas" \
+  '[[ $runs == *"DBT_TARGET_SCHEMA=e2e_schema ghcr.io/carolsimone/continuo-python-runtime-trino:"* ]] && [[ $runs == *"DBT_TARGET_SCHEMA=e2e_raw ghcr.io/carolsimone/continuo-python-runtime-trino:"*"TRINO_HOST=10.0.0.1"* ]]'
+run_with "$projects" duckdb
+sql="$(cat "${WORK}/sql")"
+secrets="$(cat "${WORK}/secrets")"
+assert "on DuckDB the script makes the lake's catalog database and no login" '[ $rc -eq 0 ] && [[ $sql == *"CREATE DATABASE e2e_lake OWNER continuo_warehouse"* ]] && [[ $sql != *"CREATE ROLE"* ]]'
+assert "a project's Secrets open the lake" \
+  '[[ $secrets == *"continuo-warehouse-py-both DUCKDB_CATALOG_HOST=10.0.0.1 DUCKDB_CATALOG_PORT=5432 DUCKDB_CATALOG_DB=e2e_lake DUCKDB_CATALOG_USER=continuo_warehouse "*"DUCKDB_DATA_PATH=s3://continuo/e2e-lake/ DUCKDB_S3_ENDPOINT=10.0.0.1:9000 "* ]]'
 
 exit "$fail"

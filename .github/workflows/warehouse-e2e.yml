@@ -1,0 +1,116 @@
+name: warehouse-e2e
+
+# Runs the schema check test (tests/e2e/schema_check_test.go) on the warehouse
+# engines other than Postgres: Trino over Iceberg and DuckDB over DuckLake.
+# Each engine has its own runner and its own whole e2e stack, which
+# scripts/setup.sh builds and starts for the engine WAREHOUSE_ENGINE names.
+# On Postgres the test is one of the e2e suite, which ci-sharded runs on every
+# pull request. A new engine is added to the matrix
+# (TestEveryWarehouseEngineRunsTheSchemaCheckTest in pkg/deploycheck).
+#
+# It runs:
+#   - every night, on main;
+#   - before a release of continuo: release.yml calls it, and publishes no
+#     chart when it fails;
+#   - on a pull request that changes the test, its projects, or how the stack
+#     starts on another engine, so a case is turned on for every engine at once;
+#   - by hand.
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/warehouse-e2e.yml
+      - scripts/lib/warehouse-engine.sh
+      - tests/e2e/schema_check_test.go
+      - tests/e2e/fixtures/schema-check/**
+      - tests/e2e/warehouse-logins.sh
+      - tests/empty-table-identity/Dockerfile
+      - tests/empty-table-identity/pyproject.toml
+      - tests/empty-table-identity/uv.lock
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run of the commit it replaces. A
+# nightly run and a release's run always end.
+concurrency:
+  group: warehouse-e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOCKER_BUILDKIT: "1"
+  # The images build on base tags of the daemon's own image store, which the
+  # docker driver reads.
+  BUILDX_BUILDER: default
+
+jobs:
+  schema-check:
+    name: schema check (${{ matrix.engine }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [trino, duckdb]
+    env:
+      WAREHOUSE_ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/free-disk-space
+
+      - name: Configure Docker for the stack
+        run: bash scripts/ci-configure-docker.sh
+
+      - name: Install host tools
+        run: bash scripts/install-host-tools.sh
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+          cache: false
+
+      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml names.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Set up the stack on ${{ matrix.engine }}
+        # run-with-deadline.sh kills every process setup.sh started at 45
+        # minutes, the kind cluster's creation in the background included.
+        timeout-minutes: 50
+        run: bash scripts/run-with-deadline.sh 2700 "Set up the stack" -- bash scripts/setup.sh
+
+      - name: Wait for component containers
+        run: make wait-for-components
+
+      - name: Start the e2e runner and wait for every component
+        run: bash tests/e2e/start-components.sh
+
+      - name: Start the ui and the worker
+        run: |
+          source scripts/lib/common.sh
+          docker compose up -d ui
+          wait_for_http_host "http://localhost:8090/api/schedules"
+          bash tests/e2e/deploy-worker.sh
+
+      - name: Schema check test on ${{ matrix.engine }}
+        run: docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_SchemaCheck_' /app/tests/e2e/...
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          docker compose --profile trino-seed-load ps -a
+          kubectl get jobs,pods -n default
+          docker compose --profile trino-seed-load logs --tail 200 \
+            release-controller topology-controller execution-controller run-controller seed-load-trino
+          kubectl logs -n default deployment/worker --tail 300
+
+      - name: Disk usage (end of job)
+        if: always()
+        run: bash scripts/ci-disk-usage.sh "end of job"

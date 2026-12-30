@@ -1,0 +1,8 @@
+models:
+  - name: sc_customers
+    config:
+      contract: {enforced: true}
+    columns:
+      - {name: id, data_type: integer, constraints: [{type: not_null}]}
+      - {name: code, data_type: varchar(10)}
+      - {name: amount, data_type: "decimal(12,2)"}

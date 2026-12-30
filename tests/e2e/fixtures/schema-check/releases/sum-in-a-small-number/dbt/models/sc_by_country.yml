@@ -1,0 +1,7 @@
+models:
+  - name: sc_by_country
+    config:
+      contract: {enforced: true}
+    columns:
+      - {name: country, data_type: varchar(10)}
+      - {name: total, data_type: "decimal(7,2)"}

@@ -19,8 +19,10 @@ write_fixture() {
 
   printf 'validate:\n\t@docker pull %s\n' "$ref" > "$dir/Makefile"
 
+  # The stack's scripts name the engine by its variable.
+  local stack_ref="ghcr.io/carolsimone/continuo-python-runtime-\${WAREHOUSE_ENGINE}:${tag}"
   printf '#!/usr/bin/env bash\nREGISTRY_HOST="localhost:5001"\nVALIDATION_IMAGE_REF="%s"\n' \
-    "$ref" > "$dir/scripts/lib/registry.sh"
+    "$stack_ref" > "$dir/scripts/lib/registry.sh"
 
   mkdir -p "$dir/tests/e2e/fixtures/py-probe"
   printf 'FROM %s\nCOPY contracts/ /app/contracts/\n' "$ref" \
@@ -33,7 +35,7 @@ write_fixture() {
   printf 'services:\n  execution-controller:\n    environment:\n      - VALIDATION_IMAGE=localhost:5001/%s\n  worker:\n    environment:\n      - CONTINUO_IMAGES=localhost:5001/%s\n' "$ref" "$ref" \
     > "$dir/docker-compose.yml"
 
-  printf -- '- name: CONTINUO_IMAGES\n  value: "localhost:5001/%s"\n' "$ref" \
+  printf -- '- name: CONTINUO_IMAGES\n  value: "localhost:5001/%s"\n' "$stack_ref" \
     > "$dir/tests/e2e/k8s/worker-deployment.yaml"
 
   printf 'package recipes\n\nfunc TestMain() { os.Setenv("VALIDATION_IMAGE", "%s") }\n' \

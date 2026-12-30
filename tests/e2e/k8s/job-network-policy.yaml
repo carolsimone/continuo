@@ -3,15 +3,16 @@
 # continuo-lib) for the worker's namespace: the pods of the worker's Jobs and of its check
 # Jobs, each labelled continuo.dev/job-network, may connect only to the
 # cluster's DNS, the worker's file and telemetry ports and the compose services a Job
-# reaches at the docker bridge's gateway (DOCKER_BRIDGE_IP): the warehouse,
-# Postgres on 5432, and MinIO on 9000, where a python-csv node reads its CSV.
+# reaches at the docker bridge's gateway (DOCKER_BRIDGE_IP): the warehouse on
+# WAREHOUSE_PORT (scripts/lib/warehouse-engine.sh), and MinIO on 9000, where a
+# python-csv node reads its CSV and a DuckLake keeps its tables.
 # Every other connection is dropped, the Kubernetes API server's and the
 # worker's status port's among them. kind's network plugin, kindnet, enforces
 # it, so the worker's network policy check passes (WORKER_JOB_NETWORK_POLICY
 # on in worker-deployment.yaml);
 # TestE2E_Worker_TheNetworkPolicyCheckHoldsWorkUntilJobPodsAreLimited deletes
 # it and applies it again. tests/e2e/deploy-worker.sh applies this file
-# through envsubst, which writes DOCKER_BRIDGE_IP and WORKER_NAMESPACE; the
+# through envsubst, which writes DOCKER_BRIDGE_IP, WAREHOUSE_PORT and WORKER_NAMESPACE; the
 # chart continuo-worker installs the same rules for the second tenant's worker.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -39,5 +40,5 @@ spec:
     - to:
         - ipBlock: {cidr: "${DOCKER_BRIDGE_IP}/32"}
       ports:
-        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: ${WAREHOUSE_PORT}}
         - {protocol: TCP, port: 9000}

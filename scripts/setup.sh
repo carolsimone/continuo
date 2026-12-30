@@ -28,8 +28,13 @@ if ! docker compose version &>/dev/null 2>&1; then
     fi
 fi
 
-# Generate the developer-local .env before any compose command reads it.
+# Generate the developer-local .env before any compose command reads it, and
+# write the warehouse engine into it (scripts/lib/warehouse-engine.sh, which
+# registry.sh sources): WAREHOUSE_ENGINE=trino bash scripts/setup.sh sets the
+# stack up for Trino.
 bash "$(dirname "${BASH_SOURCE[0]}")/ensure-dev-env.sh"
+warehouse_engine_env
+echo "The stack's warehouse engine is ${WAREHOUSE_ENGINE}"
 
 # kind_too_old: kind is missing, or older than KIND_VERSION, the kind that
 # built KIND_NODE_IMAGE.
@@ -193,6 +198,11 @@ else
     echo "✗ minio-init did not complete successfully"
     exit 1
 fi
+if [ "$WAREHOUSE_ENGINE" = trino ]; then
+    echo "Starting Trino over Iceberg..."
+    docker compose --profile trino-seed-load up -d --wait seed-load-trino
+    echo "✓ Trino ready"
+fi
 echo "Starting dbt-compile-and-load..."
 docker compose up -d dbt-compile-and-load
 echo "Compiling and uploading dbt manifests to MinIO S3..."
@@ -233,33 +243,37 @@ grep -v '^WORKER_SECRET_ROLES=' .env > .env.tmp || true
 printf 'WORKER_SECRET_ROLES=%s\n' "$worker_secret_roles" >> .env.tmp
 mv .env.tmp .env
 
-# Materialize dbt seeds into e2e_schema. The e2e topology is seeded directly
-# through release-controller's announce-topology (no release is parsed), and the standing "seed" schedule is
-# not run before the seed-dependent models (e.g. table_a = ref('seed_table_1')),
-# so their seed inputs must already exist in the shared dbt database. Only
-# service-1 ships seeds; dbt-compile-and-load shares continuo_dbt with the kind
-# run-jobs, so seeds land where those jobs read them. They load as service-1's
-# own login, after warehouse-logins.sh made it, so service-1 owns them and its
-# Jobs can load them again.
-echo "Materializing dbt seeds into e2e_schema..."
-docker exec -e POSTGRES_USER=continuo_wh_service_1 -e POSTGRES_PASSWORD=local-continuo_wh_service_1 \
-  dbt-compile-and-load bash -c "cd /app/projects/service-1 && dbt seed --profiles-dir ."
-echo "✓ dbt seeds materialized"
+# The dbt projects under dbt/projects and the tables their models read are
+# Postgres's alone. On another engine only the projects marked every-engine in
+# tests/e2e/k8s/warehouse-projects run, and their test loads what they read.
+if [ "$WAREHOUSE_ENGINE" = postgres ]; then
+    # Materialize dbt seeds into e2e_schema. The e2e topology is seeded directly
+    # through release-controller's announce-topology (no release is parsed), and the standing "seed" schedule is
+    # not run before the seed-dependent models (e.g. table_a = ref('seed_table_1')),
+    # so their seed inputs must already exist in the shared dbt database. Only
+    # service-1 ships seeds; dbt-compile-and-load shares continuo_dbt with the kind
+    # run-jobs, so seeds land where those jobs read them. They load as service-1's
+    # own login, after warehouse-logins.sh made it, so service-1 owns them and its
+    # Jobs can load them again.
+    echo "Materializing dbt seeds into e2e_schema..."
+    docker exec -e POSTGRES_USER=continuo_wh_service_1 -e POSTGRES_PASSWORD=local-continuo_wh_service_1 \
+      dbt-compile-and-load bash -c "cd /app/projects/service-1 && dbt seed --profiles-dir ."
+    echo "✓ dbt seeds materialized"
 
-# Create the table that service-1's external_probe_reader model reads and no model
-# builds: the table an outside system loads. topology-controller turns that read
-# into an unknown-external node, and the unknown-external-node e2e test runs
-# the reader, whose Job selects from it. It is created as continuo_warehouse,
-# which owns the tables no project builds, and warehouse-logins.sh lets the
-# projects that read e2e_raw select from it. The local warehouse is Postgres (WAREHOUSE_ENGINE=postgres, the dbt
-# profiles' type), and both statements are idempotent.
-echo "Creating the outside table e2e_raw.external_probe..."
-docker compose exec -T -e PGPASSWORD=local-continuo_warehouse postgres \
-  psql -v ON_ERROR_STOP=1 -U continuo_warehouse -d continuo_dbt <<'SQL'
+    # Create the table that service-1's external_probe_reader model reads and no model
+    # builds: the table an outside system loads. topology-controller turns that read
+    # into an unknown-external node, and the unknown-external-node e2e test runs
+    # the reader, whose Job selects from it. It is created as continuo_warehouse,
+    # which owns the tables no project builds, and warehouse-logins.sh lets the
+    # projects that read e2e_raw select from it. Both statements are idempotent.
+    echo "Creating the outside table e2e_raw.external_probe..."
+    docker compose exec -T -e PGPASSWORD=local-continuo_warehouse postgres \
+      psql -v ON_ERROR_STOP=1 -U continuo_warehouse -d continuo_dbt <<'SQL'
 CREATE SCHEMA IF NOT EXISTS e2e_raw;
 CREATE TABLE IF NOT EXISTS e2e_raw.external_probe AS SELECT 1 AS id;
 SQL
-echo "✓ outside table e2e_raw.external_probe created"
+    echo "✓ outside table e2e_raw.external_probe created"
+fi
 
 # The worker PKI: the folder the compose execution-controller reads, and the
 # Secrets the worker reads in kind (the compose worker with its kubeconfig, and
