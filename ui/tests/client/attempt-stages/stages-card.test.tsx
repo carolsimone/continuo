@@ -78,6 +78,12 @@ describe('StagesCard', () => {
     expect(peak()).toBe('memory peak not measured');
   });
 
+  it('shows the memory peak alone when a server of an earlier version answers without the memory limit', () => {
+    const { memory_limit_bytes: _, ...ended } = EVERY_STAGE_KNOWN;
+    const { container } = render(card({ telemetry: ended }));
+    expect(container.querySelector('.stages-card__where')!.textContent!.split(' · ').at(-1)).toBe('memory peak 393.8 MiB');
+  });
+
   it('says nothing of what an attempt used while it goes on, and when its main container never started', () => {
     const { container, rerender } = render(card({ status: 'running', telemetry: IN_RUNTIME }));
     const where = () => container.querySelector('.stages-card__where')!.textContent;
@@ -201,10 +207,13 @@ describe('StagesCard', () => {
       expect(now(container).slice(3)).toEqual(['read at ', '']);
     });
 
-    it('shows the memory peak so far alone when nobody told the memory limit', () => {
-      const telemetry = { ...IN_RUNTIME, memory_limit_bytes: null };
-      const { container } = render(card(withLiveNumbers(anAttempt({ attempt: 1, status: 'running', telemetry }), LIVE_NUMBERS)));
-      expect(now(container)[1]).toBe('memory peak so far 671.0 MiB');
+    it('shows the memory peak so far alone when nobody told the memory limit, or the server leaves it out', () => {
+      const { memory_limit_bytes: _, ...withoutLimit } = IN_RUNTIME;
+      for (const telemetry of [{ ...IN_RUNTIME, memory_limit_bytes: null }, withoutLimit]) {
+        const { container, unmount } = render(card(withLiveNumbers(anAttempt({ attempt: 1, status: 'running', telemetry }), LIVE_NUMBERS)));
+        expect(now(container)[1]).toBe('memory peak so far 671.0 MiB');
+        unmount();
+      }
     });
 
     it('says that nobody measured what it uses, and never 0 for it', () => {

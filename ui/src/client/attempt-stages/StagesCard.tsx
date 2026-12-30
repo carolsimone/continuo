@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { isLiveAttempt } from '../detail-page-helpers';
 import { formatCount } from '../node-helpers';
 import RowToggle from '../RowToggle';
-import type { LiveTelemetry, Median, NodeMedians, StageTime, TaskAttempt } from '../types';
+import type { AttemptTelemetry, LiveTelemetry, Median, NodeMedians, StageTime, TaskAttempt } from '../types';
 import { liveQueries } from './live-numbers';
 import { medianBeside, medianText, wholeMedianText } from './medians';
 import QueryList, { formatQueryTime } from './QueryList';
@@ -166,7 +166,7 @@ function MedianUse({ name, median, medians, format }: {
 // limit (memoryLimit) beside it. Each stands in a place of its own, and the place of the query
 // stays while no query waits, so that nothing moves when a number gets longer or a query comes
 // and goes.
-function LiveLine({ numbers, memoryLimit }: { numbers: LiveTelemetry; memoryLimit: number | null }) {
+function LiveLine({ numbers, memoryLimit }: { numbers: LiveTelemetry; memoryLimit: AttemptTelemetry['memory_limit_bytes'] }) {
   const { at, memory_bytes, memory_peak_bytes, cpu_time_milliseconds, waiting } = numbers;
   return (
     <div className="stages-card__live">
@@ -190,8 +190,8 @@ function measured(n: number | null, format: (n: number) => string): string {
 
 // ofLimit is what stands after the memory peak of an attempt: the memory limit of its main
 // container. It is nothing when nobody told the limit, or measured the peak to compare with it.
-function ofLimit(peak: number | null, limit: number | null): string {
-  return peak === null || limit === null ? '' : ` of ${formatMemoryLimit(limit)}`;
+function ofLimit(peak: number | null, limit: AttemptTelemetry['memory_limit_bytes']): string {
+  return peak === null || limit === null || limit === undefined ? '' : ` of ${formatMemoryLimit(limit)}`;
 }
 
 // StageLine is one line of the card: a stage's name, its time, the median of the node's runs
