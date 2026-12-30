@@ -12,6 +12,9 @@ type JobAmounts struct {
 	CPUMillicores int64
 }
 
+// BelowZero reports whether a holds an amount below 0, which no reader takes.
+func (a JobAmounts) BelowZero() bool { return a.MemoryBytes < 0 || a.CPUMillicores < 0 }
+
 // MaxJobSizes is the maximum Job size: the most memory and CPU a team may ask
 // for one of its nodes. An admin sets Default for every project and Projects
 // for one project, by its name.

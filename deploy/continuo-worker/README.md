@@ -60,7 +60,7 @@ kubectl -n continuo-worker logs deployment/worker | grep 'start-up check'
 ```
 
 The pod is Ready once every start-up check has passed at once: its Kubernetes permissions, continuo's images, each project's warehouse logins, the namespace's quota and the Job network policy.
-While you pause it, while its bucket cannot be written, while its policy file is missing and while its clock is off, it takes no new work either.
+While you pause it, while its bucket cannot be written, while its policy file is missing, while it cannot read the maximum Job size and while its clock is off, it takes no new work either.
 A failed check names its problem in the worker's log and on its status endpoint (`/status` on port 8097).
 The control plane's worker page shows the worker and its check results once it has connected.
 

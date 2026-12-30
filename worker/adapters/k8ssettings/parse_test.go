@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/stretchr/testify/assert"
@@ -60,4 +61,17 @@ func TestTheMaximumIsReadUnderBinaryDataAndALongProblemIsKeptInPart(t *testing.T
 	_, err = m.maxOf(&corev1.ConfigMap{Data: map[string]string{MaxJobSizeKey: `{"` + strings.Repeat("y", 1<<20) + `":1}`}})
 	require.Error(t, err)
 	assert.Less(t, len(err.Error()), 700)
+}
+
+// The part kept of a long problem ends at a whole character, whatever its
+// characters are: the worker sends it to execution-controller, and a message
+// that is not UTF-8 cannot be sent.
+func TestALongProblemIsCutAtAWholeCharacter(t *testing.T) {
+	m := newMaxJobSize("worker-settings", slog.New(slog.DiscardHandler))
+	for _, before := range []string{"", "y", "yy", "yyy"} {
+		_, err := m.maxOf(&corev1.ConfigMap{Data: map[string]string{MaxJobSizeKey: `{"` + before + strings.Repeat("日", 1000) + `":1}`}})
+		require.Error(t, err)
+		assert.True(t, utf8.ValidString(err.Error()), "%q before the long name", before)
+		assert.Less(t, len(err.Error()), 700)
+	}
 }

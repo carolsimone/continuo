@@ -13,6 +13,9 @@ customProperties:
   - {vendor: continuo, property: schedule, value: daily}
   - {vendor: continuo, property: criticality, value: SECONDARY}
   - {vendor: continuo, property: script, value: scripts/py_probe.py}
+  # The node's Jobs get this memory and CPU in place of their size group's.
+  - {vendor: continuo, property: memory, value: 768Mi}
+  - {vendor: continuo, property: cpu, value: 0.1}
   # pg_catalog is always present and outside continuo's registry, so this read
   # produces no upstream edge and the fixture stays independent of warehouse
   # table state.

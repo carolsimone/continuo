@@ -92,22 +92,21 @@ func DecodeMaxJobSizes(raw []byte) (model.MaxJobSizes, error) {
 		return model.MaxJobSizes{}, errors.New("maximum Job size: null")
 	}
 	out := model.MaxJobSizes{Default: model.JobAmounts(in.Default)}
-	if belowZero(in.Default) {
+	if out.Default.BelowZero() {
 		return model.MaxJobSizes{}, errors.New("maximum Job size: the default is below 0")
 	}
-	for name, most := range in.Projects {
-		if belowZero(most) {
+	for name, project := range in.Projects {
+		most := model.JobAmounts(project)
+		if most.BelowZero() {
 			return model.MaxJobSizes{}, fmt.Errorf("maximum Job size: project %s is below 0", name)
 		}
 		if out.Projects == nil {
 			out.Projects = make(map[string]model.JobAmounts, len(in.Projects))
 		}
-		out.Projects[name] = model.JobAmounts(most)
+		out.Projects[name] = most
 	}
 	return out, nil
 }
-
-func belowZero(a jobAmountsJSON) bool { return a.MemoryBytes < 0 || a.CPUMillicores < 0 }
 
 // MaxJobSizeToldFields renders p as the Redis fields of one
 // worker.max_job_size.told:v1 entry. eventID is the id of the outbox row that

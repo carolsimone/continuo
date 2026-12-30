@@ -296,8 +296,8 @@ A pull request that stores a new field updates this list in the same pull reques
 
 | Field | What it is | How long it is kept | Who can read it | How it is deleted |
 |---|---|---|---|---|
-| `id`, `message_id`, `stream_name`, `state`, `created_at`, `updated_at`, `outbox_entry_id` | One message release-controller consumed (parse results, leg results, the maximum Job size a worker told) and its processing state | For good: release-controller runs no sweeper over it | release-controller | No delete path today |
-| `payload` | A full copy of the message: a parse result with its failed nodes and their errors, a leg's result with each node's error text, or a maximum Job size with the projects it names | For good | release-controller | No delete path today |
+| `id`, `message_id`, `stream_name`, `state`, `created_at`, `updated_at`, `outbox_entry_id` | One message release-controller consumed (parse results, leg results) and its processing state | For good: release-controller runs no sweeper over it | release-controller | No delete path today |
+| `payload` | A full copy of the message: a parse result with its failed nodes and their errors, or a leg's result with each node's error text | For good | release-controller | No delete path today |
 | `error` | Why processing the message failed | For good | release-controller | No delete path today |
 
 #### `release_controller_outbox`

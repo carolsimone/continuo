@@ -114,7 +114,7 @@ func DispatchProblem(cmd command.DeployTask, knownStatus pkgmodel.AttemptStatus)
 		problem = digestErr.Error()
 	case cmd.TimeoutSeconds < 1:
 		problem = fmt.Sprintf("timeout_seconds %d is below 1", cmd.TimeoutSeconds)
-	case cmd.Asked.MemoryBytes < 0 || cmd.Asked.CPUMillicores < 0:
+	case cmd.Asked.BelowZero():
 		problem = fmt.Sprintf("memory_bytes %d or cpu_millicores %d is below 0", cmd.Asked.MemoryBytes, cmd.Asked.CPUMillicores)
 	case cmd.OverridesFullRefreshSetting && nodeType != pkgmodel.NodeTypeDbtSeed:
 		problem = fmt.Sprintf("overrides_full_refresh_setting on node type %q, which is not %q", nodeType, pkgmodel.NodeTypeDbtSeed)

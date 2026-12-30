@@ -92,7 +92,7 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 			return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s) missing table_name", i, s.UniqueID)
 		case s.ImageTag == "":
 			return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s) missing image_tag", i, s.UniqueID)
-		case s.MemoryBytes < 0 || s.CPUMillicores < 0:
+		case pkg_model.JobAmounts{MemoryBytes: s.MemoryBytes, CPUMillicores: s.CPUMillicores}.BelowZero():
 			return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s) asks for a size below zero", i, s.UniqueID)
 		}
 		if err := pkg_model.ValidateImageDigest(s.ImageDigest); err != nil {

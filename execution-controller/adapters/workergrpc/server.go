@@ -497,9 +497,12 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 	// untold is the last maximum Job size the worker told, Hello's first,
 	// while the database has not taken it, as unwritten.
 	untold := hello.MaxJobSizes
-	if untold != nil && s.toldMaxJobSize(ctx, log, conn, *untold) {
-		untold = nil
+	tellMaxJobSize := func() {
+		if untold != nil && s.toldMaxJobSize(ctx, log, conn, *untold) {
+			untold = nil
+		}
 	}
+	tellMaxJobSize()
 	// lost reports whether the connection lost the lease to a newer one, so
 	// it sends nothing more.
 	lost := func() bool { return watch != nil }
@@ -557,9 +560,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 				}
 			case m.GetMaxJobSizes() != nil && !lost():
 				untold = maxJobSizesFromProto(m.GetMaxJobSizes())
-				if s.toldMaxJobSize(ctx, log, conn, *untold) {
-					untold = nil
-				}
+				tellMaxJobSize()
 			case m.GetProgress() != nil && !lost():
 				if m.GetProgress().GetSnapshot() && !snap.done {
 					snap.note(m.GetProgress().GetAttempt())
@@ -611,8 +612,8 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			if unwritten != nil && !lost() && s.report(ctx, log, conn, unwritten) {
 				unwritten = nil
 			}
-			if untold != nil && !lost() && s.toldMaxJobSize(ctx, log, conn, *untold) {
-				untold = nil
+			if !lost() {
+				tellMaxJobSize()
 			}
 			if !lost() && !heartbeat() {
 				return endedFor(domain.DisconnectStoppedReading)

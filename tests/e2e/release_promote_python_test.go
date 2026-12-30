@@ -364,13 +364,13 @@ func promotePythonContractRelease(t *testing.T, ctx context.Context, clients *te
 // TestE2E_PythonNodeRun_MaterializesAndReportsFailures proves a Python node's
 // run through the worker end to end. It promotes the python fixture project,
 // then runs each of its nodes, each in a Job the worker creates: the
-// conforming script node materializes real rows in the warehouse through the
-// harness, and the ui's API tells where the time of its attempt went; the
-// non-conforming one fails with the harness's deterministic error class
-// reaching the control plane as structured JSON rather than scraped text; and
-// the python-csv node — a scriptless node in the same mixed topology — fetches
-// its declared S3 source itself and materializes the csv's rows with the
-// declared column types.
+// conforming script node gets the memory and the CPU its contract asks for and
+// materializes real rows in the warehouse through the harness, and the ui's API
+// tells where the time of its attempt went; the non-conforming one fails with
+// the harness's deterministic error class reaching the control plane as
+// structured JSON rather than scraped text; and the python-csv node — a
+// scriptless node in the same mixed topology — fetches its declared S3 source
+// itself and materializes the csv's rows with the declared column types.
 // Finally the python-api node runs twice: with its continuo-api-* Secret
 // present the script sees the Secret's key as an env var, and the pod token it
 // logs is masked in its log; with the Secret deleted the pod cannot start and
@@ -407,6 +407,12 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		// pulled its repository by that digest.
 		assertJobRunsImage(t, ctx, "run-id="+runID.String(), "python-job", recordedJobImage(t, pyFixtureSource).ByDigest)
 		assertJobRanOnTheWorker(t, ctx, "run-id="+runID.String())
+		// The Job has the memory and the CPU the node's contract asks for.
+		job := waitForAttemptJob(t, ctx, taskOfRun(t, ctx, clients, runID, "py_probe"), 0, time.Minute)
+		require.Len(t, job.Spec.Template.Spec.Containers, 1)
+		size := job.Spec.Template.Spec.Containers[0].Resources
+		assert.Equal(t, map[string]string{"memory": "768Mi", "cpu": "100m"}, size.Requests)
+		assert.Equal(t, map[string]string{"memory": "768Mi"}, size.Limits)
 		verifyAttemptStages(t, ctx, clients, runID, pyE2EProject+"/e2e_schema/py_probe", model.NodeTypePythonNode)
 		verifyNodeTelemetry(t, ctx, clients, reports, runID, "e2e_schema.py_probe", 3)
 

@@ -3,6 +3,7 @@ package k8ssettings
 import (
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
@@ -16,8 +17,8 @@ import (
 // the form config.ParseMaxJobSize reads.
 const MaxJobSizeKey = "maxJobSize"
 
-// maxProblem is how many bytes of what is wrong with a value the problem keeps:
-// a ConfigMap may hold up to 1 MiB.
+// maxProblem is how many bytes of what is wrong with a value the problem keeps,
+// less a character that would be cut in two: a ConfigMap may hold up to 1 MiB.
 const maxProblem = 500
 
 // maxJobSize is the maximum Job size as the worker last read it from its settings
@@ -83,7 +84,7 @@ func (m *maxJobSize) maxOf(cm *corev1.ConfigMap) (pkgmodel.MaxJobSizes, error) {
 	most, err := config.ParseMaxJobSize([]byte(value))
 	if err != nil {
 		if text := err.Error(); len(text) > maxProblem {
-			err = errors.New(text[:maxProblem] + "…")
+			err = errors.New(strings.ToValidUTF8(text[:maxProblem], "") + "…")
 		}
 		return pkgmodel.MaxJobSizes{}, &ports.MaxJobSizeError{Source: m.source, Err: err}
 	}

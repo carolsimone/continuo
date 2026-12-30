@@ -236,8 +236,8 @@ message JobAmounts {
 message CheckResults {
   // True when the worker takes work: every start-up check has passed at once
   // since the worker started, its customer has not paused it, and the
-  // customer's bucket, the file folder, the policy file and the clock pass
-  // now.
+  // customer's bucket, the file folder, the policy file, the maximum Job size
+  // and the clock pass now.
   bool ready = 1;
   // The first check, in the order of the worker_check vocabulary
   // (pkg/streams/contract.yaml), that keeps the worker from taking work;
