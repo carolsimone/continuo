@@ -9,7 +9,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/connector"
-	"github.com/carolsimone/continuo/worker/service/ports/maxjobsizetest"
+	"github.com/carolsimone/continuo/worker/service/ports/settingstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,9 +40,9 @@ func nextMax(t *testing.T, s *fakeStream, wait time.Duration) *pkgmodel.MaxJobSi
 // time it changes, once. While it cannot tell the maximum it tells none and is
 // not ready, naming the check max_job_size; the last maximum it told stands.
 func TestTheWorkerTellsItsMaximumJobSizeWhenItConnectsAndWhenItChanges(t *testing.T) {
-	most := maxjobsizetest.NewFake("the key maxJobSize of ConfigMap continuo-worker-settings")
-	most.Hold(maxOf(8))
-	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithMaxJobSize(most))
+	settings := settingstest.NewFake()
+	settings.Hold(maxOf(8))
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithSettings(settings))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	h.carrier.streams <- s
 	run(t, h)
@@ -51,13 +51,13 @@ func TestTheWorkerTellsItsMaximumJobSizeWhenItConnectsAndWhenItChanges(t *testin
 	require.NotNil(t, hello.MaxJobSizes)
 	assert.Equal(t, maxOf(8), *hello.MaxJobSizes)
 
-	most.Hold(maxOf(64))
+	settings.Hold(maxOf(64))
 	told := nextMax(t, s, 5*time.Second)
 	require.NotNil(t, told, "the raised maximum is told, with no heartbeat needed")
 	assert.Equal(t, maxOf(64), *told)
 	assert.Nil(t, nextMax(t, s, 200*time.Millisecond), "it is told once, whatever heartbeats follow")
 
-	most.Unreadable(assert.AnError)
+	settings.UnreadableMax(assert.AnError)
 	c := nextChecks(t, s, 5*time.Second)
 	require.NotNil(t, c, "a maximum that cannot be read is reported")
 	assert.False(t, c.Ready)
@@ -65,7 +65,7 @@ func TestTheWorkerTellsItsMaximumJobSizeWhenItConnectsAndWhenItChanges(t *testin
 	assert.Contains(t, resultOf(c.Results, pkgmodel.WorkerCheckMaxJobSize).Problem, "the worker cannot tell the maximum Job size")
 	assert.Nil(t, nextMax(t, s, 200*time.Millisecond), "no maximum is told while the worker cannot tell it")
 
-	most.Hold(maxOf(16))
+	settings.Hold(maxOf(16))
 	told = nextMax(t, s, 5*time.Second)
 	require.NotNil(t, told)
 	assert.Equal(t, maxOf(16), *told)
@@ -74,8 +74,9 @@ func TestTheWorkerTellsItsMaximumJobSizeWhenItConnectsAndWhenItChanges(t *testin
 // A worker that cannot tell its maximum as it connects says none in Hello, and
 // tells it once it reads.
 func TestAWorkerThatCannotTellItsMaximumSaysNoneInHello(t *testing.T) {
-	most := maxjobsizetest.NewFake("the key maxJobSize of ConfigMap continuo-worker-settings")
-	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithMaxJobSize(most))
+	settings := settingstest.NewFake()
+	settings.UnreadableMax(assert.AnError)
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithSettings(settings))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	h.carrier.streams <- s
 	run(t, h)
@@ -84,7 +85,7 @@ func TestAWorkerThatCannotTellItsMaximumSaysNoneInHello(t *testing.T) {
 	assert.Equal(t, "max_job_size", hello.FailedCheck)
 	assert.Nil(t, hello.MaxJobSizes)
 
-	most.Hold(maxOf(8))
+	settings.Hold(maxOf(8))
 	told := nextMax(t, s, 5*time.Second)
 	require.NotNil(t, told)
 	assert.Equal(t, maxOf(8), *told)

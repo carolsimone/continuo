@@ -86,14 +86,11 @@ type Connector struct {
 	// not ready; noPolicy, which holds none, when the connector was given
 	// none.
 	policy ports.Policy
-	// maxJobSize is the most memory and CPU a team may ask for one of its nodes,
-	// which the worker tells execution-controller, and which makes the worker not
-	// ready while it cannot be told; one that is empty, and never told, when the
-	// connector was given none.
-	maxJobSize ports.MaxJobSize
-	// pause is the customer's pause switch, which makes the worker not ready
-	// while it is on; one that is never on when the connector was given none.
-	pause ports.Pause
+	// settings are the customer's pause switch, which makes the worker not ready
+	// while it is on, and the most memory and CPU a team may ask for one of its
+	// nodes, which the worker tells execution-controller; while the worker cannot
+	// tell either, it is not ready. noSettings when the connector was given none.
+	settings ports.Settings
 	// bucket is the check of the customer's bucket, whose failure makes the
 	// worker not ready; one that always passes when the connector was given
 	// none.
@@ -148,16 +145,12 @@ func WithClock(gauge *clock.Gauge) Option { return func(c *Connector) { c.clock 
 // while p holds no policy file, in Hello and as soon as p changes.
 func WithPolicy(p ports.Policy) Option { return func(c *Connector) { c.policy = p } }
 
-// WithMaxJobSize tells execution-controller the maximum Job size m holds, in
-// Hello and as soon as m changes, and reports the worker not ready, naming the
-// check max_job_size, while the worker cannot tell it. Without it the worker
-// tells none.
-func WithMaxJobSize(m ports.MaxJobSize) Option { return func(c *Connector) { c.maxJobSize = m } }
-
-// WithPause reports the worker not ready, naming the check pause, while p says
-// the customer paused it or the worker cannot tell whether they did, in Hello
-// and as soon as p changes.
-func WithPause(p ports.Pause) Option { return func(c *Connector) { c.pause = p } }
+// WithSettings reports the worker not ready, naming the check pause, while s
+// says the customer paused it or the worker cannot tell whether they did, and,
+// naming the check max_job_size, while the worker cannot tell the maximum Job
+// size. It tells execution-controller that maximum. Both go in Hello and as soon
+// as s changes. Without it the worker is never paused and tells no maximum.
+func WithSettings(s ports.Settings) Option { return func(c *Connector) { c.settings = s } }
 
 // WithBucketCheck reports the worker not ready, naming the check log_bucket,
 // while check fails (the customer's bucket cannot be written), in Hello and
@@ -220,7 +213,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, maxJobSize: noMaxJobSize{}, pause: notPaused{}, bucket: passingCheck{pkgmodel.WorkerCheckLogBucket}, folder: passingCheck{pkgmodel.WorkerCheckFileFolder},
+		observer: noObserver{}, status: noStatus{}, policy: noPolicy{}, settings: noSettings{}, bucket: passingCheck{pkgmodel.WorkerCheckLogBucket}, folder: passingCheck{pkgmodel.WorkerCheckFileFolder},
 		telemetry: passingCheck{pkgmodel.WorkerCheckNodeTelemetry}, startUp: noStartUpChecks{}, readSlots: make(chan struct{}, maxReads), attempts: &noAttempts{out: make(chan protocol.Outgoing)},
 		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}, stamps: &stamp.Keyring{}}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
@@ -685,11 +678,9 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			}
 		case <-c.policy.Changed():
 			tell(c.checks(c.clock.Read()))
-		case <-c.maxJobSize.Changed():
+		case <-c.settings.Changed():
 			tell(c.checks(c.clock.Read()))
 			tellMost()
-		case <-c.pause.Changed():
-			tell(c.checks(c.clock.Read()))
 		case <-c.bucket.Changed():
 			tell(c.checks(c.clock.Read()))
 		case <-c.folder.Changed():
@@ -938,13 +929,13 @@ func (c *Connector) noteClock(hb protocol.Heartbeat, arrived time.Time) protocol
 // clock, judged together (checks.Judge).
 func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
 	_, policyProblem := c.policy.Current()
-	_, mostProblem := c.maxJobSize.Current()
+	settings := c.settings.Current()
 	clockCheck := checks.Pass(pkgmodel.WorkerCheckClock, time.Time{})
 	if r.Off() {
 		clockCheck = checks.Fail(pkgmodel.WorkerCheckClock, "the clock is "+r.String()+", more than "+workerprotocol.ClockOffsetLimit.String()+" off", time.Time{})
 	}
-	report := checks.Judge(c.startUp.Board(), checks.Pause(c.pause.Paused()), c.bucket.Result(), c.folder.Result(), checks.PolicyFile(policyProblem),
-		checks.MaxJobSize(mostProblem), clockCheck,
+	report := checks.Judge(c.startUp.Board(), checks.Pause(settings.Pause), c.bucket.Result(), c.folder.Result(), checks.PolicyFile(policyProblem),
+		checks.MaxJobSize(settings.MaxJobSizeProblem), clockCheck,
 		c.telemetry.Result())
 	return protocol.CheckResults{Ready: report.Ready, FailedCheck: string(report.Blocker.Check),
 		ClockOffset: r.Offset, ClockOffsetKnown: r.Known, Results: report.Results}
@@ -953,11 +944,11 @@ func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
 // most is the maximum Job size to tell execution-controller, nil while the
 // worker cannot tell it or was given none.
 func (c *Connector) most() *pkgmodel.MaxJobSizes {
-	most, err := c.maxJobSize.Current()
-	if err != nil || most.Equal(pkgmodel.MaxJobSizes{}) {
+	settings := c.settings.Current()
+	if settings.MaxJobSizeProblem != nil || settings.MaxJobSizes.Equal(pkgmodel.MaxJobSizes{}) {
 		return nil
 	}
-	return &most
+	return &settings.MaxJobSizes
 }
 
 // passingCheck is a check a connector was given none of, the bucket check, the
@@ -993,14 +984,9 @@ func (noPolicy) Current() (policy.File, error) {
 
 func (noPolicy) Changed() <-chan struct{} { return nil }
 
-// noMaxJobSize is the maximum Job size of a connector given none: it is empty.
-type noMaxJobSize struct{}
+// noSettings are the settings of a connector given none: the worker is never
+// paused, and its maximum Job size is empty.
+type noSettings struct{}
 
-func (noMaxJobSize) Current() (pkgmodel.MaxJobSizes, error) { return pkgmodel.MaxJobSizes{}, nil }
-func (noMaxJobSize) Changed() <-chan struct{}               { return nil }
-
-// notPaused is the pause switch of a connector given none: it is never on.
-type notPaused struct{}
-
-func (notPaused) Paused() error            { return nil }
-func (notPaused) Changed() <-chan struct{} { return nil }
+func (noSettings) Current() ports.CurrentSettings { return ports.CurrentSettings{} }
+func (noSettings) Changed() <-chan struct{}       { return nil }

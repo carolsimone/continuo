@@ -10,13 +10,11 @@ import (
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/attempts"
-	"github.com/carolsimone/continuo/worker/service/ports/maxjobsizetest"
+	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/settingstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// maxSource names the key the fake maximum Job size stands for.
-const maxSource = "the key maxJobSize of ConfigMap continuo-worker-settings"
 
 // mostMemory is a maximum of bytes of memory and 4 cores for every project.
 func mostMemory(bytes int64) pkgmodel.MaxJobSizes {
@@ -38,9 +36,9 @@ func asking(number uint64, att, name string, bytes int64) protocol.Intent {
 func TestARunWhoseNodeAsksForMoreThanTheMaximumIsRefusedUntilTheMaximumIsRaised(t *testing.T) {
 	jobs := newFakeJobs()
 	reg := pkgmetrics.New("worker")
-	most := maxjobsizetest.NewFake(maxSource)
-	most.Hold(mostMemory(1 << 30))
-	r := startWith(t, jobs, attempts.Config{}, attempts.WithRefusals(workermetrics.New(reg)), attempts.WithMaxJobSize(most))
+	settings := settingstest.NewFake()
+	settings.Hold(mostMemory(1 << 30))
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithRefusals(workermetrics.New(reg)), attempts.WithSettings(settings))
 	require.NoError(t, r.owner.Take(context.Background(), asking(1, "a-1", "job-1", 2<<30)))
 
 	rec := r.nextExit(t)
@@ -54,12 +52,12 @@ func TestARunWhoseNodeAsksForMoreThanTheMaximumIsRefusedUntilTheMaximumIsRaised(
 	require.Equal(t, []string{"recipe_received", "recipe_refused"}, eventWords(events))
 	assert.Equal(t, "job_size_over_maximum", events[1]["rule"])
 
-	most.Hold(mostMemory(2 << 30))
+	settings.Hold(mostMemory(2 << 30))
 	require.NoError(t, r.owner.Take(context.Background(), asking(2, "a-2", "job-2", 2<<30)))
 	require.NotNil(t, r.next(t).Progress, "the Run is accepted under the raised maximum")
 	assert.True(t, jobs.holds("job-2"))
 
-	most.Hold(mostMemory(1 << 30))
+	settings.Hold(mostMemory(1 << 30))
 	require.NoError(t, r.owner.Take(context.Background(), asking(3, "a-3", "job-3", 2<<30)))
 	assert.Equal(t, pkgmodel.WorkerRefusalJobSizeOverMaximum, r.nextExit(t).Refusal)
 	assert.False(t, jobs.holds("job-3"))
@@ -70,22 +68,49 @@ func TestARunWhoseNodeAsksForMoreThanTheMaximumIsRefusedUntilTheMaximumIsRaised(
 // and the problem.
 func TestEveryRunIsRefusedNotReadyWhileTheWorkerCannotTellTheMaximum(t *testing.T) {
 	jobs := newFakeJobs()
-	most := maxjobsizetest.NewFake(maxSource)
-	r := startWith(t, jobs, attempts.Config{}, attempts.WithMaxJobSize(most))
+	settings := settingstest.NewFake()
+	settings.UnreadableMax(errors.New("default sets no cpu"))
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithSettings(settings))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	rec := r.nextExit(t)
 	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
 	assert.Equal(t, "worker not ready, check max_job_size failed: the worker cannot tell the maximum Job size "+
-		"(the key maxJobSize of ConfigMap continuo-worker-settings): the ConfigMap is missing", rec.PlatformText)
+		"(the key maxJobSize of ConfigMap continuo-worker-settings): default sets no cpu", rec.PlatformText)
 
-	most.Unreadable(errors.New("default sets no cpu"))
+	settings.Hold(mostMemory(1 << 30))
 	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
-	rec = r.nextExit(t)
-	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
-	assert.Contains(t, rec.PlatformText, "default sets no cpu")
-
-	most.Hold(mostMemory(1 << 30))
-	require.NoError(t, r.owner.Take(context.Background(), run(3, "a-3", "job-3")))
 	require.NotNil(t, r.next(t).Progress, "the Run is accepted once the maximum reads")
-	assert.True(t, jobs.holds("job-3"))
+	assert.True(t, jobs.holds("job-2"))
+}
+
+// changingSettings are settings that an admin changes, both at once, right
+// after each time they are read.
+type changingSettings struct {
+	*settingstest.Fake
+	next ports.CurrentSettings
+}
+
+func (s changingSettings) Current() ports.CurrentSettings {
+	now := s.Fake.Current()
+	s.Set(s.next)
+	return now
+}
+
+// A Run is judged by one version of the settings: when one change pauses the
+// worker and raises the maximum Job size while the worker judges a Run, the
+// Run's node asks for more than the version before allows, and the version
+// after takes no Run, so no Job is created.
+func TestARunIsJudgedByOneVersionOfTheSettings(t *testing.T) {
+	jobs := newFakeJobs()
+	paused := settingstest.NewFake()
+	paused.Pause()
+	paused.Hold(mostMemory(64 << 30))
+	settings := changingSettings{Fake: settingstest.NewFake(), next: paused.Current()}
+	settings.Hold(mostMemory(1 << 30))
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithSettings(settings))
+	require.NoError(t, r.owner.Take(context.Background(), asking(1, "a-1", "job-1", 2<<30)))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerRefusalJobSizeOverMaximum, rec.Refusal)
+	assert.False(t, jobs.holds("job-1"), "neither version allows the Job")
 }

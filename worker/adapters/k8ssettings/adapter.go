@@ -36,8 +36,8 @@ const maxQuoted = 64
 // while the ConfigMap is missing.
 var errMissing = errors.New("the ConfigMap is missing")
 
-// Watcher watches the settings ConfigMap. It is the pause switch as the worker
-// last read it, and MaxJobSize the maximum Job size.
+// Watcher watches the settings ConfigMap, and holds what the version it last read
+// says.
 type Watcher struct {
 	client    kubernetes.Interface
 	namespace string
@@ -48,27 +48,21 @@ type Watcher struct {
 	listWait time.Duration
 
 	mu  sync.Mutex
-	err error
+	now ports.CurrentSettings
 	// seen is true once the watch delivered the ConfigMap, or its absence.
 	seen    bool
 	changed chan struct{}
-
-	maxJobSize *maxJobSize
 }
 
-var _ ports.Pause = (*Watcher)(nil)
+var _ ports.Settings = (*Watcher)(nil)
 
 // New returns the watcher of the ConfigMap of the name in the namespace,
 // which can tell neither whether the worker is paused nor the maximum Job size
 // until Watch has read it.
 func New(client kubernetes.Interface, namespace, name string, logger *slog.Logger) *Watcher {
 	return &Watcher{client: client, namespace: namespace, name: name, logger: logger, listWait: configmapwatch.ListWait,
-		changed: make(chan struct{}, 1), err: &ports.PauseError{Source: source(PausedKey, name), Err: errMissing},
-		maxJobSize: newMaxJobSize(name, logger)}
+		changed: make(chan struct{}, 1), now: settingsOf(nil, name)}
 }
-
-// MaxJobSize is the maximum Job size the watcher reads from the ConfigMap.
-func (w *Watcher) MaxJobSize() ports.MaxJobSize { return w.maxJobSize }
 
 // Watch lists and watches the ConfigMap until ctx ends, and returns once its
 // handler has read the first list, so both settings answer from it from then on. It
@@ -82,48 +76,60 @@ func (w *Watcher) Watch(ctx context.Context) error {
 	w.mu.Lock()
 	missing := !w.seen
 	w.seen = true
-	err := w.err
+	pause := w.now.Pause
 	w.mu.Unlock()
 	if missing {
-		w.logger.Warn(noRunMessage, "problem", err.Error())
+		w.logger.Warn(noRunMessage, "problem", pause.Error())
 	}
 	return nil
 }
 
-// read takes the settings cm, the ConfigMap as the watch delivers it, holds;
-// nil is a deleted ConfigMap. It logs each change of the pause switch, and
-// signals Changed.
+// read takes what cm, the ConfigMap as the watch delivers it, holds; nil is a
+// deleted ConfigMap. It logs each change of a setting, and signals Changed.
 func (w *Watcher) read(cm *corev1.ConfigMap) {
-	w.maxJobSize.read(cm)
-	err := w.pauseOf(cm)
+	now := settingsOf(cm, w.name)
 	w.mu.Lock()
-	was, first := w.err, !w.seen
-	w.err, w.seen = err, true
+	was, first := w.now, !w.seen
+	w.now, w.seen = now, true
 	w.mu.Unlock()
-	switch {
-	case err != nil && (first || was == nil || was.Error() != err.Error()):
-		w.logger.Warn(noRunMessage, "problem", err.Error())
-	case err == nil && was != nil && !first:
-		w.logger.Info("The worker is not paused; it takes Runs again", "config_map", w.name)
-	}
+	w.logPause(was.Pause, now.Pause, first)
+	w.logMaxJobSize(was, now)
 	select {
 	case w.changed <- struct{}{}:
 	default:
 	}
 }
 
+// settingsOf is what cm, the ConfigMap of the name, holds; nil cm is a missing
+// ConfigMap.
+func settingsOf(cm *corev1.ConfigMap, name string) ports.CurrentSettings {
+	most, problem := maxJobSizesOf(cm, name)
+	return ports.CurrentSettings{Pause: pauseOf(cm, name), MaxJobSizes: most, MaxJobSizeProblem: problem}
+}
+
+// logPause writes a change of the pause switch from was to now; first tells
+// that the watcher read no ConfigMap before.
+func (w *Watcher) logPause(was, now error, first bool) {
+	switch {
+	case now != nil && (first || was == nil || was.Error() != now.Error()):
+		w.logger.Warn(noRunMessage, "problem", now.Error())
+	case now == nil && was != nil && !first:
+		w.logger.Info("The worker is not paused; it takes Runs again", "config_map", w.name)
+	}
+}
+
 // pauseOf is the state of the switch cm holds: nil while the worker is not
-// paused, a *ports.PauseError otherwise; nil cm is a deleted ConfigMap.
-func (w *Watcher) pauseOf(cm *corev1.ConfigMap) error {
+// paused, a *ports.PauseError otherwise.
+func pauseOf(cm *corev1.ConfigMap, name string) error {
 	if cm == nil {
-		return &ports.PauseError{Source: source(PausedKey, w.name), Err: errMissing}
+		return &ports.PauseError{Source: source(PausedKey, name), Err: errMissing}
 	}
 	paused, err := pausedOf(cm.Data, cm.BinaryData)
 	switch {
 	case err != nil:
-		return &ports.PauseError{Source: source(PausedKey, w.name), Err: err}
+		return &ports.PauseError{Source: source(PausedKey, name), Err: err}
 	case paused:
-		return &ports.PauseError{Source: source(PausedKey, w.name)}
+		return &ports.PauseError{Source: source(PausedKey, name)}
 	}
 	return nil
 }
@@ -163,13 +169,12 @@ func valueOf(data map[string]string, binary map[string][]byte, key string) (stri
 // name it.
 func source(key, name string) string { return "the key " + key + " of ConfigMap " + name }
 
-// Paused returns nil while the worker is not paused, and otherwise a
-// *ports.PauseError that says why it takes no new Run.
-func (w *Watcher) Paused() error {
+// Current returns what the version of the ConfigMap the watcher last read holds.
+func (w *Watcher) Current() ports.CurrentSettings {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.err
+	return w.now
 }
 
-// Changed receives a value after Paused changes, at most one waiting.
+// Changed receives a value after Current changes, at most one waiting.
 func (w *Watcher) Changed() <-chan struct{} { return w.changed }

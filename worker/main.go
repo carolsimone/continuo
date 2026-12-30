@@ -233,10 +233,8 @@ func main() {
 	// refuses a Run whose node asks for more, the connector tells the maximum to
 	// execution-controller, and while it cannot be read the worker takes no new
 	// Run, naming the check max_job_size, which /ready lists.
-	maxJobSize := settings.MaxJobSize()
 	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckMaxJobSize), time.Second, func(context.Context) error {
-		_, err := maxJobSize.Current()
-		return err
+		return settings.Current().MaxJobSizeProblem
 	})
 	// The customer's bucket: every container's full log goes there as the
 	// container prints it, with a log backup in the worker's file folder until
@@ -330,7 +328,7 @@ func main() {
 	// most a tenth of the client's rate limit, so the requests that start and
 	// end attempts keep the rest.
 	options := []attempts.Option{attempts.WithClock(gauge),
-		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithMaxJobSize(maxJobSize), attempts.WithPause(settings), attempts.WithRefusals(observed),
+		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithSettings(settings), attempts.WithRefusals(observed),
 		attempts.WithLogCopies(copies), attempts.WithBucketCheck(copies), attempts.WithFileFolderCheck(folder), attempts.WithStartUpChecks(startUp),
 		// The local record is written whatever LOG_LEVEL says: a company's
 		// security tools read every line of it.
@@ -369,7 +367,7 @@ func main() {
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
 		connector.WithObserver(observed), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge),
-		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithMaxJobSize(maxJobSize), connector.WithPause(settings), connector.WithBucketCheck(copies), connector.WithFileFolderCheck(folder),
+		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithSettings(settings), connector.WithBucketCheck(copies), connector.WithFileFolderCheck(folder),
 		connector.WithStartUpChecks(startUp), connector.WithNodeTelemetryCheck(telemetry),
 		connector.WithLogReads(logreads.New(bucket, logSpool, logger)))
 	// The files the Jobs read and write move through the worker: the outputs

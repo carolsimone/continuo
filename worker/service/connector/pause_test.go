@@ -8,7 +8,7 @@ import (
 
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/connector"
-	"github.com/carolsimone/continuo/worker/service/ports/pausetest"
+	"github.com/carolsimone/continuo/worker/service/ports/settingstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -18,10 +18,10 @@ import (
 // itself ready, and a new pause is reported at once, with no heartbeat
 // needed. The pause is listed first, with its problem.
 func TestAPausedWorkerReportsItselfNotReadyNamingThePause(t *testing.T) {
-	pause := pausetest.NewFake("the key paused of ConfigMap continuo-worker-settings")
-	pause.Pause()
+	settings := settingstest.NewFake()
+	settings.Pause()
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		connector.WithPolicy(holdingPolicy(t)), connector.WithPause(pause))
+		connector.WithPolicy(holdingPolicy(t)), connector.WithSettings(settings))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	h.carrier.streams <- s
 	run(t, h)
@@ -35,14 +35,14 @@ func TestAPausedWorkerReportsItselfNotReadyNamingThePause(t *testing.T) {
 	assert.Equal(t, "paused by the customer (the key paused of ConfigMap continuo-worker-settings is true)", first.Problem)
 	assert.True(t, first.CheckedAt.IsZero(), "the worker watches the switch rather than runs it")
 
-	pause.Unpause()
+	settings.Unpause()
 	c := nextChecks(t, s, 5*time.Second)
 	require.NotNil(t, c, "the end of the pause is reported")
 	assert.True(t, c.Ready)
 	assert.Empty(t, c.FailedCheck)
 	assert.True(t, c.Results[0].Passed)
 
-	pause.Pause()
+	settings.Pause()
 	c = nextChecks(t, s, 5*time.Second)
 	require.NotNil(t, c, "a new pause is reported at once")
 	assert.False(t, c.Ready)
