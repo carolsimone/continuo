@@ -88,6 +88,10 @@ _Avoid_: DAG, pipeline, job, tag
 The published description of what a node's table holds: its columns, types, keys and owner, in the Open Data Contract Standard.
 _Avoid_: contract (alone), schema file, table spec
 
+**Enforced dbt contract**:
+A dbt model's setting that makes dbt refuse SQL whose columns or types differ from the ones the model's YAML declares, and create the table with the declared types.
+_Avoid_: model contract, contract (alone)
+
 **Ontology**:
 The company's one file naming the things its data is about and which team owns each, which data contracts can bind their tables to.
 _Avoid_: taxonomy, business glossary
@@ -185,6 +189,40 @@ _Avoid_: rerun on latest snapshot, rerun failed (latest snapshot)
 **Single-node run**:
 A run of one node, started by hand.
 _Avoid_: node trigger, ad-hoc run
+
+### Changing a table in production
+
+**Production table**:
+The table of a node that runs write and read now.
+_Avoid_: prod table, v1, old table (before the swap)
+
+**Incremental table**:
+A table whose old rows stay when a run adds new ones, so its old columns and types stay too: a dbt incremental model, a dbt snapshot, or a Python node that appends or upserts.
+_Avoid_: kept table, stateful table
+
+**Backfill**:
+Filling a new version of a node's table with all its rows beside the production table, up to the swap. Runs use the production table until then. A dbt snapshot never gets one.
+_Avoid_: reload, migration, rebuild
+
+**Backfill table**:
+The new version of the table while a backfill fills it.
+_Avoid_: v2 table, shadow table, staging table
+
+**Slice**:
+One part of a backfill that is filled on its own, such as one month or one account. It has attempts, like a task.
+_Avoid_: chunk, partition, batch (dbt's word for the time range of a microbatch model)
+
+**Catch-up**:
+The load, near the end of a backfill, of the rows that arrived or changed while it ran.
+_Avoid_: delta load, replay, sync
+
+**Swap**:
+The last step of a backfill: the backfill table takes the name of the production table, the views that read it are created again, and the node's new code goes live.
+_Avoid_: cutover, rename, switch
+
+**Waiting node**:
+A node of a release that passed its release check and is not live yet, because its table, or one it reads, is still in a backfill. It keeps its earlier code and image until the swap.
+_Avoid_: pending node, blocked node
 
 ### Fixing a rejected release
 
@@ -457,6 +495,10 @@ _Avoid_: encrypted object, ciphertext; sealed record (an exit record is sealed i
 **Install key**:
 The one secret of an install that every tenant's key, and so every sealed file's key, is derived from. The chart generates it once and keeps it, and only the components that read or write sealed files hold it. A lost install key loses every sealed file.
 _Avoid_: master key, encryption key, tenant key (the key derived from it for one tenant)
+
+**Alert**:
+One thing about one node that its owner should look at: an error, a warning or information. It closes by itself when its cause is gone.
+_Avoid_: notification, incident, issue
 
 **Maintenance mode**:
 A state in which continuo starts no run and accepts no schedule change.
