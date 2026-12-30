@@ -936,7 +936,7 @@ Because the validation pod points the compiled SQL's upstream tables at the cand
 `release-controller/domain/release/testdata/candidate_sql_cases.json` (copied into continuo-python-runtime's tests) pins the table list and the runtime's rewrite byte for byte to the SQL topology-controller's rewrite printed.
 The candidate schema itself is created and dropped by the engine adapter, not execution-controller: execution-controller writes a schema Job the worker runs (harness `ensure_schema` before the fan-out, its rows held behind a gate until it succeeds, and `drop_schema` after the aggregate result is consumed) and never connects to the warehouse; the same teardown first deletes the release's seed check files, `tenants/<tenant>/seed-checks/<release_id>/`, which hold the rows of every seed of the compiled project and live only while the check runs.
 Because node validation is materialized by the engine directly and dbt runs only for seeds, a nodes-only release still gets its schema created by the explicit ensure Job.
-A schema the warehouse refuses on three tries (a missing right, an unreachable warehouse) fails the leg as `candidate_schema_not_created`, a reject reason that is not healable: no node ran, so remediation drops it and the release page shows the schema Job's message.
+A schema the warehouse refuses on three tries (a missing right, an unreachable warehouse), or whose schema Job got no machine within the machine timeout, fails the leg as `candidate_schema_not_created`, a reject reason that is not healable: no node ran, so remediation drops it and the release page shows the schema Job's message.
 Nothing in production is touched during validation.
 
 **Gating and exactly-once aggregation.**
@@ -1113,7 +1113,7 @@ sequenceDiagram
   else any release check's phase is failed
     Note over RA: the try fails, verify_error = the failed check(s)' per-node<br/>errors (every node in the check's failing_nodes starts with fail_reason — fail_detail,<br/>a validation node then from its S3 result, a parse node from its inline detail,<br/>a compile or seed_build node keeps the check's text), or for a failure that names<br/>no node "release check id failed: reason — detail"<br/>then try n+1 opens over the whole failing set (the failed try's edits are all<br/>discarded) and is shown the failed try among the earlier tries,<br/>until the flow's tries are spent
     RA->>RA: try n+1 (re-grouped over the same failing set)
-  else a release check has been RUNNING longer than RELEASE_CHECK_TIMEOUT, measured from<br/>ITS OWN activated_at
+  else a release check has been RUNNING longer than RELEASE_CHECK_TIMEOUT<br/>plus the machine timeout, measured from ITS OWN activated_at
     Note over RA: the try fails, verify_error = "release check timed out"<br/>(the budget belongs to each release check individually — one still queued, with no<br/>activated_at yet, is never charged however old the try is)
   end
 ```

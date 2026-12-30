@@ -225,10 +225,8 @@ func podReason(pod *corev1.Pod) string {
 	if pod == nil {
 		return ": Kubernetes created no pod for it (a ResourceQuota or an admission policy may refuse it)"
 	}
-	for _, c := range pod.Status.Conditions {
-		if c.Type == corev1.PodScheduled && c.Status != corev1.ConditionTrue && c.Reason != "" {
-			return ": " + c.Reason + ": " + c.Message
-		}
+	if c, scheduled := podScheduled(pod); !scheduled && c.Reason != "" {
+		return ": " + c.Reason + ": " + c.Message
 	}
 	return ""
 }

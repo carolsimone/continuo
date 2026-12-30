@@ -89,13 +89,17 @@ type Config struct {
 	ReleaseControllerURL string
 
 	// ReleaseCheckTimeout bounds how long a try awaits the verdict of its
-	// release checks before the gate fails the try as timed out. It is measured
-	// from when a check left the release queue and started running, so a backlog
-	// never spends it; when no status can be read at all, it is measured from
-	// when the gate submitted the checks instead.
-	// Non-positive values fall back to the default so a misconfiguration can
-	// never leave a fix waiting indefinitely; a value that is not a Go
-	// duration at all fails start-up.
+	// release checks before the gate fails the try as timed out:
+	// RELEASE_CHECK_TIMEOUT plus the install's machine timeout
+	// (JOB_MACHINE_TIMEOUT_SECONDS), so a check whose Job waits for a machine is
+	// not given up while the Job may still get one. It is measured from when a
+	// check left the release queue and started running, so a backlog never
+	// spends it; when no status can be read at all, it is measured from when the
+	// gate submitted the checks instead.
+	// Non-positive values of RELEASE_CHECK_TIMEOUT fall back to the default so a
+	// misconfiguration can never leave a fix waiting indefinitely; a value that
+	// is not a Go duration at all, or a machine timeout out of its range, fails
+	// start-up.
 	ReleaseCheckTimeout time.Duration
 
 	// ReleaseCheckPollInterval is how often the gate poller reads the release
@@ -162,7 +166,7 @@ const defaultPROpeningGracePeriod = 10 * time.Minute
 const defaultReleaseControllerURL = "http://release-controller:8088"
 
 // defaultReleaseCheckTimeout bounds how long a release check is polled for
-// a terminal verdict. It comfortably exceeds the compile, parse and validate
+// a terminal verdict, its wait for a machine left out. It comfortably exceeds the compile, parse and validate
 // stages a healthy check completes in, while still failing a try whose check
 // wedges rather than polling forever.
 const defaultReleaseCheckTimeout = 20 * time.Minute
@@ -245,6 +249,7 @@ func Load(v *pkgconfig.Validator) Config {
 	if cfg.ReleaseCheckTimeout <= 0 {
 		cfg.ReleaseCheckTimeout = defaultReleaseCheckTimeout
 	}
+	cfg.ReleaseCheckTimeout += pkgconfig.LoadJobMachineTimeout(v)
 	if cfg.ReleaseCheckPollInterval <= 0 {
 		cfg.ReleaseCheckPollInterval = defaultReleaseCheckPollInterval
 	}

@@ -63,13 +63,13 @@ func TestAnAttemptIsEndedByTheTimeLimitThatPassed(t *testing.T) {
 		"its container runs after a long wait":   {age: 100 * time.Minute, copied: onMachine(running(since(40*time.Minute)), "machine-1", since(41*time.Minute)), live: onMachine(running(since(40*time.Minute)), "machine-1", since(41*time.Minute))},
 		"no machine had room for it in time":     {age: 61 * time.Minute, copied: noRoom(), live: noRoom(), ending: pkgmodel.WorkerEndingMachineTimeout, text: "no machine for 60 minutes: 0/3 nodes are available: 3 Insufficient memory."},
 		"Kubernetes created no pod in time":      {age: 61 * time.Minute, copied: attempt.Observation{JobPresent: true}, live: attempt.Observation{JobPresent: true}, ending: pkgmodel.WorkerEndingMachineTimeout, text: "no machine for 60 minutes: the Job has no pod: a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one"},
-		"its pod started nothing on its machine": {age: 30 * time.Minute, copied: creating(16 * time.Minute), live: creating(16 * time.Minute), ending: pkgmodel.WorkerEndingStartTimeout, text: "no container of the pod had started 15m0s after it got its machine"},
+		"its pod started nothing on its machine": {age: 30 * time.Minute, copied: creating(16 * time.Minute), live: creating(16 * time.Minute), ending: pkgmodel.WorkerEndingStartTimeout, text: "no container of the pod had started 15 minutes after it got its machine"},
 		"its pod hangs past its own deadline":    {age: 78 * time.Minute, copied: hangs, live: hangs, ending: pkgmodel.WorkerEndingDeadlineExceeded, text: "the pod ran past its deadline of 1h15m0s and Kubernetes had not stopped it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			jobs := newFakeJobs()
 			job := jobOne(time.Now().Add(-c.age), c.copied, c.live)
-			job.held.MachineTimeout = 60 * time.Minute
+			job.held.Limits.Machine = 60 * time.Minute
 			jobs.jobs["job-1"] = job
 			r := start(t, jobs)
 
@@ -94,7 +94,7 @@ func TestAnAttemptSeenOnAMachineIsNotJudgedWithoutOneWhenItsPodIsGone(t *testing
 	jobs := newFakeJobs()
 	on := onMachine(waitingOn("ContainerCreating"), "machine-1", time.Now())
 	job := jobOne(time.Now().Add(-59*time.Minute), on, on)
-	job.held.MachineTimeout = 60 * time.Minute
+	job.held.Limits.Machine = 60 * time.Minute
 	jobs.jobs["job-1"] = job
 	r := startWith(t, jobs, attempts.Config{}, attempts.WithNow(clock.now))
 	m := r.next(t)
@@ -143,7 +143,7 @@ func TestARestartedWorkerGoesOnCountingTheWaitForAMachine(t *testing.T) {
 func TestAJobWithNoMachineTimeoutCountsItsWaitInItsStartTimeout(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now().Add(-21 * time.Second),
-		StartTimeout: 20 * time.Second, Deadline: 30 * time.Second}, live: noRoom(), copied: noRoom()}
+		Limits: attempt.Limits{Start: 20 * time.Second, Deadline: 30 * time.Second}}, live: noRoom(), copied: noRoom()}
 	rec := start(t, jobs).nextExit(t)
 	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, rec.Ending)
 	assert.Equal(t, "no container of the pod had started 20s after the Job was created", rec.PlatformText)

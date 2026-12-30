@@ -490,7 +490,7 @@ func TestExit_FailedReportsTheLastLinesItCarries(t *testing.T) {
 	assert.Equal(t, strings.Join(rows, "\n"), f.load(t, d.ID()).Facts().LogMessage, "the attempt's facts keep the same message")
 }
 
-// An attempt Kubernetes stopped at its Job's deadline reports that it was, with
+// An attempt Kubernetes stopped at its deadline reports that it was, with
 // the task's timeout, then the last lines its log carried; one whose log is
 // not on the record reports the deadline alone. An attempt that exited
 // non-zero with no log reports its exit code.

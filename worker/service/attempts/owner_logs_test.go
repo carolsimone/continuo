@@ -192,7 +192,7 @@ func TestARestartedWorkerEndsSixLoudJobs(t *testing.T) {
 		job, att := fmt.Sprintf("job-%d", i), fmt.Sprintf("a-%d", i)
 		logs[att] = loudLog(fmt.Sprintf("loud_model_%d", i))
 		b.jobs.jobs[job] = &fakeJob{held: ports.HeldJob{Name: job, Attempt: att, Intent: uint64(i + 1), CreatedAt: time.Now(),
-			StartTimeout: time.Hour, Deadline: time.Hour}, live: ended(1), log: logs[att]}
+			Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: ended(1), log: logs[att]}
 	}
 	r := startWith(t, b.jobs, attempts.Config{StoreWait: time.Minute}, attempts.WithLogCopies(b.copies))
 

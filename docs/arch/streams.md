@@ -1394,7 +1394,7 @@ status, dbt_log_uri?, run_results_uri?, attempt_id?, duration_ms?, detail?}`) of
 failed carries `detail`, what the node's Job said of the failure (its result
 block's message, else its last lines, else what Kubernetes or the worker said),
 such as a seed check's refusal naming one CSV value, its column and its line;
-the `detail` of a node stopped at its Job's deadline starts with
+the `detail` of a node stopped at its deadline starts with
 `stopped at its deadline`; release-controller keeps it as the node's per-node
 result's `detail`.
 A node of any leg's result whose attempt wrote its full log to the customer's

@@ -256,8 +256,7 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 		outputs = append(outputs, recipe.File{ID: out.ID, Optional: out.Optional, StampName: out.StampName, Archive: out.Archive})
 	}
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Task: task, Intent: intent, CreatedAt: time.Now(),
-		MachineTimeout: time.Duration(r.Job.MachineTimeoutSeconds) * time.Second,
-		StartTimeout:   time.Duration(r.Job.StartTimeoutSeconds) * time.Second, Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second,
+		Limits:           attempt.LimitsOf(r.Job),
 		StopOnStartError: r.Job.StopOnStartError, Inputs: inputs, Outputs: outputs}, live: attempt.Observation{JobPresent: true}, copied: attempt.Observation{JobPresent: true}}
 	return f.jobs[name].held.CreatedAt, false, nil
 }
@@ -543,7 +542,7 @@ func (f *fakeJobs) Adopt(_ context.Context, att string, intent uint64, job proto
 	}
 	j.foreign, j.adopted = false, true
 	j.held = ports.HeldJob{Name: job.Name, Attempt: att, Run: j.labels[recipe.RunLabel], Intent: intent, CreatedAt: j.held.CreatedAt,
-		StartTimeout: j.deadline, Deadline: j.deadline, StopOnStartError: true}
+		Limits: attempt.Limits{Start: j.deadline, Deadline: j.deadline}, StopOnStartError: true}
 	return j.held, true, nil
 }
 
@@ -1068,7 +1067,7 @@ func TestARestartedWorkerFindsItsJobs(t *testing.T) {
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now()},
 		live: ended(0), sealed: &sealed}
 	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	r := start(t, jobs)
 
 	r.owner.Welcomed(2)
@@ -1194,7 +1193,7 @@ func TestTheRecordWaitsForTheOutputsAndSaysWhatBecameOfThem(t *testing.T) {
 func TestARestartedWorkerKnowsTheOutputsOfAJob(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour, Outputs: []recipe.File{{ID: "manifest"}}}, live: endedWithStageOut(true)}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}, Outputs: []recipe.File{{ID: "manifest"}}}, live: endedWithStageOut(true)}
 	r := start(t, jobs)
 	rec := r.nextExit(t)
 	require.Len(t, rec.Files, 1)

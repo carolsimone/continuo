@@ -197,8 +197,7 @@ func TestLoad_JobTimeouts(t *testing.T) {
 // defaults: a value the chart allows but the component refused would render and
 // then stop execution-controller at startup.
 func TestJobTimeoutRangesMatchTheChart(t *testing.T) {
-	chart := filepath.Join("..", "..", "deploy", "continuo")
-	raw, err := os.ReadFile(filepath.Join(chart, "values.schema.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json"))
 	require.NoError(t, err)
 	var schema struct {
 		Properties struct {
@@ -211,7 +210,7 @@ func TestJobTimeoutRangesMatchTheChart(t *testing.T) {
 		} `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &schema))
-	values, err := os.ReadFile(filepath.Join(chart, "values.yaml"))
+	values, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.yaml"))
 	require.NoError(t, err)
 
 	for key, want := range map[string]struct{ lo, hi, def time.Duration }{

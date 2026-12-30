@@ -61,7 +61,7 @@ func (l Limits) Passed(obs Observation, reached Reached, created, now time.Time,
 		onMachine := now.Sub(reached.MachineAt)
 		if !reached.Started && onMachine >= l.Start {
 			return Judged{Ending: pkgmodel.WorkerEndingStartTimeout,
-				Text: fmt.Sprintf("no container of the pod had started %s after it got its machine", l.Start)}, true
+				Text: fmt.Sprintf("no container of the pod had started %s after it got its machine", inMinutes(l.Start))}, true
 		}
 		if onMachine >= l.Deadline+grace {
 			return ranPastDeadline("pod", l.Deadline), true

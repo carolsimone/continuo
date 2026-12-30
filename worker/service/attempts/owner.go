@@ -261,7 +261,7 @@ type held struct {
 // found.
 func heldOf(j ports.HeldJob) *held {
 	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, task: j.Task, intent: j.Intent, createdAt: j.CreatedAt,
-		limits:           attempt.Limits{Machine: j.MachineTimeout, Start: j.StartTimeout, Deadline: j.Deadline},
+		limits:           j.Limits,
 		stopOnStartError: j.StopOnStartError, inputs: j.Inputs, outputs: j.Outputs,
 		judged: j.Judged, facts: facts{telemetry: telemetryOf(j)}, taken: telemetry.Resumed()}
 }

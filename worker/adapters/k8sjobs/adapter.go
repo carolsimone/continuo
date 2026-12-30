@@ -529,9 +529,9 @@ func heldJobOf(job *batchv1.Job) ports.HeldJob {
 	h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
 	h.Inputs = decodeFiles(a[annotationInputs])
 	h.Outputs = decodeFiles(a[annotationOutputs])
-	h.MachineTimeout = seconds(a[annotationMachineTimeout])
-	h.StartTimeout = seconds(a[annotationStartTimeout])
-	h.Deadline = seconds(a[annotationDeadline])
+	h.Limits.Machine = seconds(a[annotationMachineTimeout])
+	h.Limits.Start = seconds(a[annotationStartTimeout])
+	h.Limits.Deadline = seconds(a[annotationDeadline])
 	h.Task = decodeTaskAttempt(a[annotationTaskAttempt])
 	if raw := a[annotationJudged]; raw != "" {
 		var jj judgedJSON

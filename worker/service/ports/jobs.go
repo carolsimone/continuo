@@ -94,13 +94,10 @@ type HeldJob struct {
 	// for, or the Claim it adopted it for.
 	Intent    uint64
 	CreatedAt time.Time
-	// MachineTimeout, StartTimeout and Deadline are the Job's time limits
-	// (attempt.Limits); MachineTimeout is zero for a Job with no wait for a
-	// machine of its own: a dependents drop's, one the worker adopted and one a
-	// worker that knew no machine timeout created.
-	MachineTimeout   time.Duration
-	StartTimeout     time.Duration
-	Deadline         time.Duration
+	// Limits are the Job's time limits; its machine timeout is zero for a Job
+	// with no wait for a machine of its own: a dependents drop's, one the worker
+	// adopted and one a worker that knew no machine timeout created.
+	Limits           attempt.Limits
 	StopOnStartError bool
 	// Judged is how the worker judged the attempt before it deleted the Job
 	// to end it, nil when it did not.

@@ -29,7 +29,7 @@ const (
 	neverStartsTable = "ftable_a"
 	// neverStartsSecret holds the warehouse login of that node's project, which
 	// every pod of the node mounts.
-	neverStartsSecret = "continuo-warehouse-service-1"
+	neverStartsSecret = "continuo-warehouse-service-1" //nolint:gosec // G101: the name of a Secret, no credential
 
 	// noPodsQuota is the ResourceQuota the dormant-node test applies to the
 	// namespace the Jobs run in.

@@ -90,7 +90,7 @@ func TestAPauseLetsARunningJobFinish(t *testing.T) {
 func TestARunSentAgainIsAnsweredAsBeforeWhilePaused(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	pause := pausetest.NewFake(pauseSource)
 	pause.Pause()
 	r := startWith(t, jobs, attempts.Config{}, attempts.WithPause(pause))

@@ -141,7 +141,7 @@ func (d *Deployment) RecordExit(r ExitRecord) (bool, error) {
 	return true, nil
 }
 
-// deadlineMessage says that the attempt was stopped at its Job's deadline. For
+// deadlineMessage says that the attempt was stopped at its deadline. For
 // a task's attempt it names the task timeout and that the time its pod was
 // given to start came on top, so it agrees with an attempt that ran longer
 // than its timeout. Only a task's command carries a timeout: every other Job

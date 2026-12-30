@@ -47,7 +47,7 @@ func TestAnAttemptRunsOutOfTimeByTheLimitThatPassed(t *testing.T) {
 			now: after(44*time.Minute + 59*time.Second)},
 		"its pod waited, and started nothing within its start timeout": {obs: creating, reached: attempt.Reached{HasMachine: true, MachineAt: after(30 * time.Minute)},
 			now: after(45 * time.Minute), ending: pkgmodel.WorkerEndingStartTimeout,
-			text: "no container of the pod had started 15m0s after it got its machine"},
+			text: "no container of the pod had started 15 minutes after it got its machine"},
 		"its pod started a container, and a later read shows no pod": {obs: noPod,
 			reached: attempt.Reached{HasMachine: true, MachineAt: after(time.Minute), Started: true}, now: after(time.Hour)},
 		"its pod is within the grace past its deadline": {obs: creating,

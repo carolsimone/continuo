@@ -208,7 +208,7 @@ func TestARunSentAgainForAJobTheWorkerHoldsIsNotRefusedByTheRules(t *testing.T) 
 	jobs := newFakeJobs()
 	sealed := attempt.Record{Attempt: "a-2", Intent: 2, Ending: pkgmodel.WorkerEndingNone}.Sealed()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now()},
 		live: ended(0), sealed: &sealed}
 	stricter := rules.Rules{AllowedImages: []string{"ghcr.io/carolsimone"}, MaxDeadlineSeconds: 60, SecretRoles: secretroles.Map{}}
@@ -241,7 +241,7 @@ func TestARunSentAgainIsAnsweredAsBeforeWhateverItCarries(t *testing.T) {
 	jobs := newFakeJobs()
 	sealed := attempt.Record{Attempt: "a-2", Intent: 2, Ending: pkgmodel.WorkerEndingNone}.Sealed()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now()},
 		live: ended(0), sealed: &sealed}
 	var gauge clock.Gauge
@@ -275,7 +275,7 @@ func TestARunSentAgainIsAnsweredAsBeforeWhateverItCarries(t *testing.T) {
 func TestARunOfAnotherAttemptNamingAJobTheWorkerHoldsIsJudgedByTheRules(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	r := startWith(t, jobs, attempts.Config{CreateTries: 1})
 
 	bad := run(2, "a-9", "job-1")
@@ -306,7 +306,7 @@ func TestARunOfAnotherAttemptNamingAJobTheWorkerHoldsIsJudgedByTheRules(t *testi
 func TestARunOfTheAttemptWhoseJobIsGoneCreatesNoJob(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	r := startWith(t, jobs, attempts.Config{Check: time.Hour, CreateTries: 1})
 	jobs.mu.Lock()
 	delete(jobs.jobs, "job-1")
@@ -334,7 +334,7 @@ func TestEveryJobTheWorkerFindsAtStartHasItsLineInTheLocalRecord(t *testing.T) {
 	jobs := newFakeJobs()
 	sealed := attempt.Record{Attempt: "a-2", Intent: 2, Ending: pkgmodel.WorkerEndingNone}.Sealed()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now()},
 		live: ended(0), sealed: &sealed}
 	r := startWith(t, jobs, attempts.Config{Check: time.Hour})
@@ -354,7 +354,7 @@ func TestEveryJobTheWorkerFindsAtStartHasItsLineInTheLocalRecord(t *testing.T) {
 func TestARunWhoseCreationTheWorkersStopCutsIsNotAnswered(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-9"] = &fakeJob{held: ports.HeldJob{Name: "job-9", Attempt: "a-9", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	jobs.createErr = errors.New("the API server is slow")
 	r := startWith(t, jobs, attempts.Config{Check: time.Hour, CreateTries: 3, CreateBackoff: time.Hour})
 
@@ -379,7 +379,7 @@ func TestARunWhoseCreationTheWorkersStopCutsIsNotAnswered(t *testing.T) {
 func TestARunOfAnotherAttemptNamingAJobTheWorkerStillHoldsCreatesNoJob(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	r := startWith(t, jobs, attempts.Config{Check: time.Hour, CreateTries: 1})
 	jobs.mu.Lock()
 	delete(jobs.jobs, "job-1")

@@ -159,8 +159,8 @@
       "pods": [{"phase": "Pending", "got_machine_after_seconds": 1800, "main": {"name": "dbt-job", "waiting_reason": "ContainerCreating"}}],
       "after_deletion": {"terminated": true, "exit_code": 137, "reason": "ContainerStatusUnknown", "message": "The container could not be located when the pod was terminated"},
       "waited_seconds": 2700,
-      "ending": "start_timeout", "platform_text": "no container of the pod had started 15m0s after it got its machine", "failure_reason": "start_timeout", "failed_container": "dbt-job",
-      "message": "no container of the pod had started 15m0s after it got its machine"
+      "ending": "start_timeout", "platform_text": "no container of the pod had started 15 minutes after it got its machine", "failure_reason": "start_timeout", "failed_container": "dbt-job",
+      "message": "no container of the pod had started 15 minutes after it got its machine"
     }
   ]
 }

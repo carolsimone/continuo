@@ -554,6 +554,8 @@ services:
       - WAREHOUSE_ENGINE=postgres
       - RELEASE_CONTROLLER_URL=http://release-controller:8088
       - RELEASE_CHECK_TIMEOUT=${RELEASE_CHECK_TIMEOUT:-20m}
+      # As execution-controller's: a release check may take this much longer.
+      - JOB_MACHINE_TIMEOUT_SECONDS=60
       - RELEASE_CHECK_POLL_INTERVAL=${RELEASE_CHECK_POLL_INTERVAL:-5s}
       - MAINTENANCE_ENABLED=false
       # Outbound HTTP (the LLM, GitHub, release-controller, S3) goes through

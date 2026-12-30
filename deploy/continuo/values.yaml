@@ -611,19 +611,20 @@ execution:
     outputBytesPerSecond: 67108864
     tenants: {}
   # Machine timeout: how long a Job may wait for a machine, from its creation
-  # until Kubernetes gave its pod a node: a busy cluster, or one that has to
-  # add a node first. A Job whose pod Kubernetes has not created yet waits
+  # until Kubernetes gave its pod one: a busy cluster, or one that has to add
+  # a machine first. A Job whose pod Kubernetes has not created yet waits
   # too. Past it the worker deletes the Job, and the attempt fails with
   # machine_timeout and Kubernetes' reason, and is not retried. The wait takes
   # nothing from the start timeout or the task's timeout, which count from the
-  # moment the pod has its node. The drop of a seed's dependents keeps its own
+  # moment the pod has its machine. The drop of a seed's dependents keeps its own
   # 20 seconds, the wait included. Whole minutes from 1 to 1440: anything else
   # fails the install, and execution-controller refuses to start on it.
   # Reaches execution-controller as JOB_MACHINE_TIMEOUT_SECONDS on the shared
-  # ConfigMap.
+  # ConfigMap, and agent-remediation, which waits that much longer than its
+  # RELEASE_CHECK_TIMEOUT for the release check of a fix.
   machineTimeoutMinutes: 60
   # Start timeout: how long a Job's pod may take, once Kubernetes gave it a
-  # node, to start any container, init or main — pulling images, mounting
+  # machine, to start any container, init or main — pulling images, mounting
   # Secrets. Work a container does once it runs does not count. Past it the
   # worker deletes the Job, and the attempt fails with start_timeout and is
   # not retried. Whole minutes from 1 to 120: anything else fails the
@@ -1726,8 +1727,10 @@ components:
       PROJECT_REPO_MAP_PATH: /etc/continuo/project_repos.yaml
       RELEASE_CONTROLLER_URL: http://release-controller:8088
       # How long a fix waits for one of its release checks to
-      # reach a verdict. Counted from when that check leaves the release
-      # queue and starts running, so a backlog never spends it.
+      # reach a verdict, with execution.machineTimeoutMinutes on top, so a
+      # check whose Job waits for a machine is not given up. Counted from when
+      # that check leaves the release queue and starts running, so a backlog
+      # never spends it.
       RELEASE_CHECK_TIMEOUT: "20m"
       RELEASE_CHECK_POLL_INTERVAL: "15s"
       # The folder of the install's remediation files

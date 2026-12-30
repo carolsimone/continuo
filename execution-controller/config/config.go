@@ -180,8 +180,8 @@ func Load(v *pkgconfig.Validator) Config {
 		MaxConcurrentJobs:     maxConcurrentJobs(v),
 		TenantJobShares:       tenantJobShares(v),
 		TenantQuotas:          tenantQuotas(v),
-		JobMachineTimeout:     wholeSecondsInRange(v, "JOB_MACHINE_TIMEOUT_SECONDS", pkgconfig.DefaultJobMachineTimeout, pkgconfig.MinJobMachineTimeout, pkgconfig.MaxJobMachineTimeout),
-		JobStartTimeout:       wholeSecondsInRange(v, "JOB_START_TIMEOUT_SECONDS", pkgconfig.DefaultJobStartTimeout, pkgconfig.MinJobStartTimeout, pkgconfig.MaxJobStartTimeout),
+		JobMachineTimeout:     pkgconfig.LoadJobMachineTimeout(v),
+		JobStartTimeout:       pkgconfig.LoadJobStartTimeout(v),
 		ErrorMessageMaxLength: envInt("ERROR_MESSAGE_MAX_LENGTH", 4096),
 
 		ShutdownGrace: pkgconfig.EnvDurationOrDefault("SHUTDOWN_GRACE", defaultShutdownGrace),
@@ -208,26 +208,6 @@ func maxConcurrentJobs(v *pkgconfig.Validator) int {
 		return n
 	}
 	return defaultMaxConcurrentJobs
-}
-
-// wholeSecondsInRange reads key as a whole number of seconds from lo to hi;
-// unset selects fallback. Any other value is a validation failure naming the
-// key. The seconds are compared with the range before they become a duration,
-// so a value too large for one is refused rather than wrapped into the range.
-// It reads JOB_MACHINE_TIMEOUT_SECONDS and JOB_START_TIMEOUT_SECONDS.
-func wholeSecondsInRange(v *pkgconfig.Validator, key string, fallback, lo, hi time.Duration) time.Duration {
-	raw := os.Getenv(key)
-	if raw == "" {
-		return fallback
-	}
-	minSecs, maxSecs := int(lo.Seconds()), int(hi.Seconds())
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < minSecs || n > maxSecs {
-		v.Add(fmt.Sprintf("%s (invalid value %q: expected whole seconds from %d to %d)",
-			key, raw, minSecs, maxSecs))
-		return fallback
-	}
-	return time.Duration(n) * time.Second
 }
 
 // wholeNumberInRange reads key as a whole number from lo to hi; unset selects
