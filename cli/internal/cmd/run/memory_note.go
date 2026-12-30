@@ -82,9 +82,9 @@ func memoryNote(attempts []attemptEntry) string {
 	if known {
 		said = append(said, enough.memoryOfTry())
 	}
-	switch {
-	case known && enough.memoryLimit() > killedAt:
-		said = append(said, fmt.Sprintf("Set `memory: %s` on this node.", memorySetting(enough.memoryLimit())))
+	switch setting := wholeUnits(enough.memoryLimit()); {
+	case known && setting > killedAt:
+		said = append(said, fmt.Sprintf("Set `memory: %s` on this node.", memorySetting(setting)))
 	case killedAt > 0:
 		said = append(said, fmt.Sprintf("Set `memory` on this node to more than %s.", memoryLimit(killedAt)))
 	default:
@@ -142,11 +142,15 @@ func memoryUsed(bytes int64) string {
 	return fmt.Sprintf("%.1f %s", math.Round(float64(bytes)/unit*10)/10, name)
 }
 
-// memorySetting renders bytes as the memory setting of a node takes it, a whole number of Gi
-// or Mi: 2Gi, and 954Mi for the 953.7 MiB that are a whole number of neither.
+// wholeUnits is bytes rounded down to what the memory setting of a node can say, a whole
+// number of Mi. It is never above bytes, which may be the most the node's project allows.
+func wholeUnits(bytes int64) int64 { return bytes - bytes%mib }
+
+// memorySetting renders a whole number of Mi as the memory setting of a node takes it: 2Gi,
+// or 1536Mi.
 func memorySetting(bytes int64) string {
 	if bytes%gib == 0 {
 		return fmt.Sprintf("%dGi", bytes/gib)
 	}
-	return fmt.Sprintf("%dMi", (bytes+mib-1)/mib)
+	return fmt.Sprintf("%dMi", bytes/mib)
 }

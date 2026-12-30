@@ -213,11 +213,11 @@ func emitAggregateIfComplete(
 // container killed at its memory limit. Of two in one leg the first of the list
 // is told.
 var failureFields = []struct {
-	reason pkgmodel.FailureReason
-	field  string
+	is    func(pkgmodel.FailureReason) bool
+	field string
 }{
-	{pkgmodel.FailureReasonRecipeRefused, "recipe_refused"},
-	{pkgmodel.FailureReasonOOMKilled, "job_out_of_memory"},
+	{func(r pkgmodel.FailureReason) bool { return r == pkgmodel.FailureReasonRecipeRefused }, "recipe_refused"},
+	{model.KilledForMemory, "job_out_of_memory"},
 }
 
 // decidingFailure is the field of failureFields a leg's settled nodes give its
@@ -227,7 +227,7 @@ func decidingFailure(results []*model.Deployment) (field, sentence string) {
 	for _, f := range failureFields {
 		var node *model.Deployment
 		for _, r := range results {
-			if r.Outcome() != "ok" && r.Facts().Reason == f.reason && (node == nil || r.NodeID() < node.NodeID()) {
+			if r.Outcome() != "ok" && f.is(r.Facts().Reason) && (node == nil || r.NodeID() < node.NodeID()) {
 				node = r
 			}
 		}
@@ -330,7 +330,7 @@ func emitAggregate(
 		result["candidate_schema_not_created"] = true
 		result["error_detail"] = schemaFailure.Message
 		for _, f := range failureFields {
-			if f.reason == schemaFailure.Reason {
+			if f.is(schemaFailure.Reason) {
 				result[f.field] = true
 			}
 		}

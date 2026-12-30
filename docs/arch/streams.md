@@ -327,7 +327,7 @@ The vocabularies that carry a failure or the status of an attempt are:
 - **`failure_reason`** (`model.FailureReason`) and **`failure_class`**
   (`model.FailureClass`) — how an attempt of a task ended.
   A `failure_reason`
-  says why an attempt failed — `exit_code` (`task`); `oom_killed`, `evicted`
+  says why an attempt failed — `exit_code` (`task`); `oom_killed`, `step_oom_killed`, `evicted`
   (`resource`); `node_lost`, `job_missing`, `worker_offline`, `worker_not_ready`,
   `control_plane_unavailable`, `attempt_lost`, `create_failed`,
   `warehouse_unreachable`, `compiled_code_unwritten` (`infra`); `image_pull`, `invalid_image`,
@@ -574,7 +574,7 @@ stream:
   It travels as `reason` on the `Leave` message.
 - **`worker_ending`** (`model.WorkerEnding`) — how an attempt the worker ran
   ended, in the plain word its Kubernetes adapter turns Kubernetes' words into:
-  `none`, `killed_by_signal`, `out_of_memory`, `out_of_memory_at_maximum`, `evicted`, `node_lost`,
+  `none`, `killed_by_signal`, `out_of_memory`, `out_of_memory_at_maximum`, `step_out_of_memory`, `evicted`, `node_lost`,
   `vanished`, `launch_failed`, `image_pull_failed`, `invalid_image`,
   `missing_config`, `image_user`, `create_failed`, `machine_timeout`, `start_timeout`,
   `deadline_exceeded`, `name_taken`, `refused` (the worker refused the Run

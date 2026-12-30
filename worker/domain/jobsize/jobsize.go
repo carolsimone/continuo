@@ -254,19 +254,25 @@ func (s Settings) KeyOf(j recipe.Job) Key {
 	return k
 }
 
-// CanGetNoMore reports whether the container of the name, killed at its memory
-// limit, gets no more memory in any later attempt of its task: its Job is
-// AtMaximum. One of continuo's own steps has a fixed limit, which says nothing
-// of the maximum.
-func (k Key) CanGetNoMore(container string) bool {
-	return k.AtMaximum && !slices.Contains(steps, container)
+// KilledEnding is how an attempt ended whose container of the name was killed at
+// its memory limit: a word of its own for one of continuo's own steps, whose limit
+// is fixed and says nothing of the Job's size, and for a Job that is AtMaximum, so
+// that no later attempt of its task gets more memory.
+func (k Key) KilledEnding(container string) model.WorkerEnding {
+	switch {
+	case slices.Contains(steps, container):
+		return model.WorkerEndingStepOutOfMemory
+	case k.AtMaximum:
+		return model.WorkerEndingOutOfMemoryAtMaximum
+	}
+	return model.WorkerEndingOutOfMemory
 }
 
 // KilledText says that the container of the name was killed at its memory
 // limit, limit as Kubernetes writes it, in one sentence for people: the Job by
 // its size group and its project, the limit, and what raises it: the maximum Job
-// size, worker.maxJobSize, which an admin sets, for a container that can get no
-// more under it (CanGetNoMore); the node's own memory when continuo raised the
+// size, worker.maxJobSize, which an admin sets, for a Job that can get no more
+// under it (AtMaximum); the node's own memory when continuo raised the
 // limit after an earlier memory kill or the node asks for its memory; otherwise
 // the chart setting an admin raises it with, a group of a project in
 // worker.projectJobSizes, any other size in worker.jobSizes. Nothing raises the limit of one of continuo's own steps, so
@@ -288,7 +294,7 @@ func (k Key) KilledText(container, limit string) string {
 	if slices.Contains(steps, container) {
 		return fmt.Sprintf("the %s step of the %s was killed at its memory limit of %s, which is fixed", container, job, limit)
 	}
-	if k.CanGetNoMore(container) {
+	if k.AtMaximum {
 		return fmt.Sprintf("the %s was killed at its memory limit of %s, the most it can get; an admin can raise the maximum for the project (worker.maxJobSize)", job, limit)
 	}
 	if k.MemoryRaised {

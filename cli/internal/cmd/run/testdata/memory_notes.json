@@ -84,6 +84,15 @@
     "note": "Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used 1.3 GiB. Set `memory: 2Gi` on this node."
   },
   {
+    "case": "one of continuo's own steps was killed",
+    "project": "ml",
+    "attempts": [
+      {"status": "failed", "failure_reason": "step_oom_killed", "memory_limit_bytes": 1073741824},
+      {"status": "succeeded", "started": true, "memory_limit_bytes": 1073741824}
+    ],
+    "note": ""
+  },
+  {
     "case": "every try was killed",
     "project": "ml",
     "attempts": [
@@ -180,6 +189,6 @@
       {"status": "failed", "failure_reason": "oom_killed", "started": true, "memory_limit_bytes": 1000000000},
       {"status": "succeeded", "started": true, "memory_limit_bytes": 2000000000}
     ],
-    "note": "Try 1 was killed at 953.7 MiB. Try 2 ran with 1907.3 MiB. Set `memory: 1908Mi` on this node."
+    "note": "Try 1 was killed at 953.7 MiB. Try 2 ran with 1907.3 MiB. Set `memory: 1907Mi` on this node."
   }
 ]

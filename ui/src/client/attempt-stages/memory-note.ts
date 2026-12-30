@@ -40,8 +40,9 @@ export function memoryNote(attempts: TaskAttempt[], project: string): string {
   if (isLiveAttempt(attempts[attempts.length - 1]) && !moreIsKnown) return '';
   const enough = largestNotKilled(attempts);
   if (enough) said.push(memoryOfTry(enough));
-  if (enough && limitOf(enough) > killedAt) {
-    said.push(`Set \`memory: ${memorySetting(limitOf(enough))}\` on this node.`);
+  const setting = enough ? wholeUnits(limitOf(enough)) : 0;
+  if (setting > killedAt) {
+    said.push(`Set \`memory: ${memorySetting(setting)}\` on this node.`);
   } else if (killedAt > 0) {
     said.push(`Set \`memory\` on this node to more than ${formatMemoryLimit(killedAt)}.`);
   } else {
@@ -77,6 +78,11 @@ const limitOf = (a: TaskAttempt): number => a.telemetry?.memory_limit_bytes ?? 0
 // memoryUsed writes an amount of memory a container used: 1.3 GiB, or 921.6 MiB below 1 GiB.
 const memoryUsed = (bytes: number): string => (bytes >= GIB ? `${(bytes / GIB).toFixed(1)} GiB` : formatMemory(bytes));
 
-// memorySetting writes an amount of memory as the memory setting of a node takes it, a whole
-// number of Gi or Mi: 2Gi, and 954Mi for the 953.7 MiB that are a whole number of neither.
-const memorySetting = (bytes: number): string => (bytes % GIB === 0 ? `${bytes / GIB}Gi` : `${Math.ceil(bytes / MIB)}Mi`);
+// wholeUnits is an amount of memory rounded down to what the memory setting of a node can say,
+// a whole number of Mi. It is never above the amount, which may be the most the node's project
+// allows.
+const wholeUnits = (bytes: number): number => bytes - (bytes % MIB);
+
+// memorySetting writes a whole number of Mi as the memory setting of a node takes it: 2Gi, or
+// 1536Mi.
+const memorySetting = (bytes: number): string => (bytes % GIB === 0 ? `${bytes / GIB}Gi` : `${bytes / MIB}Mi`);

@@ -160,7 +160,8 @@ With `--human` the command writes a line of the stages under each attempt, a lin
 The memory limit is known from the creation of the attempt's Job on.
 `memory_notes` holds one note for each task of which an attempt ended `oom_killed` or `oom_killed_at_maximum`, also when a later attempt succeeded: how much memory the attempts had, and which setting to change (`memoryNote`), as in ``Try 1 was killed at 1 GiB. Try 2 ran with 2 GiB and used 1.3 GiB. Set `memory: 2Gi` on this node.``
 A try is an attempt counted from 1.
-The advice names the limit of the attempt that succeeded, else the largest one tried; when that one was killed too, it says to set more than that.
+A kill of one of continuo's own steps (`step_oom_killed`) has no note, since the node's memory has nothing to do with it.
+The advice names, rounded down to a whole number of Mi, the limit of the attempt that succeeded, else the largest one tried; when that one was killed too, it says to set more than that.
 After a kill at the maximum of its project the note names the maximum and the admin's setting: `Killed at 8 GiB, the maximum for project ml. An admin can raise it (worker.maxJobSize).`
 The note knows the limit alone, so it says the same of a size an admin set above the maximum.
 There is no note until the memory limit of an attempt after the first kill is known, unless no attempt goes on, for a task of which nobody told a limit (a kill at the maximum has its note then too), and for the last task of a truncated page, whose later attempts may be missing; `memory_notes` is left out when it would be empty.

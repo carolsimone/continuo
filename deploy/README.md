@@ -561,6 +561,9 @@ worker:
   setting to change.
 - **A task killed at the maximum of its project** (`worker.maxJobSize`) fails
   `oom_killed_at_maximum` and is not tried again.
+- **A task whose continuo step was killed** (one of the steps that copy files in and
+  out, with a fixed limit) fails `step_oom_killed` and is tried again with the same
+  memory.
 - **A release check** is not tried again. The release is rejected with the reason
   `job_out_of_memory`.
 

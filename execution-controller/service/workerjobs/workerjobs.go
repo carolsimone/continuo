@@ -239,10 +239,10 @@ func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, mes
 // finalReasons are the failures of a schema Job's try that no later try
 // follows: a recipe the worker refused by a rule of its own settings, such as a
 // role the project does not map, since no later try passes the rule; a Job that
-// got no machine within the machine timeout, the longest continuo waits for one;
-// and a Job killed at its memory limit, which every later try has too.
-var finalReasons = []pkgmodel.FailureReason{pkgmodel.FailureReasonRecipeRefused, pkgmodel.FailureReasonMachineTimeout,
-	pkgmodel.FailureReasonOOMKilled}
+// got no machine within the machine timeout, the longest continuo waits for one.
+// A Job killed at its memory limit (model.KilledForMemory) is final too, since every
+// later try has the same limit.
+var finalReasons = []pkgmodel.FailureReason{pkgmodel.FailureReasonRecipeRefused, pkgmodel.FailureReasonMachineTimeout}
 
 // afterFailedTry writes the schema Job's next try when it has one left and
 // the failure is not final, by final or by its reason (finalReasons), else
@@ -251,7 +251,7 @@ var finalReasons = []pkgmodel.FailureReason{pkgmodel.FailureReasonRecipeRefused,
 func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deployment, message string, final bool) error {
 	job := d.WorkerJob()
 	reason := model.Classify(d.Facts()).Reason
-	final = final || slices.Contains(finalReasons, reason)
+	final = final || slices.Contains(finalReasons, reason) || model.KilledForMemory(reason)
 	if next, ok := d.NextTry(s.now()); ok && !final {
 		s.deps.Logger.Warn("A schema Job's try failed; it is tried again", "mode", d.Mode(),
 			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "try", job.Try,
@@ -265,7 +265,7 @@ func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deploym
 	}
 	s.deps.Logger.Error("Creating a candidate schema failed and is not tried again; its leg fails", "candidate_schema", job.CandidateSchema,
 		"release_id", job.ReleaseID, "leg", job.Gates, "tries", job.Try, "reason", reason, "message", message)
-	if reason == pkgmodel.FailureReasonOOMKilled {
+	if model.KilledForMemory(reason) {
 		// The leg's result carries the worker's sentence alone, as it does for a
 		// node's Job (validation.failureFields); the try's message holds the last
 		// lines of its log too.

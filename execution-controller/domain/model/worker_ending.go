@@ -172,9 +172,22 @@ var classifiedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 	pkgmodel.WorkerEndingStopped:              "",
 	pkgmodel.WorkerEndingOutOfMemory:          pkgmodel.FailureReasonOOMKilled,
 	pkgmodel.WorkerEndingOutOfMemoryAtMaximum: pkgmodel.FailureReasonOOMKilledAtMaximum,
+	pkgmodel.WorkerEndingStepOutOfMemory:      pkgmodel.FailureReasonStepOOMKilled,
 	pkgmodel.WorkerEndingEvicted:              pkgmodel.FailureReasonEvicted,
 	pkgmodel.WorkerEndingDeadlineExceeded:     pkgmodel.FailureReasonDeadlineExceeded,
 	pkgmodel.WorkerEndingNodeLost:             pkgmodel.FailureReasonNodeLost,
+}
+
+// KilledForMemory reports whether an attempt that failed for reason had a container
+// killed at its memory limit: one of the Job's own, also at the project's maximum Job
+// size, or one of continuo's own steps. The worker's sentence then names the Job, the
+// limit and what raises it.
+func KilledForMemory(reason pkgmodel.FailureReason) bool {
+	switch reason {
+	case pkgmodel.FailureReasonOOMKilled, pkgmodel.FailureReasonOOMKilledAtMaximum, pkgmodel.FailureReasonStepOOMKilled:
+		return true
+	}
+	return false
 }
 
 // ReasonOfEnding returns the failure reason the worker's ending e stands
@@ -258,8 +271,7 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 	r.fileFacts(&f)
 	// Of a container killed at its memory limit Kubernetes says only OOMKilled;
 	// the worker names the Job, the limit and the setting that raises it.
-	killedForMemory := r.Ending == pkgmodel.WorkerEndingOutOfMemory || r.Ending == pkgmodel.WorkerEndingOutOfMemoryAtMaximum
-	explained := (f.Reason != "" && decidedEnding(r.Ending)) || (f.Reason == "" && killedForMemory)
+	explained := (f.Reason != "" && decidedEnding(r.Ending)) || (f.Reason == "" && KilledForMemory(classifiedEndings[r.Ending]))
 	if f.Message == "" || (explained && r.PlatformText != "") {
 		f.Message = r.PlatformText
 	}

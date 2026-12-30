@@ -52,7 +52,7 @@
       "pods": [{"phase": "Failed",
         "inits": [{"name": "stage-in", "started_at": "2026-12-06T10:02:05Z", "terminated": true, "exit_code": 137, "reason": "OOMKilled", "finished_at": "2026-12-06T10:02:08Z", "memory_limit": "256Mi"}],
         "main": {"name": "dbt-job"}}],
-      "ending": "out_of_memory", "platform_text": "the stage-in step of the dbt Job of project sales was killed at its memory limit of 256Mi, which is fixed", "failure_reason": "oom_killed", "failed_container": "stage-in",
+      "ending": "step_out_of_memory", "platform_text": "the stage-in step of the dbt Job of project sales was killed at its memory limit of 256Mi, which is fixed", "failure_reason": "step_oom_killed", "failed_container": "stage-in",
       "message": "the stage-in step of the dbt Job of project sales was killed at its memory limit of 256Mi, which is fixed"
     },
     {
@@ -67,7 +67,7 @@
       "pods": [{"phase": "Failed",
         "inits": [{"name": "stage-in", "started_at": "2026-12-06T10:02:05Z", "terminated": true, "exit_code": 137, "reason": "OOMKilled", "finished_at": "2026-12-06T10:02:08Z", "memory_limit": "256Mi"}],
         "main": {"name": "dbt-job"}}],
-      "ending": "out_of_memory", "platform_text": "the stage-in step of the dbt Job of project sales was killed at its memory limit of 256Mi, which is fixed", "failure_reason": "oom_killed", "failed_container": "stage-in",
+      "ending": "step_out_of_memory", "platform_text": "the stage-in step of the dbt Job of project sales was killed at its memory limit of 256Mi, which is fixed", "failure_reason": "step_oom_killed", "failed_container": "stage-in",
       "message": "the stage-in step of the dbt Job of project sales was killed at its memory limit of 256Mi, which is fixed"
     },
     {

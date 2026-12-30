@@ -157,10 +157,11 @@ func TestRecordAttemptReport_ARetryableFailureDispatchesTheNextAttempt(t *testin
 
 // Each retry's dispatch says how many attempts of the task were killed at
 // their memory limit before it, so the worker gives it twice the memory for each.
-// Any other failure, an eviction among them, adds none, and takes none away.
+// Any other failure, an eviction and a kill of one of continuo's own steps among
+// them, adds none, and takes none away.
 func TestRecordAttemptReport_ARetrySaysHowManyAttemptsWereKilledForTheirMemory(t *testing.T) {
-	const killed, exited, evicted, offline = model.FailureReasonOOMKilled, model.FailureReasonExitCode,
-		model.FailureReasonEvicted, model.FailureReasonControlPlaneUnavailable
+	const killed, exited, evicted, step, offline = model.FailureReasonOOMKilled, model.FailureReasonExitCode,
+		model.FailureReasonEvicted, model.FailureReasonStepOOMKilled, model.FailureReasonControlPlaneUnavailable
 	for name, c := range map[string]struct {
 		failures []model.FailureReason
 		want     []int32
@@ -170,6 +171,7 @@ func TestRecordAttemptReport_ARetrySaysHowManyAttemptsWereKilledForTheirMemory(t
 		"a kill, then another failure":   {[]model.FailureReason{killed, exited}, []int32{1, 1}},
 		"another failure, then a kill":   {[]model.FailureReason{exited, killed}, []int32{0, 1}},
 		"an eviction":                    {[]model.FailureReason{evicted}, []int32{0}},
+		"a kill of continuo's own step":  {[]model.FailureReason{step, killed}, []int32{0, 1}},
 		"a kill, then continuo was away": {[]model.FailureReason{killed, offline, offline}, []int32{1, 1, 1}},
 	} {
 		t.Run(name, func(t *testing.T) {

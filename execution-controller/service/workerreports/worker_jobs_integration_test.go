@@ -294,12 +294,20 @@ func TestExit_ACreateThatGotNoMachineFailsItsLegAtOnce(t *testing.T) {
 // A create whose Job was killed at its memory limit is not tried again, since
 // every try has the same limit: its leg fails at once, and the leg's result says
 // so with the worker's sentence alone, whatever the container printed; the try
-// keeps both.
+// keeps both. A kill of one of continuo's own steps is the same.
 func TestExit_ACreateKilledForMemoryFailsItsLegAtOnce(t *testing.T) {
+	for name, ending := range map[string]pkgmodel.WorkerEnding{"the schema Job's container": pkgmodel.WorkerEndingOutOfMemory,
+		"one of continuo's own steps": pkgmodel.WorkerEndingStepOutOfMemory} {
+		t.Run(name, func(t *testing.T) { testACreateKilledForMemoryFailsItsLegAtOnce(t, ending) })
+	}
+}
+
+func testACreateKilledForMemoryFailsItsLegAtOnce(t *testing.T, ending pkgmodel.WorkerEnding) {
 	f := newFixture(t)
 	release := f.gatedLeg(t)
 	first := f.tries(t, model.ModeSchemaCreate, release)[0]
 	record := killedForMemory("ensure-schema", "the validation Job of project shop was killed at its memory limit of 1Gi; an admin can raise it (worker.projectJobSizes)", "connecting to the warehouse")
+	record.Ending = ending
 
 	require.NoError(t, f.svc.Exit(context.Background(), acme, first.ID(), record))
 

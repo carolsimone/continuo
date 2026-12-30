@@ -185,13 +185,13 @@ func TestAJudgedTextStaysWithinThePlatformTextBudget(t *testing.T) {
 }
 
 // A pod whose recipe's containers all succeeded and whose stage-out step, one of
-// continuo's own, was killed at its memory limit ran out of memory too, with the
-// step's own sentence.
-func TestAStageOutStepKilledAtItsMemoryLimitRanOutOfMemory(t *testing.T) {
+// continuo's own, was killed at its memory limit ended with the step's own word and
+// sentence.
+func TestAStageOutStepKilledAtItsMemoryLimitEndsWithTheStepsWord(t *testing.T) {
 	o := attempt.Observation{JobPresent: true, JobFailed: true, Pods: []attempt.Pod{{Phase: attempt.PhaseFailed,
 		Main:     attempt.Container{Name: "compile", Terminated: true},
 		StageOut: &attempt.Container{Name: "stage-out", Terminated: true, ExitCode: 137, Reason: "OOMKilled", MemoryLimit: "256Mi"}}}}
 	ending, text := o.Ending(nil, jobsize.Key{Project: "sales", Group: pkgmodel.SizeGroupCompile})
-	assert.Equal(t, pkgmodel.WorkerEndingOutOfMemory, ending)
+	assert.Equal(t, pkgmodel.WorkerEndingStepOutOfMemory, ending)
 	assert.Equal(t, "the stage-out step of the compile Job of project sales was killed at its memory limit of 256Mi, which is fixed", text)
 }
