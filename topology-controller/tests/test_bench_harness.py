@@ -72,7 +72,7 @@ def test_the_estate_writes_the_python_project_as_one_odcs_bundle(tmp_path):
     path.write_bytes(estate.objects[request.key])
     bundle = json.loads(path.read_bytes())
     assert (bundle["bundle_version"], bundle["project"]) == (1, "svc-py")
-    assert bundle["producer"] == {"continuo_python_runtime": "0.15.0", "continuo_contracts": "0.5.0"}
+    assert bundle["producer"] == {"continuo_python_runtime": "0.15.0", "continuo_contracts": "0.6.0"}
     assert len(bundle["nodes"]) == estate.python_nodes
 
     timings = ReleaseTimings(estate.release_id, FakeClock(), ScriptedMemoryProbe(0))

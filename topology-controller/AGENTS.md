@@ -16,7 +16,7 @@ An untagged seed of the project takes the schedule `seed`, and a python node wit
 A dormant model's table counts as built, so it never becomes an `unknown-external` node, while the table of a left-out model does when a node reads it.
 `continuo_topology_release_dormant_nodes{component}` counts the dormant nodes of the last release that ended (`component` is the process, as on every series).
 It also reads a Python project's release, kind `python` (the `odcs-bundle.json` its CI writes with `continuo-runtime pack --project` to `<project>/<release_id>/odcs-bundle.json`, one ODCS contract per node); a manifest of any other kind than `dbt`, `python` or `ontology` fails the release `invalid_artifact`.
-Each Python contract is read strictly and checked with the `continuo-contracts` version pinned in `pyproject.toml` (0.5.0).
+Each Python contract is read strictly and checked with the `continuo-contracts` version pinned in `pyproject.toml` (0.6.0).
 A bundle written by a newer library, or two contracts of one bundle with one `id`, is `invalid_artifact`.
 Every invalid contract is named on one `publish_failed` of kind `invalid_contract` (not healable).
 Every dbt model, seed and snapshot a release keeps gets its ODCS contract from `dbt.generate` of the same library, inside the dbt parse (stage `contract_generation`, then `contract_validation`), from the node and its tests; a dbt test and an `unknown-external` table have none.
