@@ -9,9 +9,9 @@
 // (Board.Proven); after that a failed one is reported and the worker keeps
 // taking work. The customer's pause, the customer's bucket, the file folder,
 // the policy file, the maximum Job size and the clock keep the worker from
-// taking work whenever they fail. The node telemetry check never keeps it from work. A start-up check
-// the worker's settings switch off (Off) never runs and never keeps it from work
-// either.
+// taking work whenever they fail. The node telemetry check never keeps it from
+// work. A start-up check the worker's settings switch off (Off) never runs and
+// never keeps it from work either.
 package checks
 
 import (
@@ -217,9 +217,9 @@ type Report struct {
 // Judge returns the report of the start-up checks of board beside others, the
 // results of the checks that keep the worker from taking work whenever they
 // fail (the pause, the customer's bucket, the file folder, the policy file, the
-// maximum Job size and the clock) and of the node telemetry check, which never keeps it from work:
-// its blocker is the one Blocker names, and Results lists every result in
-// vocabulary order.
+// maximum Job size and the clock) and of the node telemetry check, which never
+// keeps it from work: its blocker is the one Blocker names, and Results lists
+// every result in vocabulary order.
 func Judge(board Board, others ...Result) Report {
 	all := append(board.Results(), others...)
 	ordered := make([]Result, 0, len(all))

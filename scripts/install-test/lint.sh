@@ -2966,7 +2966,7 @@ max_job_size() { # <helm arguments>: the key maxJobSize of the settings ConfigMa
 got=$(max_job_size)
 [ "$got" = '{"default":{"cpu":"4","memory":"8Gi"},"projects":{}}' ] \
   || { echo "FAIL: the default maximum Job size does not reach the settings ConfigMap, got: ${got}"; exit 1; }
-got=$(max_job_size --set worker.maxJobSize.projects.ml.memory=64Gi --set worker.maxJobSize.default.cpu=0.5)
+got=$(max_job_size --set worker.maxJobSize.projects.ml.memory=64Gi --set-json worker.maxJobSize.default.cpu=0.5)
 [ "$got" = '{"default":{"cpu":0.5,"memory":"8Gi"},"projects":{"ml":{"memory":"64Gi"}}}' ] \
   || { echo "FAIL: worker.maxJobSize does not reach the settings ConfigMap as set, got: ${got}"; exit 1; }
 got=$(max_job_size --set worker.maxJobSize=null)

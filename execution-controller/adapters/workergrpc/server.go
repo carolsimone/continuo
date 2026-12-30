@@ -414,10 +414,10 @@ func (s *Server) untrack(l *leaver) {
 // converse runs an accepted control stream until it ends, and returns why it
 // ended: it sends a heartbeat at every heartbeat interval and one more as
 // answer to each of the worker's, records the check results and the maximum
-// Job size the worker reports, renews the worker's certificate when asked, and sends Leave
-// when the connection reaches its maximum age or the instance asks it to
-// leave, closing it if the worker has not left within the leave grace. When
-// conn loses the worker's lease it closes the stream: at once for a removed
+// Job size the worker reports, renews the worker's certificate when asked, and
+// sends Leave when the connection reaches its maximum age or the instance asks
+// it to leave, closing it if the worker has not left within the leave grace.
+// When conn loses the worker's lease it closes the stream: at once for a removed
 // worker; for a lease a newer connection took, after watching the stream for
 // the takeover watch, and when a message arrived in that time and the stream
 // is still open, it counts a takeover and logs both connections' source

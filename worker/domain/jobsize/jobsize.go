@@ -98,10 +98,11 @@ const (
 
 // Of is the size of the container of the name in the Job j: the one its key
 // looks up, with what j's node asks for in place of it (asking). One of
-// continuo's own steps has a fixed size and the CPU limit of its Job, because a namespace whose ResourceQuota names limits.cpu admits no
-// pod with a container that has none. A dependents drop, whose pod must start
-// within 20 seconds of its Job's creation, and every Job of Unreserved settings
-// request nothing, so they never wait for room on a full cluster.
+// continuo's own steps has a fixed size and the CPU limit of its Job, because a
+// namespace whose ResourceQuota names limits.cpu admits no pod with a container
+// that has none. A dependents drop, whose pod must start within 20 seconds of
+// its Job's creation, and every Job of Unreserved settings request nothing, so
+// they never wait for room on a full cluster.
 func (s Settings) Of(j recipe.Job, container string) Size {
 	out := s.lookup(KeyOf(j)).asking(j.Asked)
 	if slices.Contains(steps, container) {

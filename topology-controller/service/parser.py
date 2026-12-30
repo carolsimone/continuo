@@ -17,12 +17,12 @@ continuo-contracts' `dbt` module, so a producer's CI and this parse answer alike
 Each node the gates keep gets its ODCS contract, which the library generates from
 the node and its tests and the parse checks. The node's run facts (its table,
 relation, project, kind, schedule, criticality, owner, file path,
-materialization, timeout, and the memory and CPU it asks for) are read back from that contract, so the topology
-says what the contract says. Its schema keeps the spelling the project
-declares, which the contract's id holds in lower case. A node whose contract
-fails its checks, whose contract's id is not the node's unique_id, or that the
-library cannot read, is not a node of the result but one FailedNode of it, so a
-release names every invalid contract at once. A seed the compile extras name is
+materialization, timeout, and the memory and CPU it asks for) are read back from
+that contract, so the topology says what the contract says. Its schema keeps the
+spelling the project declares, which the contract's id holds in lower case. A
+node whose contract fails its checks, whose contract's id is not the node's
+unique_id, or that the library cannot read, is not a node of the result but one
+FailedNode of it, so a release names every invalid contract at once. A seed the compile extras name is
 also checked against its CSV header: a column that the header and the seed's
 contract do not both have makes the contract invalid.
 """
@@ -470,7 +470,8 @@ def parse_manifest(
     with `validator.check_dbt` (timed as `contract_validation`, each cache lookup
     counted). A valid contract becomes the node's `contract`, and the node's run
     facts come from `dbt.run_facts` of it: its table, relation, project, node
-    type, schedule, criticality, owner, file path, materialization and timeout.
+    type, schedule, criticality, owner, file path, materialization, timeout and
+    the memory and CPU it asks for.
     Its schema is the manifest's, in the spelling the project declares, while
     its unique_id is the contract's id, in lower case. Everything else (its SQL,
     code, config, hashes, declared columns, seed settings and test count) comes

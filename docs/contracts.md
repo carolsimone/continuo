@@ -107,6 +107,7 @@ The same file may also carry these, when the node needs them:
 | Property | Meaning |
 |---|---|
 | `timeoutMinutes` | How long a task of the node may run, a whole number from 1 to 10,080. Without it, the install's `runs.taskTimeoutHours` applies. |
+| `memory`, `cpu` | The memory and the CPU of each Job of the node, such as `8Gi` and `2`. Without them, the size your platform team set applies. See [Memory and CPU for one node](#memory-and-cpu-for-one-node). |
 | `modeType` | `replace` (the default), `append` or `upsert`. A `python-csv` node allows only `replace`. |
 | `primaryKey: true` on columns, with `primaryKeyPosition` | The key of an `upsert` node. Each key column is `required: true` and is not `DOUBLE PRECISION`. On a `replace` or `append` node the key only describes the data. |
 | `extraColumns` | `raise` (the default) or `warn`: what happens when the script returns a column the contract does not declare. |
@@ -115,6 +116,68 @@ The same file may also carry these, when the node needs them:
 
 The runtime's README describes how each setting changes a run:
 [continuo-python-runtime](https://github.com/carolsimone/continuo-python-runtime).
+
+## Memory and CPU for one node
+
+Each task of a node runs in a Kubernetes Job. Your platform team sets the size
+of these Jobs, by the kind of work they do. When one node needs more, such as a
+Python script that trains a model, ask for it in the node's own code. Both
+settings are optional:
+
+| Setting | What it does | Values |
+|---|---|---|
+| `memory` | The memory kept free for the Job, and the most it may use. A Job that uses more is killed. | A whole number of `Mi` or `Gi`, from `64Mi` to `1Ti` (`1024Gi`) |
+| `cpu` | The CPU kept free for the Job. The Job may use more while nobody else needs it. | A number of cores with at most three decimals (`2`, `0.5`), or thousandths of a core (`500m`), from `50m` to `64` |
+
+In a Python contract they are two properties:
+
+```yaml
+customProperties:
+  - {vendor: continuo, property: memory, value: 8Gi}
+  - {vendor: continuo, property: cpu, value: 2}
+```
+
+The project's Dockerfile must then build on the image base of
+`continuo-python-runtime` 0.25.0 or later
+(`FROM ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.25.0`). An older
+one does not know the two properties, and every run of the project fails when it
+loads its contracts.
+
+In a dbt project they are two keys of `meta`. Set them for the whole project, for
+a folder or for one model. The model's own value wins:
+
+```yaml
+# dbt_project.yml
+models:
+  +meta:
+    owner: finance
+    memory: 2Gi
+seeds:
+  +meta:
+    owner: finance
+    memory: 2Gi
+```
+
+```sql
+-- models/fx_transactions_eur.sql
+{{ config(meta={'memory': '8Gi', 'cpu': 2}) }}
+```
+
+What follows from it:
+
+- Every operation of the node gets the size: a run, its tests, a build and a full
+  refresh. So does the build of a seed in a release check. The other Jobs of a
+  release check keep the size your platform team set.
+- Changing it does not change the node's code version. A release that changes
+  nothing else goes live with no validation.
+- Your platform team sets the most a team may ask for (`worker.maxJobSize` of
+  the chart, `4` cores and `8Gi` by default), for each project. A release with a
+  node over it is rejected as `job_size_over_maximum`. The message names every
+  such node: `ml.churn_score asks for 32Gi of memory, the maximum for project ml
+  is 8Gi. An admin can raise it (worker.maxJobSize)`.
+- When the admin raises the maximum, send the same release again. When they
+  lower it below what a live node asks for, the node's next task fails, and its
+  message says the same.
 
 ## What continuo fills in
 
@@ -660,6 +723,7 @@ continuo needs, and where it comes from for each kind of node.
 | Schedule | `schedule` | the first tag, as `schedule` |
 | Criticality | `criticality` | `meta.criticality`, as `criticality` |
 | Task timeout | `timeoutMinutes` | `meta.timeout_minutes`, as `timeoutMinutes` |
+| Memory and CPU | `memory`, `cpu` | `meta.memory` and `meta.cpu`, as `memory` and `cpu` |
 | The tables it reads | `readQueries` | the compiled SQL (`compiled_code`), and the reads you declare, as the property `reads` |
 | Its columns | `properties` | the `columns` the node declares, as `properties` |
 | The code continuo fingerprints | the script, its shared code and the contract's code fields | SQL, macros, config and seed files (see [the code version](#the-code-version-of-a-dbt-node)) |
@@ -677,7 +741,7 @@ the main ones:
 |---|---|
 | `meta.owner` | `team.name` |
 | `tags`, in the order dbt lists them | `tags`. The first tag is also the property `schedule`, which a dormant node does not have |
-| `meta.criticality`, `meta.timeout_minutes` | the properties `criticality` and `timeoutMinutes` |
+| `meta.criticality`, `meta.timeout_minutes`, `meta.memory`, `meta.cpu` | the properties `criticality`, `timeoutMinutes`, `memory` and `cpu` |
 | `config.materialized`, with `unique_key` and `incremental_strategy` when set and `on_schema_change` when it is not `ignore` | the property `materialization`. The schema object's `physicalType` is `view` for a view, `ephemeral` for an ephemeral model and `table` for any other node |
 | The project, `original_file_path` and the resource type | the properties `project`, `filePath` and `kind` (`dbt-model`, `dbt-seed` or `dbt-snapshot`) |
 | `description` | `description.purpose` |
@@ -689,7 +753,8 @@ the main ones:
 | The dbt tests of the node | `quality` rules on the column or the table. A `not_null` test also marks its column `required`, and a `unique` test marks it `unique`, when the test is strict: severity `error`, no `where`, and dbt's default `warn_if`, `error_if` and `fail_calc`. A strict `relationships` test adds a relationship. Any other test is a `custom` rule |
 
 A field with no value is left out. An empty `meta.timeout_minutes` (`""`, `[]`
-or `{}`) is no timeout, and an empty `meta.criticality` is `SECONDARY`.
+or `{}`) is no timeout, an empty `meta.memory` or `meta.cpu` asks for nothing,
+and an empty `meta.criticality` is `SECONDARY`.
 
 A `relationships` test points at another node or a source. When the manifest
 holds that target neither among its nodes nor among its sources, the test is a
@@ -785,6 +850,7 @@ These keys of `meta`, and the tags, matter most:
 | First tag | The schedule the node belongs to, with no whitespace and at most 50 characters. A schedule runs on its own only once you give it a cron. |
 | `local_stub` tag | The node is left out. |
 | `meta.timeout_minutes` | How long a task of the node may run: a whole number from 1 to 10,080. Any other value rejects the release as `invalid_contract` and names the node and the field. An empty value is no timeout. See [Declare the task timeout of a node](run-projects-in-continuo.md#declare-the-task-timeout-of-a-node). |
+| `meta.memory`, `meta.cpu` | The memory and the CPU of each Job of the node. A value that cannot be read rejects the release as `invalid_contract` and names the node and the field. An empty value asks for nothing. See [Memory and CPU for one node](#memory-and-cpu-for-one-node). |
 | `meta.criticality` | `REGULATORY`, `CORE` or `SECONDARY`. A missing or empty value is `SECONDARY`. Any other value rejects the release as `invalid_contract` and names the node and the field. |
 | `meta.continuo.reads` | A list of tables the node reads that its SQL does not name, each `<schema>.<table>`. See [the tables a node reads](#the-tables-a-node-reads). |
 | `meta.continuo.readers` | The roles that read the node. Each one is a role with read access in the contract. |
@@ -920,8 +986,8 @@ These change a node's code version:
 
 These do not change it:
 
-- `meta` keys, `owner`, `criticality` and `timeout_minutes` among them, and
-  tags.
+- `meta` keys, `owner`, `criticality`, `timeout_minutes`, `memory` and `cpu`
+  among them, and tags.
 - `description`, `docs`, a column's description, `grants`, `access`, `group`
   and `freshness`.
 - The values that change on every compile: dbt's invocation id, the time the
@@ -1000,6 +1066,9 @@ These make a dbt contract invalid:
 - A first tag with more than 50 characters or with whitespace in it.
 - A `meta.timeout_minutes` that is not a whole number from 1 to 10,080, such as
   `30.0` or `"30"`.
+- A `meta.memory` that is not a whole number of `Mi` or `Gi` from `64Mi` to
+  `1Ti`, or a `meta.cpu` that is not a number of cores or thousandths of a core
+  from `50m` to `64`.
 - A `meta.owner` that holds only whitespace. An empty one leaves the node out.
 - A schema with whitespace, a dot or a slash in it.
 - A manifest entry with no `config.materialized` or no `original_file_path`. dbt

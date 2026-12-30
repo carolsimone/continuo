@@ -38,6 +38,7 @@ var workerChartSharedValues = map[string]string{
 	"worker.resources":                     "worker.resources",
 	"worker.jobSizes":                      "worker.jobSizes",
 	"worker.projectJobSizes":               "worker.projectJobSizes",
+	"worker.maxJobSize":                    "worker.maxJobSize",
 	"worker.files":                         "worker.files",
 	"worker.recipes":                       "worker.recipes",
 	"worker.maskPatterns":                  "worker.maskPatterns",

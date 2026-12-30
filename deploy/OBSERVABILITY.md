@@ -87,7 +87,7 @@ Every series also carries a `component` label.
 | `continuo_worker_clock_offset_seconds` | gauge | `tenant`, `worker` | `execution-controller` |
 | `continuo_worker_refused_attempts_total` | counter | `tenant`, `worker`, `rule` (every `worker_refusal` word) | `execution-controller` |
 | `continuo_worker_ready` | gauge | `tenant`, `worker` | `execution-controller` |
-| `continuo_worker_check` | gauge | `tenant`, `worker`, `check` (`pause`, `kubernetes_permissions`, `images`, `warehouse`, `quota`, `network_policy`, `log_bucket`, `file_folder`, `policy_file`, `clock`, `node_telemetry`) | `execution-controller` |
+| `continuo_worker_check` | gauge | `tenant`, `worker`, `check` (`pause`, `kubernetes_permissions`, `images`, `warehouse`, `quota`, `network_policy`, `log_bucket`, `file_folder`, `policy_file`, `max_job_size`, `clock`, `node_telemetry`) | `execution-controller` |
 | `continuo_tenant_file_bytes_total` | counter | `tenant`, `direction` (`fetch`, `deliver`) | `execution-controller` |
 | `continuo_tenant_output_bytes_total` | counter | `tenant` | `execution-controller` |
 | `continuo_tenant_quota_wait_seconds_total` | counter | `tenant`, `quota` (`file_streams`, `file_bytes`, `output_bytes`) | `execution-controller` |
