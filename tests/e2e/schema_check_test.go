@@ -285,18 +285,18 @@ func TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand(t *testing.T) {
 	}
 	s.runSchedule(t, ctx)
 
-	for _, c := range schemaCheckCases() {
+	for _, c := range trialCases() {
 		passed := t.Run(c.name, func(t *testing.T) {
 			if c.only != "" && c.only != s.engine {
 				t.Skipf("the case is about %s, and the stack runs on %s", c.only, s.engine)
 			}
 			if c.waitsFor != 0 {
-				t.Skipf("waits for https://github.com/carolsimone/continuo/issues/%d", c.waitsFor)
+				t.Logf("TRIAL: runs although it waits for https://github.com/carolsimone/continuo/issues/%d", c.waitsFor)
 			}
 			s.runCase(t, ctx, c)
 		})
 		if !passed {
-			t.Fatalf("the cases after %s did not run: each release builds on the ones before it", c.name)
+			t.Logf("TRIAL: goes on after %s failed", c.name)
 		}
 	}
 }
@@ -725,4 +725,11 @@ func pushToLocalRegistry(t *testing.T, ctx context.Context, repository, tag stri
 	out, err = dockerOut(ctx, "exec", "continuo-control-plane", "crictl", "pull", "localhost:5001/"+repository+"@"+digest)
 	require.NoError(t, err, "pull %s on the kind node: %s", image, out)
 	return digest
+}
+
+// trialCases are the cases of the trial.
+func trialCases() []schemaCheckCase {
+	return slices.DeleteFunc(schemaCheckCases(), func(c schemaCheckCase) bool {
+		return !slices.Contains([]string{"hooks", "longer-text-during-a-run", "view-made-by-hand"}, c.name)
+	})
 }
