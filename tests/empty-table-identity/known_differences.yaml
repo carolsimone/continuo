@@ -1,0 +1,44 @@
+# Where the empty tables a release check builds from the nodes' own code differ
+# from production's tables today, per warehouse engine, as comparison.py words a
+# difference. The test fails on a difference that is not here, and on a line here
+# that it no longer finds. The tables a check builds from their production shape
+# are not in this list: test_identity.py holds how they differ.
+#
+# The check builds a dbt node from its compiled SQL alone. So it does not see the
+# types and the required columns of an enforced contract, and a model that reads
+# such a table inherits the wrong types (r_contract). Nor does it see the four
+# columns dbt adds to a snapshot, and a model that reads one of those four cannot
+# be built (r_snap).
+postgres:
+  - "t_contract.id: production integer required, check integer"
+  - "t_contract.code: production varchar(10), check varchar(2)"
+  - "t_contract.amount: production numeric(12,2), check numeric(10,2)"
+  - "i_contract.id: production integer required, check integer"
+  - "i_contract.code: production varchar(10), check varchar(2)"
+  - "i_contract.amount: production numeric(12,2), check numeric(10,2)"
+  - "r_contract.code: production varchar(10), check varchar(2)"
+  - "r_contract.amount: production numeric(12,2), check numeric(10,2)"
+  - "snap.dbt_scd_id: production text, check has no such column"
+  - "snap.dbt_updated_at: production timestamp without time zone, check has no such column"
+  - "snap.dbt_valid_from: production timestamp without time zone, check has no such column"
+  - "snap.dbt_valid_to: production timestamp without time zone, check has no such column"
+  - "r_snap: production has the table, the check has none"
+trino:
+  - "t_contract.id: production integer required, check integer"
+  - "t_contract.amount: production decimal(12,2), check decimal(10,2)"
+  - "i_contract.id: production integer required, check integer"
+  - "i_contract.amount: production decimal(12,2), check decimal(10,2)"
+  - "r_contract.amount: production decimal(12,2), check decimal(10,2)"
+  - "snap.dbt_scd_id: production varchar, check has no such column"
+  - "snap.dbt_updated_at: production timestamp(6) with time zone, check has no such column"
+  - "snap.dbt_valid_from: production timestamp(6) with time zone, check has no such column"
+  - "snap.dbt_valid_to: production timestamp(6) with time zone, check has no such column"
+  - "r_snap: production has the table, the check has none"
+duckdb:
+  - "t_contract.id: production integer required, check integer"
+  - "i_contract.id: production integer required, check integer"
+  - "snap.dbt_scd_id: production varchar, check has no such column"
+  - "snap.dbt_updated_at: production timestamp, check has no such column"
+  - "snap.dbt_valid_from: production timestamp, check has no such column"
+  - "snap.dbt_valid_to: production timestamp, check has no such column"
+  - "r_snap: production has the table, the check has none"

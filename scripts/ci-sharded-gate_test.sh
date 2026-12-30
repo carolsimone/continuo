@@ -22,7 +22,7 @@ miss(){ echo "NOT OK - $1"; sed 's/^/    /' "$tmp/out"; fail=1; }
 # changes job's docs-only output, which a push leaves unset.
 needs(){
   local ctx arg
-  ctx='{"changes":{"result":"success","outputs":{}},"checks":{"result":"success","outputs":{}},"plan":{"result":"success","outputs":{}},"go-tests":{"result":"success","outputs":{}},"topology-controller-image":{"result":"success","outputs":{}},"trino-seed-load":{"result":"success","outputs":{}},"e2e":{"result":"success","outputs":{}}}'
+  ctx='{"changes":{"result":"success","outputs":{}},"checks":{"result":"success","outputs":{}},"plan":{"result":"success","outputs":{}},"go-tests":{"result":"success","outputs":{}},"topology-controller-image":{"result":"success","outputs":{}},"trino-seed-load":{"result":"success","outputs":{}},"empty-table-identity":{"result":"success","outputs":{}},"e2e":{"result":"success","outputs":{}}}'
   for arg in "$@"; do
     case "$arg" in
       docs=*) ctx="$(jq --arg v "${arg#docs=}" '.changes.outputs["docs-only"] = $v' <<<"$ctx")" ;;
@@ -35,7 +35,7 @@ needs(){
   printf '%s' "$ctx"
 }
 # The jobs a docs-only pull request skips.
-DOCS_SKIPS=(plan=skipped go-tests=skipped topology-controller-image=skipped trino-seed-load=skipped e2e=skipped)
+DOCS_SKIPS=(plan=skipped go-tests=skipped topology-controller-image=skipped trino-seed-load=skipped empty-table-identity=skipped e2e=skipped)
 
 # expect <pass|fail> <name> <needs json> [<text the output must hold>]
 expect(){

@@ -1,0 +1,26 @@
+# The image tests/empty-table-identity runs in, for the warehouse engine ENGINE
+# names. It starts from the runtime image a release check runs on that engine,
+# at the version every other pin names (scripts/check-validation-image-pin.sh),
+# and adds what a team's image and a dbt Job hold: the team's dbt, in an
+# environment of its own (/opt/team), and continuo-dbt, copied from the image a
+# dbt Job's setup step copies it from (execution-controller/Dockerfile.continuo-dbt,
+# built as continuo-dbt:latest before this one).
+ARG ENGINE=postgres
+FROM continuo-dbt:latest AS program
+
+FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim AS team
+ARG ENGINE
+ENV UV_PROJECT_ENVIRONMENT=/opt/team UV_LINK_MODE=copy
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-cache --group "${ENGINE}"
+
+FROM ghcr.io/carolsimone/continuo-python-runtime-${ENGINE}:v0.25.0
+ARG ENGINE
+COPY --from=team /opt/team /opt/team
+COPY --from=program /continuo-dbt /usr/local/bin/continuo-dbt
+ENV ENGINE=${ENGINE} HOME=/tmp
+WORKDIR /tests
+USER 65532:65532
+ENTRYPOINT []
+CMD ["/opt/team/bin/pytest", "-v", "-p", "no:cacheprovider"]

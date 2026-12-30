@@ -2,8 +2,9 @@
 # Chooses the host ports the test dependencies (Postgres, Redis, Neo4j, MinIO) publish,
 # so two worktrees can run their stacks side by side with no port named.
 #
-# The Makefile runs it before it reads its ports, for `make test-deps-up` and
-# for `make test-go` when it starts the dependencies (SKIP_DEPS is not 1).
+# The Makefile runs it before it reads its ports, for `make test-deps-up`,
+# `make test-empty-table-identity`, and `make test-go` when it starts the
+# dependencies (SKIP_DEPS is not 1).
 #
 # Usage: bash scripts/pick-test-ports.sh PORTS_FILE WORKTREE_NAME
 #

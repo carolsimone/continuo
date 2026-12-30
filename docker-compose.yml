@@ -36,6 +36,13 @@ x-private-files: &private-files
       chown -R 65532:65532 /to
       chmod -R u=rX,go= /to
 
+# The object store tests/empty-table-identity keeps a python-csv node's file in.
+x-identity-object-store: &identity-object-store
+  S3_ENDPOINT_URL: http://minio:9000
+  AWS_ACCESS_KEY_ID: minioadmin
+  AWS_SECRET_ACCESS_KEY: minioadmin
+  AWS_DEFAULT_REGION: us-east-1
+
 services:
 
   postgres:
@@ -1342,6 +1349,33 @@ services:
       - ./tests/trino-seed-load:/tests:ro
     command: ["uv", "run", "--frozen", "--no-cache", "pytest", "-v", "-p", "no:cacheprovider"]
 
+  # Runs tests/empty-table-identity on Trino over Iceberg: the empty tables a
+  # release check builds against the tables a production run creates
+  # (tests/empty-table-identity/README.md). make test-empty-table-identity
+  # ENGINE=trino builds continuo-dbt:latest and runs it. The services of DuckDB
+  # and Postgres are below.
+  empty-table-identity-trino:
+    build:
+      context: ./tests/empty-table-identity
+      args:
+        ENGINE: trino
+    image: continuo-empty-table-identity-trino:latest
+    profiles: ["trino-seed-load"]
+    depends_on:
+      seed-load-trino:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *identity-object-store
+      TRINO_HOST: seed-load-trino
+      TRINO_PORT: "8080"
+      TRINO_CATALOG: iceberg
+      TRINO_USER: identity
+      TRINO_HTTP_SCHEME: http
+    volumes:
+      - ./tests/empty-table-identity:/tests:ro
+
   # The DuckLake continuo-dbt's empty seed load is tested against
   # (tests/duckdb-seed-load): Postgres 18 holds the lake's catalog, and each
   # test keeps the lake's data in a folder of its own. Only the
@@ -1383,6 +1417,56 @@ services:
     volumes:
       - ./tests/duckdb-seed-load:/tests:ro
     command: ["uv", "run", "--frozen", "--no-cache", "pytest", "-v", "-p", "no:cacheprovider"]
+
+  # Runs tests/empty-table-identity on DuckDB over DuckLake. The test makes a
+  # catalog database of its own on the server, and the lake's data is a folder of
+  # the container.
+  empty-table-identity-duckdb:
+    build:
+      context: ./tests/empty-table-identity
+      args:
+        ENGINE: duckdb
+    image: continuo-empty-table-identity-duckdb:latest
+    profiles: ["duckdb-seed-load"]
+    depends_on:
+      seed-load-ducklake-catalog:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *identity-object-store
+      DUCKDB_CATALOG_HOST: seed-load-ducklake-catalog
+      DUCKDB_CATALOG_PORT: "5432"
+      DUCKDB_CATALOG_DB: identity
+      DUCKDB_CATALOG_USER: postgres
+      DUCKDB_CATALOG_PASSWORD: postgres
+      DUCKDB_DATA_PATH: /tmp/lake/
+    volumes:
+      - ./tests/empty-table-identity:/tests:ro
+
+  # Runs tests/empty-table-identity on Postgres, in the stack's dbt warehouse
+  # database.
+  empty-table-identity-postgres:
+    build:
+      context: ./tests/empty-table-identity
+      args:
+        ENGINE: postgres
+    image: continuo-empty-table-identity-postgres:latest
+    profiles: ["empty-table-identity"]
+    depends_on:
+      postgres:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *identity-object-store
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: continuo_dbt
+      POSTGRES_USER: continuo_warehouse
+      POSTGRES_PASSWORD: local-continuo_warehouse
+    volumes:
+      - ./tests/empty-table-identity:/tests:ro
 
 volumes:
   neo4j_data:

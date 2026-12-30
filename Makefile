@@ -190,7 +190,8 @@ GO_TEST_REST := $(filter-out $(GO_TEST_ALONE),$(GO_COMPONENTS) pkg)
 # are the components' own configuration, which tests read.
 #
 # make test-deps-up, and make test-go when it starts the dependencies (SKIP_DEPS
-# is not 1), choose the ports with scripts/pick-test-ports.sh before the lines
+# is not 1), and make test-empty-table-identity choose the ports with
+# scripts/pick-test-ports.sh before the lines
 # below read them, so two worktrees run their stacks side by side with no port
 # named. The choice happens while make reads this file, so make -n chooses too
 # and writes the file. A goal that only depends on them, such as ci, chooses none
@@ -215,7 +216,7 @@ GO_TEST_REST := $(filter-out $(GO_TEST_ALONE),$(GO_COMPONENTS) pkg)
 #     MINIO_CONSOLE_HOST_PORT=29001
 TEST_PORTS_FILE ?= .test-ports
 test_ports_named = $(if $(filter-out undefined,$(origin $(1))),'$(1)=$($(1))')
-ifneq ($(if $(filter 1,$(SKIP_DEPS)),,$(filter test-deps-up test-go,$(MAKECMDGOALS))),)
+ifneq ($(if $(filter 1,$(SKIP_DEPS)),,$(filter test-deps-up test-go test-empty-table-identity,$(MAKECMDGOALS))),)
 TEST_PORTS_PICKED := $(shell env $(foreach var,PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT MINIO_HOST_PORT MINIO_CONSOLE_HOST_PORT COMPOSE_PROJECT_NAME,$(call test_ports_named,$(var))) \
   DOCKER_COMPOSE='$(DOCKER_COMPOSE)' bash '$(CURDIR)/scripts/pick-test-ports.sh' '$(TEST_PORTS_FILE)' '$(notdir $(CURDIR))' && echo picked)
 ifneq ($(TEST_PORTS_PICKED),picked)
@@ -256,7 +257,8 @@ test-deps-up:
 
 .PHONY: test-deps-down
 test-deps-down:
-	$(DOCKER_COMPOSE) rm -fsv postgres neo4j redis minio $(MIGRATION_JOBS) minio-init 2>/dev/null || true
+	$(DOCKER_COMPOSE) rm -fsv postgres neo4j redis minio $(MIGRATION_JOBS) minio-init \
+	  seed-load-trino seed-load-iceberg-rest seed-load-ducklake-catalog 2>/dev/null || true
 
 # Run go tests for one component (COMPONENT=x) or all. Brings deps up first; points
 # DB-backed tests at the local Postgres/Neo4j with the FULL per-component env. The
@@ -825,8 +827,20 @@ e2e:
 	docker exec e2e-runner go test -v -count=1 -timeout 172m /app/tests/e2e/...
 	bash tests/e2e/cleanup-worker.sh
 
+# The identity test: compares the empty tables a release check builds with the
+# tables a production run creates (tests/empty-table-identity/README.md), on the
+# warehouse engine ENGINE names: postgres, trino or duckdb. It starts what the
+# engine needs of docker-compose.yml and leaves it running; make test-deps-down
+# stops it.
+.PHONY: test-empty-table-identity
+test-empty-table-identity:
+	@case "$(ENGINE)" in postgres|trino|duckdb) ;; *) echo "ENGINE must be postgres, trino or duckdb, got '$(ENGINE)'"; exit 2;; esac
+	DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt .
+	$(DOCKER_COMPOSE) run --rm --build empty-table-identity-$(ENGINE)
+
 # Runs CI's checks locally, one after another, on one stack: what the ci-sharded
-# workflow's jobs run at the same time (its trino-seed-load job and the
-# topology-controller production image build aside).
+# workflow's jobs run at the same time (its trino-seed-load and
+# empty-table-identity jobs and the topology-controller production image build
+# aside).
 .PHONY: ci
 ci: guards test-go test-ui stack-up wait-for-components test-containers e2e

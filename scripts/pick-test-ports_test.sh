@@ -181,6 +181,12 @@ rm -f "$file"; printf 'garbage\nPG_HOST_PORT ?= abc\n' > "$file"; busy; own
 pick issue-1
 assert "a ports file that holds no ports is replaced by the defaults" "[ $rc -eq 0 ] && [ \"\$(ports)\" = '$DEFAULTS' ]"
 
+# uv downloads the Python of scripts/ on its first use on a machine, which can
+# take longer than the wait for the listener below, so it runs once before it.
+if ! py -I -c "" 2>"$tmp/uv"; then
+  echo "NOT OK - uv could not run the Python of scripts/:"; sed "s/^/    /" "$tmp/uv"; echo "FAILURES"; exit 1
+fi
+
 # The real probe sees a port something listens on, and a port nothing does.
 # The listener ends by itself after 20 seconds, whatever the test does.
 py -I -c '

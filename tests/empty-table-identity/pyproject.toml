@@ -1,0 +1,37 @@
+[project]
+name = "empty-table-identity-tests"
+version = "0.1.0"
+description = "Compares the empty tables a release check builds with the tables a production run creates, on every warehouse engine"
+requires-python = "==3.14.*"
+dependencies = [
+    "boto3==1.45.8",
+    "pytest>=9.2.0",
+    "PyYAML>=6.0.3",
+]
+
+# The team's dbt of each engine of pkg/warehouse, one group per engine. The
+# image installs the group its ENGINE build argument names.
+[dependency-groups]
+postgres = [
+    # The version the e2e projects run (dbt/base/Dockerfile).
+    "dbt-postgres==1.10.0",
+]
+trino = [
+    "dbt-trino==1.12.0",
+]
+duckdb = [
+    "dbt-duckdb==1.12.0",
+    # The version the runtime image holds, whose extensions this dbt loads: both
+    # must read one DuckLake catalog.
+    "duckdb==2.0.1",
+    "psycopg2-binary>=2.9.13",
+]
+
+[tool.uv]
+package = false
+default-groups = []
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+log_cli = true
+log_cli_level = "INFO"

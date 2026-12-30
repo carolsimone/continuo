@@ -1,0 +1,7 @@
+name: empty_table_identity
+version: '1.0.0'
+config-version: 2
+profile: empty_table_identity
+models:
+  empty_table_identity:
+    +materialized: table
