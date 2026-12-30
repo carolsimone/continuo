@@ -9,7 +9,7 @@ dependencies = [
     "protobuf>=7.37.1",
     "boto3>=1.45.8",
     "prometheus-client==0.27.0",
-    "continuo-contracts==0.5.0",
+    "continuo-contracts==0.6.0",
     "cryptography>=51.0.1",
 ]
 

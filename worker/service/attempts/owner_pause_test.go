@@ -10,13 +10,10 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports"
-	"github.com/carolsimone/continuo/worker/service/ports/pausetest"
+	"github.com/carolsimone/continuo/worker/service/ports/settingstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// pauseSource names the switch the fake pause stands for.
-const pauseSource = "the key paused of ConfigMap continuo-worker-settings"
 
 // While the customer has paused the worker, a Run creates no Job: it is
 // refused not_ready, its text saying the worker is paused, and the local
@@ -24,9 +21,9 @@ const pauseSource = "the key paused of ConfigMap continuo-worker-settings"
 // Job, with no restart.
 func TestWhilePausedEveryRunIsRefusedNamingThePauseUntilThePauseEnds(t *testing.T) {
 	jobs := newFakeJobs()
-	pause := pausetest.NewFake(pauseSource)
-	pause.Pause()
-	r := startWith(t, jobs, attempts.Config{}, attempts.WithPause(pause))
+	settings := settingstest.NewFake()
+	settings.Pause()
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithSettings(settings))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 
 	rec := r.nextExit(t)
@@ -39,7 +36,7 @@ func TestWhilePausedEveryRunIsRefusedNamingThePauseUntilThePauseEnds(t *testing.
 	assert.Equal(t, "not_ready", events[1]["rule"])
 	assert.Equal(t, "pause", events[1]["check"])
 
-	pause.Unpause()
+	settings.Unpause()
 	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
 	m := r.next(t)
 	require.NotNil(t, m.Progress, "the Run is accepted once the pause ends")
@@ -51,9 +48,9 @@ func TestWhilePausedEveryRunIsRefusedNamingThePauseUntilThePauseEnds(t *testing.
 // paused it: the worker takes no new Run then either.
 func TestARunIsRefusedWhileTheWorkerCannotTellWhetherItIsPaused(t *testing.T) {
 	jobs := newFakeJobs()
-	pause := pausetest.NewFake(pauseSource)
-	pause.Missing()
-	r := startWith(t, jobs, attempts.Config{}, attempts.WithPause(pause))
+	settings := settingstest.NewFake()
+	settings.Missing()
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithSettings(settings))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	rec := r.nextExit(t)
 	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)
@@ -67,14 +64,14 @@ func TestARunIsRefusedWhileTheWorkerCannotTellWhetherItIsPaused(t *testing.T) {
 // and sent as usual.
 func TestAPauseLetsARunningJobFinish(t *testing.T) {
 	jobs := newFakeJobs()
-	pause := pausetest.NewFake(pauseSource)
-	r := startWith(t, jobs, attempts.Config{}, attempts.WithPause(pause))
+	settings := settingstest.NewFake()
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithSettings(settings))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	r.next(t)
 	jobs.set("job-1", running(time.Now()), "")
 	r.next(t)
 
-	pause.Pause()
+	settings.Pause()
 	jobs.set("job-1", ended(0), "1 of 1 OK")
 	rec := r.nextExit(t)
 	assert.Equal(t, "a-1", rec.Attempt)
@@ -91,9 +88,9 @@ func TestARunSentAgainIsAnsweredAsBeforeWhilePaused(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
 		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
-	pause := pausetest.NewFake(pauseSource)
-	pause.Pause()
-	r := startWith(t, jobs, attempts.Config{}, attempts.WithPause(pause))
+	settings := settingstest.NewFake()
+	settings.Pause()
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithSettings(settings))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	m := r.next(t)
 	require.NotNil(t, m.Progress, "the Run of a Job the worker follows is reported accepted")
@@ -107,14 +104,14 @@ func TestARunSentAgainIsAnsweredAsBeforeWhilePaused(t *testing.T) {
 // stop.
 func TestAStopEndsItsAttemptWhilePaused(t *testing.T) {
 	jobs := newFakeJobs()
-	pause := pausetest.NewFake(pauseSource)
-	r := startWith(t, jobs, attempts.Config{}, attempts.WithPause(pause))
+	settings := settingstest.NewFake()
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithSettings(settings))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	r.next(t)
 	jobs.set("job-1", running(time.Now()), "")
 	r.next(t)
 
-	pause.Pause()
+	settings.Pause()
 	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
 	rec := r.nextExit(t)
 	assert.Equal(t, "a-1", rec.Attempt)
@@ -127,11 +124,11 @@ func TestAStopEndsItsAttemptWhilePaused(t *testing.T) {
 // connector reports the failed check pause in the same state.
 func TestThePauseIsNamedBeforeAClockThatIsOff(t *testing.T) {
 	jobs := newFakeJobs()
-	pause := pausetest.NewFake(pauseSource)
-	pause.Pause()
+	settings := settingstest.NewFake()
+	settings.Pause()
 	var gauge clock.Gauge
 	gauge.Note(clockAhead(15 * time.Second))
-	r := startWith(t, jobs, attempts.Config{}, attempts.WithPause(pause), attempts.WithClock(&gauge))
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithSettings(settings), attempts.WithClock(&gauge))
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	rec := r.nextExit(t)
 	assert.Equal(t, pkgmodel.WorkerRefusalNotReady, rec.Refusal)

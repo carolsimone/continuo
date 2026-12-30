@@ -42,6 +42,7 @@ from domain.model import ContractFamily, ExcludedModel, FailedNode, ManifestFile
 from domain.node_timeout import timeout_seconds
 from service.contract_validation import ContractValidator
 from service.contracts_library import LIBRARY_VERSION, version_triple
+from service.node_job_size import asked_job_size
 from service.python_kind_rules import RULES
 from service.python_node_builder import PythonNodeFields, build_python_node
 from service.failed_contract import count_and_describe
@@ -242,6 +243,7 @@ def _build_node(doc: Mapping[str, Any], entry: Mapping[str, str], *, project: st
         task_timeout = timeout_seconds(values.get("timeoutMinutes"))
     except ValueError as exc:
         raise MalformedContractError(f"{odcs.relation}: timeoutMinutes {exc}") from exc
+    asked_memory, asked_cpu = asked_job_size(values.get("memory"), values.get("cpu"))
     node = build_python_node(
         PythonNodeFields(
             schema=odcs.schema,
@@ -265,6 +267,8 @@ def _build_node(doc: Mapping[str, Any], entry: Mapping[str, str], *, project: st
             primary_key=list(odcs.primary_key) if odcs.mode_type == "upsert" else [],
             assets=list(odcs.assets),
             timeout_seconds=task_timeout,
+            memory_bytes=asked_memory,
+            cpu_millicores=asked_cpu,
         ),
         project=project,
         image_tag=image_tag,

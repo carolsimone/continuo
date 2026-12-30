@@ -59,6 +59,69 @@ func TestEachValueComesFromTheProjectThenTheGroupThenTheDefault(t *testing.T) {
 	}
 }
 
+// What the node asks for replaces the group's size field by field: memory is
+// both what the container requests and the most it may use, CPU is only what it
+// requests, and a value the node does not ask for stays the group's.
+func TestWhatANodeAsksForReplacesItsGroupsSizeFieldByField(t *testing.T) {
+	for name, c := range map[string]struct {
+		asked model.JobAmounts
+		want  jobsize.Size
+	}{
+		"memory": {model.JobAmounts{MemoryBytes: 8192 * mebibyte},
+			jobsize.Size{CPURequest: n(250), MemoryRequest: n(8192 * mebibyte), MemoryLimit: n(8192 * mebibyte)}},
+		"less memory than the group's request": {model.JobAmounts{MemoryBytes: 64 * mebibyte},
+			jobsize.Size{CPURequest: n(250), MemoryRequest: n(64 * mebibyte), MemoryLimit: n(64 * mebibyte)}},
+		"CPU": {model.JobAmounts{CPUMillicores: 2000},
+			jobsize.Size{CPURequest: n(2000), MemoryRequest: n(256 * mebibyte), MemoryLimit: n(1024 * mebibyte)}},
+		"both": {model.JobAmounts{MemoryBytes: 2048 * mebibyte, CPUMillicores: 500},
+			jobsize.Size{CPURequest: n(500), MemoryRequest: n(2048 * mebibyte), MemoryLimit: n(2048 * mebibyte)}},
+		"neither": {model.JobAmounts{},
+			jobsize.Size{CPURequest: n(250), MemoryRequest: n(256 * mebibyte), MemoryLimit: n(1024 * mebibyte)}},
+	} {
+		j := job(recipe.KindTask, "sales", model.SizeGroupDbt)
+		j.Asked = c.asked
+		assert.Equal(t, c.want, settings().Of(j, "dbt-job"), name)
+	}
+}
+
+// Kubernetes refuses a container that requests more CPU than its limit, so a
+// CPU limit an admin gave the group rises to what the node asks for, and a
+// limit above it stays.
+func TestACPULimitRisesToWhatTheNodeAsksFor(t *testing.T) {
+	s := settings()
+	s.Default.CPULimit = n(1000)
+	j := job(recipe.KindTask, "sales", model.SizeGroupDbt)
+	j.Asked = model.JobAmounts{CPUMillicores: 2000}
+	assert.Equal(t, n(2000), s.Of(j, "dbt-job").CPULimit)
+	assert.Equal(t, n(2000), s.Of(j, "dbt-job").CPURequest)
+
+	j.Asked = model.JobAmounts{CPUMillicores: 500}
+	assert.Equal(t, n(1000), s.Of(j, "dbt-job").CPULimit)
+	assert.Equal(t, n(500), s.Of(j, "dbt-job").CPURequest)
+}
+
+// A node's size is for its own container: continuo's steps keep their fixed
+// size.
+func TestWhatANodeAsksForLeavesContinuosOwnStepsAlone(t *testing.T) {
+	want := jobsize.Size{CPURequest: n(10), MemoryRequest: n(32 * mebibyte), MemoryLimit: n(256 * mebibyte)}
+	j := job(recipe.KindTask, "sales", model.SizeGroupDbt)
+	j.Asked = model.JobAmounts{MemoryBytes: 8192 * mebibyte, CPUMillicores: 2000}
+	for _, step := range []string{recipe.MaskSetupContainer, recipe.StageInContainer, recipe.StageOutContainer} {
+		assert.Equal(t, want, settings().Of(j, step), step)
+	}
+}
+
+// The key of a Job whose node asks for memory says so, whatever CPU it asks
+// for.
+func TestTheKeyOfAJobSaysWhetherItsNodeAsksForMemory(t *testing.T) {
+	j := job(recipe.KindTask, "sales", model.SizeGroupDbt)
+	assert.Equal(t, jobsize.Key{Project: "sales", Group: model.SizeGroupDbt}, jobsize.KeyOf(j))
+	j.Asked = model.JobAmounts{CPUMillicores: 2000}
+	assert.Equal(t, jobsize.Key{Project: "sales", Group: model.SizeGroupDbt}, jobsize.KeyOf(j))
+	j.Asked = model.JobAmounts{MemoryBytes: 8192 * mebibyte}
+	assert.Equal(t, jobsize.Key{Project: "sales", Group: model.SizeGroupDbt, MemoryAsked: true}, jobsize.KeyOf(j))
+}
+
 // continuo's own steps have a fixed size, whatever the group's, so a large
 // Job's size is not reserved for a step that copies a file.
 func TestContinuosOwnStepsHaveAFixedSize(t *testing.T) {
@@ -137,8 +200,9 @@ func TestSettingsWithNoWholeDefaultOrARequestOverItsLimitAreRefused(t *testing.T
 }
 
 // The text of a container killed for its memory names the Job by its size
-// group, the project, the limit and the setting that raises it; one of
-// continuo's own steps, whose limit no setting raises, is named as that.
+// group, the project, the limit and what raises it: the admin's setting, or the
+// node's own memory when the node asks for it. One of continuo's own steps,
+// whose limit nothing raises, is named as that.
 func TestTheTextOfAMemoryKillNamesTheJobItsLimitAndTheSetting(t *testing.T) {
 	compile := jobsize.Key{Project: "sales", Group: model.SizeGroupCompile}
 	for name, c := range map[string]struct {
@@ -154,6 +218,8 @@ func TestTheTextOfAMemoryKillNamesTheJobItsLimitAndTheSetting(t *testing.T) {
 			"the Job of project sales was killed at its memory limit of 1Gi; an admin can raise it (worker.jobSizes)"},
 		"no project": {jobsize.Key{Group: model.SizeGroupValidation}, "validation", "1Gi",
 			"the validation Job was killed at its memory limit of 1Gi; an admin can raise it (worker.jobSizes)"},
+		"a node that asks for its memory": {jobsize.Key{Project: "ml", Group: model.SizeGroupPythonNode, MemoryAsked: true}, "python-job", "8Gi",
+			"the python-node Job of project ml was killed at its memory limit of 8Gi, which its node asks for; the team can ask for more (the node's memory)"},
 		"one of continuo's own steps": {compile, recipe.StageInContainer, "256Mi",
 			"the stage-in step of the compile Job of project sales was killed at its memory limit of 256Mi, which is fixed"},
 		"a container with no limit": {compile, "compile", "", ""},

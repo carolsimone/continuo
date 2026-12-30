@@ -6,6 +6,7 @@ package deploy
 import (
 	"errors"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 )
 
@@ -56,6 +57,9 @@ type JobSpec struct {
 	// TimeoutSeconds is how long the attempt's container may run once the
 	// Job has started its pod.
 	TimeoutSeconds int64
+	// Asked is the memory and the CPU the node's contract asks for its Jobs; a
+	// field it does not ask for is 0.
+	Asked pkgmodel.JobAmounts
 	// ContentHash is the node's content hash; a python node's pod receives it
 	// as CONTENT_HASH. Empty when the dispatch carries none.
 	ContentHash string
@@ -79,8 +83,8 @@ type JobSpec struct {
 // It mirrors JobSpec for the production fields a validation node still needs
 // (project/schema/table, node type, image tag, job name) and adds the
 // validation-only fields (release/node identity, candidate schema). Like
-// JobSpec it carries no adapter concerns such as the namespace; NodeType stays
-// a string so the domain port does not depend on pkg_model.
+// JobSpec it carries no adapter concerns such as the namespace; NodeType is
+// the string the request names, which the recipe builder parses.
 type ValidationJobSpec struct {
 	// TenantID is the tenant of the release check: the leg's files sit in the
 	// tenant's folder.
@@ -136,4 +140,7 @@ type ValidationJobSpec struct {
 	// Tables are the tables a table check asks production about, each
 	// "<schema>.<table>"; empty for every other leg.
 	Tables []string
+	// Asked is the memory and the CPU the seed of a seed build asks for its
+	// Jobs; zero for every other leg.
+	Asked pkgmodel.JobAmounts
 }

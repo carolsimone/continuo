@@ -39,6 +39,10 @@ type seedBuildNodeDTO struct {
 	// ChangedByFix marks a seed a fix's release check builds from the code
 	// the fix changed.
 	ChangedByFix bool `json:"changed_by_fix,omitempty"`
+	// MemoryBytes and CPUMillicores are the memory and the CPU the seed's
+	// contract asks for its Jobs; absent for one it does not ask for.
+	MemoryBytes   int64 `json:"memory_bytes,omitempty"`
+	CPUMillicores int64 `json:"cpu_millicores,omitempty"`
 }
 
 // ParseSeedBuildRequested translates a seed.build.requested:v1 XMessage into a
@@ -88,6 +92,8 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 			return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s) missing table_name", i, s.UniqueID)
 		case s.ImageTag == "":
 			return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s) missing image_tag", i, s.UniqueID)
+		case pkg_model.JobAmounts{MemoryBytes: s.MemoryBytes, CPUMillicores: s.CPUMillicores}.BelowZero():
+			return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s) asks for a size below zero", i, s.UniqueID)
 		}
 		if err := pkg_model.ValidateImageDigest(s.ImageDigest); err != nil {
 			return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s): %w", i, s.UniqueID, err)
@@ -112,6 +118,7 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 			ImageDigest:     s.ImageDigest,
 			DependentsCheck: s.DependentsCheck.ToDomain(),
 			ChangedByFix:    s.ChangedByFix,
+			Asked:           pkg_model.JobAmounts{MemoryBytes: s.MemoryBytes, CPUMillicores: s.CPUMillicores},
 		})
 		seedIDSet[s.UniqueID] = struct{}{}
 	}

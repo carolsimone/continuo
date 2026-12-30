@@ -12,6 +12,7 @@ import (
 	"sort"
 	"testing"
 
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/objectstoretest"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
@@ -110,6 +111,28 @@ func TestTopologyArtifactStore_RoundTripKeepsEveryNodesTimeout(t *testing.T) {
 	byID := byUniqueID(got)
 	assert.Equal(t, 7200, byID["svc.slow"].TimeoutSeconds)
 	assert.Zero(t, byID["svc.plain"].TimeoutSeconds)
+}
+
+// The memory and CPU a node asks for survive the write and the read, and a node
+// that asks for none reads back as asking none.
+func TestTopologyArtifactStore_RoundTripKeepsWhatEveryNodeAsksFor(t *testing.T) {
+	asked := pkg_model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 2000}
+	topo := release.Topology{
+		{UniqueID: "svc.big", SchemaName: "svc", TableName: "big", ProjectName: "svc", NodeType: "dbt-model",
+			ImageTag: "img:1", UpstreamUniqueIDs: []string{}, Schedule: "daily", Asked: asked},
+		{UniqueID: "svc.plain", SchemaName: "svc", TableName: "plain", ProjectName: "svc", NodeType: "dbt-model",
+			ImageTag: "img:1", UpstreamUniqueIDs: []string{}, Schedule: "daily"},
+	}
+	mem := objectstoretest.NewMemory(bucket)
+	ref, err := NewTopologyArtifactStore(mem, bucket, 4).Write(context.Background(), "r1", topo)
+	require.NoError(t, err)
+
+	// A second store has an empty cache, so this decodes the stored object.
+	got, err := NewTopologyArtifactStore(mem, bucket, 4).Load(context.Background(), ref)
+	require.NoError(t, err)
+	byID := byUniqueID(got)
+	assert.Equal(t, asked, byID["svc.big"].Asked)
+	assert.Zero(t, byID["svc.plain"].Asked)
 }
 
 // A write repeated for the same topology produces the same object and

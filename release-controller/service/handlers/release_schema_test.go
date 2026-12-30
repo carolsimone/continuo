@@ -34,7 +34,7 @@ func TestCheckReleaseSchemaInitialized_RefusesADatabaseTheMigrationsHaveNotBuilt
 	require.Error(t, err)
 	assert.ErrorIs(t, err, handlers.ErrReleaseSchemaNotReady)
 	assert.Contains(t, err.Error(), "db-init-migrate")
-	for _, table := range []string{"release_checks", "live_release", "production_pointers"} {
+	for _, table := range []string{"release_checks", "live_release", "production_pointers", "worker_max_job_sizes"} {
 		assert.Contains(t, err.Error(), table, "the refusal names every table it needs")
 	}
 }

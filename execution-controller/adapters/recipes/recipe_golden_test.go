@@ -10,6 +10,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/seedreload"
@@ -58,7 +59,11 @@ var goldenCases = []struct {
 }{
 	{"dbt-run", func(s deploy.JobSpec) deploy.JobSpec { return s }},
 	{"dbt-test", func(s deploy.JobSpec) deploy.JobSpec { s.Operation = "test"; return s }},
-	{"dbt-build", func(s deploy.JobSpec) deploy.JobSpec { s.Operation = "build"; return s }},
+	// A node that asks for memory alone.
+	{"dbt-build", func(s deploy.JobSpec) deploy.JobSpec {
+		s.Operation, s.Asked = "build", pkgmodel.JobAmounts{MemoryBytes: 8 << 30}
+		return s
+	}},
 	{"dbt-full-refresh", func(s deploy.JobSpec) deploy.JobSpec { s.Operation = "full_refresh"; return s }},
 	// A seed load whose dependents check runs in check mode: it stops the
 	// load when it finds an object outside the allowed set.
@@ -111,7 +116,11 @@ var pythonGoldenCases = []struct {
 	name   string
 	change func(deploy.JobSpec) deploy.JobSpec
 }{
-	{"python-node", func(s deploy.JobSpec) deploy.JobSpec { return s }},
+	// A node that asks for both memory and CPU.
+	{"python-node", func(s deploy.JobSpec) deploy.JobSpec {
+		s.Asked = pkgmodel.JobAmounts{MemoryBytes: 6 << 30, CPUMillicores: 2500}
+		return s
+	}},
 	// A python-csv node reads its CSV itself, with the Job storage keys.
 	{"python-csv", func(s deploy.JobSpec) deploy.JobSpec { s.NodeType = "python-csv"; return s }},
 	// A python-api node gets its own continuo-api-<name> Secret, and a build

@@ -30,7 +30,8 @@ import (
 // input (model.ParseCacheInput), which the worker stages into the dbt
 // container's target folder, so no container holds storage keys for it; with
 // no S3_BUCKET it names none. The Job's start timeout is the Builder's, and
-// its deadline the start timeout plus the dispatch's timeout. A node type the
+// its deadline the start timeout plus the dispatch's timeout; it names the
+// memory and the CPU the node asks for, whatever the operation. A node type the
 // vocabulary does not declare, or the unknown-external one no command builds,
 // is deploy.ErrInvalidNodeType, a dispatch without a timeout
 // deploy.ErrMalformedDispatch, and every other dispatch whose Job cannot run
@@ -46,7 +47,7 @@ func (b *Builder) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error) {
 	}
 	r := p.recipe()
 	r.Job, err = b.withSizeAndLimits(recipe.Job{Name: params.JobName, Kind: recipe.KindTask, Project: params.ProjectName, Labels: taskLabels(params),
-		StopOnStartError: true}, model.ModeProduction, params.NodeType, time.Duration(spec.TimeoutSeconds)*time.Second)
+		StopOnStartError: true, Asked: spec.Asked}, model.ModeProduction, params.NodeType, time.Duration(spec.TimeoutSeconds)*time.Second)
 	if err != nil {
 		return workerconn.RunPlan{}, err
 	}

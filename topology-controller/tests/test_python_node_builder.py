@@ -84,7 +84,7 @@ def _fields(**over) -> PythonNodeFields:
         output_columns=[{"name": "id", "type": "INTEGER", "nullable": False},
                         {"name": "amount", "type": "NUMERIC(10,2)", "nullable": True}],
         extra_columns="raise", config={}, secret_ref="", mode_type="replace",
-        primary_key=[], assets=[], timeout_seconds=None,
+        primary_key=[], assets=[], timeout_seconds=None, memory_bytes=None, cpu_millicores=None,
     )
     base.update(over)
     return PythonNodeFields(**base)
@@ -102,6 +102,7 @@ def _every_option_fields() -> PythonNodeFields:
         description="test data", extra_columns="warn",
         config={"indexes": [{"columns": ["id"], "unique": True}]},
         mode_type="upsert", primary_key=["id"], assets=["lib/ref.json"], timeout_seconds=5400,
+        memory_bytes=2_147_483_648, cpu_millicores=500,
         output_columns=[{"name": "id", "type": "INTEGER", "nullable": False},
                         {"name": "amount", "type": "NUMERIC(10,2)", "nullable": True}],
     )
@@ -229,6 +230,13 @@ def test_the_task_timeout_rides_on_the_node_and_not_in_the_raw_code():
     assert node.timeout_seconds == 5400
     assert "timeout_seconds" not in json.loads(node.raw_code)
     assert _build(_fields()).timeout_seconds is None
+
+
+def test_the_asked_memory_and_cpu_ride_on_the_node_and_change_no_hash():
+    sized, plain = _build(_fields(memory_bytes=2_147_483_648, cpu_millicores=500)), _build(_fields())
+    assert (sized.memory_bytes, sized.cpu_millicores) == (2_147_483_648, 500)
+    assert (plain.memory_bytes, plain.cpu_millicores) == (None, None)
+    assert (sized.content_hash, sized.raw_code) == (plain.content_hash, plain.raw_code)
 
 
 def test_the_write_mode_primary_key_and_assets_join_the_projection():

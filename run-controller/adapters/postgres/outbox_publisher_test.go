@@ -349,6 +349,27 @@ func TestOutboxPublisher_RendersTheNodesImageDigest(t *testing.T) {
 	assert.Empty(t, byTag.ImageDigest)
 }
 
+// A dispatch carries the memory and the CPU its node asks for, so the worker
+// gives them to the Job; a node that asks for none sends neither.
+func TestOutboxPublisher_RendersTheSizeTheNodeAsksFor(t *testing.T) {
+	payloadOf := func(n topology.Node) string {
+		entry, _, err := postgres.TranslateRunEventForTest(run.TaskDispatched{ID: uuid.New(), TenantID: "default",
+			ScheduleName: "daily", TaskID: uuid.New(), Node: n}, uuid.Nil)
+		require.NoError(t, err)
+		_, wire, err := pkgoutbox.UnwrapTenant(entry.Payload)
+		require.NoError(t, err)
+		return string(wire)
+	}
+
+	big := payloadOf(topology.Node{Key: "ml.churn_score", NodeType: "python-node", ImageTag: "v7",
+		Asked: model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 2500}})
+	assert.Contains(t, big, `"memory_bytes":8589934592,"cpu_millicores":2500`)
+
+	plain := payloadOf(topology.Node{Key: "ml.churn_score", NodeType: "python-node", ImageTag: "v7"})
+	assert.NotContains(t, plain, "memory_bytes")
+	assert.NotContains(t, plain, "cpu_millicores")
+}
+
 // A dispatch names the run's release, when its task was ready and when it was
 // dispatched; a task that takes no lease tells no task ready.
 func TestOutboxPublisher_RendersTheReleaseAndTheTwoMoments(t *testing.T) {

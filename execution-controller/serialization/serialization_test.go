@@ -336,3 +336,31 @@ func TestValidationDeployTaskDTO_StoresATableChecksTables(t *testing.T) {
 		t.Fatalf("a leg with no tables stores the key: %s", plain)
 	}
 }
+
+// The memory and the CPU a node asks for are stored in job_params, so an
+// attempt that waited for Job capacity, or a restart, still gets them; a
+// command that asks for none stores neither.
+func TestDeployTaskDTOs_RoundTripTheSizeTheNodeAsksFor(t *testing.T) {
+	asked := pkg_model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 2500}
+
+	raw, err := json.Marshal(DeployTaskFromDomain(command.DeployTask{JobName: "j", Asked: asked}))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"memory_bytes":8589934592,"cpu_millicores":2500`)
+	var task DeployTaskDTO
+	require.NoError(t, json.Unmarshal(raw, &task))
+	assert.Equal(t, asked, task.ToDomain().Asked)
+
+	raw, err = json.Marshal(ValidationDeployTaskFromDomain(command.ValidationDeployTask{JobName: "j", Asked: asked}))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"memory_bytes":8589934592,"cpu_millicores":2500`)
+	var leg ValidationDeployTaskDTO
+	require.NoError(t, json.Unmarshal(raw, &leg))
+	assert.Equal(t, asked, leg.ToDomain().Asked)
+
+	for _, none := range []any{DeployTaskFromDomain(command.DeployTask{}), ValidationDeployTaskFromDomain(command.ValidationDeployTask{})} {
+		raw, err = json.Marshal(none)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "memory_bytes")
+		assert.NotContains(t, string(raw), "cpu_millicores")
+	}
+}

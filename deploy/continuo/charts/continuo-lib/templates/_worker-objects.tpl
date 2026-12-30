@@ -484,15 +484,18 @@ data:
     {{- include "continuo.worker.policy" . | nindent 4 }}
 {{- end -}}
 
-{{/* The worker's settings ConfigMap, whose key paused is the customer's
-pause switch (worker.paused). */}}
+{{/* The worker's settings ConfigMap: its key paused is the customer's pause
+switch (worker.paused), its key maxJobSize the maximum Job size
+(worker.maxJobSize). */}}
 {{- define "continuo.objects.workerSettings" -}}
 # The worker's settings the customer changes while it runs. Its key paused
 # (worker.paused) is the customer's pause switch: while it is "true" the
 # worker takes no new Run, each failing worker_not_ready, and the Jobs
-# already running finish. The worker watches this ConfigMap by name and
-# applies a change within seconds, with no restart; no checksum of it is on
-# the worker's pod, so changing it rolls no pod.
+# already running finish. Its key maxJobSize (worker.maxJobSize) is the most
+# memory and CPU a team may ask for one of its nodes, as JSON. The worker
+# watches this ConfigMap by name and applies a change within seconds, with no
+# restart; no checksum of it is on the worker's pod, so changing it rolls no
+# pod.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -503,6 +506,9 @@ metadata:
     app.kubernetes.io/name: worker
 data:
   paused: {{ dig "paused" false (.Values.worker | default dict) | toString | quote }}
+  {{- with include "continuo.worker.maxJobSize" . }}
+  maxJobSize: {{ . | quote }}
+  {{- end }}
 {{- end -}}
 
 {{/* The Job ServiceAccount every Job pod runs under

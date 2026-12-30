@@ -41,6 +41,11 @@ const (
 	// not learn which tables production holds. Its stage is "table_check"; it
 	// names no node, since no node of the release failed.
 	RejectionShapeTableCheck RejectionShape = "table_check"
+	// RejectionShapeMaxJobSize is the body emitted when nodes ask for more
+	// memory or CPU than their project's maximum Job size. The check runs
+	// between legs, so the body carries no stage; it names the nodes, and no
+	// per-node evidence, since a setting and not the code may be what changes.
+	RejectionShapeMaxJobSize RejectionShape = "job_size_over_maximum"
 )
 
 // ChangedAncestor is one changed upstream of a failing validation node,

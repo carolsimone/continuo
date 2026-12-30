@@ -11,7 +11,7 @@ import (
 
 // RequiredColumns are the columns run-controller's code reads that a run-controller database not
 // yet migrated lacks: the per-attempt rows (task_attempts), the attempt counter
-// on tasks, the timeout a release stores for each node, why a run
+// on tasks, the timeout and the memory and CPU a release stores for each node, why a run
 // failed when no task of it failed, when a stop was requested of an attempt,
 // the node leases and the wait for one, and the tenant of each run, task and
 // attempt, the command requests that make a command run once per request id,
@@ -31,6 +31,7 @@ import (
 // and attempt_queries.list_index for the rest of that table and for the columns of
 // attempt_telemetry that hold what the attempt's pod told.
 var RequiredColumns = []string{"task_attempts.attempt", "tasks.attempt", "topology_nodes.timeout_seconds",
+	"topology_nodes.memory_bytes", "topology_nodes.cpu_millicores",
 	"runs.failure_reason", "task_attempts.stop_requested_at",
 	"node_leases.node_key", "tasks.wait_reason", "tasks.lease_wait_since",
 	"runs.tenant_id", "tasks.tenant_id", "task_attempts.tenant_id",

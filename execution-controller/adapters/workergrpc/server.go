@@ -30,6 +30,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/pgtext"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
+	"github.com/carolsimone/continuo/pkg/workerprotocol/jobsizepb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -104,8 +105,10 @@ type Server struct {
 	// quotas holds each tenant's worker to its tenant's quota on the calls that
 	// carry files, live output and live numbers; nil holds none.
 	quotas *quotas.Limiter
-	logger *slog.Logger
-	pacing Pacing
+	// maxJobSizes takes the maximum Job size each worker tells; nil takes none.
+	maxJobSizes *workerconn.MaxJobSizes
+	logger      *slog.Logger
+	pacing      Pacing
 
 	stopping chan struct{}
 	stopOnce sync.Once
@@ -348,7 +351,8 @@ func (s *Server) Attempts(wire workerv1.WorkerConnection_AttemptsServer) error {
 		r := &domain.Refusal{Reason: model.WorkerConnectionRefusalHelloExpected, Message: "the first message of the control stream must be Hello"}
 		return s.refuse(stream, log, r)
 	}
-	conn, refusal, err := s.sessions.Open(ctx, id, helloFromProto(hello), from)
+	said := helloFromProto(hello)
+	conn, refusal, err := s.sessions.Open(ctx, id, said, from)
 	if err != nil {
 		log.Error("Taking the worker's lease failed", "error", err)
 		return status.Error(codes.Unavailable, "execution-controller could not take the worker's lease; connect again")
@@ -382,7 +386,7 @@ func (s *Server) Attempts(wire workerv1.WorkerConnection_AttemptsServer) error {
 	l := s.track()
 	defer s.untrack(l)
 
-	ended = s.converse(ctx, stream, log.With("epoch", lease.Epoch), conn, l, msgs, recvErr, silence, hello.GetDoneUpTo())
+	ended = s.converse(ctx, stream, log.With("epoch", lease.Epoch), conn, l, msgs, recvErr, silence, said)
 	return nil
 }
 
@@ -409,11 +413,11 @@ func (s *Server) untrack(l *leaver) {
 
 // converse runs an accepted control stream until it ends, and returns why it
 // ended: it sends a heartbeat at every heartbeat interval and one more as
-// answer to each of the worker's, records the check results the worker
-// reports, renews the worker's certificate when asked, and sends Leave
-// when the connection reaches its maximum age or the instance asks it to
-// leave, closing it if the worker has not left within the leave grace. When
-// conn loses the worker's lease it closes the stream: at once for a removed
+// answer to each of the worker's, records the check results and the maximum
+// Job size the worker reports, renews the worker's certificate when asked, and
+// sends Leave when the connection reaches its maximum age or the instance asks
+// it to leave, closing it if the worker has not left within the leave grace.
+// When conn loses the worker's lease it closes the stream: at once for a removed
 // worker; for a lease a newer connection took, after watching the stream for
 // the takeover watch, and when a message arrived in that time and the stream
 // is still open, it counts a takeover and logs both connections' source
@@ -430,7 +434,7 @@ func (s *Server) untrack(l *leaver) {
 // which ends the blocked Send.
 func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_AttemptsServer, log *slog.Logger,
 	conn *workerconn.Connection, l *leaver,
-	msgs <-chan *workerv1.FromWorker, recvErr <-chan error, silence *time.Timer, helloDoneUpTo uint64) domain.DisconnectReason {
+	msgs <-chan *workerv1.FromWorker, recvErr <-chan error, silence *time.Timer, hello domain.Hello) domain.DisconnectReason {
 	id := conn.Lease.Identity
 	ticker := time.NewTicker(s.pacing.Heartbeat)
 	defer ticker.Stop()
@@ -490,6 +494,15 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 	// not taken it: the worker sends a report once, so it is written again
 	// at each heartbeat interval until it is stored.
 	var unwritten *workerv1.CheckResults
+	// untold is the last maximum Job size the worker told, Hello's first,
+	// while the database has not taken it, as unwritten.
+	untold := hello.MaxJobSizes
+	storeUntold := func() {
+		if untold != nil && s.storeMaxJobSize(ctx, log, conn, *untold) {
+			untold = nil
+		}
+	}
+	storeUntold()
 	// lost reports whether the connection lost the lease to a newer one, so
 	// it sends nothing more.
 	lost := func() bool { return watch != nil }
@@ -510,7 +523,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 	// The worker's intents above the higher of the "done up to" execution-controller
 	// saved and the one the worker said in Hello are sent once Welcome went.
 	intents := &outbox{sessions: s.sessions, conn: conn, log: log,
-		sentUpTo: max(conn.Lease.DoneUpTo, helloDoneUpTo), due: true}
+		sentUpTo: max(conn.Lease.DoneUpTo, hello.DoneUpTo), due: true}
 	snap := &snapshot{}
 	exits := newExits()
 	for {
@@ -545,6 +558,9 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 				if s.report(ctx, log, conn, unwritten) {
 					unwritten = nil
 				}
+			case m.GetMaxJobSizes() != nil && !lost():
+				untold = maxJobSizesFromProto(m.GetMaxJobSizes())
+				storeUntold()
 			case m.GetProgress() != nil && !lost():
 				if m.GetProgress().GetSnapshot() && !snap.done {
 					snap.note(m.GetProgress().GetAttempt())
@@ -595,6 +611,9 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			intents.due = true
 			if unwritten != nil && !lost() && s.report(ctx, log, conn, unwritten) {
 				unwritten = nil
+			}
+			if !lost() {
+				storeUntold()
 			}
 			if !lost() && !heartbeat() {
 				return endedFor(domain.DisconnectStoppedReading)
@@ -678,6 +697,38 @@ func (s *Server) report(ctx context.Context, log *slog.Logger, conn *workerconn.
 	return true
 }
 
+// storeMaxJobSize stores and publishes the maximum Job size the worker told on
+// conn and reports whether that is done; a failed write is logged.
+func (s *Server) storeMaxJobSize(ctx context.Context, log *slog.Logger, conn *workerconn.Connection, most model.MaxJobSizes) bool {
+	if s.maxJobSizes == nil {
+		return true
+	}
+	if err := s.maxJobSizes.Told(ctx, conn.Lease, most); err != nil {
+		log.Error("Storing the worker's maximum Job size failed; storing it again at the next heartbeat interval", "error", err)
+		return false
+	}
+	log.Info("Worker told its maximum Job size", "memory", model.MemoryText(most.Default.MemoryBytes),
+		"cpu", model.CPUText(most.Default.CPUMillicores), "projects_with_their_own", len(most.Projects))
+	return true
+}
+
+// maxJobSizesFromProto reads the maximum Job size a worker told, nil when it
+// told none. A project's name may hold a zero byte Postgres cannot store, so it
+// has U+FFFD in place of it (pgtext).
+func maxJobSizesFromProto(m *workerv1.MaxJobSizes) *model.MaxJobSizes {
+	if m == nil {
+		return nil
+	}
+	out := jobsizepb.FromProto(m)
+	for name, most := range out.Projects {
+		if clean := pgtext.Text(name); clean != name {
+			delete(out.Projects, name)
+			out.Projects[clean] = most
+		}
+	}
+	return &out
+}
+
 // checksFromProto reads c: its clock offset is unknown when the worker has
 // measured none, and a result's time is zero while its check has not run. A
 // result that names no check of the worker_check vocabulary, and a second
@@ -751,6 +802,7 @@ func helloFromProto(h *workerv1.Hello) domain.Hello {
 		JobCapacity:      h.GetJobCapacity(),
 		DoneUpTo:         h.GetDoneUpTo(),
 		CheckReport:      checksFromProto(h.GetChecks()),
+		MaxJobSizes:      maxJobSizesFromProto(h.GetMaxJobSizes()),
 	}
 }
 

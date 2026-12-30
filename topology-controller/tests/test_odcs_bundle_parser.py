@@ -455,6 +455,24 @@ def test_a_node_that_does_not_upsert_writes_no_key_though_its_columns_are_marked
     assert (node.secret_ref, node.timeout_seconds) == ("continuo-api-rates", 60 * 60)
 
 
+@pytest.mark.parametrize("kind", ["python-node", "python-csv", "python-api"])
+def test_a_node_of_every_kind_carries_the_memory_and_cpu_it_asks_for(tmp_path, kind):
+    (sized,) = parse(bundle_file(tmp_path, [python_node(kind=kind, memory="2Gi", cpu=1.5)])).nodes
+    (plain,) = parse(bundle_file(tmp_path, [python_node(kind=kind)])).nodes
+    assert (sized.memory_bytes, sized.cpu_millicores) == (2_147_483_648, 1500)
+    assert (plain.memory_bytes, plain.cpu_millicores) == (None, None)
+    assert sized.content_hash == plain.content_hash
+
+
+@pytest.mark.parametrize(("name", "value"), [("memory", "2G"), ("memory", 2), ("cpu", "0"), ("cpu", True)])
+def test_a_memory_or_cpu_no_job_can_ask_for_is_an_invalid_contract(tmp_path, name, value):
+    parsed = parse(bundle_file(tmp_path, [python_node(**{name: value})]))
+    assert parsed.nodes == []
+    (failed,) = parsed.failed
+    assert (failed.node_id, failed.kind) == ("test_schema.py_metrics", ParseFailureKind.INVALID_CONTRACT)
+    assert f"`{name}` is {value!r}, it must be" in failed.detail
+
+
 def test_a_csv_node_reads_its_file_and_runs_no_script(tmp_path):
     node = _vector_node(tmp_path, "full_python_csv")
     assert (node.csv_source, node.dependency_sqls, node.original_file_path, node.timeout_seconds) == (

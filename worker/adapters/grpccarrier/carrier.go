@@ -25,6 +25,7 @@ import (
 
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
+	"github.com/carolsimone/continuo/pkg/workerprotocol/jobsizepb"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/ports"
@@ -311,11 +312,15 @@ func (s *stream) Send(m protocol.Outgoing) error {
 	switch {
 	case m.Hello != nil:
 		h := m.Hello
-		out.Body = &workerv1.FromWorker_Hello{Hello: &workerv1.Hello{
+		hello := &workerv1.Hello{
 			WorkerId: h.WorkerID, Version: h.Version, ProtocolVersions: h.ProtocolVersions, RecipeVersions: h.RecipeVersions,
 			JobCapacity: h.JobCapacity, DoneUpTo: h.DoneUpTo,
 			Checks: checksToProto(h.CheckResults), SentAt: timestampOf(h.SentAt),
-		}}
+		}
+		if h.MaxJobSizes != nil {
+			hello.MaxJobSizes = jobsizepb.ToProto(*h.MaxJobSizes)
+		}
+		out.Body = &workerv1.FromWorker_Hello{Hello: hello}
 	case m.Heartbeat != nil:
 		out.Body = &workerv1.FromWorker_Heartbeat{Heartbeat: &workerv1.Heartbeat{
 			SentAt: timestampOf(m.Heartbeat.SentAt), RunningJobs: m.Heartbeat.RunningJobs,
@@ -325,6 +330,8 @@ func (s *stream) Send(m protocol.Outgoing) error {
 		out.Body = &workerv1.FromWorker_Renew{Renew: &workerv1.CertificateRequest{CertificateRequest: m.Renew.CertificateRequest}}
 	case m.Checks != nil:
 		out.Body = &workerv1.FromWorker_Checks{Checks: checksToProto(*m.Checks)}
+	case m.MaxJobSizes != nil:
+		out.Body = &workerv1.FromWorker_MaxJobSizes{MaxJobSizes: jobsizepb.ToProto(*m.MaxJobSizes)}
 	case m.Progress != nil:
 		out.Body = &workerv1.FromWorker_Progress{Progress: progressToProto(*m.Progress)}
 	case m.SnapshotDone != nil:

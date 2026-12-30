@@ -79,7 +79,7 @@ func TestAStreamWhoseSendIsStuckCloses(t *testing.T) {
 	done := make(chan domain.DisconnectReason, 1)
 	go func() {
 		done <- s.converse(stream.ctx, stream, logger, conn, &leaver{leave: make(chan struct{})},
-			make(chan *workerv1.FromWorker), make(chan error), silence, 0)
+			make(chan *workerv1.FromWorker), make(chan error), silence, domain.Hello{})
 	}()
 
 	select {
@@ -144,7 +144,7 @@ func TestAFailedCheckReportIsWrittenAgain(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		_ = s.converse(ctx, &openStream{ctx: ctx}, logger, conn, &leaver{leave: make(chan struct{})},
-			msgs, make(chan error), time.NewTimer(pacing.Silence), 0)
+			msgs, make(chan error), time.NewTimer(pacing.Silence), domain.Hello{})
 		close(done)
 	}()
 	defer func() { cancel(); <-done }()

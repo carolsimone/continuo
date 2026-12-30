@@ -42,6 +42,13 @@ func WithReports(reports *workerreports.Service) Option {
 	return func(s *Server) { s.reports = reports }
 }
 
+// WithMaxJobSizes stores and publishes the maximum Job size each worker tells,
+// in its Hello and whenever it changes, through sizes. Without it the port
+// leaves them out.
+func WithMaxJobSizes(sizes *workerconn.MaxJobSizes) Option {
+	return func(s *Server) { s.maxJobSizes = sizes }
+}
+
 // WithLogReads passes each Deliver of kind read_log to reads, which takes a
 // worker's answer to a read of a log this instance sent it. Without it such a
 // Deliver is refused.

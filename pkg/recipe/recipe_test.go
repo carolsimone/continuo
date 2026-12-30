@@ -205,6 +205,23 @@ func TestARecipeWithNoMachineTimeoutLeavesItOut(t *testing.T) {
 	assert.Zero(t, back.Job.MachineTimeoutSeconds)
 }
 
+func TestAStoredRecipeKeepsTheSizeItsTeamAsksFor(t *testing.T) {
+	r := dbtRun()
+	r.Job.Asked = model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 2500}
+	raw, err := recipe.Encode(r)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"asked_memory_bytes": 8589934592`)
+	assert.Contains(t, string(raw), `"asked_cpu_millicores": 2500`)
+	back, err := recipe.Decode(raw)
+	require.NoError(t, err)
+	assert.Equal(t, r.Job.Asked, back.Job.Asked)
+
+	r.Job.Asked = model.JobAmounts{}
+	raw, err = recipe.Encode(r)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "asked_")
+}
+
 // A stored recipe that names no size group, as one an execution-controller
 // that does not know the field wrote, reads as one with none, which the worker
 // runs with its default Job size.

@@ -51,6 +51,8 @@ def python_node(
     csv_source: str = "s3://drops/orders.csv",
     secret_ref: str | None = None,
     timeout_minutes: int | None = None,
+    memory: object = None,
+    cpu: object = None,
 ) -> dict:
     """One entry of a bundle's `nodes` whose contract declares the python node `schema.table`:
     daily, SECONDARY, with one INTEGER column `id`. A `python-node` runs `scripts/<table>.py` and
@@ -72,6 +74,10 @@ def python_node(
         properties.append({"vendor": "continuo", "property": "secretRef", "value": secret_ref})
     if timeout_minutes is not None:
         properties.append({"vendor": "continuo", "property": "timeoutMinutes", "value": timeout_minutes})
+    if memory is not None:
+        properties.append({"vendor": "continuo", "property": "memory", "value": memory})
+    if cpu is not None:
+        properties.append({"vendor": "continuo", "property": "cpu", "value": cpu})
     contract = {
         "apiVersion": "v3.2.0",
         "kind": "DataContract",

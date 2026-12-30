@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 )
 
@@ -35,7 +36,12 @@ type DeployTaskDTO struct {
 	Attempt        int    `json:"attempt"`
 	Operation      string `json:"operation"`
 	TimeoutSeconds int64  `json:"timeout_seconds,omitempty"`
-	ContentHash    string `json:"content_hash,omitempty"`
+	// MemoryBytes and CPUMillicores are the memory and the CPU the node asks
+	// for, stored so the attempt's recipe, written only once the attempt has
+	// Job capacity, names them.
+	MemoryBytes   int64  `json:"memory_bytes,omitempty"`
+	CPUMillicores int64  `json:"cpu_millicores,omitempty"`
+	ContentHash   string `json:"content_hash,omitempty"`
 	// DependentsCheck is stored in the shape the dispatch carried it, so a Job
 	// created or adopted after a restart still runs the check.
 	DependentsCheck *pkgevents.DependentsCheck `json:"dependents_check,omitempty"`
@@ -70,6 +76,8 @@ func DeployTaskFromDomain(c command.DeployTask) DeployTaskDTO {
 		Attempt:         c.Attempt,
 		Operation:       c.Operation,
 		TimeoutSeconds:  c.TimeoutSeconds,
+		MemoryBytes:     c.Asked.MemoryBytes,
+		CPUMillicores:   c.Asked.CPUMillicores,
 		ContentHash:     c.ContentHash,
 		DependentsCheck: pkgevents.DependentsCheckOf(c.DependentsCheck),
 
@@ -99,6 +107,7 @@ func (d DeployTaskDTO) ToDomain() command.DeployTask {
 		Attempt:         d.Attempt,
 		Operation:       d.Operation,
 		TimeoutSeconds:  d.TimeoutSeconds,
+		Asked:           pkgmodel.JobAmounts{MemoryBytes: d.MemoryBytes, CPUMillicores: d.CPUMillicores},
 		ContentHash:     d.ContentHash,
 		DependentsCheck: d.DependentsCheck.ToDomain(),
 
@@ -144,6 +153,10 @@ type ValidationDeployTaskDTO struct {
 	DependentsCheck *pkgevents.DependentsCheck `json:"dependents_check,omitempty"`
 	// Tables are a table check's tables; omitted for every other leg.
 	Tables []string `json:"tables,omitempty"`
+	// MemoryBytes and CPUMillicores are the memory and the CPU the seed of a
+	// seed build asks for; omitted for every other leg.
+	MemoryBytes   int64 `json:"memory_bytes,omitempty"`
+	CPUMillicores int64 `json:"cpu_millicores,omitempty"`
 }
 
 // ValidationDeployTaskFromDomain maps a domain command to its DTO.
@@ -173,6 +186,8 @@ func ValidationDeployTaskFromDomain(c command.ValidationDeployTask) ValidationDe
 		SourceOverlayURI:     c.SourceOverlayURI,
 		DependentsCheck:      pkgevents.DependentsCheckOf(c.DependentsCheck),
 		Tables:               c.Tables,
+		MemoryBytes:          c.Asked.MemoryBytes,
+		CPUMillicores:        c.Asked.CPUMillicores,
 	}
 }
 
@@ -203,6 +218,7 @@ func (d ValidationDeployTaskDTO) ToDomain() command.ValidationDeployTask {
 		SourceOverlayURI:     d.SourceOverlayURI,
 		DependentsCheck:      d.DependentsCheck.ToDomain(),
 		Tables:               d.Tables,
+		Asked:                pkgmodel.JobAmounts{MemoryBytes: d.MemoryBytes, CPUMillicores: d.CPUMillicores},
 	}
 }
 

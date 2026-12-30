@@ -76,6 +76,7 @@ const STAGE_LABELS: Record<string, string> = {
   production_tables_not_checked: 'Could not check which tables production holds',
   recipe_refused: 'Recipe refused by the worker',
   job_out_of_memory: 'A Job ran out of memory',
+  job_size_over_maximum: 'A node asks for more than the maximum Job size',
 };
 
 // stageLabel maps a raw stage literal to its section display label, falling back

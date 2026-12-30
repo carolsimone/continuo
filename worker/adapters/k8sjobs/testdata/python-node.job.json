@@ -20,6 +20,7 @@
       "continuo-worker/deadline-seconds": "4500",
       "continuo-worker/intent": "1041",
       "continuo-worker/machine-timeout-seconds": "3600",
+      "continuo-worker/memory-asked": "true",
       "continuo-worker/project": "crm",
       "continuo-worker/size-group": "python-node",
       "continuo-worker/start-timeout-seconds": "900",
@@ -182,11 +183,11 @@
             ],
             "resources": {
               "limits": {
-                "memory": "2Gi"
+                "memory": "6Gi"
               },
               "requests": {
-                "cpu": "250m",
-                "memory": "256Mi"
+                "cpu": "2500m",
+                "memory": "6Gi"
               }
             },
             "volumeMounts": [

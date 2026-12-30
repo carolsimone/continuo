@@ -24,6 +24,9 @@ worker:
   projectJobSizes:
     sales:
       compile: {requests: {memory: 2Gi}, limits: {memory: 4Gi}}
+  maxJobSize:
+    projects:
+      ml: {memory: 64Gi}
   files:
     diskSizeLimit: 9Gi
   recipes:

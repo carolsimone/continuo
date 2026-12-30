@@ -88,12 +88,13 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		assert.Equal(t, map[string]*protocol.TaskAttempt{"job-1": &task, "job-2": nil}, tasks, "a worker that restarted knows whose Job it finds")
 	})
 
-	t.Run("a Job lists what the size of its containers was looked up by", func(t *testing.T) {
+	t.Run("a Job lists where the size of its containers comes from", func(t *testing.T) {
 		c := newCluster(t)
-		compile, none := recipeOf("job-1"), recipeOf("job-2")
+		compile, none, asked := recipeOf("job-1"), recipeOf("job-2"), recipeOf("job-3")
 		compile.Job.Project, compile.Job.SizeGroup = "sales", model.SizeGroupCompile
 		none.Job.Project, none.Job.SizeGroup = "", ""
-		for i, r := range []recipe.Recipe{compile, none} {
+		asked.Job.Project, asked.Job.SizeGroup, asked.Job.Asked = "sales", model.SizeGroupDbt, model.JobAmounts{MemoryBytes: 2 << 30}
+		for i, r := range []recipe.Recipe{compile, none, asked} {
 			_, _, err := c.Create(ctx, fmt.Sprintf("a-%d", i), uint64(i+1), r, nil)
 			require.NoError(t, err)
 		}
@@ -105,7 +106,8 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		for _, j := range listed {
 			sizeKey[j.Name] = j.SizeKey
 		}
-		assert.Equal(t, map[string]jobsize.Key{"job-1": {Project: "sales", Group: model.SizeGroupCompile}, "job-2": {}}, sizeKey)
+		assert.Equal(t, map[string]jobsize.Key{"job-1": {Project: "sales", Group: model.SizeGroupCompile}, "job-2": {},
+			"job-3": {Project: "sales", Group: model.SizeGroupDbt, MemoryAsked: true}}, sizeKey)
 	})
 
 	t.Run("a Job is held with the memory limit of its recipe's main container", func(t *testing.T) {

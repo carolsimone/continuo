@@ -1029,6 +1029,16 @@ def test_a_node_without_a_timeout_publishes_no_timeout_seconds_key(tmp_path):
     assert "timeout_seconds" not in node
 
 
+def test_an_asked_memory_and_cpu_are_published_on_the_topology_entry(tmp_path):
+    (node,) = _published_python_topology(tmp_path, python_node(kind="python-api", memory="2Gi", cpu="500m"))
+    assert (node["memory_bytes"], node["cpu_millicores"]) == (2_147_483_648, 500)
+
+
+def test_a_node_that_asks_for_neither_publishes_neither_key(tmp_path):
+    (node,) = _published_python_topology(tmp_path, python_node(kind="python-api"))
+    assert not {"memory_bytes", "cpu_millicores"} & set(node)
+
+
 def test_two_python_projects_each_publish_their_nodes_in_one_release(tmp_path):
     """The table both projects' nodes read is built by no node of the release, so it is one
     unknown-external node."""

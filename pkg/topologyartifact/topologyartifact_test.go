@@ -135,8 +135,12 @@ func TestEncode_IsDeterministicAndDecodesBack(t *testing.T) {
 	for _, n := range doc.Nodes {
 		if n.UniqueID == "staging.orders" {
 			assert.Equal(t, 28800, n.TimeoutSeconds)
+			assert.Equal(t, int64(8589934592), n.MemoryBytes)
+			assert.Equal(t, int64(2500), n.CPUMillicores)
 		} else {
 			assert.Zero(t, n.TimeoutSeconds, n.UniqueID)
+			assert.Zero(t, n.MemoryBytes, n.UniqueID)
+			assert.Zero(t, n.CPUMillicores, n.UniqueID)
 		}
 	}
 }

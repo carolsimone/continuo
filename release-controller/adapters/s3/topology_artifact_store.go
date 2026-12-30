@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/topologyartifact"
@@ -137,11 +138,12 @@ func documentFromTopology(releaseID string, topo release.Topology) topologyartif
 			Schedule:           n.Schedule,
 			SecretRef:          n.SecretRef,
 			TimeoutSeconds:     n.TimeoutSeconds,
-			SeedColumnsHash:    n.SeedColumnsHash,
-			Materialized:       n.Materialized,
-			FullRefresh:        n.FullRefresh,
-			ManifestUniqueID:   n.ManifestUniqueID,
-			ManifestReleaseID:  n.ManifestReleaseID,
+			MemoryBytes:        n.Asked.MemoryBytes, CPUMillicores: n.Asked.CPUMillicores,
+			SeedColumnsHash:   n.SeedColumnsHash,
+			Materialized:      n.Materialized,
+			FullRefresh:       n.FullRefresh,
+			ManifestUniqueID:  n.ManifestUniqueID,
+			ManifestReleaseID: n.ManifestReleaseID,
 		}
 		for _, c := range n.SeedColumns {
 			nodes[i].SeedColumns = append(nodes[i].SeedColumns, topologyartifact.SeedColumn{Name: c.Name, Type: c.Type})
@@ -175,6 +177,7 @@ func topologyFromDocument(doc topologyartifact.Document) release.Topology {
 			OriginalFilePath:   n.OriginalFilePath,
 			SecretRef:          n.SecretRef,
 			TimeoutSeconds:     n.TimeoutSeconds,
+			Asked:              pkg_model.JobAmounts{MemoryBytes: n.MemoryBytes, CPUMillicores: n.CPUMillicores},
 			SeedColumnsHash:    n.SeedColumnsHash,
 			Materialized:       n.Materialized,
 			FullRefresh:        n.FullRefresh,

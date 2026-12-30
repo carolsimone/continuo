@@ -59,6 +59,8 @@ type jobJSON struct {
 	Fix                   bool              `json:"fix,omitempty"`
 	Project               string            `json:"project,omitempty"`
 	SizeGroup             string            `json:"size_group,omitempty"`
+	AskedMemoryBytes      int64             `json:"asked_memory_bytes,omitempty"`
+	AskedCPUMillicores    int64             `json:"asked_cpu_millicores,omitempty"`
 }
 
 type containerJSON struct {
@@ -94,6 +96,7 @@ func Encode(r Recipe) ([]byte, error) {
 		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels,
 		MachineTimeoutSeconds: r.Job.MachineTimeoutSeconds, StartTimeoutSeconds: r.Job.StartTimeoutSeconds, DeadlineSeconds: r.Job.DeadlineSeconds,
 		StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix, Project: r.Job.Project, SizeGroup: string(r.Job.SizeGroup),
+		AskedMemoryBytes: r.Job.Asked.MemoryBytes, AskedCPUMillicores: r.Job.Asked.CPUMillicores,
 	}}
 	for _, c := range r.Containers {
 		cj := containerJSON{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command, Profile: string(c.Profile)}
@@ -131,6 +134,7 @@ func Decode(raw []byte) (Recipe, error) {
 		Name: in.Job.Name, Kind: in.Job.Kind, Labels: in.Job.Labels,
 		MachineTimeoutSeconds: in.Job.MachineTimeoutSeconds, StartTimeoutSeconds: in.Job.StartTimeoutSeconds, DeadlineSeconds: in.Job.DeadlineSeconds,
 		StopOnStartError: in.Job.StopOnStartError, Fix: in.Job.Fix, Project: in.Job.Project, SizeGroup: model.SizeGroup(in.Job.SizeGroup),
+		Asked: model.JobAmounts{MemoryBytes: in.Job.AskedMemoryBytes, CPUMillicores: in.Job.AskedCPUMillicores},
 	}}
 	for _, cj := range in.Containers {
 		c := Container{Name: cj.Name, Init: cj.Init, Image: cj.Image, Command: cj.Command, Profile: Profile(cj.Profile)}

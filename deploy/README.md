@@ -21,7 +21,7 @@ publishes both with one version.
 | Give each project its own warehouse logins and grants, and map them in `worker.secretRoles` | [WAREHOUSE-LOGINS.md](WAREHOUSE-LOGINS.md) — the secret roles, what each login needs, and grants for Postgres, Trino and DuckDB |
 | Run my tenant's Jobs in my own cluster, beside my data, with an existing control plane | [continuo-worker](continuo-worker/README.md) — `helm install continuo oci://ghcr.io/carolsimone/charts/continuo-worker --version <X.Y.Z>`, what the control plane's operator gives you, and the warehouse grant |
 | Let Job pods reach my warehouse and nothing else | [JOB-NETWORK.md](JOB-NETWORK.md) — the Job network policy, `networkPolicy.jobs.destinations`, the API server's addresses, and the worker's network policy check |
-| Decide how much CPU and memory my Jobs get, and how large a cluster they need | [Job sizes](#job-sizes) — `worker.jobSizes`, a size for one project, and what happens at the limit |
+| Decide how much CPU and memory my Jobs get, and how large a cluster they need | [Job sizes](#job-sizes) — `worker.jobSizes`, a size for one project, what a team may ask for (`worker.maxJobSize`), and what happens at the limit |
 | Understand the security posture before adopting | [SECURITY.md](SECURITY.md) and the chart's [Security defaults](continuo/README.md#3-security-defaults) |
 | Configure real OIDC authentication | [AUTH.md](AUTH.md) |
 | Release a project from my CD pipeline | [Releasing from CI](#releasing-from-ci-github-actions) — the public `/api/v1` API with a GitHub Actions token |
@@ -512,6 +512,41 @@ worker:
 
 A changed size applies with `helm upgrade`, which restarts the worker, to the
 Jobs it creates from then on. A Job that runs already keeps its size.
+
+### What a team asks for, and the maximum
+
+A team can ask for more memory and CPU for one of its nodes, in the node's own
+code: `memory` and `cpu` under the `meta` of a dbt node, or as properties of a
+Python contract. You do nothing for it. The memory is both the request and the
+limit of the node's Jobs, and the CPU is their request.
+[The guide for teams](../docs/contracts.md#memory-and-cpu-for-one-node) says how
+to write them.
+
+`worker.maxJobSize`, in both charts, is the most a team may ask for. `default`
+holds for every project, and `projects` for one project, by the name it releases
+under. A value a project leaves out is the default's. For example, for a project
+that trains models:
+
+```yaml
+worker:
+  maxJobSize:
+    default: {cpu: "4", memory: 8Gi}   # the chart's own values
+    projects:
+      ml: {memory: 64Gi}
+```
+
+- **A release that asks for more** is rejected as `job_size_over_maximum`, right
+  after its parse. The message names each node, what it asks for and the maximum.
+- **A changed maximum applies within seconds**, with no restart of the worker, so
+  the team can send the same release again. The chart writes it into the ConfigMap
+  `<fullname>-worker-settings`.
+- **A maximum you lower** also holds for the live nodes: the worker refuses a Job
+  that asks for more, and its task fails without a retry.
+- **It bounds only what teams ask for.** Your own sizes in `worker.jobSizes` and
+  `worker.projectJobSizes` may be larger.
+- **Keep it below your largest machine.** A Job that asks for more than any
+  machine has waits `execution.machineTimeoutMinutes` and then fails
+  `machine_timeout`.
 
 ### What happens at the memory limit
 

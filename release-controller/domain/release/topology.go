@@ -39,6 +39,9 @@ type Node struct {
 	// TimeoutSeconds is the node's declared task timeout; 0 when it declares
 	// none.
 	TimeoutSeconds int
+	// Asked is the memory and CPU the node's contract asks for; a field of 0 asks
+	// for none.
+	Asked pkg_model.JobAmounts
 	// SeedColumnsHash is a seed's column fingerprint; empty without compile
 	// extras.
 	SeedColumnsHash string

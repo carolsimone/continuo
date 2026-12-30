@@ -22,7 +22,7 @@ const topologyLockKey int64 = 0x544F_504F // "TOPO"
 // copyTopologyNodes and copyTopologyEdges stream a release's rows with COPY …
 // FROM STDIN, one round trip per table.
 const (
-	copyTopologyNodes = `COPY topology_nodes (tenant_id, release_id, node_key, unique_id, project_name, schema_name, table_name, node_type, test_count, content_hash, seed_columns_hash, materialized, full_refresh, resolved_relation_id, image_tag, image_digest, secret_ref, schedule_name, timeout_seconds) FROM STDIN`
+	copyTopologyNodes = `COPY topology_nodes (tenant_id, release_id, node_key, unique_id, project_name, schema_name, table_name, node_type, test_count, content_hash, seed_columns_hash, materialized, full_refresh, resolved_relation_id, image_tag, image_digest, secret_ref, schedule_name, timeout_seconds, memory_bytes, cpu_millicores) FROM STDIN`
 	copyTopologyEdges = `COPY topology_edges (tenant_id, release_id, upstream_key, downstream_key) FROM STDIN`
 )
 
@@ -154,9 +154,19 @@ func nodeRows(rel topology.Release) [][]any {
 		rows = append(rows, []any{
 			rel.TenantID, rel.ReleaseID, string(n.Key), n.UniqueID, n.ProjectName, n.SchemaName, n.TableName,
 			n.NodeType, testCount, n.ContentHash, n.SeedColumnsHash, n.Materialized, fullRefresh, n.ResolvedRelationID, n.ImageTag, n.ImageDigest, n.SecretRef, n.ScheduleName, timeout,
+			nullIfZero(n.Asked.MemoryBytes), nullIfZero(n.Asked.CPUMillicores),
 		})
 	}
 	return rows
+}
+
+// nullIfZero is n as a nullable column stores it: NULL for 0, an amount a node
+// does not ask for.
+func nullIfZero(n int64) any {
+	if n == 0 {
+		return nil
+	}
+	return n
 }
 
 func edgeRows(rel topology.Release) [][]any {
@@ -259,6 +269,8 @@ type topologyNodeRow struct {
 	SecretRef          string        `db:"secret_ref"`
 	ScheduleName       string        `db:"schedule_name"`
 	TimeoutSeconds     sql.NullInt32 `db:"timeout_seconds"`
+	MemoryBytes        sql.NullInt64 `db:"memory_bytes"`
+	CPUMillicores      sql.NullInt64 `db:"cpu_millicores"`
 }
 
 // toDomain returns the stored node.
@@ -296,6 +308,7 @@ func (row topologyNodeRow) toDomain() topology.Node {
 		SecretRef:          row.SecretRef,
 		ScheduleName:       row.ScheduleName,
 		TimeoutSeconds:     timeout,
+		Asked:              model.JobAmounts{MemoryBytes: row.MemoryBytes.Int64, CPUMillicores: row.CPUMillicores.Int64},
 	}
 }
 
@@ -319,7 +332,7 @@ func (r *TopologyRepository) ReleaseNodes(ctx context.Context, tenantID, release
 // topologyNodeColumns lists the topology_nodes columns topologyNodeRow scans.
 const topologyNodeColumns = `node_key, unique_id, project_name, schema_name, table_name, node_type, test_count,
 		       content_hash, seed_columns_hash, materialized, full_refresh, resolved_relation_id, image_tag, image_digest, secret_ref,
-		       schedule_name, timeout_seconds`
+		       schedule_name, timeout_seconds, memory_bytes, cpu_millicores`
 
 // ScheduleGraph reads the schedule's nodes through idx_topology_nodes_schedule
 // and the edges into them, then the dbt-seed nodes among the upstreams those

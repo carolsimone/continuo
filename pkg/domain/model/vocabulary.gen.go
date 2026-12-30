@@ -92,6 +92,8 @@ const (
 	RejectReasonDuplicateTable RejectReason = "duplicate_table"
 	// RejectReasonUnbuildableCrossProjectUpstream — a changed node reads an upstream that is absent from the candidate topology, so the candidate schema cannot build it.
 	RejectReasonUnbuildableCrossProjectUpstream RejectReason = "unbuildable_cross_project_upstream"
+	// RejectReasonJobSizeOverMaximum — a node of the releasing project asks in its contract for more memory or CPU than the maximum Job size of its project; the detail names each such node, what it asks for, the maximum and the setting an admin raises it with (worker.maxJobSize).
+	RejectReasonJobSizeOverMaximum RejectReason = "job_size_over_maximum"
 	// RejectReasonNothingToValidate — the candidate of a fix's release check declares no node, so the fix it proposes is unproven.
 	RejectReasonNothingToValidate RejectReason = "nothing_to_validate"
 	// RejectReasonSeedBuildFailed — building the release's candidate seeds failed.
@@ -125,6 +127,7 @@ func RejectReasons() []RejectReason {
 		RejectReasonInternalError,
 		RejectReasonDuplicateTable,
 		RejectReasonUnbuildableCrossProjectUpstream,
+		RejectReasonJobSizeOverMaximum,
 		RejectReasonNothingToValidate,
 		RejectReasonSeedBuildFailed,
 		RejectReasonValidationFailed,
@@ -159,6 +162,8 @@ func (v RejectReason) IsValid() bool {
 	case RejectReasonDuplicateTable:
 		return true
 	case RejectReasonUnbuildableCrossProjectUpstream:
+		return true
+	case RejectReasonJobSizeOverMaximum:
 		return true
 	case RejectReasonNothingToValidate:
 		return true
@@ -698,6 +703,8 @@ const (
 	WorkerRefusalImageNotAllowed WorkerRefusal = "image_not_allowed"
 	// WorkerRefusalDeadlineOverCap — the recipe gives its Job a deadline, its machine timeout included, longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
 	WorkerRefusalDeadlineOverCap WorkerRefusal = "deadline_over_cap"
+	// WorkerRefusalJobSizeOverMaximum — the recipe carries more memory or CPU, asked for by a team in its node's contract, than the maximum Job size of the recipe's project in the worker's settings (the key maxJobSize of the ConfigMap WORKER_SETTINGS_CONFIGMAP names), so the worker creates no Job; the text names both and the setting an admin raises the maximum with.
+	WorkerRefusalJobSizeOverMaximum WorkerRefusal = "job_size_over_maximum"
 	// WorkerRefusalFolderRefused — a container that does not carry every secret role of a container with a role writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
 	WorkerRefusalFolderRefused WorkerRefusal = "folder_refused"
 	// WorkerRefusalStampRefused — the recipe names a stamp name for an output whose scratch folder a container writes that carries no secret role and is not one of the worker's own steps, in any Job, one that runs a fix's code included; the worker stamps only a file that it, or a container with a secret role, wrote, so it creates no Job.
@@ -723,6 +730,7 @@ func WorkerRefusals() []WorkerRefusal {
 		WorkerRefusalImageWithoutDigest,
 		WorkerRefusalImageNotAllowed,
 		WorkerRefusalDeadlineOverCap,
+		WorkerRefusalJobSizeOverMaximum,
 		WorkerRefusalFolderRefused,
 		WorkerRefusalStampRefused,
 		WorkerRefusalUnknownSecretRole,
@@ -751,6 +759,8 @@ func (v WorkerRefusal) IsValid() bool {
 		return true
 	case WorkerRefusalDeadlineOverCap:
 		return true
+	case WorkerRefusalJobSizeOverMaximum:
+		return true
 	case WorkerRefusalFolderRefused:
 		return true
 	case WorkerRefusalStampRefused:
@@ -767,7 +777,7 @@ func (v WorkerRefusal) IsValid() bool {
 	return false
 }
 
-// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file and clock keep the worker from taking work whenever they fail. node_telemetry never keeps the worker from taking work. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason.
+// WorkerCheck — One of the checks a worker reports about itself, in Hello and whenever a result changes (CheckResults on the worker protocol, pkg/proto/worker/v1). execution-controller stores each result in worker_connections.checks, exports it as continuo_worker_check{check} and the ui's worker page shows it. Declaration order is the order the worker lists its checks in, and the first failed one in this order is the check a not_ready refusal names. kubernetes_permissions, images, warehouse, quota and network_policy are start-up checks: they keep the worker from taking work until every one of them has passed at once since the worker started, and a later failure is reported without stopping work. pause, log_bucket, file_folder, policy_file, max_job_size and clock keep the worker from taking work whenever they fail. node_telemetry never keeps the worker from taking work. A check the worker's settings switch off never runs, never keeps the worker from taking work and is reported as off, with the reason.
 // Values come from the vocabulary "worker_check" in contract.yaml, in
 // declaration order.
 type WorkerCheck string
@@ -791,6 +801,8 @@ const (
 	WorkerCheckFileFolder WorkerCheck = "file_folder"
 	// WorkerCheckPolicyFile — the customer's policy file is in its ConfigMap and reads.
 	WorkerCheckPolicyFile WorkerCheck = "policy_file"
+	// WorkerCheckMaxJobSize — the maximum Job size, the most memory and CPU a team may ask for one of its nodes, reads in the worker's settings ConfigMap (WORKER_SETTINGS_CONFIGMAP, the key maxJobSize, which the chart writes from worker.maxJobSize); it fails while the ConfigMap is missing and while the key holds no size the worker can read, and while it fails the worker takes no new Run and its running Jobs finish.
+	WorkerCheckMaxJobSize WorkerCheck = "max_job_size"
 	// WorkerCheckClock — the worker's clock is within 10 seconds of continuo's database clock, which execution-controller's heartbeat carries.
 	WorkerCheckClock WorkerCheck = "clock"
 	// WorkerCheckNodeTelemetry — the worker can take node telemetry from the pods of its Jobs - it can read the keys the cluster signs pod tokens with, and, while the network policy check runs, that check's Job, or a newer pod that sent something, reached the worker's telemetry port. While it fails, continuo shows less of what a node does, and the worker takes work as before.
@@ -809,6 +821,7 @@ func WorkerChecks() []WorkerCheck {
 		WorkerCheckLogBucket,
 		WorkerCheckFileFolder,
 		WorkerCheckPolicyFile,
+		WorkerCheckMaxJobSize,
 		WorkerCheckClock,
 		WorkerCheckNodeTelemetry,
 	}
@@ -834,6 +847,8 @@ func (v WorkerCheck) IsValid() bool {
 	case WorkerCheckFileFolder:
 		return true
 	case WorkerCheckPolicyFile:
+		return true
+	case WorkerCheckMaxJobSize:
 		return true
 	case WorkerCheckClock:
 		return true
@@ -884,7 +899,7 @@ func (v SecretRole) IsValid() bool {
 	return false
 }
 
-// SizeGroup — Which Job size the Job of a recipe runs with. A recipe names the group, never a CPU or memory number; the worker's settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES, the chart's worker.jobSizes and worker.projectJobSizes) say what each group's containers request and may use. Travels as the `size_group` of a recipe's Job (pkg/recipe, pkg/proto/worker/v1).
+// SizeGroup — Which Job size the Job of a recipe runs with. A recipe names the group, never its CPU or memory numbers; the worker's settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES, the chart's worker.jobSizes and worker.projectJobSizes) say what each group's containers request and may use. The memory and the CPU a team asks for its node in the node's contract travel beside the group and take the place of the group's. Travels as the `size_group` of a recipe's Job (pkg/recipe, pkg/proto/worker/v1).
 // Values come from the vocabulary "size_group" in contract.yaml, in
 // declaration order.
 type SizeGroup string

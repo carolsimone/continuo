@@ -311,6 +311,7 @@ type FromWorker struct {
 	//	*FromWorker_Heartbeat
 	//	*FromWorker_Renew
 	//	*FromWorker_Checks
+	//	*FromWorker_MaxJobSizes
 	Body          isFromWorker_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -423,6 +424,15 @@ func (x *FromWorker) GetChecks() *CheckResults {
 	return nil
 }
 
+func (x *FromWorker) GetMaxJobSizes() *MaxJobSizes {
+	if x != nil {
+		if x, ok := x.Body.(*FromWorker_MaxJobSizes); ok {
+			return x.MaxJobSizes
+		}
+	}
+	return nil
+}
+
 type isFromWorker_Body interface {
 	isFromWorker_Body()
 }
@@ -462,6 +472,14 @@ type FromWorker_Checks struct {
 	Checks *CheckResults `protobuf:"bytes,8,opt,name=checks,proto3,oneof"`
 }
 
+type FromWorker_MaxJobSizes struct {
+	// The maximum Job size of the worker's settings, sent after Welcome
+	// whenever it changes from what the worker last told this connection,
+	// Hello included. An execution-controller that does not know it leaves it
+	// out.
+	MaxJobSizes *MaxJobSizes `protobuf:"bytes,9,opt,name=max_job_sizes,json=maxJobSizes,proto3,oneof"`
+}
+
 func (*FromWorker_Hello) isFromWorker_Body() {}
 
 func (*FromWorker_Progress) isFromWorker_Body() {}
@@ -475,6 +493,8 @@ func (*FromWorker_Heartbeat) isFromWorker_Body() {}
 func (*FromWorker_Renew) isFromWorker_Body() {}
 
 func (*FromWorker_Checks) isFromWorker_Body() {}
+
+func (*FromWorker_MaxJobSizes) isFromWorker_Body() {}
 
 type ToWorker struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -798,7 +818,10 @@ type Hello struct {
 	Checks *CheckResults `protobuf:"bytes,7,opt,name=checks,proto3" json:"checks,omitempty"`
 	// When the worker sent this message, on its own clock: the first of the four
 	// times execution-controller's first heartbeat completes (Heartbeat).
-	SentAt        *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
+	SentAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
+	// The maximum Job size of the worker's settings; not set while the worker
+	// cannot read it, and by a worker that does not know this field.
+	MaxJobSizes   *MaxJobSizes `protobuf:"bytes,9,opt,name=max_job_sizes,json=maxJobSizes,proto3" json:"max_job_sizes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -889,12 +912,130 @@ func (x *Hello) GetSentAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Hello) GetMaxJobSizes() *MaxJobSizes {
+	if x != nil {
+		return x.MaxJobSizes
+	}
+	return nil
+}
+
+// MaxJobSizes is the maximum Job size an admin sets in the worker's settings:
+// the most memory and CPU a team may ask for one of its nodes.
+type MaxJobSizes struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The maximum of every project that has none of its own.
+	Default *JobAmounts `protobuf:"bytes,1,opt,name=default,proto3" json:"default,omitempty"`
+	// The maximum of one project, by its name; a field it leaves 0 is the
+	// default's.
+	Projects      map[string]*JobAmounts `protobuf:"bytes,2,rep,name=projects,proto3" json:"projects,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MaxJobSizes) Reset() {
+	*x = MaxJobSizes{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaxJobSizes) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaxJobSizes) ProtoMessage() {}
+
+func (x *MaxJobSizes) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MaxJobSizes.ProtoReflect.Descriptor instead.
+func (*MaxJobSizes) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *MaxJobSizes) GetDefault() *JobAmounts {
+	if x != nil {
+		return x.Default
+	}
+	return nil
+}
+
+func (x *MaxJobSizes) GetProjects() map[string]*JobAmounts {
+	if x != nil {
+		return x.Projects
+	}
+	return nil
+}
+
+// JobAmounts is an amount of memory, in bytes, and of CPU, in thousandths of a
+// core; 0 is not set.
+type JobAmounts struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MemoryBytes   int64                  `protobuf:"varint,1,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
+	CpuMillicores int64                  `protobuf:"varint,2,opt,name=cpu_millicores,json=cpuMillicores,proto3" json:"cpu_millicores,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobAmounts) Reset() {
+	*x = JobAmounts{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobAmounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobAmounts) ProtoMessage() {}
+
+func (x *JobAmounts) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobAmounts.ProtoReflect.Descriptor instead.
+func (*JobAmounts) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *JobAmounts) GetMemoryBytes() int64 {
+	if x != nil {
+		return x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *JobAmounts) GetCpuMillicores() int64 {
+	if x != nil {
+		return x.CpuMillicores
+	}
+	return 0
+}
+
 type CheckResults struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// True when the worker takes work: every start-up check has passed at once
 	// since the worker started, its customer has not paused it, and the
-	// customer's bucket, the file folder, the policy file and the clock pass
-	// now.
+	// customer's bucket, the file folder, the policy file, the maximum Job size
+	// and the clock pass now.
 	Ready bool `protobuf:"varint,1,opt,name=ready,proto3" json:"ready,omitempty"`
 	// The first check, in the order of the worker_check vocabulary
 	// (pkg/streams/contract.yaml), that keeps the worker from taking work;
@@ -914,7 +1055,7 @@ type CheckResults struct {
 
 func (x *CheckResults) Reset() {
 	*x = CheckResults{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[9]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -926,7 +1067,7 @@ func (x *CheckResults) String() string {
 func (*CheckResults) ProtoMessage() {}
 
 func (x *CheckResults) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[9]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -939,7 +1080,7 @@ func (x *CheckResults) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckResults.ProtoReflect.Descriptor instead.
 func (*CheckResults) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{9}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CheckResults) GetReady() bool {
@@ -995,7 +1136,7 @@ type CheckResult struct {
 
 func (x *CheckResult) Reset() {
 	*x = CheckResult{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[10]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1007,7 +1148,7 @@ func (x *CheckResult) String() string {
 func (*CheckResult) ProtoMessage() {}
 
 func (x *CheckResult) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[10]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1020,7 +1161,7 @@ func (x *CheckResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckResult.ProtoReflect.Descriptor instead.
 func (*CheckResult) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{10}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CheckResult) GetCheck() string {
@@ -1078,7 +1219,7 @@ type Welcome struct {
 
 func (x *Welcome) Reset() {
 	*x = Welcome{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[11]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1090,7 +1231,7 @@ func (x *Welcome) String() string {
 func (*Welcome) ProtoMessage() {}
 
 func (x *Welcome) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[11]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1103,7 +1244,7 @@ func (x *Welcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Welcome.ProtoReflect.Descriptor instead.
 func (*Welcome) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{11}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Welcome) GetResult() isWelcome_Result {
@@ -1166,7 +1307,7 @@ type Accepted struct {
 
 func (x *Accepted) Reset() {
 	*x = Accepted{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[12]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1178,7 +1319,7 @@ func (x *Accepted) String() string {
 func (*Accepted) ProtoMessage() {}
 
 func (x *Accepted) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[12]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1191,7 +1332,7 @@ func (x *Accepted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Accepted.ProtoReflect.Descriptor instead.
 func (*Accepted) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{12}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Accepted) GetEpoch() uint64 {
@@ -1245,7 +1386,7 @@ type Heartbeat struct {
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[13]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1257,7 +1398,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[13]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1270,7 +1411,7 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{13}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Heartbeat) GetSentAt() *timestamppb.Timestamp {
@@ -1336,7 +1477,7 @@ type Intent struct {
 
 func (x *Intent) Reset() {
 	*x = Intent{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[14]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1348,7 +1489,7 @@ func (x *Intent) String() string {
 func (*Intent) ProtoMessage() {}
 
 func (x *Intent) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[14]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1361,7 +1502,7 @@ func (x *Intent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Intent.ProtoReflect.Descriptor instead.
 func (*Intent) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{14}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Intent) GetNumber() uint64 {
@@ -1463,7 +1604,7 @@ type Stop struct {
 
 func (x *Stop) Reset() {
 	*x = Stop{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[15]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1475,7 +1616,7 @@ func (x *Stop) String() string {
 func (*Stop) ProtoMessage() {}
 
 func (x *Stop) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[15]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1488,7 +1629,7 @@ func (x *Stop) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Stop.ProtoReflect.Descriptor instead.
 func (*Stop) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{15}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Stop) GetAttempt() string {
@@ -1518,7 +1659,7 @@ type StopRun struct {
 
 func (x *StopRun) Reset() {
 	*x = StopRun{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[16]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1530,7 +1671,7 @@ func (x *StopRun) String() string {
 func (*StopRun) ProtoMessage() {}
 
 func (x *StopRun) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[16]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1543,7 +1684,7 @@ func (x *StopRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRun.ProtoReflect.Descriptor instead.
 func (*StopRun) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{16}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *StopRun) GetRun() string {
@@ -1579,7 +1720,7 @@ type Claim struct {
 
 func (x *Claim) Reset() {
 	*x = Claim{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[17]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1591,7 +1732,7 @@ func (x *Claim) String() string {
 func (*Claim) ProtoMessage() {}
 
 func (x *Claim) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[17]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1604,7 +1745,7 @@ func (x *Claim) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Claim.ProtoReflect.Descriptor instead.
 func (*Claim) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{17}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Claim) GetAttempt() string {
@@ -1634,7 +1775,7 @@ type AdoptableJob struct {
 
 func (x *AdoptableJob) Reset() {
 	*x = AdoptableJob{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[18]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1646,7 +1787,7 @@ func (x *AdoptableJob) String() string {
 func (*AdoptableJob) ProtoMessage() {}
 
 func (x *AdoptableJob) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[18]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1659,7 +1800,7 @@ func (x *AdoptableJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptableJob.ProtoReflect.Descriptor instead.
 func (*AdoptableJob) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{18}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AdoptableJob) GetName() string {
@@ -1695,7 +1836,7 @@ type Run struct {
 
 func (x *Run) Reset() {
 	*x = Run{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[19]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1707,7 +1848,7 @@ func (x *Run) String() string {
 func (*Run) ProtoMessage() {}
 
 func (x *Run) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[19]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1720,7 +1861,7 @@ func (x *Run) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Run.ProtoReflect.Descriptor instead.
 func (*Run) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{19}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Run) GetAttempt() string {
@@ -1784,7 +1925,7 @@ type TaskAttempt struct {
 
 func (x *TaskAttempt) Reset() {
 	*x = TaskAttempt{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[20]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1796,7 +1937,7 @@ func (x *TaskAttempt) String() string {
 func (*TaskAttempt) ProtoMessage() {}
 
 func (x *TaskAttempt) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[20]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1809,7 +1950,7 @@ func (x *TaskAttempt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskAttempt.ProtoReflect.Descriptor instead.
 func (*TaskAttempt) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{20}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *TaskAttempt) GetTenant() string {
@@ -1914,7 +2055,7 @@ type Recipe struct {
 
 func (x *Recipe) Reset() {
 	*x = Recipe{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[21]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1926,7 +2067,7 @@ func (x *Recipe) String() string {
 func (*Recipe) ProtoMessage() {}
 
 func (x *Recipe) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[21]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1939,7 +2080,7 @@ func (x *Recipe) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Recipe.ProtoReflect.Descriptor instead.
 func (*Recipe) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{21}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Recipe) GetVersion() uint32 {
@@ -2017,7 +2158,7 @@ type RecipeFile struct {
 
 func (x *RecipeFile) Reset() {
 	*x = RecipeFile{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[22]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2029,7 +2170,7 @@ func (x *RecipeFile) String() string {
 func (*RecipeFile) ProtoMessage() {}
 
 func (x *RecipeFile) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[22]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2042,7 +2183,7 @@ func (x *RecipeFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecipeFile.ProtoReflect.Descriptor instead.
 func (*RecipeFile) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{22}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *RecipeFile) GetId() string {
@@ -2135,14 +2276,22 @@ type RecipeJob struct {
 	// memory number. A worker that reads none, or a word it does not know, runs
 	// the Job with its settings' default size; a worker that does not know this
 	// field gives the Job no size.
-	SizeGroup     string `protobuf:"bytes,10,opt,name=size_group,json=sizeGroup,proto3" json:"size_group,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SizeGroup string `protobuf:"bytes,10,opt,name=size_group,json=sizeGroup,proto3" json:"size_group,omitempty"`
+	// The memory, in bytes, and the CPU, in thousandths of a core, the team asks
+	// for the Job's node in its contract; 0 when it asks for none. The memory
+	// takes the place of the size's memory request and limit, the CPU of its CPU
+	// request. The worker refuses a Run that asks for more than the maximum Job
+	// size of its settings (job_size_over_maximum). A worker that does not know
+	// the two fields runs the Job with its size.
+	AskedMemoryBytes   int64 `protobuf:"varint,11,opt,name=asked_memory_bytes,json=askedMemoryBytes,proto3" json:"asked_memory_bytes,omitempty"`
+	AskedCpuMillicores int64 `protobuf:"varint,12,opt,name=asked_cpu_millicores,json=askedCpuMillicores,proto3" json:"asked_cpu_millicores,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *RecipeJob) Reset() {
 	*x = RecipeJob{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[23]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2154,7 +2303,7 @@ func (x *RecipeJob) String() string {
 func (*RecipeJob) ProtoMessage() {}
 
 func (x *RecipeJob) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[23]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2167,7 +2316,7 @@ func (x *RecipeJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecipeJob.ProtoReflect.Descriptor instead.
 func (*RecipeJob) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{23}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *RecipeJob) GetName() string {
@@ -2240,6 +2389,20 @@ func (x *RecipeJob) GetSizeGroup() string {
 	return ""
 }
 
+func (x *RecipeJob) GetAskedMemoryBytes() int64 {
+	if x != nil {
+		return x.AskedMemoryBytes
+	}
+	return 0
+}
+
+func (x *RecipeJob) GetAskedCpuMillicores() int64 {
+	if x != nil {
+		return x.AskedCpuMillicores
+	}
+	return 0
+}
+
 type RecipeContainer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -2267,7 +2430,7 @@ type RecipeContainer struct {
 
 func (x *RecipeContainer) Reset() {
 	*x = RecipeContainer{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[24]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2279,7 +2442,7 @@ func (x *RecipeContainer) String() string {
 func (*RecipeContainer) ProtoMessage() {}
 
 func (x *RecipeContainer) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[24]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2292,7 +2455,7 @@ func (x *RecipeContainer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecipeContainer.ProtoReflect.Descriptor instead.
 func (*RecipeContainer) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{24}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *RecipeContainer) GetName() string {
@@ -2367,7 +2530,7 @@ type RecipeRole struct {
 
 func (x *RecipeRole) Reset() {
 	*x = RecipeRole{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[25]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2379,7 +2542,7 @@ func (x *RecipeRole) String() string {
 func (*RecipeRole) ProtoMessage() {}
 
 func (x *RecipeRole) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[25]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2392,7 +2555,7 @@ func (x *RecipeRole) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecipeRole.ProtoReflect.Descriptor instead.
 func (*RecipeRole) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{25}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *RecipeRole) GetName() string {
@@ -2419,7 +2582,7 @@ type EnvVar struct {
 
 func (x *EnvVar) Reset() {
 	*x = EnvVar{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[26]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2431,7 +2594,7 @@ func (x *EnvVar) String() string {
 func (*EnvVar) ProtoMessage() {}
 
 func (x *EnvVar) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[26]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2444,7 +2607,7 @@ func (x *EnvVar) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnvVar.ProtoReflect.Descriptor instead.
 func (*EnvVar) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{26}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *EnvVar) GetName() string {
@@ -2473,7 +2636,7 @@ type Mount struct {
 
 func (x *Mount) Reset() {
 	*x = Mount{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[27]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2485,7 +2648,7 @@ func (x *Mount) String() string {
 func (*Mount) ProtoMessage() {}
 
 func (x *Mount) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[27]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2498,7 +2661,7 @@ func (x *Mount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Mount.ProtoReflect.Descriptor instead.
 func (*Mount) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{27}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Mount) GetScratch() string {
@@ -2554,7 +2717,7 @@ type Progress struct {
 
 func (x *Progress) Reset() {
 	*x = Progress{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[28]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2566,7 +2729,7 @@ func (x *Progress) String() string {
 func (*Progress) ProtoMessage() {}
 
 func (x *Progress) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[28]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2579,7 +2742,7 @@ func (x *Progress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Progress.ProtoReflect.Descriptor instead.
 func (*Progress) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{28}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Progress) GetAttempt() string {
@@ -2664,7 +2827,7 @@ type AttemptTelemetry struct {
 
 func (x *AttemptTelemetry) Reset() {
 	*x = AttemptTelemetry{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[29]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2676,7 +2839,7 @@ func (x *AttemptTelemetry) String() string {
 func (*AttemptTelemetry) ProtoMessage() {}
 
 func (x *AttemptTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[29]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2689,7 +2852,7 @@ func (x *AttemptTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttemptTelemetry.ProtoReflect.Descriptor instead.
 func (*AttemptTelemetry) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{29}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *AttemptTelemetry) GetJobCreatedAt() *timestamppb.Timestamp {
@@ -2776,7 +2939,7 @@ type NodeTelemetry struct {
 
 func (x *NodeTelemetry) Reset() {
 	*x = NodeTelemetry{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[30]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2788,7 +2951,7 @@ func (x *NodeTelemetry) String() string {
 func (*NodeTelemetry) ProtoMessage() {}
 
 func (x *NodeTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[30]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2801,7 +2964,7 @@ func (x *NodeTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeTelemetry.ProtoReflect.Descriptor instead.
 func (*NodeTelemetry) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{30}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *NodeTelemetry) GetCpuTime() *durationpb.Duration {
@@ -2869,7 +3032,7 @@ type QueryTotals struct {
 
 func (x *QueryTotals) Reset() {
 	*x = QueryTotals{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[31]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2881,7 +3044,7 @@ func (x *QueryTotals) String() string {
 func (*QueryTotals) ProtoMessage() {}
 
 func (x *QueryTotals) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[31]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2894,7 +3057,7 @@ func (x *QueryTotals) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryTotals.ProtoReflect.Descriptor instead.
 func (*QueryTotals) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{31}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *QueryTotals) GetKind() string {
@@ -2950,7 +3113,7 @@ type ListedQuery struct {
 
 func (x *ListedQuery) Reset() {
 	*x = ListedQuery{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[32]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2962,7 +3125,7 @@ func (x *ListedQuery) String() string {
 func (*ListedQuery) ProtoMessage() {}
 
 func (x *ListedQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[32]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2975,7 +3138,7 @@ func (x *ListedQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListedQuery.ProtoReflect.Descriptor instead.
 func (*ListedQuery) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{32}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListedQuery) GetPosition() int64 {
@@ -3048,7 +3211,7 @@ type SnapshotDone struct {
 
 func (x *SnapshotDone) Reset() {
 	*x = SnapshotDone{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[33]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3060,7 +3223,7 @@ func (x *SnapshotDone) String() string {
 func (*SnapshotDone) ProtoMessage() {}
 
 func (x *SnapshotDone) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[33]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3073,7 +3236,7 @@ func (x *SnapshotDone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotDone.ProtoReflect.Descriptor instead.
 func (*SnapshotDone) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{33}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{35}
 }
 
 type ContainerRunning struct {
@@ -3088,7 +3251,7 @@ type ContainerRunning struct {
 
 func (x *ContainerRunning) Reset() {
 	*x = ContainerRunning{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[34]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3100,7 +3263,7 @@ func (x *ContainerRunning) String() string {
 func (*ContainerRunning) ProtoMessage() {}
 
 func (x *ContainerRunning) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[34]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3113,7 +3276,7 @@ func (x *ContainerRunning) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerRunning.ProtoReflect.Descriptor instead.
 func (*ContainerRunning) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{34}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ContainerRunning) GetContainer() string {
@@ -3212,7 +3375,7 @@ type Exit struct {
 
 func (x *Exit) Reset() {
 	*x = Exit{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[35]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3224,7 +3387,7 @@ func (x *Exit) String() string {
 func (*Exit) ProtoMessage() {}
 
 func (x *Exit) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[35]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3237,7 +3400,7 @@ func (x *Exit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Exit.ProtoReflect.Descriptor instead.
 func (*Exit) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{35}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *Exit) GetVersion() uint32 {
@@ -3393,7 +3556,7 @@ type FileEnd struct {
 
 func (x *FileEnd) Reset() {
 	*x = FileEnd{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[36]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3405,7 +3568,7 @@ func (x *FileEnd) String() string {
 func (*FileEnd) ProtoMessage() {}
 
 func (x *FileEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[36]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3418,7 +3581,7 @@ func (x *FileEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileEnd.ProtoReflect.Descriptor instead.
 func (*FileEnd) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{36}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *FileEnd) GetFile() string {
@@ -3481,7 +3644,7 @@ type ContainerEnd struct {
 
 func (x *ContainerEnd) Reset() {
 	*x = ContainerEnd{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[37]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3493,7 +3656,7 @@ func (x *ContainerEnd) String() string {
 func (*ContainerEnd) ProtoMessage() {}
 
 func (x *ContainerEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[37]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3506,7 +3669,7 @@ func (x *ContainerEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerEnd.ProtoReflect.Descriptor instead.
 func (*ContainerEnd) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{37}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ContainerEnd) GetName() string {
@@ -3584,7 +3747,7 @@ type OutputTotal struct {
 
 func (x *OutputTotal) Reset() {
 	*x = OutputTotal{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[38]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3596,7 +3759,7 @@ func (x *OutputTotal) String() string {
 func (*OutputTotal) ProtoMessage() {}
 
 func (x *OutputTotal) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[38]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3609,7 +3772,7 @@ func (x *OutputTotal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputTotal.ProtoReflect.Descriptor instead.
 func (*OutputTotal) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{38}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *OutputTotal) GetContainer() string {
@@ -3647,7 +3810,7 @@ type ExitStored struct {
 
 func (x *ExitStored) Reset() {
 	*x = ExitStored{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[39]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3659,7 +3822,7 @@ func (x *ExitStored) String() string {
 func (*ExitStored) ProtoMessage() {}
 
 func (x *ExitStored) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[39]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3672,7 +3835,7 @@ func (x *ExitStored) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExitStored.ProtoReflect.Descriptor instead.
 func (*ExitStored) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{39}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ExitStored) GetAttempt() string {
@@ -3718,7 +3881,7 @@ type FileChunk struct {
 
 func (x *FileChunk) Reset() {
 	*x = FileChunk{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[40]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3730,7 +3893,7 @@ func (x *FileChunk) String() string {
 func (*FileChunk) ProtoMessage() {}
 
 func (x *FileChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[40]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3743,7 +3906,7 @@ func (x *FileChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileChunk.ProtoReflect.Descriptor instead.
 func (*FileChunk) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{40}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *FileChunk) GetAttempt() string {
@@ -3802,7 +3965,7 @@ type FileStamp struct {
 
 func (x *FileStamp) Reset() {
 	*x = FileStamp{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[41]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3814,7 +3977,7 @@ func (x *FileStamp) String() string {
 func (*FileStamp) ProtoMessage() {}
 
 func (x *FileStamp) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[41]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3827,7 +3990,7 @@ func (x *FileStamp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileStamp.ProtoReflect.Descriptor instead.
 func (*FileStamp) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{41}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *FileStamp) GetMember() string {
@@ -3859,7 +4022,7 @@ type FetchRequest struct {
 
 func (x *FetchRequest) Reset() {
 	*x = FetchRequest{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[42]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3871,7 +4034,7 @@ func (x *FetchRequest) String() string {
 func (*FetchRequest) ProtoMessage() {}
 
 func (x *FetchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[42]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3884,7 +4047,7 @@ func (x *FetchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchRequest.ProtoReflect.Descriptor instead.
 func (*FetchRequest) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{42}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *FetchRequest) GetAttempt() string {
@@ -3923,7 +4086,7 @@ type FetchChunk struct {
 
 func (x *FetchChunk) Reset() {
 	*x = FetchChunk{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[43]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3935,7 +4098,7 @@ func (x *FetchChunk) String() string {
 func (*FetchChunk) ProtoMessage() {}
 
 func (x *FetchChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[43]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3948,7 +4111,7 @@ func (x *FetchChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchChunk.ProtoReflect.Descriptor instead.
 func (*FetchChunk) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{43}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *FetchChunk) GetBody() isFetchChunk_Body {
@@ -4019,7 +4182,7 @@ type FetchHeader struct {
 
 func (x *FetchHeader) Reset() {
 	*x = FetchHeader{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[44]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4031,7 +4194,7 @@ func (x *FetchHeader) String() string {
 func (*FetchHeader) ProtoMessage() {}
 
 func (x *FetchHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[44]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4044,7 +4207,7 @@ func (x *FetchHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchHeader.ProtoReflect.Descriptor instead.
 func (*FetchHeader) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{44}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *FetchHeader) GetAbsent() bool {
@@ -4104,7 +4267,7 @@ type FileStored struct {
 
 func (x *FileStored) Reset() {
 	*x = FileStored{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[45]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4116,7 +4279,7 @@ func (x *FileStored) String() string {
 func (*FileStored) ProtoMessage() {}
 
 func (x *FileStored) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[45]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4129,7 +4292,7 @@ func (x *FileStored) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileStored.ProtoReflect.Descriptor instead.
 func (*FileStored) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{45}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *FileStored) GetLocation() string {
@@ -4170,7 +4333,7 @@ type OutputChunk struct {
 
 func (x *OutputChunk) Reset() {
 	*x = OutputChunk{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[46]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4182,7 +4345,7 @@ func (x *OutputChunk) String() string {
 func (*OutputChunk) ProtoMessage() {}
 
 func (x *OutputChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[46]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4195,7 +4358,7 @@ func (x *OutputChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputChunk.ProtoReflect.Descriptor instead.
 func (*OutputChunk) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{46}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *OutputChunk) GetAttempt() string {
@@ -4255,7 +4418,7 @@ type OutputEnd struct {
 
 func (x *OutputEnd) Reset() {
 	*x = OutputEnd{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[47]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4267,7 +4430,7 @@ func (x *OutputEnd) String() string {
 func (*OutputEnd) ProtoMessage() {}
 
 func (x *OutputEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[47]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4280,7 +4443,7 @@ func (x *OutputEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputEnd.ProtoReflect.Descriptor instead.
 func (*OutputEnd) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{47}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *OutputEnd) GetExitCode() int32 {
@@ -4323,7 +4486,7 @@ type OutputAnswer struct {
 
 func (x *OutputAnswer) Reset() {
 	*x = OutputAnswer{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[48]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4335,7 +4498,7 @@ func (x *OutputAnswer) String() string {
 func (*OutputAnswer) ProtoMessage() {}
 
 func (x *OutputAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[48]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4348,7 +4511,7 @@ func (x *OutputAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputAnswer.ProtoReflect.Descriptor instead.
 func (*OutputAnswer) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{48}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *OutputAnswer) GetStoredUpTo() uint64 {
@@ -4399,7 +4562,7 @@ type LiveNumbers struct {
 
 func (x *LiveNumbers) Reset() {
 	*x = LiveNumbers{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[49]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4411,7 +4574,7 @@ func (x *LiveNumbers) String() string {
 func (*LiveNumbers) ProtoMessage() {}
 
 func (x *LiveNumbers) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[49]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4424,7 +4587,7 @@ func (x *LiveNumbers) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveNumbers.ProtoReflect.Descriptor instead.
 func (*LiveNumbers) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{49}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *LiveNumbers) GetAttempt() string {
@@ -4484,7 +4647,7 @@ type WaitingQuery struct {
 
 func (x *WaitingQuery) Reset() {
 	*x = WaitingQuery{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[50]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4496,7 +4659,7 @@ func (x *WaitingQuery) String() string {
 func (*WaitingQuery) ProtoMessage() {}
 
 func (x *WaitingQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[50]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4509,7 +4672,7 @@ func (x *WaitingQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitingQuery.ProtoReflect.Descriptor instead.
 func (*WaitingQuery) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{50}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *WaitingQuery) GetPosition() int64 {
@@ -4546,7 +4709,7 @@ type NumbersAnswer struct {
 
 func (x *NumbersAnswer) Reset() {
 	*x = NumbersAnswer{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[51]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4558,7 +4721,7 @@ func (x *NumbersAnswer) String() string {
 func (*NumbersAnswer) ProtoMessage() {}
 
 func (x *NumbersAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[51]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4571,7 +4734,7 @@ func (x *NumbersAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NumbersAnswer.ProtoReflect.Descriptor instead.
 func (*NumbersAnswer) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{51}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *NumbersAnswer) GetRefused() string {
@@ -4597,7 +4760,7 @@ type Leave struct {
 
 func (x *Leave) Reset() {
 	*x = Leave{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[52]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4609,7 +4772,7 @@ func (x *Leave) String() string {
 func (*Leave) ProtoMessage() {}
 
 func (x *Leave) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[52]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4622,7 +4785,7 @@ func (x *Leave) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Leave.ProtoReflect.Descriptor instead.
 func (*Leave) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{52}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *Leave) GetReconnectAfter() *durationpb.Duration {
@@ -4652,7 +4815,7 @@ type CertificateRequest struct {
 
 func (x *CertificateRequest) Reset() {
 	*x = CertificateRequest{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[53]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4664,7 +4827,7 @@ func (x *CertificateRequest) String() string {
 func (*CertificateRequest) ProtoMessage() {}
 
 func (x *CertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[53]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4677,7 +4840,7 @@ func (x *CertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertificateRequest.ProtoReflect.Descriptor instead.
 func (*CertificateRequest) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{53}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *CertificateRequest) GetCertificateRequest() []byte {
@@ -4701,7 +4864,7 @@ type Certificate struct {
 
 func (x *Certificate) Reset() {
 	*x = Certificate{}
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[54]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4713,7 +4876,7 @@ func (x *Certificate) String() string {
 func (*Certificate) ProtoMessage() {}
 
 func (x *Certificate) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_worker_v1_worker_proto_msgTypes[54]
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4726,7 +4889,7 @@ func (x *Certificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Certificate.ProtoReflect.Descriptor instead.
 func (*Certificate) Descriptor() ([]byte, []int) {
-	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{54}
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *Certificate) GetResult() isCertificate_Result {
@@ -4794,7 +4957,7 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1d\n" +
 	"\n" +
-	"upgrade_to\x18\x03 \x01(\tR\tupgradeTo\"\x94\x03\n" +
+	"upgrade_to\x18\x03 \x01(\tR\tupgradeTo\"\xd2\x03\n" +
 	"\n" +
 	"FromWorker\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12(\n" +
@@ -4804,7 +4967,8 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\x04exit\x18\x05 \x01(\v2\x0f.worker.v1.ExitH\x00R\x04exit\x124\n" +
 	"\theartbeat\x18\x06 \x01(\v2\x14.worker.v1.HeartbeatH\x00R\theartbeat\x125\n" +
 	"\x05renew\x18\a \x01(\v2\x1d.worker.v1.CertificateRequestH\x00R\x05renew\x121\n" +
-	"\x06checks\x18\b \x01(\v2\x17.worker.v1.CheckResultsH\x00R\x06checksB\x06\n" +
+	"\x06checks\x18\b \x01(\v2\x17.worker.v1.CheckResultsH\x00R\x06checks\x12<\n" +
+	"\rmax_job_sizes\x18\t \x01(\v2\x16.worker.v1.MaxJobSizesH\x00R\vmaxJobSizesB\x06\n" +
 	"\x04body\"\xc9\x03\n" +
 	"\bToWorker\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12.\n" +
@@ -4824,7 +4988,7 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\aReadLog\x12\x18\n" +
 	"\arequest\x18\x01 \x01(\tR\arequest\x12\x18\n" +
 	"\aattempt\x18\x02 \x01(\tR\aattempt\x12\x1a\n" +
-	"\blocation\x18\x03 \x01(\tR\blocation\"\xbb\x02\n" +
+	"\blocation\x18\x03 \x01(\tR\blocation\"\xf7\x02\n" +
 	"\x05Hello\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12+\n" +
@@ -4834,7 +4998,18 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\n" +
 	"done_up_to\x18\x06 \x01(\x04R\bdoneUpTo\x12/\n" +
 	"\x06checks\x18\a \x01(\v2\x17.worker.v1.CheckResultsR\x06checks\x123\n" +
-	"\asent_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x06sentAt\"\xb7\x01\n" +
+	"\asent_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x06sentAt\x12:\n" +
+	"\rmax_job_sizes\x18\t \x01(\v2\x16.worker.v1.MaxJobSizesR\vmaxJobSizes\"\xd4\x01\n" +
+	"\vMaxJobSizes\x12/\n" +
+	"\adefault\x18\x01 \x01(\v2\x15.worker.v1.JobAmountsR\adefault\x12@\n" +
+	"\bprojects\x18\x02 \x03(\v2$.worker.v1.MaxJobSizes.ProjectsEntryR\bprojects\x1aR\n" +
+	"\rProjectsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
+	"\x05value\x18\x02 \x01(\v2\x15.worker.v1.JobAmountsR\x05value:\x028\x01\"V\n" +
+	"\n" +
+	"JobAmounts\x12!\n" +
+	"\fmemory_bytes\x18\x01 \x01(\x03R\vmemoryBytes\x12%\n" +
+	"\x0ecpu_millicores\x18\x02 \x01(\x03R\rcpuMillicores\"\xb7\x01\n" +
 	"\fCheckResults\x12\x14\n" +
 	"\x05ready\x18\x01 \x01(\bR\x05ready\x12!\n" +
 	"\ffailed_check\x18\x02 \x01(\tR\vfailedCheck\x12<\n" +
@@ -4923,7 +5098,7 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\rstamp_release\x18\x06 \x01(\tR\fstampRelease\x12\x1d\n" +
 	"\n" +
 	"stamp_path\x18\a \x01(\tR\tstampPath\x12\x18\n" +
-	"\aarchive\x18\b \x01(\bR\aarchive\"\xb9\x03\n" +
+	"\aarchive\x18\b \x01(\bR\aarchive\"\x99\x04\n" +
 	"\tRecipeJob\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x128\n" +
@@ -4936,7 +5111,9 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\x17machine_timeout_seconds\x18\t \x01(\rR\x15machineTimeoutSeconds\x12\x1d\n" +
 	"\n" +
 	"size_group\x18\n" +
-	" \x01(\tR\tsizeGroup\x1a9\n" +
+	" \x01(\tR\tsizeGroup\x12,\n" +
+	"\x12asked_memory_bytes\x18\v \x01(\x03R\x10askedMemoryBytes\x120\n" +
+	"\x14asked_cpu_millicores\x18\f \x01(\x03R\x12askedCpuMillicores\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa1\x02\n" +
@@ -5154,7 +5331,7 @@ func file_proto_worker_v1_worker_proto_rawDescGZIP() []byte {
 	return file_proto_worker_v1_worker_proto_rawDescData
 }
 
-var file_proto_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 57)
+var file_proto_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
 var file_proto_worker_v1_worker_proto_goTypes = []any{
 	(*RegisterRequest)(nil),       // 0: worker.v1.RegisterRequest
 	(*RegisterResponse)(nil),      // 1: worker.v1.RegisterResponse
@@ -5165,158 +5342,166 @@ var file_proto_worker_v1_worker_proto_goTypes = []any{
 	(*RunChecks)(nil),             // 6: worker.v1.RunChecks
 	(*ReadLog)(nil),               // 7: worker.v1.ReadLog
 	(*Hello)(nil),                 // 8: worker.v1.Hello
-	(*CheckResults)(nil),          // 9: worker.v1.CheckResults
-	(*CheckResult)(nil),           // 10: worker.v1.CheckResult
-	(*Welcome)(nil),               // 11: worker.v1.Welcome
-	(*Accepted)(nil),              // 12: worker.v1.Accepted
-	(*Heartbeat)(nil),             // 13: worker.v1.Heartbeat
-	(*Intent)(nil),                // 14: worker.v1.Intent
-	(*Stop)(nil),                  // 15: worker.v1.Stop
-	(*StopRun)(nil),               // 16: worker.v1.StopRun
-	(*Claim)(nil),                 // 17: worker.v1.Claim
-	(*AdoptableJob)(nil),          // 18: worker.v1.AdoptableJob
-	(*Run)(nil),                   // 19: worker.v1.Run
-	(*TaskAttempt)(nil),           // 20: worker.v1.TaskAttempt
-	(*Recipe)(nil),                // 21: worker.v1.Recipe
-	(*RecipeFile)(nil),            // 22: worker.v1.RecipeFile
-	(*RecipeJob)(nil),             // 23: worker.v1.RecipeJob
-	(*RecipeContainer)(nil),       // 24: worker.v1.RecipeContainer
-	(*RecipeRole)(nil),            // 25: worker.v1.RecipeRole
-	(*EnvVar)(nil),                // 26: worker.v1.EnvVar
-	(*Mount)(nil),                 // 27: worker.v1.Mount
-	(*Progress)(nil),              // 28: worker.v1.Progress
-	(*AttemptTelemetry)(nil),      // 29: worker.v1.AttemptTelemetry
-	(*NodeTelemetry)(nil),         // 30: worker.v1.NodeTelemetry
-	(*QueryTotals)(nil),           // 31: worker.v1.QueryTotals
-	(*ListedQuery)(nil),           // 32: worker.v1.ListedQuery
-	(*SnapshotDone)(nil),          // 33: worker.v1.SnapshotDone
-	(*ContainerRunning)(nil),      // 34: worker.v1.ContainerRunning
-	(*Exit)(nil),                  // 35: worker.v1.Exit
-	(*FileEnd)(nil),               // 36: worker.v1.FileEnd
-	(*ContainerEnd)(nil),          // 37: worker.v1.ContainerEnd
-	(*OutputTotal)(nil),           // 38: worker.v1.OutputTotal
-	(*ExitStored)(nil),            // 39: worker.v1.ExitStored
-	(*FileChunk)(nil),             // 40: worker.v1.FileChunk
-	(*FileStamp)(nil),             // 41: worker.v1.FileStamp
-	(*FetchRequest)(nil),          // 42: worker.v1.FetchRequest
-	(*FetchChunk)(nil),            // 43: worker.v1.FetchChunk
-	(*FetchHeader)(nil),           // 44: worker.v1.FetchHeader
-	(*FileStored)(nil),            // 45: worker.v1.FileStored
-	(*OutputChunk)(nil),           // 46: worker.v1.OutputChunk
-	(*OutputEnd)(nil),             // 47: worker.v1.OutputEnd
-	(*OutputAnswer)(nil),          // 48: worker.v1.OutputAnswer
-	(*LiveNumbers)(nil),           // 49: worker.v1.LiveNumbers
-	(*WaitingQuery)(nil),          // 50: worker.v1.WaitingQuery
-	(*NumbersAnswer)(nil),         // 51: worker.v1.NumbersAnswer
-	(*Leave)(nil),                 // 52: worker.v1.Leave
-	(*CertificateRequest)(nil),    // 53: worker.v1.CertificateRequest
-	(*Certificate)(nil),           // 54: worker.v1.Certificate
-	nil,                           // 55: worker.v1.AdoptableJob.LabelsEntry
-	nil,                           // 56: worker.v1.RecipeJob.LabelsEntry
-	(*timestamppb.Timestamp)(nil), // 57: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 58: google.protobuf.Duration
+	(*MaxJobSizes)(nil),           // 9: worker.v1.MaxJobSizes
+	(*JobAmounts)(nil),            // 10: worker.v1.JobAmounts
+	(*CheckResults)(nil),          // 11: worker.v1.CheckResults
+	(*CheckResult)(nil),           // 12: worker.v1.CheckResult
+	(*Welcome)(nil),               // 13: worker.v1.Welcome
+	(*Accepted)(nil),              // 14: worker.v1.Accepted
+	(*Heartbeat)(nil),             // 15: worker.v1.Heartbeat
+	(*Intent)(nil),                // 16: worker.v1.Intent
+	(*Stop)(nil),                  // 17: worker.v1.Stop
+	(*StopRun)(nil),               // 18: worker.v1.StopRun
+	(*Claim)(nil),                 // 19: worker.v1.Claim
+	(*AdoptableJob)(nil),          // 20: worker.v1.AdoptableJob
+	(*Run)(nil),                   // 21: worker.v1.Run
+	(*TaskAttempt)(nil),           // 22: worker.v1.TaskAttempt
+	(*Recipe)(nil),                // 23: worker.v1.Recipe
+	(*RecipeFile)(nil),            // 24: worker.v1.RecipeFile
+	(*RecipeJob)(nil),             // 25: worker.v1.RecipeJob
+	(*RecipeContainer)(nil),       // 26: worker.v1.RecipeContainer
+	(*RecipeRole)(nil),            // 27: worker.v1.RecipeRole
+	(*EnvVar)(nil),                // 28: worker.v1.EnvVar
+	(*Mount)(nil),                 // 29: worker.v1.Mount
+	(*Progress)(nil),              // 30: worker.v1.Progress
+	(*AttemptTelemetry)(nil),      // 31: worker.v1.AttemptTelemetry
+	(*NodeTelemetry)(nil),         // 32: worker.v1.NodeTelemetry
+	(*QueryTotals)(nil),           // 33: worker.v1.QueryTotals
+	(*ListedQuery)(nil),           // 34: worker.v1.ListedQuery
+	(*SnapshotDone)(nil),          // 35: worker.v1.SnapshotDone
+	(*ContainerRunning)(nil),      // 36: worker.v1.ContainerRunning
+	(*Exit)(nil),                  // 37: worker.v1.Exit
+	(*FileEnd)(nil),               // 38: worker.v1.FileEnd
+	(*ContainerEnd)(nil),          // 39: worker.v1.ContainerEnd
+	(*OutputTotal)(nil),           // 40: worker.v1.OutputTotal
+	(*ExitStored)(nil),            // 41: worker.v1.ExitStored
+	(*FileChunk)(nil),             // 42: worker.v1.FileChunk
+	(*FileStamp)(nil),             // 43: worker.v1.FileStamp
+	(*FetchRequest)(nil),          // 44: worker.v1.FetchRequest
+	(*FetchChunk)(nil),            // 45: worker.v1.FetchChunk
+	(*FetchHeader)(nil),           // 46: worker.v1.FetchHeader
+	(*FileStored)(nil),            // 47: worker.v1.FileStored
+	(*OutputChunk)(nil),           // 48: worker.v1.OutputChunk
+	(*OutputEnd)(nil),             // 49: worker.v1.OutputEnd
+	(*OutputAnswer)(nil),          // 50: worker.v1.OutputAnswer
+	(*LiveNumbers)(nil),           // 51: worker.v1.LiveNumbers
+	(*WaitingQuery)(nil),          // 52: worker.v1.WaitingQuery
+	(*NumbersAnswer)(nil),         // 53: worker.v1.NumbersAnswer
+	(*Leave)(nil),                 // 54: worker.v1.Leave
+	(*CertificateRequest)(nil),    // 55: worker.v1.CertificateRequest
+	(*Certificate)(nil),           // 56: worker.v1.Certificate
+	nil,                           // 57: worker.v1.MaxJobSizes.ProjectsEntry
+	nil,                           // 58: worker.v1.AdoptableJob.LabelsEntry
+	nil,                           // 59: worker.v1.RecipeJob.LabelsEntry
+	(*timestamppb.Timestamp)(nil), // 60: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 61: google.protobuf.Duration
 }
 var file_proto_worker_v1_worker_proto_depIdxs = []int32{
 	2,  // 0: worker.v1.RegisterResponse.registered:type_name -> worker.v1.Registered
 	3,  // 1: worker.v1.RegisterResponse.refusal:type_name -> worker.v1.Refusal
-	57, // 2: worker.v1.Registered.not_after:type_name -> google.protobuf.Timestamp
+	60, // 2: worker.v1.Registered.not_after:type_name -> google.protobuf.Timestamp
 	8,  // 3: worker.v1.FromWorker.hello:type_name -> worker.v1.Hello
-	28, // 4: worker.v1.FromWorker.progress:type_name -> worker.v1.Progress
-	33, // 5: worker.v1.FromWorker.snapshot_done:type_name -> worker.v1.SnapshotDone
-	35, // 6: worker.v1.FromWorker.exit:type_name -> worker.v1.Exit
-	13, // 7: worker.v1.FromWorker.heartbeat:type_name -> worker.v1.Heartbeat
-	53, // 8: worker.v1.FromWorker.renew:type_name -> worker.v1.CertificateRequest
-	9,  // 9: worker.v1.FromWorker.checks:type_name -> worker.v1.CheckResults
-	11, // 10: worker.v1.ToWorker.welcome:type_name -> worker.v1.Welcome
-	14, // 11: worker.v1.ToWorker.intent:type_name -> worker.v1.Intent
-	39, // 12: worker.v1.ToWorker.exit_stored:type_name -> worker.v1.ExitStored
-	13, // 13: worker.v1.ToWorker.heartbeat:type_name -> worker.v1.Heartbeat
-	54, // 14: worker.v1.ToWorker.certificate:type_name -> worker.v1.Certificate
-	52, // 15: worker.v1.ToWorker.leave:type_name -> worker.v1.Leave
-	7,  // 16: worker.v1.ToWorker.read_log:type_name -> worker.v1.ReadLog
-	6,  // 17: worker.v1.ToWorker.run_checks:type_name -> worker.v1.RunChecks
-	9,  // 18: worker.v1.Hello.checks:type_name -> worker.v1.CheckResults
-	57, // 19: worker.v1.Hello.sent_at:type_name -> google.protobuf.Timestamp
-	58, // 20: worker.v1.CheckResults.clock_offset:type_name -> google.protobuf.Duration
-	10, // 21: worker.v1.CheckResults.results:type_name -> worker.v1.CheckResult
-	57, // 22: worker.v1.CheckResult.checked_at:type_name -> google.protobuf.Timestamp
-	12, // 23: worker.v1.Welcome.accepted:type_name -> worker.v1.Accepted
-	3,  // 24: worker.v1.Welcome.refusal:type_name -> worker.v1.Refusal
-	13, // 25: worker.v1.Accepted.heartbeat:type_name -> worker.v1.Heartbeat
-	57, // 26: worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	57, // 27: worker.v1.Heartbeat.worker_sent_at:type_name -> google.protobuf.Timestamp
-	57, // 28: worker.v1.Heartbeat.received_at:type_name -> google.protobuf.Timestamp
-	19, // 29: worker.v1.Intent.run:type_name -> worker.v1.Run
-	15, // 30: worker.v1.Intent.stop:type_name -> worker.v1.Stop
-	16, // 31: worker.v1.Intent.stop_run:type_name -> worker.v1.StopRun
-	17, // 32: worker.v1.Intent.claim:type_name -> worker.v1.Claim
-	18, // 33: worker.v1.Claim.adoptable_job:type_name -> worker.v1.AdoptableJob
-	55, // 34: worker.v1.AdoptableJob.labels:type_name -> worker.v1.AdoptableJob.LabelsEntry
-	57, // 35: worker.v1.Run.start_by:type_name -> google.protobuf.Timestamp
-	21, // 36: worker.v1.Run.recipe:type_name -> worker.v1.Recipe
-	20, // 37: worker.v1.Run.task_attempt:type_name -> worker.v1.TaskAttempt
-	57, // 38: worker.v1.TaskAttempt.task_ready_at:type_name -> google.protobuf.Timestamp
-	57, // 39: worker.v1.TaskAttempt.dispatched_at:type_name -> google.protobuf.Timestamp
-	23, // 40: worker.v1.Recipe.job:type_name -> worker.v1.RecipeJob
-	24, // 41: worker.v1.Recipe.containers:type_name -> worker.v1.RecipeContainer
-	22, // 42: worker.v1.Recipe.inputs:type_name -> worker.v1.RecipeFile
-	22, // 43: worker.v1.Recipe.outputs:type_name -> worker.v1.RecipeFile
-	56, // 44: worker.v1.RecipeJob.labels:type_name -> worker.v1.RecipeJob.LabelsEntry
-	26, // 45: worker.v1.RecipeContainer.env:type_name -> worker.v1.EnvVar
-	27, // 46: worker.v1.RecipeContainer.mounts:type_name -> worker.v1.Mount
-	25, // 47: worker.v1.RecipeContainer.roles:type_name -> worker.v1.RecipeRole
-	34, // 48: worker.v1.Progress.running:type_name -> worker.v1.ContainerRunning
-	29, // 49: worker.v1.Progress.telemetry:type_name -> worker.v1.AttemptTelemetry
-	57, // 50: worker.v1.AttemptTelemetry.job_created_at:type_name -> google.protobuf.Timestamp
-	57, // 51: worker.v1.AttemptTelemetry.pod_has_machine_at:type_name -> google.protobuf.Timestamp
-	57, // 52: worker.v1.AttemptTelemetry.main_container_started_at:type_name -> google.protobuf.Timestamp
-	57, // 53: worker.v1.AttemptTelemetry.code_started_at:type_name -> google.protobuf.Timestamp
-	57, // 54: worker.v1.AttemptTelemetry.runtime_exited_at:type_name -> google.protobuf.Timestamp
-	58, // 55: worker.v1.NodeTelemetry.cpu_time:type_name -> google.protobuf.Duration
-	58, // 56: worker.v1.NodeTelemetry.runtime_start:type_name -> google.protobuf.Duration
-	58, // 57: worker.v1.NodeTelemetry.warehouse_time:type_name -> google.protobuf.Duration
-	58, // 58: worker.v1.NodeTelemetry.runtime_work:type_name -> google.protobuf.Duration
-	31, // 59: worker.v1.NodeTelemetry.query_totals:type_name -> worker.v1.QueryTotals
-	32, // 60: worker.v1.NodeTelemetry.queries:type_name -> worker.v1.ListedQuery
-	58, // 61: worker.v1.QueryTotals.time:type_name -> google.protobuf.Duration
-	58, // 62: worker.v1.ListedQuery.sent_after:type_name -> google.protobuf.Duration
-	58, // 63: worker.v1.ListedQuery.time:type_name -> google.protobuf.Duration
-	57, // 64: worker.v1.ContainerRunning.since:type_name -> google.protobuf.Timestamp
-	37, // 65: worker.v1.Exit.containers:type_name -> worker.v1.ContainerEnd
-	38, // 66: worker.v1.Exit.output:type_name -> worker.v1.OutputTotal
-	36, // 67: worker.v1.Exit.files:type_name -> worker.v1.FileEnd
-	29, // 68: worker.v1.Exit.telemetry:type_name -> worker.v1.AttemptTelemetry
-	30, // 69: worker.v1.Exit.node_telemetry:type_name -> worker.v1.NodeTelemetry
-	57, // 70: worker.v1.ContainerEnd.started_at:type_name -> google.protobuf.Timestamp
-	57, // 71: worker.v1.ContainerEnd.finished_at:type_name -> google.protobuf.Timestamp
-	41, // 72: worker.v1.FileChunk.stamps:type_name -> worker.v1.FileStamp
-	44, // 73: worker.v1.FetchChunk.header:type_name -> worker.v1.FetchHeader
-	57, // 74: worker.v1.OutputChunk.started_at:type_name -> google.protobuf.Timestamp
-	47, // 75: worker.v1.OutputChunk.end:type_name -> worker.v1.OutputEnd
-	57, // 76: worker.v1.OutputEnd.finished_at:type_name -> google.protobuf.Timestamp
-	50, // 77: worker.v1.LiveNumbers.waiting:type_name -> worker.v1.WaitingQuery
-	30, // 78: worker.v1.LiveNumbers.so_far:type_name -> worker.v1.NodeTelemetry
-	58, // 79: worker.v1.WaitingQuery.time:type_name -> google.protobuf.Duration
-	58, // 80: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
-	2,  // 81: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
-	3,  // 82: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
-	0,  // 83: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
-	4,  // 84: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
-	40, // 85: worker.v1.WorkerConnection.Deliver:input_type -> worker.v1.FileChunk
-	42, // 86: worker.v1.WorkerConnection.Fetch:input_type -> worker.v1.FetchRequest
-	46, // 87: worker.v1.WorkerConnection.Output:input_type -> worker.v1.OutputChunk
-	49, // 88: worker.v1.WorkerConnection.Numbers:input_type -> worker.v1.LiveNumbers
-	1,  // 89: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
-	5,  // 90: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
-	45, // 91: worker.v1.WorkerConnection.Deliver:output_type -> worker.v1.FileStored
-	43, // 92: worker.v1.WorkerConnection.Fetch:output_type -> worker.v1.FetchChunk
-	48, // 93: worker.v1.WorkerConnection.Output:output_type -> worker.v1.OutputAnswer
-	51, // 94: worker.v1.WorkerConnection.Numbers:output_type -> worker.v1.NumbersAnswer
-	89, // [89:95] is the sub-list for method output_type
-	83, // [83:89] is the sub-list for method input_type
-	83, // [83:83] is the sub-list for extension type_name
-	83, // [83:83] is the sub-list for extension extendee
-	0,  // [0:83] is the sub-list for field type_name
+	30, // 4: worker.v1.FromWorker.progress:type_name -> worker.v1.Progress
+	35, // 5: worker.v1.FromWorker.snapshot_done:type_name -> worker.v1.SnapshotDone
+	37, // 6: worker.v1.FromWorker.exit:type_name -> worker.v1.Exit
+	15, // 7: worker.v1.FromWorker.heartbeat:type_name -> worker.v1.Heartbeat
+	55, // 8: worker.v1.FromWorker.renew:type_name -> worker.v1.CertificateRequest
+	11, // 9: worker.v1.FromWorker.checks:type_name -> worker.v1.CheckResults
+	9,  // 10: worker.v1.FromWorker.max_job_sizes:type_name -> worker.v1.MaxJobSizes
+	13, // 11: worker.v1.ToWorker.welcome:type_name -> worker.v1.Welcome
+	16, // 12: worker.v1.ToWorker.intent:type_name -> worker.v1.Intent
+	41, // 13: worker.v1.ToWorker.exit_stored:type_name -> worker.v1.ExitStored
+	15, // 14: worker.v1.ToWorker.heartbeat:type_name -> worker.v1.Heartbeat
+	56, // 15: worker.v1.ToWorker.certificate:type_name -> worker.v1.Certificate
+	54, // 16: worker.v1.ToWorker.leave:type_name -> worker.v1.Leave
+	7,  // 17: worker.v1.ToWorker.read_log:type_name -> worker.v1.ReadLog
+	6,  // 18: worker.v1.ToWorker.run_checks:type_name -> worker.v1.RunChecks
+	11, // 19: worker.v1.Hello.checks:type_name -> worker.v1.CheckResults
+	60, // 20: worker.v1.Hello.sent_at:type_name -> google.protobuf.Timestamp
+	9,  // 21: worker.v1.Hello.max_job_sizes:type_name -> worker.v1.MaxJobSizes
+	10, // 22: worker.v1.MaxJobSizes.default:type_name -> worker.v1.JobAmounts
+	57, // 23: worker.v1.MaxJobSizes.projects:type_name -> worker.v1.MaxJobSizes.ProjectsEntry
+	61, // 24: worker.v1.CheckResults.clock_offset:type_name -> google.protobuf.Duration
+	12, // 25: worker.v1.CheckResults.results:type_name -> worker.v1.CheckResult
+	60, // 26: worker.v1.CheckResult.checked_at:type_name -> google.protobuf.Timestamp
+	14, // 27: worker.v1.Welcome.accepted:type_name -> worker.v1.Accepted
+	3,  // 28: worker.v1.Welcome.refusal:type_name -> worker.v1.Refusal
+	15, // 29: worker.v1.Accepted.heartbeat:type_name -> worker.v1.Heartbeat
+	60, // 30: worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	60, // 31: worker.v1.Heartbeat.worker_sent_at:type_name -> google.protobuf.Timestamp
+	60, // 32: worker.v1.Heartbeat.received_at:type_name -> google.protobuf.Timestamp
+	21, // 33: worker.v1.Intent.run:type_name -> worker.v1.Run
+	17, // 34: worker.v1.Intent.stop:type_name -> worker.v1.Stop
+	18, // 35: worker.v1.Intent.stop_run:type_name -> worker.v1.StopRun
+	19, // 36: worker.v1.Intent.claim:type_name -> worker.v1.Claim
+	20, // 37: worker.v1.Claim.adoptable_job:type_name -> worker.v1.AdoptableJob
+	58, // 38: worker.v1.AdoptableJob.labels:type_name -> worker.v1.AdoptableJob.LabelsEntry
+	60, // 39: worker.v1.Run.start_by:type_name -> google.protobuf.Timestamp
+	23, // 40: worker.v1.Run.recipe:type_name -> worker.v1.Recipe
+	22, // 41: worker.v1.Run.task_attempt:type_name -> worker.v1.TaskAttempt
+	60, // 42: worker.v1.TaskAttempt.task_ready_at:type_name -> google.protobuf.Timestamp
+	60, // 43: worker.v1.TaskAttempt.dispatched_at:type_name -> google.protobuf.Timestamp
+	25, // 44: worker.v1.Recipe.job:type_name -> worker.v1.RecipeJob
+	26, // 45: worker.v1.Recipe.containers:type_name -> worker.v1.RecipeContainer
+	24, // 46: worker.v1.Recipe.inputs:type_name -> worker.v1.RecipeFile
+	24, // 47: worker.v1.Recipe.outputs:type_name -> worker.v1.RecipeFile
+	59, // 48: worker.v1.RecipeJob.labels:type_name -> worker.v1.RecipeJob.LabelsEntry
+	28, // 49: worker.v1.RecipeContainer.env:type_name -> worker.v1.EnvVar
+	29, // 50: worker.v1.RecipeContainer.mounts:type_name -> worker.v1.Mount
+	27, // 51: worker.v1.RecipeContainer.roles:type_name -> worker.v1.RecipeRole
+	36, // 52: worker.v1.Progress.running:type_name -> worker.v1.ContainerRunning
+	31, // 53: worker.v1.Progress.telemetry:type_name -> worker.v1.AttemptTelemetry
+	60, // 54: worker.v1.AttemptTelemetry.job_created_at:type_name -> google.protobuf.Timestamp
+	60, // 55: worker.v1.AttemptTelemetry.pod_has_machine_at:type_name -> google.protobuf.Timestamp
+	60, // 56: worker.v1.AttemptTelemetry.main_container_started_at:type_name -> google.protobuf.Timestamp
+	60, // 57: worker.v1.AttemptTelemetry.code_started_at:type_name -> google.protobuf.Timestamp
+	60, // 58: worker.v1.AttemptTelemetry.runtime_exited_at:type_name -> google.protobuf.Timestamp
+	61, // 59: worker.v1.NodeTelemetry.cpu_time:type_name -> google.protobuf.Duration
+	61, // 60: worker.v1.NodeTelemetry.runtime_start:type_name -> google.protobuf.Duration
+	61, // 61: worker.v1.NodeTelemetry.warehouse_time:type_name -> google.protobuf.Duration
+	61, // 62: worker.v1.NodeTelemetry.runtime_work:type_name -> google.protobuf.Duration
+	33, // 63: worker.v1.NodeTelemetry.query_totals:type_name -> worker.v1.QueryTotals
+	34, // 64: worker.v1.NodeTelemetry.queries:type_name -> worker.v1.ListedQuery
+	61, // 65: worker.v1.QueryTotals.time:type_name -> google.protobuf.Duration
+	61, // 66: worker.v1.ListedQuery.sent_after:type_name -> google.protobuf.Duration
+	61, // 67: worker.v1.ListedQuery.time:type_name -> google.protobuf.Duration
+	60, // 68: worker.v1.ContainerRunning.since:type_name -> google.protobuf.Timestamp
+	39, // 69: worker.v1.Exit.containers:type_name -> worker.v1.ContainerEnd
+	40, // 70: worker.v1.Exit.output:type_name -> worker.v1.OutputTotal
+	38, // 71: worker.v1.Exit.files:type_name -> worker.v1.FileEnd
+	31, // 72: worker.v1.Exit.telemetry:type_name -> worker.v1.AttemptTelemetry
+	32, // 73: worker.v1.Exit.node_telemetry:type_name -> worker.v1.NodeTelemetry
+	60, // 74: worker.v1.ContainerEnd.started_at:type_name -> google.protobuf.Timestamp
+	60, // 75: worker.v1.ContainerEnd.finished_at:type_name -> google.protobuf.Timestamp
+	43, // 76: worker.v1.FileChunk.stamps:type_name -> worker.v1.FileStamp
+	46, // 77: worker.v1.FetchChunk.header:type_name -> worker.v1.FetchHeader
+	60, // 78: worker.v1.OutputChunk.started_at:type_name -> google.protobuf.Timestamp
+	49, // 79: worker.v1.OutputChunk.end:type_name -> worker.v1.OutputEnd
+	60, // 80: worker.v1.OutputEnd.finished_at:type_name -> google.protobuf.Timestamp
+	52, // 81: worker.v1.LiveNumbers.waiting:type_name -> worker.v1.WaitingQuery
+	32, // 82: worker.v1.LiveNumbers.so_far:type_name -> worker.v1.NodeTelemetry
+	61, // 83: worker.v1.WaitingQuery.time:type_name -> google.protobuf.Duration
+	61, // 84: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
+	2,  // 85: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
+	3,  // 86: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
+	10, // 87: worker.v1.MaxJobSizes.ProjectsEntry.value:type_name -> worker.v1.JobAmounts
+	0,  // 88: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
+	4,  // 89: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
+	42, // 90: worker.v1.WorkerConnection.Deliver:input_type -> worker.v1.FileChunk
+	44, // 91: worker.v1.WorkerConnection.Fetch:input_type -> worker.v1.FetchRequest
+	48, // 92: worker.v1.WorkerConnection.Output:input_type -> worker.v1.OutputChunk
+	51, // 93: worker.v1.WorkerConnection.Numbers:input_type -> worker.v1.LiveNumbers
+	1,  // 94: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
+	5,  // 95: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
+	47, // 96: worker.v1.WorkerConnection.Deliver:output_type -> worker.v1.FileStored
+	45, // 97: worker.v1.WorkerConnection.Fetch:output_type -> worker.v1.FetchChunk
+	50, // 98: worker.v1.WorkerConnection.Output:output_type -> worker.v1.OutputAnswer
+	53, // 99: worker.v1.WorkerConnection.Numbers:output_type -> worker.v1.NumbersAnswer
+	94, // [94:100] is the sub-list for method output_type
+	88, // [88:94] is the sub-list for method input_type
+	88, // [88:88] is the sub-list for extension type_name
+	88, // [88:88] is the sub-list for extension extendee
+	0,  // [0:88] is the sub-list for field type_name
 }
 
 func init() { file_proto_worker_v1_worker_proto_init() }
@@ -5336,6 +5521,7 @@ func file_proto_worker_v1_worker_proto_init() {
 		(*FromWorker_Heartbeat)(nil),
 		(*FromWorker_Renew)(nil),
 		(*FromWorker_Checks)(nil),
+		(*FromWorker_MaxJobSizes)(nil),
 	}
 	file_proto_worker_v1_worker_proto_msgTypes[5].OneofWrappers = []any{
 		(*ToWorker_Welcome)(nil),
@@ -5347,25 +5533,25 @@ func file_proto_worker_v1_worker_proto_init() {
 		(*ToWorker_ReadLog)(nil),
 		(*ToWorker_RunChecks)(nil),
 	}
-	file_proto_worker_v1_worker_proto_msgTypes[11].OneofWrappers = []any{
+	file_proto_worker_v1_worker_proto_msgTypes[13].OneofWrappers = []any{
 		(*Welcome_Accepted)(nil),
 		(*Welcome_Refusal)(nil),
 	}
-	file_proto_worker_v1_worker_proto_msgTypes[14].OneofWrappers = []any{
+	file_proto_worker_v1_worker_proto_msgTypes[16].OneofWrappers = []any{
 		(*Intent_Run)(nil),
 		(*Intent_Stop)(nil),
 		(*Intent_StopRun)(nil),
 		(*Intent_Claim)(nil),
 	}
-	file_proto_worker_v1_worker_proto_msgTypes[30].OneofWrappers = []any{}
-	file_proto_worker_v1_worker_proto_msgTypes[31].OneofWrappers = []any{}
 	file_proto_worker_v1_worker_proto_msgTypes[32].OneofWrappers = []any{}
-	file_proto_worker_v1_worker_proto_msgTypes[43].OneofWrappers = []any{
+	file_proto_worker_v1_worker_proto_msgTypes[33].OneofWrappers = []any{}
+	file_proto_worker_v1_worker_proto_msgTypes[34].OneofWrappers = []any{}
+	file_proto_worker_v1_worker_proto_msgTypes[45].OneofWrappers = []any{
 		(*FetchChunk_Header)(nil),
 		(*FetchChunk_Data)(nil),
 	}
-	file_proto_worker_v1_worker_proto_msgTypes[49].OneofWrappers = []any{}
-	file_proto_worker_v1_worker_proto_msgTypes[54].OneofWrappers = []any{
+	file_proto_worker_v1_worker_proto_msgTypes[51].OneofWrappers = []any{}
+	file_proto_worker_v1_worker_proto_msgTypes[56].OneofWrappers = []any{
 		(*Certificate_Issued)(nil),
 		(*Certificate_Refusal)(nil),
 	}
@@ -5375,7 +5561,7 @@ func file_proto_worker_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_worker_v1_worker_proto_rawDesc), len(file_proto_worker_v1_worker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   57,
+			NumMessages:   60,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

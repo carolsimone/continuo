@@ -224,11 +224,18 @@ func main() {
 	// finish. /ready leaves the pause out: a paused worker is a healthy pod,
 	// so a `helm upgrade --wait` or `kubectl rollout status` that pauses it
 	// ends.
-	pause := k8ssettings.New(clientset, cfg.Namespace, cfg.SettingsConfigMap, logger)
-	if err := pause.Watch(ctx); err != nil {
+	settings := k8ssettings.New(clientset, cfg.Namespace, cfg.SettingsConfigMap, logger)
+	if err := settings.Watch(ctx); err != nil {
 		logger.Error("Failed to watch the settings ConfigMap", "config_map", cfg.SettingsConfigMap, "error", err)
 		os.Exit(1)
 	}
+	// The maximum Job size, the key maxJobSize of the same ConfigMap: the owner
+	// refuses a Run whose node asks for more, the connector tells the maximum to
+	// execution-controller, and while it cannot be read the worker takes no new
+	// Run, naming the check max_job_size, which /ready lists.
+	liveReg.AddDependencyProbe(string(pkgmodel.WorkerCheckMaxJobSize), time.Second, func(context.Context) error {
+		return settings.Current().MaxJobSizeProblem
+	})
 	// The customer's bucket: every container's full log goes there as the
 	// container prints it, with a log backup in the worker's file folder until
 	// the bucket holds it; while the bucket cannot be written the log backups
@@ -321,7 +328,7 @@ func main() {
 	// most a tenth of the client's rate limit, so the requests that start and
 	// end attempts keep the rest.
 	options := []attempts.Option{attempts.WithClock(gauge),
-		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithPause(pause), attempts.WithRefusals(observed),
+		attempts.WithRules(cfg.Rules), attempts.WithPolicy(policies), attempts.WithSettings(settings), attempts.WithRefusals(observed),
 		attempts.WithLogCopies(copies), attempts.WithBucketCheck(copies), attempts.WithFileFolderCheck(folder), attempts.WithStartUpChecks(startUp),
 		// The local record is written whatever LOG_LEVEL says: a company's
 		// security tools read every line of it.
@@ -360,7 +367,7 @@ func main() {
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
 		connector.WithObserver(observed), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge),
-		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithPause(pause), connector.WithBucketCheck(copies), connector.WithFileFolderCheck(folder),
+		connector.WithStamps(stamps), connector.WithPolicy(policies), connector.WithSettings(settings), connector.WithBucketCheck(copies), connector.WithFileFolderCheck(folder),
 		connector.WithStartUpChecks(startUp), connector.WithNodeTelemetryCheck(telemetry),
 		connector.WithLogReads(logreads.New(bucket, logSpool, logger)))
 	// The files the Jobs read and write move through the worker: the outputs

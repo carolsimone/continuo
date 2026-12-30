@@ -123,6 +123,36 @@
 {{- end -}}
 {{- end -}}
 
+{{/* The maximum Job size (worker.maxJobSize) as the JSON the worker reads
+     (worker/config/max_job_size.go), empty for a release without the key, one
+     upgraded with --reuse-values from a chart without it: the worker then uses
+     its built-in maximum. Fails the render on a value the worker could not
+     read: one in another form, 0, and a default that leaves one out. Projects
+     are read in name order, so one values file always gives one error. */}}
+{{- define "continuo.worker.maxJobSize" -}}
+{{- $most := dig "maxJobSize" dict (.Values.worker | default dict) | default dict -}}
+{{- if $most -}}
+{{- $all := dict "worker.maxJobSize.default" ($most.default | default dict) -}}
+{{- range $project, $amounts := $most.projects | default dict -}}
+{{- $_ := set $all (printf "worker.maxJobSize.projects.%s" $project) ($amounts | default dict) -}}
+{{- end -}}
+{{- range $block := keys $all | sortAlpha -}}
+{{- range $resource, $value := get $all $block -}}
+{{- $setting := printf "%s.%s" $block $resource -}}
+{{- if eq (include "continuo.worker.jobQuantity" (dict "resource" $resource "value" $value "setting" $setting)) "0" -}}
+{{- fail (printf "%s is 0, so no node could ask for any" $setting) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $resource := list "cpu" "memory" -}}
+{{- if not (hasKey (get $all "worker.maxJobSize.default") $resource) -}}
+{{- fail (printf "worker.maxJobSize.default sets no %s, which bounds every project without its own" $resource) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $most -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Where node telemetry export goes (worker.nodeTelemetryExport), as JSON:
 endpoint, empty while the export is off, and headersSecret, empty when there is
 none. A Secret with no endpoint fails the render, as the worker would refuse to

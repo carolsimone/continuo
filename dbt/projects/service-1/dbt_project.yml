@@ -76,8 +76,13 @@ models:
     # and open a succeeded attempt's log through the worker.
     ftable_print_rows:
       +tags: ["e2e-rows"]
+    # ftable_rows_ok also asks for the memory and CPU its Job requests, which
+    # tests/e2e/job_size_test.go holds to a lower maximum Job size and back.
     ftable_rows_ok:
       +tags: ["e2e-rows"]
+      +meta:
+        memory: 1536Mi
+        cpu: 0.5
     # seed_table_1_view is a view over seed_table_1 on a schedule of its own,
     # which the seed reload e2e rebuilds when the seed's load creates its table again.
     seed_table_1_view:

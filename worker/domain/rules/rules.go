@@ -10,6 +10,9 @@
 //     worker's settings allow (image_not_allowed).
 //   - Time: the Job's deadline, its wait for a machine included, is at most
 //     the worker's maximum (deadline_over_cap).
+//   - Size: the memory and the CPU a team's node asks for (recipe.Job.Asked)
+//     are at most the maximum Job size of the recipe's project
+//     (job_size_over_maximum), which an admin changes while the worker runs.
 //   - Secret roles: every role a container names maps to a Secret for the
 //     recipe's project in the worker's settings (unknown_secret_role). There
 //     is no default login: a project with no mapping runs no container that
@@ -83,11 +86,12 @@ type Rules struct {
 // Check returns the first rule r breaks, and true, checking in this order:
 // every image is named by a sha256 digest (image_without_digest), every image
 // lies under an allowed repository (image_not_allowed), the Job's deadline is
-// at most MaxDeadlineSeconds (deadline_over_cap), every role of a container
-// maps to a Secret for the Job's project (unknown_secret_role), the shared
-// folders (Folders), the stamped outputs (Stamps) and masking (Mask). The zero
-// Rules allow no image, no deadline and no role.
-func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
+// at most MaxDeadlineSeconds (deadline_over_cap), the size its node asks for is
+// at most the project's in most (job_size_over_maximum), every role of a
+// container maps to a Secret for the Job's project (unknown_secret_role), the
+// shared folders (Folders), the stamped outputs (Stamps) and masking (Mask). The
+// zero Rules allow no image, no deadline and no role.
+func (rs Rules) Check(r recipe.Recipe, most pkgmodel.MaxJobSizes) (Refusal, bool) {
 	for _, c := range r.Containers {
 		if _, digest, _ := strings.Cut(c.Image, "@"); !imageref.SHA256Digest.MatchString(digest) {
 			return Refusal{Rule: pkgmodel.WorkerRefusalImageWithoutDigest, Text: fmt.Sprintf(
@@ -108,6 +112,11 @@ func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 		// it reaches continuo's side, which keeps none of the worker's settings.
 		return Refusal{Rule: pkgmodel.WorkerRefusalDeadlineOverCap, Text: fmt.Sprintf(
 			"the Job's deadline of %d seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)", deadline/time.Second)}, true
+	}
+	if over := most.Exceeded(r.Job.Project, r.Job.Asked); over != "" {
+		// The text holds the maximum, which the worker tells continuo's side.
+		return Refusal{Rule: pkgmodel.WorkerRefusalJobSizeOverMaximum,
+			Text: "the node " + over + "; an admin can raise it (worker.maxJobSize)"}, true
 	}
 	for _, c := range r.Containers {
 		for _, role := range c.Roles {

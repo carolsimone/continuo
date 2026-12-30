@@ -114,6 +114,9 @@ const (
 	// both when Kubernetes kills one for its memory. A Job of a recipe that names
 	// no group has no such note.
 	annotationSizeGroup = "continuo-worker/size-group"
+	// annotationMemoryAsked is "true" on a Job whose node asks for its memory
+	// itself (recipe.Job.Asked), so a restarted worker still says who can raise it.
+	annotationMemoryAsked = "continuo-worker/memory-asked"
 )
 
 // withProject adds the note of the project r names to annotations, and
@@ -190,6 +193,9 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.
 	}
 	if r.Job.SizeGroup != "" {
 		annotations[annotationSizeGroup] = string(r.Job.SizeGroup)
+	}
+	if jobsize.KeyOf(r.Job).MemoryAsked {
+		annotations[annotationMemoryAsked] = "true"
 	}
 	if len(r.Inputs) > 0 {
 		annotations[annotationInputs] = encodeInputs(r.Inputs)

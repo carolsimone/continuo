@@ -18,7 +18,8 @@
     "deadline_seconds": 4500,
     "stop_on_start_error": true,
     "project": "sales",
-    "size_group": "dbt"
+    "size_group": "dbt",
+    "asked_memory_bytes": 8589934592
   },
   "scratch": [
     "parse-cache",

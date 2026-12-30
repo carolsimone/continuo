@@ -28,6 +28,9 @@ type SeedBuildNode struct {
 	// code the fix changed: only its Job lays the fix's overlay and runs with
 	// the releasing project's verify login.
 	ChangedByFix bool
+	// Asked is the memory and the CPU the seed's contract asks for its Jobs; a
+	// field it does not ask for is 0.
+	Asked pkg_model.JobAmounts
 }
 
 // SeedBuildRequested is the parsed seed.build.requested:v1 stream payload — a

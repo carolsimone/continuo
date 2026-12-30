@@ -22,6 +22,7 @@ type FakeUnitOfWork struct {
 	Cancelled           repository.CancelledRunsRepository
 	WorkerIntents       repository.WorkerIntentRepository
 	WorkerRefusals      repository.WorkerRefusalRepository
+	MaxJobSizes         repository.MaxJobSizeRepository
 	MessageProcessing   messageprocessing.Repository
 
 	inTx        bool
@@ -43,6 +44,9 @@ func (f *FakeUnitOfWork) WorkerIntentsRepo() repository.WorkerIntentRepository {
 }
 func (f *FakeUnitOfWork) WorkerRefusalsRepo() repository.WorkerRefusalRepository {
 	return set("WorkerRefusals", f.WorkerRefusals)
+}
+func (f *FakeUnitOfWork) MaxJobSizeRepo() repository.MaxJobSizeRepository {
+	return set("MaxJobSizes", f.MaxJobSizes)
 }
 func (f *FakeUnitOfWork) MessageProcessingRepo() messageprocessing.Repository {
 	return set("MessageProcessing", f.MessageProcessing)

@@ -41,6 +41,14 @@ describe('the pause check', () => {
   });
 });
 
+describe('the maximum Job size check', () => {
+  it('is named Maximum Job size, and the worker watches it rather than runs it', () => {
+    expect(checkLabel('max_job_size')).toBe('Maximum Job size');
+    expect(isWatched('max_job_size')).toBe(true);
+    expect(isStartUpCheck('max_job_size')).toBe(false);
+  });
+});
+
 describe('the file folder check', () => {
   it('is named File folder, and the worker runs it, at a fixed interval, rather than watches it', () => {
     expect(checkLabel('file_folder')).toBe('File folder');

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/events"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
@@ -29,6 +30,7 @@ func ParseTaskDispatch(msg goredis.XMessage) (events.TaskDispatch, error) {
 		ProjectName: p.ProjectName, SchemaName: p.SchemaName, TableName: p.TableName,
 		NodeType: p.NodeType, Operation: p.Operation, ImageTag: p.ImageTag, ImageDigest: p.ImageDigest, SecretRef: p.SecretRef,
 		JobName: p.JobName, TimeoutSeconds: p.TimeoutSeconds, ContentHash: p.ContentHash,
+		Asked:           pkgmodel.JobAmounts{MemoryBytes: p.MemoryBytes, CPUMillicores: p.CPUMillicores},
 		DependentsCheck: p.DependentsCheck.ToDomain(), OverridesFullRefreshSetting: p.OverridesFullRefreshSetting,
 		ReleaseID: p.ReleaseID, TaskReadyAt: p.TaskReadyAt, DispatchedAt: p.DispatchedAt,
 	}, nil

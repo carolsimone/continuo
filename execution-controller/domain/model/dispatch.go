@@ -84,7 +84,8 @@ var jobNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 // reason when nothing does. An unknown-external node type stops it too: a table no node
 // builds is never run. A job_name that is not a DNS-1123 label of 1 to 63
 // characters stops it: the worker could never create a Job of that name. An image_digest that is not one stops
-// it: no image has that name. The override of a seed's full refresh
+// it: no image has that name. An asked memory or CPU below 0 stops it: no node
+// asks for one. The override of a seed's full refresh
 // setting stops it on any node but a seed, on a seed without a dependents
 // check, which every full refresh of a seed carries, and on any operation
 // but run, since the override runs the plain seed command. A dependents check stops it unless it is
@@ -113,6 +114,8 @@ func DispatchProblem(cmd command.DeployTask, knownStatus pkgmodel.AttemptStatus)
 		problem = digestErr.Error()
 	case cmd.TimeoutSeconds < 1:
 		problem = fmt.Sprintf("timeout_seconds %d is below 1", cmd.TimeoutSeconds)
+	case cmd.Asked.BelowZero():
+		problem = fmt.Sprintf("memory_bytes %d or cpu_millicores %d is below 0", cmd.Asked.MemoryBytes, cmd.Asked.CPUMillicores)
 	case cmd.OverridesFullRefreshSetting && nodeType != pkgmodel.NodeTypeDbtSeed:
 		problem = fmt.Sprintf("overrides_full_refresh_setting on node type %q, which is not %q", nodeType, pkgmodel.NodeTypeDbtSeed)
 	case cmd.OverridesFullRefreshSetting && cmd.DependentsCheck == nil:

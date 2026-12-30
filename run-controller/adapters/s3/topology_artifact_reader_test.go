@@ -9,6 +9,7 @@ import (
 	"net"
 	"testing"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/objectstoretest"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
@@ -73,7 +74,7 @@ func artifactDoc(releaseID string) topologyartifact.Document {
 			{UniqueID: "stg.orders", SchemaName: "stg", TableName: "orders", ProjectName: "svc", NodeType: "dbt-model",
 				TestCount: 2, ContentHash: "sha256:model", ImageTag: "svc:1", Schedule: "hourly",
 				ImageDigest:    "sha256:ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11",
-				TimeoutSeconds: 7200, UpstreamUniqueIDs: []string{"raw.orders"}},
+				TimeoutSeconds: 7200, MemoryBytes: 8 << 30, CPUMillicores: 2500, UpstreamUniqueIDs: []string{"raw.orders"}},
 		},
 	}
 }
@@ -104,9 +105,10 @@ func TestTopologyArtifactReader_ReturnsTheArtifactAsNodeSpecs(t *testing.T) {
 		UniqueID: "stg.orders", ProjectName: "svc", SchemaName: "stg", TableName: "orders", NodeType: "dbt-model",
 		TestCount: &two, ContentHash: "sha256:model", ImageTag: "svc:1", ScheduleName: "hourly",
 		ImageDigest:    "sha256:ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11",
-		TimeoutSeconds: &timeout, UpstreamUniqueIDs: []string{"raw.orders"},
+		TimeoutSeconds: &timeout, Asked: model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 2500}, UpstreamUniqueIDs: []string{"raw.orders"},
 	}, art.Nodes[1])
 	assert.Nil(t, art.Nodes[0].TimeoutSeconds, "a node that declares no timeout has none")
+	assert.Zero(t, art.Nodes[0].Asked, "a node that asks for no size has none")
 	require.NotNil(t, art.Nodes[0].TestCount, "the artifact always states a test count")
 	assert.Equal(t, int64(topologyartifact.MaxObjectBytes), objects.maxBytes, "the read is capped at the artifact size limit")
 }

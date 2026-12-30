@@ -16,6 +16,8 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 - Every Job has a CPU request, a memory request and a memory limit, which you set by the kind of work: `worker.jobSizes`, with `default` and the size groups `dbt`, `compile`, `python-node`, `python-csv`, `python-api` and `validation`. `worker.projectJobSizes` gives single projects a size of their own. Until now a Job had none of the three, so Kubernetes put any number of Jobs on one machine, and a Job that took too much memory could take the whole machine down, continuo included. Now only the Job is killed. No Job has a CPU limit unless you set one. CPU is a number of cores or thousandths of one (`0.5`, `500m`), memory a whole number of a unit (`512Mi`, `2Gi`). A name that is no size group, a value in any other form and a request over its limit fail the render, and the worker refuses to start on them. [Job sizes](../README.md#job-sizes) says how to size an install. MINOR.
 - A Job killed at its memory limit says so, with the limit and the setting that raises it, for example `the compile Job of project sales was killed at its memory limit of 2Gi; an admin can raise it (worker.projectJobSizes)`. Its control plane shows that sentence as the message of the task, or as the reason a release check was rejected. MINOR.
+- A team can ask for more memory and CPU for one of its nodes, in the node's own code, and the worker gives them to every Job of that node: the memory as its request and its limit, the CPU as its request. A control plane of 0.28.0 sends neither. MINOR.
+- `worker.maxJobSize` is the most memory and CPU a team may ask for: `default` for every project (`4` cores and `8Gi`), and `projects` for one project. The worker tells it to its control plane, which rejects a release that asks for more, and refuses such a Job itself, naming the setting. A changed maximum applies within seconds, with no restart. While the settings ConfigMap holds no maximum the worker can read, the worker takes no new Run. It never bounds `worker.jobSizes` or `worker.projectJobSizes`. MINOR.
 - The worker tells its control plane the memory limit of each Job it creates, and the control plane shows it beside the most memory the Job used: `memory peak 217.0 MiB of 1 GiB`. No value changes. PATCH.
 
 ### Breaking
@@ -29,7 +31,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 ### Changed
 
 - The worker's own pod requests `256Mi` of memory and may use `512Mi` (`worker.resources`; it was `64Mi` and `256Mi`), since a worker that runs many Jobs at once uses up to about 233 MiB, near its old limit. Its CPU stays at `50m` and `500m`. An install that sets `worker.resources` keeps its values. No value changes. PATCH.
-- The default validation image is `v0.23.0` (`validation.imageTag`, was `v0.22.0`). The floor stays `v0.20.0`, so a tag you set keeps working. MINOR.
+- The default validation image is `v0.25.0` (`validation.imageTag`, was `v0.22.0`). The floor stays `v0.20.0`, so a tag you set keeps working. MINOR.
 - One attempt sends the cluster's API server about 15 requests instead of about 12: the worker reads each log again after its container ended, most often once. With short Jobs, keep `worker.kubeClientQPS` at least 2 times `worker.jobCapacity`, as the defaults do (100 and 50); it was 1.5 times. No value changes. PATCH.
 
 ### Fixed

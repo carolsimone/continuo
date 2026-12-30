@@ -20,6 +20,7 @@
       "continuo-worker/inputs": "[{\"id\":\"parse-cache\",\"optional\":true}]",
       "continuo-worker/intent": "1041",
       "continuo-worker/machine-timeout-seconds": "3600",
+      "continuo-worker/memory-asked": "true",
       "continuo-worker/project": "sales",
       "continuo-worker/size-group": "dbt",
       "continuo-worker/start-timeout-seconds": "900",
@@ -295,11 +296,11 @@
             ],
             "resources": {
               "limits": {
-                "memory": "1Gi"
+                "memory": "8Gi"
               },
               "requests": {
                 "cpu": "250m",
-                "memory": "256Mi"
+                "memory": "8Gi"
               }
             },
             "volumeMounts": [

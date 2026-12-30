@@ -139,7 +139,8 @@ func (r *AttemptRepository) LockQuestion(ctx context.Context, key repository.Att
 		       a.timeout_seconds AS attempt_timeout_seconds, s.release_id, k.task_ready_at, a.dispatched_at,
 		       t.operation, t.plan_reason, t.dependents_check, t.overrides_full_refresh_setting,
 		       n.node_key, n.unique_id, n.project_name, n.schema_name, n.table_name, n.node_type, n.test_count,
-		       n.content_hash, n.seed_columns_hash, n.image_tag, n.image_digest, n.secret_ref, n.schedule_name, n.timeout_seconds
+		       n.content_hash, n.seed_columns_hash, n.image_tag, n.image_digest, n.secret_ref, n.schedule_name, n.timeout_seconds,
+		       n.memory_bytes, n.cpu_millicores
 		FROM task_attempts a
 		JOIN tasks t ON t.tenant_id = a.tenant_id AND t.task_id = a.task_id
 		JOIN runs s ON s.tenant_id = t.tenant_id AND s.run_id = t.run_id

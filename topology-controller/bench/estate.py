@@ -50,7 +50,7 @@ _PYTHON_SCHEMA = "py"
 # What `continuo-runtime pack` writes into the bundle's producer: its own version
 # and the continuo-contracts version it checked the contracts with.
 _PYTHON_RUNTIME_VERSION = "0.15.0"
-_CONTRACTS_VERSION = "0.5.0"
+_CONTRACTS_VERSION = "0.6.0"
 _PYTHON_IMAGE_PACKAGES = {"pyarrow": "26.0.0"}
 _DBT_PACKAGES = {
     "dbt-core": "1.12.0b1",

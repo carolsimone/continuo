@@ -44,10 +44,13 @@ type NodeSpec struct {
 	ImageTag           string
 	// ImageDigest is the digest (sha256:<64 hex>) of the image ImageTag names,
 	// when the release named one; empty otherwise.
-	ImageDigest       string
-	SecretRef         string
-	ScheduleName      string
-	TimeoutSeconds    *int
+	ImageDigest    string
+	SecretRef      string
+	ScheduleName   string
+	TimeoutSeconds *int
+	// Asked is the memory and the CPU the node's contract asks for its Jobs; a
+	// field it does not ask for is 0.
+	Asked             model.JobAmounts
 	UpstreamUniqueIDs []string
 }
 
@@ -76,6 +79,9 @@ type Node struct {
 	SecretRef      string
 	ScheduleName   string
 	TimeoutSeconds *int
+	// Asked is the NodeSpec field of the same name: every dispatch of a task of
+	// the node carries it, so its Job gets what the node asks for.
+	Asked model.JobAmounts
 }
 
 // Relation returns the relation the node writes: its resolved relation, or its
@@ -167,6 +173,7 @@ func NewRelease(tenantID, releaseID string, seq int64, uri, sha256 string, specs
 			SecretRef:          s.SecretRef,
 			ScheduleName:       s.ScheduleName,
 			TimeoutSeconds:     cloneCount(s.TimeoutSeconds),
+			Asked:              s.Asked,
 		})
 	}
 

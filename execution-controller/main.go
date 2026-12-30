@@ -561,6 +561,7 @@ func main() {
 	workerServer := workergrpc.NewServer(workerListener, workerPort.TLS, workerRegistrar, workerSessions,
 		workergrpc.DefaultPacing(), logger, workergrpc.WithReports(workerReports), workergrpc.WithFiles(workerFiles),
 		workergrpc.WithLiveOutput(liveOutput), workergrpc.WithLogReads(logReads),
+		workergrpc.WithMaxJobSizes(workerconn.NewMaxJobSizes(uowFactory, instance)),
 		workergrpc.WithQuotas(quotas.New(cfg.TenantQuotas, ecmetrics.NewQuotas(metricsReg))))
 	runWorker("worker_lease_renewal", workerSessions.Run)
 	// Every offlineStopsInterval, an attempt asked to stop whose worker stays

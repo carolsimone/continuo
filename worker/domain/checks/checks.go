@@ -8,10 +8,10 @@
 // work until every start-up check has passed at once since the worker started
 // (Board.Proven); after that a failed one is reported and the worker keeps
 // taking work. The customer's pause, the customer's bucket, the file folder,
-// the policy file and the clock keep the worker from taking work whenever
-// they fail. The node telemetry check never keeps it from work. A start-up check
-// the worker's settings switch off (Off) never runs and never keeps it from work
-// either.
+// the policy file, the maximum Job size and the clock keep the worker from
+// taking work whenever they fail. The node telemetry check never keeps it from
+// work. A start-up check the worker's settings switch off (Off) never runs and
+// never keeps it from work either.
 package checks
 
 import (
@@ -74,6 +74,17 @@ func PolicyFile(problem error) Result {
 		return Fail(model.WorkerCheckPolicyFile, problem.Error(), time.Time{})
 	}
 	return Pass(model.WorkerCheckPolicyFile, time.Time{})
+}
+
+// MaxJobSize is the result of the maximum Job size check: passed while the
+// worker knows the most a team may ask for (problem nil), failed naming problem
+// otherwise. The worker watches the setting rather than runs it, so the result
+// carries no time. The problem is bounded like every check's.
+func MaxJobSize(problem error) Result {
+	if problem != nil {
+		return Fail(model.WorkerCheckMaxJobSize, bounded(problem.Error(), maxProblemBytes), time.Time{})
+	}
+	return Pass(model.WorkerCheckMaxJobSize, time.Time{})
 }
 
 // Pause is the result of the pause check: passed while the customer has not
@@ -205,10 +216,10 @@ type Report struct {
 
 // Judge returns the report of the start-up checks of board beside others, the
 // results of the checks that keep the worker from taking work whenever they
-// fail (the pause, the customer's bucket, the file folder, the policy file and
-// the clock) and of the node telemetry check, which never keeps it from work:
-// its blocker is the one Blocker names, and Results lists every result in
-// vocabulary order.
+// fail (the pause, the customer's bucket, the file folder, the policy file, the
+// maximum Job size and the clock) and of the node telemetry check, which never
+// keeps it from work: its blocker is the one Blocker names, and Results lists
+// every result in vocabulary order.
 func Judge(board Board, others ...Result) Report {
 	all := append(board.Results(), others...)
 	ordered := make([]Result, 0, len(all))

@@ -162,6 +162,30 @@ def test_the_facts_a_well_formed_node_gets_from_its_contract_are_the_manifests(t
     assert (parsed.timeout_seconds, parsed.original_file_path) == (1800, "models/orders_v2.sql")
 
 
+def test_a_node_carries_the_memory_and_cpu_its_contract_asks_for(tmp_path):
+    parsed = parse_manifest(_manifest(
+        tmp_path,
+        _node("big", meta={"memory": "2Gi", "cpu": 2}),
+        _node("half", meta={"cpu": "500m"}),
+        _node("small", meta={"memory": "512Mi"}),
+        _node("plain"),
+        _node("rates", resource_type="seed", meta={"memory": "4Gi", "cpu": 0.5}),
+    ))
+    assert parsed.failed == ()
+    assert {node.table_name: (node.memory_bytes, node.cpu_millicores) for node in parsed.nodes} == {
+        "big": (2_147_483_648, 2000), "half": (None, 500), "small": (536_870_912, None), "plain": (None, None),
+        "rates": (4_294_967_296, 500),
+    }
+
+
+def test_the_memory_and_cpu_a_node_asks_for_change_its_contract_and_not_its_content_hash(tmp_path):
+    """A release that changes only them has nothing to validate."""
+    (plain,) = parse_manifest(_manifest(tmp_path, _node("orders"))).nodes
+    (sized,) = parse_manifest(_manifest(tmp_path, _node("orders", meta={"memory": "8Gi", "cpu": 4}))).nodes
+    assert sized.content_hash == plain.content_hash
+    assert sized.contract.document != plain.contract.document
+
+
 def test_the_dormant_node_has_an_empty_schedule_from_its_contract(tmp_path):
     (node,) = parse_manifest(_manifest(tmp_path, _node("report", tags=()))).nodes
     assert "schedule" not in {item["property"] for item in node.contract.document["customProperties"]}
@@ -258,6 +282,16 @@ def test_a_bad_timeout_and_a_bad_criticality_are_invalid_contracts(tmp_path):
                " to 10080",
     ),)
     assert timings.contract_failures == {("validate", "value"): 2}
+
+
+def test_a_memory_or_a_cpu_no_job_can_ask_for_is_an_invalid_contract(tmp_path):
+    parsed = parse_manifest(_manifest(tmp_path, _node("orders", meta={"memory": "8GB", "cpu": 65})))
+
+    assert parsed.nodes == []
+    (failed,) = parsed.failed
+    assert (failed.node_id, failed.kind) == ("analytics.orders", ParseFailureKind.INVALID_CONTRACT)
+    assert "`memory` is '8GB', it must be a whole number of Mi or Gi from 64Mi to 1Ti" in failed.detail
+    assert "`cpu` is 65, it must be a number of cores" in failed.detail
 
 
 def test_an_enforced_snapshot_contract_is_an_invalid_contract(tmp_path):
@@ -559,13 +593,15 @@ def test_a_library_defect_raises_a_contract_generation_error(tmp_path, monkeypat
     assert raised.value.__cause__ is error
 
 
-@pytest.mark.parametrize("fact", [{"kind": "dbt-widget"}, {"timeout_minutes": 30.0}], ids=["kind", "timeout"])
+@pytest.mark.parametrize("fact", [{"kind": "dbt-widget"}, {"timeout_minutes": 30.0}, {"memory": "8GB"}, {"cpu": 65}],
+                         ids=["kind", "timeout", "memory", "cpu"])
 def test_a_run_fact_the_topology_cannot_take_raises_a_contract_generation_error(tmp_path, monkeypatch, fact):
-    """A valid contract's run facts name a kind of the node type vocabulary and a whole
-    timeout: any other value is a defect of the library, never the team's artifact."""
+    """A valid contract's run facts name a kind of the node type vocabulary, a whole
+    timeout, and a memory and a cpu a Job can ask for: any other value is a defect of the
+    library, never the team's artifact."""
     real = dbt.run_facts
     monkeypatch.setattr(dbt, "run_facts", lambda document: dataclasses.replace(real(document), **fact))
-    with pytest.raises(ContractGenerationError, match="model.shop.orders: the contracts library failed: ValueError") as raised:
+    with pytest.raises(ContractGenerationError, match="model.shop.orders: the contracts library failed: (ValueError|JobSizeError)") as raised:
         parse_manifest(_manifest(tmp_path, _node("orders")))
     assert isinstance(raised.value.__cause__, ValueError)
 

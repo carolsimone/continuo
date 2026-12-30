@@ -37,6 +37,11 @@ type TaskDispatch struct {
 	SecretRef      string `json:"secret_ref"`
 	JobName        string `json:"job_name"`
 	TimeoutSeconds int64  `json:"timeout_seconds"`
+	// MemoryBytes and CPUMillicores are the memory, in bytes, and the CPU, in
+	// thousandths of a core, the node's contract asks for its Jobs, in the run's
+	// release. Absent for one it does not ask for.
+	MemoryBytes   int64 `json:"memory_bytes,omitempty"`
+	CPUMillicores int64 `json:"cpu_millicores,omitempty"`
 	// ContentHash is the node's content_hash in the run's release. A python node's
 	// harness recomputes it from what its image holds and refuses to run on a
 	// mismatch. Empty when run-controller holds none.

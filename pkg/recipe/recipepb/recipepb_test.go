@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/recipe/recipepb"
@@ -146,6 +147,7 @@ func pinnedRecipe() recipe.Recipe {
 		Job: recipe.Job{
 			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
 			MachineTimeoutSeconds: 3600, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true, Project: "project-name", SizeGroup: "size-group",
+			Asked: model.JobAmounts{MemoryBytes: 8589934592, CPUMillicores: 2500},
 		},
 		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []recipe.Container{{
@@ -176,6 +178,7 @@ func pinnedMessage() *workerv1.Recipe {
 		Job: &workerv1.RecipeJob{
 			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
 			MachineTimeoutSeconds: 3600, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true, Project: "project-name", SizeGroup: "size-group",
+			AskedMemoryBytes: 8589934592, AskedCpuMillicores: 2500,
 		},
 		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []*workerv1.RecipeContainer{{

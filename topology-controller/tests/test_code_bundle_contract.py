@@ -58,7 +58,7 @@ def _python_node() -> ManifestNode:
             output_columns=[{"name": "id", "type": "INTEGER", "nullable": False},
                             {"name": "amount", "type": "NUMERIC(10,2)", "nullable": True}],
             extra_columns="raise", config={}, secret_ref="", mode_type="replace",
-            primary_key=[], assets=[], timeout_seconds=None,
+            primary_key=[], assets=[], timeout_seconds=None, memory_bytes=None, cpu_millicores=None,
         ),
         project="marketing-py", image_tag="img:1", source_hash="aaa111", shared_code_hash="bbb222",
     )

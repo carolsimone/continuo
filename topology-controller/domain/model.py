@@ -263,6 +263,10 @@ class ManifestNode:
     # receives as env vars; empty when the node names none.
     timeout_seconds: int | None = None  # the node's declared task timeout in
     # seconds (dbt meta.timeout_minutes); None when the node declares none.
+    memory_bytes: int | None = None  # the memory the node's contract asks for its
+    # Jobs, in bytes (dbt meta.memory); None when it asks for none.
+    cpu_millicores: int | None = None  # the CPU it asks for, in thousandths of a
+    # core (dbt meta.cpu); None when it asks for none.
     identity: str = ""  # explicit unique_id for a node that is not a relation
     # (a dbt test): dbt's own manifest unique_id. Empty for every relation
     # node, whose identity is "<schema>.<table>".

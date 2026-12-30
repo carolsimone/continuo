@@ -17,12 +17,12 @@ continuo-contracts' `dbt` module, so a producer's CI and this parse answer alike
 Each node the gates keep gets its ODCS contract, which the library generates from
 the node and its tests and the parse checks. The node's run facts (its table,
 relation, project, kind, schedule, criticality, owner, file path,
-materialization and timeout) are read back from that contract, so the topology
-says what the contract says. Its schema keeps the spelling the project
-declares, which the contract's id holds in lower case. A node whose contract
-fails its checks, whose contract's id is not the node's unique_id, or that the
-library cannot read, is not a node of the result but one FailedNode of it, so a
-release names every invalid contract at once. A seed the compile extras name is
+materialization, timeout, and the memory and CPU it asks for) are read back from
+that contract, so the topology says what the contract says. Its schema keeps the
+spelling the project declares, which the contract's id holds in lower case. A
+node whose contract fails its checks, whose contract's id is not the node's
+unique_id, or that the library cannot read, is not a node of the result but one
+FailedNode of it, so a release names every invalid contract at once. A seed the compile extras name is
 also checked against its CSV header: a column that the header and the seed's
 contract do not both have makes the contract invalid.
 """
@@ -30,7 +30,7 @@ import json
 import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from typing import Any
+from typing import Any, NamedTuple
 
 from continuo_contracts import dbt
 from continuo_contracts.errors import ContractsError, DbtNodeError
@@ -59,6 +59,7 @@ from service.dbt_hashing import CodeUnit, DbtHashParts, ManifestContext, hash_db
 from service.errors import ContractGenerationError
 from service.failed_contract import count_and_describe
 from service.manifest_shape import refusal as unreadable_manifest_reason
+from service.node_job_size import asked_job_size
 from service.release_timings import REASON_IDENTITY, REASON_MANIFEST_SHAPE, FailureStage, ReleaseTimings, Stage
 
 logger = logging.getLogger(__name__)
@@ -312,13 +313,24 @@ def _library_defect(node_id: str, error: Exception) -> ContractGenerationError:
     return ContractGenerationError(f"{node_id}: the contracts library failed: {error!r}")
 
 
-def _topology_facts(node_id: str, facts: dbt.RunFacts) -> tuple[NodeType, int | None]:
-    """The node type and the task timeout in seconds that a valid contract's run
-    facts give. The library writes only a kind and a timeout its checks accept, so
-    a value the topology cannot take is a defect, raised as a
-    ContractGenerationError."""
+class _TopologyFacts(NamedTuple):
+    """What the topology takes from a node's run facts in another form than the contract
+    writes it: the node type, the task timeout in seconds, the asked memory in bytes and
+    the asked CPU in thousandths of a core, each None when the contract declares none."""
+    node_type: NodeType
+    timeout_seconds: int | None
+    memory_bytes: int | None
+    cpu_millicores: int | None
+
+
+def _topology_facts(node_id: str, facts: dbt.RunFacts) -> _TopologyFacts:
+    """The topology facts that a valid contract's run facts give. The library writes
+    only a kind, a timeout, a memory and a CPU its checks accept, so a value the
+    topology cannot take is a defect, raised as a ContractGenerationError."""
     try:
-        return NodeType(facts.kind), timeout_seconds(facts.timeout_minutes)
+        return _TopologyFacts(
+            NodeType(facts.kind), timeout_seconds(facts.timeout_minutes), *asked_job_size(facts.memory, facts.cpu)
+        )
     except ValueError as error:
         raise _library_defect(node_id, error) from error
 
@@ -458,7 +470,8 @@ def parse_manifest(
     with `validator.check_dbt` (timed as `contract_validation`, each cache lookup
     counted). A valid contract becomes the node's `contract`, and the node's run
     facts come from `dbt.run_facts` of it: its table, relation, project, node
-    type, schedule, criticality, owner, file path, materialization and timeout.
+    type, schedule, criticality, owner, file path, materialization, timeout and
+    the memory and CPU it asks for.
     Its schema is the manifest's, in the spelling the project declares, while
     its unique_id is the contract's id, in lower case. Everything else (its SQL,
     code, config, hashes, declared columns, seed settings and test count) comes
@@ -543,7 +556,7 @@ def parse_manifest(
             progress()
             continue
         generated, facts, columns_hash = built
-        node_type, task_timeout = _topology_facts(node_id, facts)
+        topology_facts = _topology_facts(node_id, facts)
 
         parts = _hash(facts.unique_id, node, ctx)
         used_units.update(parts.units)
@@ -564,7 +577,7 @@ def parse_manifest(
             criticality=facts.criticality,
             dependency_sqls=[node["compiled_code"]] if node.get("compiled_code") else [],
             compiled_code=node.get("compiled_code", ""),
-            node_type=node_type,
+            node_type=topology_facts.node_type,
             content_hash=parts.content_hash,
             image_tag=image_tag,
             original_file_path=facts.file_path,
@@ -576,7 +589,9 @@ def parse_manifest(
             compiled_hash=parts.compiled_hash,
             hashed_config=parts.hashed_config,
             code_unit_ids=sorted(parts.units),
-            timeout_seconds=task_timeout,
+            timeout_seconds=topology_facts.timeout_seconds,
+            memory_bytes=topology_facts.memory_bytes,
+            cpu_millicores=topology_facts.cpu_millicores,
             declared_columns=len(node.get("columns") or {}),
             contract=NodeContract(
                 family=ContractFamily.DBT,

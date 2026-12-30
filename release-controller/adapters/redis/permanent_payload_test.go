@@ -22,6 +22,7 @@ func TestHandlers_UndecodablePayloadIsPermanent(t *testing.T) {
 		"seed_build_completed":  newSeedBuildCompletedHandler(nil, logger),
 		"compile_completed":     newCompileCompletedHandler(nil, logger),
 		"table_check_completed": newTableCheckCompletedHandler(nil, logger),
+		"max_job_size_told":     newMaxJobSizeToldHandler(nil),
 	}
 	messages := map[string]goredis.XMessage{
 		"missing payload": {ID: "1-0", Values: map[string]any{}},

@@ -20,14 +20,16 @@ import (
 // intents with the last number each worker was given and where each file a
 // Run's recipe names is kept, the Job capacity each worker offered, the
 // tenant of each release check whose leg result was emitted, each worker's
-// check results, and the requests that a worker run its checks again.
+// check results, the requests that a worker run its checks again, and the
+// maximum Job size each worker told.
 var RequiredColumns = []string{"deployments.facts", "deployments.attempt", "deployments.last_report", "deployments.run_id",
 	"deployments.tenant_id", "cancelled_runs.run_id", "worker_connections.epoch", "worker_connections.takeovers",
 	"worker_connections.version", "worker_connections.clock_offset_seconds", "worker_connections.renewed_at",
 	"worker_removals.worker_id", "worker_disconnects.reason", "worker_refusals.rule", "worker_offline_spells.upper_bound",
 	"deployments.worker_id", "deployments.start_by", "deployments.exit_ending", "deployments.exit_digest",
 	"worker_connections.last_intent", "worker_intents.number", "worker_intents.files", "worker_connections.job_capacity",
-	"validation_aggregates.tenant_id", "worker_connections.checks", "worker_check_requests.requested_at"}
+	"validation_aggregates.tenant_id", "worker_connections.checks", "worker_check_requests.requested_at",
+	"worker_connections.max_job_sizes"}
 
 // ErrSchemaNotReady reports an execution database that lacks a column the
 // running code reads.

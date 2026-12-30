@@ -127,11 +127,11 @@ func withPrep(r recipe.Recipe) recipe.Recipe {
 func TestTheLongestDeadlineCountsTheWaitForAMachine(t *testing.T) {
 	r := dbtTask()
 	r.Job.MachineTimeoutSeconds, r.Job.DeadlineSeconds = 86400, 612000
-	refusal, _ := workerRules.Check(r)
+	refusal, _ := workerRules.Check(r, pkgmodel.MaxJobSizes{})
 	assert.NotEqual(t, pkgmodel.WorkerRefusalDeadlineOverCap, refusal.Rule, "exactly the longest")
 
 	r.Job.MachineTimeoutSeconds++
-	refusal, refused := workerRules.Check(r)
+	refusal, refused := workerRules.Check(r, pkgmodel.MaxJobSizes{})
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalDeadlineOverCap, refusal.Rule)
 	assert.Equal(t, "the Job's deadline of 698401 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)", refusal.Text)

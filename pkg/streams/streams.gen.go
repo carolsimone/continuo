@@ -30,6 +30,8 @@ const (
 	TableCheckRequestedV1 = "table.check.requested:v1"
 	// TableCheckCompletedV1 — aggregated table check result from execution-controller back to release-controller, with each project's answer (which of its tables production holds). Carries the event envelope, naming the tenant the leg runs for.
 	TableCheckCompletedV1 = "table.check.completed:v1"
+	// WorkerMaxJobSizeToldV1 — The maximum Job size an admin set in the tenant's worker's settings (worker.maxJobSize), the most memory and CPU a team may ask for one of its nodes, for every project and for one project. execution-controller writes it each time the worker tells it, when it connects and when it changes, in the transaction that stores it. release-controller keeps the latest of each tenant, by the time it was told, and rejects a release whose nodes ask for more. Carries the event envelope, naming the worker's tenant.
+	WorkerMaxJobSizeToldV1 = "worker.max_job_size.told:v1"
 	// SeedBuildRequestedV1 — release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs, each with the roles of the seed's project (project_name), or the releasing project's verify role in a fix's release check. Carries the event envelope, naming the tenant the leg runs for.
 	SeedBuildRequestedV1 = "seed.build.requested:v1"
 	// SeedBuildCompletedV1 — aggregated candidate seed-build result from execution-controller back to release-controller. Carries the event envelope, naming the tenant the leg runs for.
@@ -84,6 +86,8 @@ const (
 	ExecutionControllerTableCheckRequested = "execution-controller-table-check-requested"
 	// ReleaseControllerTableCheckCompleted — release-controller consumer group on table.check.completed:v1.
 	ReleaseControllerTableCheckCompleted = "release-controller-table-check-completed"
+	// ReleaseControllerWorkerMaxJobSizeTold — release-controller consumer group on worker.max_job_size.told:v1.
+	ReleaseControllerWorkerMaxJobSizeTold = "release-controller-worker-max-job-size-told"
 	// ExecutionControllerSeedBuildRequested — execution-controller consumer group on seed.build.requested:v1.
 	ExecutionControllerSeedBuildRequested = "execution-controller-seed-build-requested"
 	// ReleaseControllerSeedBuildCompleted — release-controller consumer group on seed.build.completed:v1.
@@ -134,6 +138,7 @@ var All = []string{
 	ValidationResultV1,
 	TableCheckRequestedV1,
 	TableCheckCompletedV1,
+	WorkerMaxJobSizeToldV1,
 	SeedBuildRequestedV1,
 	SeedBuildCompletedV1,
 	CompileRequestedV1,
@@ -164,6 +169,7 @@ var Groups = map[string][]string{
 	ValidationResultV1:      {ReleaseControllerValidationResult, ExecutionControllerValidationResultTeardown},
 	TableCheckRequestedV1:   {ExecutionControllerTableCheckRequested},
 	TableCheckCompletedV1:   {ReleaseControllerTableCheckCompleted},
+	WorkerMaxJobSizeToldV1:  {ReleaseControllerWorkerMaxJobSizeTold},
 	SeedBuildRequestedV1:    {ExecutionControllerSeedBuildRequested},
 	SeedBuildCompletedV1:    {ReleaseControllerSeedBuildCompleted},
 	CompileRequestedV1:      {ExecutionControllerCompileRequested},

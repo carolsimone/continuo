@@ -74,6 +74,7 @@ func (h *SeedBuildRequestedHandler) Handle(
 			ChangedByFix:     s.ChangedByFix,
 			SourceOverlayURI: overlayOf(s, evt.SourceOverlayURI),
 			DependentsCheck:  s.DependentsCheck,
+			Asked:            s.Asked,
 			// Seed-build tasks have no SQL URI, upstreams, validation op, or prod schema.
 		}
 		var procID *uuid.UUID

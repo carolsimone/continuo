@@ -28,6 +28,7 @@ export function versionText(version: string): string {
 // CHECK_LABELS name each check of the worker_check vocabulary for a person.
 const CHECK_LABELS: Record<WorkerCheck, string> = {
   pause: 'Pause switch',
+  max_job_size: 'Maximum Job size',
   kubernetes_permissions: 'Kubernetes permissions',
   images: 'Images',
   warehouse: 'Warehouse logins',
@@ -52,7 +53,7 @@ const START_UP_CHECKS: ReadonlySet<string> = new Set<WorkerCheck>(['kubernetes_p
 
 // WATCHED_CHECKS are the checks the worker watches rather than runs: they
 // have no time of a last run.
-const WATCHED_CHECKS: ReadonlySet<string> = new Set<WorkerCheck>(['pause', 'policy_file', 'clock']);
+const WATCHED_CHECKS: ReadonlySet<string> = new Set<WorkerCheck>(['pause', 'max_job_size', 'policy_file', 'clock']);
 
 // checkState is the word a check's result shows: off (the worker's settings
 // switch it off), running, passed, failed or not run yet (a check that failed
@@ -66,8 +67,8 @@ export function checkState(c: { passed: boolean; running: boolean; checked_at: s
 }
 
 // isWatched reports whether the worker watches a check rather than runs it:
-// the pause switch, the policy file and the clock, which have no time of a
-// last run.
+// the pause switch, the maximum Job size, the policy file and the clock, which
+// have no time of a last run.
 export function isWatched(check: string): boolean {
   return WATCHED_CHECKS.has(check);
 }

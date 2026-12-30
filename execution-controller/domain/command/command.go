@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 )
 
@@ -46,6 +47,10 @@ type DeployTask struct {
 	// TimeoutSeconds is how long the attempt's container may run once its
 	// Job has started its pod.
 	TimeoutSeconds int64
+	// Asked is the memory and the CPU the node's contract asks for its Jobs,
+	// each of which the worker puts in the place of the one of the Job's size
+	// group; a field it does not ask for is 0.
+	Asked pkgmodel.JobAmounts
 	// ContentHash is the node's content hash as the release recorded it; a
 	// python node's pod receives it as CONTENT_HASH to check its image
 	// against. Empty when the dispatch carries none.
@@ -151,6 +156,9 @@ type ValidationDeployTask struct {
 	// Tables are the tables a table check asks production about, each
 	// "<schema>.<table>"; empty for every other leg.
 	Tables []string
+	// Asked is the memory and the CPU the seed's contract asks for its Jobs,
+	// which its build gets as its load in a run does; zero for every other leg.
+	Asked pkgmodel.JobAmounts
 }
 
 func (ValidationDeployTask) isCommand() {}
@@ -213,6 +221,7 @@ func (c DeployTask) ToJobSpec() deploy.JobSpec {
 		Operation:       c.Operation,
 		Attempt:         c.Attempt,
 		TimeoutSeconds:  c.TimeoutSeconds,
+		Asked:           c.Asked,
 		ContentHash:     c.ContentHash,
 		DependentsCheck: c.DependentsCheck,
 
@@ -252,5 +261,6 @@ func (c ValidationDeployTask) ToValidationJobSpec() deploy.ValidationJobSpec {
 		SourceOverlayURI:     c.SourceOverlayURI,
 		DependentsCheck:      c.DependentsCheck,
 		Tables:               c.Tables,
+		Asked:                c.Asked,
 	}
 }

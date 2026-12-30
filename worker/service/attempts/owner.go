@@ -150,9 +150,10 @@ type Owner struct {
 	rules rules.Rules
 	// policy is the customer's policy file every Run's recipe must also pass.
 	policy ports.Policy
-	// pause is the customer's pause switch: while it is on, every new Run is
-	// refused not_ready.
-	pause ports.Pause
+	// settings are the customer's pause switch and the most memory and CPU a
+	// team may ask for one of its nodes: while the switch is on, or the worker
+	// cannot tell either, every new Run is refused not_ready.
+	settings ports.Settings
 	// record writes the local record (local_record.go); logger by default.
 	record *slog.Logger
 	// refusals counts every Run the owner refuses, by its rule.
@@ -304,12 +305,16 @@ func WithRules(r rules.Rules) Option { return func(o *Owner) { o.rules = r } }
 // refuses every such Run not_ready.
 func WithPolicy(p ports.Policy) Option { return func(o *Owner) { o.policy = p } }
 
-// WithPause refuses every Run that is not sent again as not_ready, naming the
-// pause, while p says the customer paused the worker or the worker cannot
-// tell whether they did. The Jobs the owner follows run on, and Stops,
-// StopRuns and Claims are acted on as usual. Without it the owner is never
-// paused.
-func WithPause(p ports.Pause) Option { return func(o *Owner) { o.pause = p } }
+// WithSettings judges every Run that is not sent again by s, all of it by the
+// same version of the settings ConfigMap. While s says the customer paused the
+// worker, or the worker cannot tell whether they did, the Run is refused
+// not_ready, naming the pause; the Jobs the owner follows run on, and Stops,
+// StopRuns and Claims are acted on as usual. A Run whose node asks for more than
+// the maximum Job size of its project is refused (rules.Rules.Check,
+// job_size_over_maximum), and while the worker cannot tell the maximum every Run
+// is refused not_ready, naming the check. Without it the owner is never paused
+// and no size is over the maximum.
+func WithSettings(s ports.Settings) Option { return func(o *Owner) { o.settings = s } }
 
 // WithRecord writes the local record (local_record.go), the line of every
 // recipe received and every decision taken on one, with l, each line at its
@@ -350,7 +355,7 @@ func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals 
 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
-	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, pause: notPaused{}, live: noLiveOutput{}, numbers: noLiveNumbers{},
+	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{}, policy: noPolicy{}, settings: noSettings{}, live: noLiveOutput{}, numbers: noLiveNumbers{},
 		copies: noLogCopies{}, bucket: noCheck{pkgmodel.WorkerCheckLogBucket}, folder: noCheck{pkgmodel.WorkerCheckFileFolder}, startUp: noStartUpChecks{}, export: noSpanExport{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]pendingClaim{}, fenced: map[string]time.Time{}}
@@ -386,11 +391,12 @@ func (noPolicy) Current() (policy.File, error) {
 
 func (noPolicy) Changed() <-chan struct{} { return nil }
 
-// notPaused is the pause switch of an owner given none: it is never on.
-type notPaused struct{}
+// noSettings are the settings of an owner given none: it is never paused, and
+// its maximum Job size bounds nothing.
+type noSettings struct{}
 
-func (notPaused) Paused() error            { return nil }
-func (notPaused) Changed() <-chan struct{} { return nil }
+func (noSettings) Current() ports.CurrentSettings { return ports.CurrentSettings{} }
+func (noSettings) Changed() <-chan struct{}       { return nil }
 
 // noLogCopies is the bucket logs service of an owner given none: it follows
 // no log, so its records carry nothing of any log.
@@ -780,8 +786,10 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	}
 	// The customer's pause is named before the clock and every other check,
 	// as the connector names it first (checks.Judge): the customer decided
-	// that the worker takes no new Run.
-	pause := checks.Pause(o.pause.Paused())
+	// that the worker takes no new Run. The settings are read once, so the pause
+	// and the maximum Job size below are of the same version of them.
+	settings := o.settings.Current()
+	pause := checks.Pause(settings.PauseProblem)
 	if !pause.Passed {
 		o.refuseNotReady(recordLog, number, run, pause)
 		return
@@ -797,7 +805,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// checks.Blocker names), with the pause first and the clock last, which are
 	// refused above: while the worker is not paused and its clock is within its
 	// limit, a not_ready refusal names the check the worker reports failed.
-	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), o.folder.Result(), checks.PolicyFile(missing)); blocked {
+	if blocker, blocked := checks.Blocker(o.startUp.Board(), o.bucket.Result(), o.folder.Result(), checks.PolicyFile(missing), checks.MaxJobSize(settings.MaxJobSizeProblem)); blocked {
 		o.refuseNotReady(recordLog, number, run, blocker)
 		return
 	}
@@ -818,7 +826,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// The rules judge every recipe the worker may create a Job from; a Run of
 	// another attempt that names a Job the worker holds is judged like any
 	// other.
-	if refusal, refused := o.rules.Check(run.Recipe); refused {
+	if refusal, refused := o.rules.Check(run.Recipe, settings.MaxJobSizes); refused {
 		recordLog.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
 		o.noJob(run.TaskAttempt, attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: refusal.Rule, PlatformText: refusal.Sentence()})

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/topologyartifact"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
@@ -130,6 +131,7 @@ func artifactOf(doc topologyartifact.Document) ports.TopologyArtifact {
 			SecretRef:          n.SecretRef,
 			ScheduleName:       n.Schedule,
 			TimeoutSeconds:     timeout,
+			Asked:              model.JobAmounts{MemoryBytes: n.MemoryBytes, CPUMillicores: n.CPUMillicores},
 			UpstreamUniqueIDs:  append([]string(nil), n.UpstreamUniqueIDs...),
 		})
 	}

@@ -222,6 +222,7 @@ consumer groups (`component`: `group`).
 | `validation.result:v1` | execution-controller | release-controller: `release-controller-validation-result`; execution-controller: `execution-controller-validation-result-teardown` |
 | `table.check.requested:v1` | release-controller | execution-controller: `execution-controller-table-check-requested` |
 | `table.check.completed:v1` | execution-controller | release-controller: `release-controller-table-check-completed` |
+| `worker.max_job_size.told:v1` | execution-controller | release-controller: `release-controller-worker-max-job-size-told` |
 | `seed.build.requested:v1` | release-controller | execution-controller: `execution-controller-seed-build-requested` |
 | `seed.build.completed:v1` | execution-controller | release-controller: `release-controller-seed-build-completed` |
 | `compile.requested:v1` | release-controller | execution-controller: `execution-controller-compile-requested` |
@@ -293,19 +294,20 @@ The vocabularies that carry a failure or the status of an attempt are:
   candidate release's or a fix's release check short of promotion.
   It travels as `reason`
   on `release.rejected:v1` and as the check's stored fail reason.
-  Of its nineteen
+  Of its twenty
   values, six are healable — `compile_failed`, `seed_build_failed`, `validation_failed`,
   `duplicate_table`, `invalid_sql`, `unqualified_reference` — and those are
   exactly the rejections the remediation classifier turns into a heal trigger
   and that release-controller's retry endpoint accepts.
-  The other thirteen —
+  The other fourteen —
   `parse_rehearsal_failed`, `artifact_upload_failed`, `invalid_contract`, `invalid_artifact`,
   `internal_error`, `unbuildable_cross_project_upstream`,
   `nothing_to_validate`, `upgrade_interrupted`, `upstream_build_from_prod_failed`,
   `production_tables_not_checked` (the table check could not learn which tables production holds, so the check could not plan its candidate build),
   `candidate_schema_not_created` (no node of the leg ran, since the warehouse refused the candidate schema),
   `recipe_refused` (the worker refused a Job of the leg by a rule of its own settings, such as a secret role the project does not map),
-  `job_out_of_memory` (a Job of the leg was killed at its memory limit) — are refused as not healable, since a retry of one
+  `job_out_of_memory` (a Job of the leg was killed at its memory limit),
+  `job_size_over_maximum` (a node of the releasing project asks for more memory or CPU than the maximum Job size an admin set for the project) — are refused as not healable, since a retry of one
   would spend a round for nothing, and remediation's binding drops a
   rejection of any of them before it reads a node.
 
@@ -594,15 +596,17 @@ stream:
   read as `worker_not_ready`, `infra`, or as stopped when a stop was asked
   for), `not_ready` (one of the worker's checks keeps it from work: a
   start-up check that failed before every start-up check had passed at
-  once since the worker started, its customer's bucket, its file folder or
-  its policy file, the text naming the `worker_check`, read as
+  once since the worker started, its customer's bucket, its file folder,
+  its policy file or the maximum Job size it cannot tell, the text naming the `worker_check`, read as
   `worker_not_ready`, `infra`, or as stopped when a stop was asked for),
   `image_without_digest` (an image of the recipe is named by no
   sha256 digest), `image_not_allowed` (an image of the recipe lies under none
   of the repositories the worker's settings allow), `deadline_over_cap` (the
-  recipe's deadline, its machine timeout included, is over the worker's maximum), `unknown_secret_role` (a
+  recipe's deadline, its machine timeout included, is over the worker's maximum),
+  `job_size_over_maximum` (the recipe's node asks for more memory or CPU than
+  the maximum Job size of its project), `unknown_secret_role` (a
   container names a secret role the worker's settings map to no Secret for
-  the recipe's project), these four read as
+  the recipe's project), these five read as
   `recipe_refused`, `invalid`; `stamp_mismatch` (an input a container with a secret role reads does not
   match the stamp the worker made of it when a Job of its cluster staged it
   out: a required one refuses the attempt, read as `recipe_refused`,
@@ -626,8 +630,9 @@ stream:
   worker from work until every one has passed at once since it started, and
   `pause` (the customer's pause switch, listed first), `log_bucket`,
   `file_folder` (the worker's file folder is nearly full; "File folder" in
-  `components/worker.md`), `policy_file` and `clock`, which keep it from
-  work whenever they fail, and `node_telemetry` (the worker can take node
+  `components/worker.md`), `policy_file`, `max_job_size` (the worker can read
+  the maximum Job size; "The maximum Job size" in `components/worker.md`) and
+  `clock`, which keep it from work whenever they fail, and `node_telemetry` (the worker can take node
   telemetry; "Telemetry port" in `components/worker.md`), which never keeps
   it from work;
   declaration order is the order the worker lists them in and
@@ -1043,16 +1048,17 @@ failure of a fix's release check never rides this stream, whatever caused it —
 its only announcement is `release_check.finished:v1` (below).
 The payload always carries
 `release_id` and `reason`; every shape but `validation` also carries `error_detail`.
-Every shape but `unbuildable_cross_project_upstream` and the table check's
+Every shape but `unbuildable_cross_project_upstream`, `job_size_over_maximum` and the table check's
 additionally carries `repo`, `commit_sha`, `code_bundle_uri`, `failing_nodes`, and `per_node[]`
 (each entry: `node_id`, `status`, `dbt_log_uri`, optional `run_results_uri`);
 `unbuildable_cross_project_upstream`'s payload is the narrower `{release_id, reason, error_detail}`
-alone, and the table check's (`production_tables_not_checked`, or `recipe_refused`
+alone, `job_size_over_maximum`'s is `{release_id, reason, error_detail, failing_nodes, repo,
+commit_sha, code_bundle_uri}`, naming every node over the maximum, and the table check's (`production_tables_not_checked`, or `recipe_refused`
 when the worker refused a table check Job's recipe, or `job_out_of_memory` when one
 was killed at its memory limit) is `{release_id, stage,
 reason, error_detail, repo, commit_sha, code_bundle_uri}`, naming no node.
 `stage` (`parse` | `compile` | `table_check` | `seed_build` | `validation`) travels on every one of those
-but `duplicate_table`, which is otherwise full-shaped.
+but `job_size_over_maximum` and `duplicate_table`, the last otherwise full-shaped.
 Parse entries carry
 `kind`, `detail`, `file_path`, `project`, and `node_type` in place of
 `dbt_log_uri`/`run_results_uri` — the parser's own detail is inline on the
@@ -1131,7 +1137,7 @@ vocabulary's `healable` flag (`compile_failed`, `seed_build_failed`,
 `unbuildable_cross_project_upstream`, `nothing_to_validate`,
 `upgrade_interrupted`, `upstream_build_from_prod_failed`,
 `production_tables_not_checked`, `candidate_schema_not_created`,
-`recipe_refused` and `job_out_of_memory`, is refused here as not healable), it has
+`recipe_refused`, `job_out_of_memory` and `job_size_over_maximum`, is refused here as not healable), it has
 a stored rejection payload at all (every reason's rejection handler stores
 one regardless of whether that reason later turns out to be healable), its round is below the cap
 (`MaxRounds = 3`), and agent-remediation's `ListFixes` reports
@@ -1385,12 +1391,31 @@ limit.
 See `docs/arch/components/release-controller.md` ("The table check") and
 `docs/arch/components/execution-controller.md` ("The table check").
 
+**`worker.max_job_size.told:v1`** — the maximum Job size a tenant's worker told,
+from execution-controller to release-controller.
+It carries the shared event envelope, whose `tenant_id` is the worker's, beside a
+JSON `payload` of `{told_at, max_job_sizes}` (`pkg/events.MaxJobSizeTold`, pinned
+by `TestMaxJobSizeTold_GoldenEntryRoundTrips` in `pkg/events`).
+`max_job_sizes` is `{default, projects}`: `default` holds for every project, and
+`projects` maps a project's name to its own, where an amount it leaves out is the
+default's.
+Each is an object of `memory_bytes` (bytes) and `cpu_millicores` (thousandths of a
+core), an amount that is not set left out.
+`told_at` is when execution-controller stored it, on its database's clock, and is
+later than that of every event of the same worker before it.
+execution-controller writes one each time the worker connects and each time the
+setting changes, so an event can repeat the maximum of the one before.
+release-controller (group `release-controller-worker-max-job-size-told`) keeps the
+one with the latest `told_at` per tenant, so events may arrive in any order, and
+rejects a release whose own project's nodes ask for more (`job_size_over_maximum`).
+
 **`seed.build.requested:v1`** and **`seed.build.completed:v1`** — the seed-build
 leg of a candidate release, between release-controller and execution-controller.
 Each `seeds` entry of `seed.build.requested:v1` is `{unique_id, project_name,
 node_type, schema_name, table_name, image_tag}`, with `image_digest` when the
-seed's image has one (the seed-build Job then runs the team image by it), and,
-on a seed whose release
+seed's image has one (the seed-build Job then runs the team image by it), with
+`memory_bytes` and `cpu_millicores` when the seed asks for them (as
+`task.dispatch:v1` carries them), and, on a seed whose release
 notice predicts a load that creates its table again and is not refused, `dependents_check`
 in the shape `task.dispatch:v1` carries it; execution-controller runs it in the
 seed-build pod against the seed's production relation, always in `report`
@@ -1460,7 +1485,7 @@ travels as separate stream fields (`event_id`, `tenant_id`, `occurred_at`,
 `producer` `run-controller`, `schema_version` 1) beside a JSON `payload` of `{run_id,
 task_id, attempt, known_status, schedule_name, node_key, project_name,
 schema_name, table_name, node_type, operation, image_tag, image_digest, secret_ref,
-job_name, timeout_seconds, content_hash, plan_reason, dependents_check,
+job_name, timeout_seconds, memory_bytes, cpu_millicores, content_hash, plan_reason, dependents_check,
 overrides_full_refresh_setting, release_id, task_ready_at, dispatched_at}`
 (`pkg/events.TaskDispatch`, pinned by
 `pkg/events/testdata/task_dispatch_v1.json`, for a seed's load with its
@@ -1508,7 +1533,9 @@ A question about an attempt repeats the three as the first dispatch told them.
 `run-controller`'s numbering; `known_status` is `run-controller`'s view of the attempt, a value of
 the `attempt_status` vocabulary — `dispatched` until execution-controller
 acknowledged it, then `queued` or `running`; `timeout_seconds` is how long the attempt's container may run once
-its Job has started its pod; `content_hash` is the node's content hash in the
+its Job has started its pod; `memory_bytes` and `cpu_millicores` are the memory, in
+bytes, and the CPU, in thousandths of a core, the node asks for its Jobs in the
+run's release, each omitted when it asks for none; `content_hash` is the node's content hash in the
 run's release, omitted when run-controller holds none.
 A python node's pod
 receives it as `CONTENT_HASH`, and a harness that finds its image does not hash

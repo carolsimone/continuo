@@ -75,6 +75,7 @@ var legKinds = map[model.Mode]string{
 // carries the labels of the leg (app=dbt-job, mode, release-id, node-id,
 // project_name, and schema_name and table_name for a node), its start timeout
 // is the Builder's and its deadline the start timeout plus the leg's timeout;
+// a seed build names the memory and the CPU the seed asks for;
 // a leg that lays a fix's overlay over the project is marked as running a
 // fix's code (recipe.Job.Fix), and each file a Job of the worker's cluster
 // produced is named by the stamp name the worker stamped it under (the stamp
@@ -115,7 +116,7 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	}
 	r := plan.pod.recipe()
 	r.Job, err = b.withSizeAndLimits(recipe.Job{Name: params.JobName, Kind: kind, Project: params.Project, Labels: legLabels(mode, params),
-		StopOnStartError: true, Fix: params.laysFixCode()}, mode, "", 0)
+		StopOnStartError: true, Fix: params.laysFixCode(), Asked: spec.Asked}, mode, "", 0)
 	if err != nil {
 		return workerconn.RunPlan{}, err
 	}

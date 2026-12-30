@@ -3,6 +3,7 @@ package topology_test
 import (
 	"testing"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,6 +59,17 @@ func TestNewRelease_KeepsEachNodesImageDigest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "", rel.Nodes[0].ImageDigest)
 	assert.Equal(t, digest, rel.Nodes[1].ImageDigest)
+}
+
+// A node keeps the memory and the CPU its contract asks for.
+func TestNewRelease_KeepsTheSizeEachNodeAsksFor(t *testing.T) {
+	asked := model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 2500}
+	big := spec("stg", "orders", "dbt-model")
+	big.Asked = asked
+	rel, err := topology.NewRelease("default", "rel-1", 1, "u", "s", []topology.NodeSpec{big, spec("raw", "orders", "dbt-seed")})
+	require.NoError(t, err)
+	assert.Zero(t, rel.Nodes[0].Asked)
+	assert.Equal(t, asked, rel.Nodes[1].Asked)
 }
 
 // An upstream that names a dbt test or a node the release does not hold yields

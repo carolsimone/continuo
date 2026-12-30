@@ -121,6 +121,8 @@ func translateRunEvent(evt run.DomainEvent, msgProcID uuid.UUID) (*pkgoutbox.Ent
 			SecretRef:       e.Node.SecretRef,
 			JobName:         e.JobName,
 			TimeoutSeconds:  int64(e.Timeout / time.Second),
+			MemoryBytes:     e.Node.Asked.MemoryBytes,
+			CPUMillicores:   e.Node.Asked.CPUMillicores,
 			PlanReason:      e.Reason,
 			DependentsCheck: pkgevents.DependentsCheckOf(e.DependentsCheck),
 

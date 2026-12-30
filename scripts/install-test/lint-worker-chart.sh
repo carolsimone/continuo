@@ -216,6 +216,8 @@ refuse 'worker.kubeClientBurst (200) is below worker.kubeClientQPS (300): the bu
 refuse "/worker/jobSizes': additional properties 'seed' not allowed" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.jobSizes.seed.limits.memory=1Gi
 refuse "/worker/projectJobSizes/sales/compile/limits/memory': 'lots' does not match" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.projectJobSizes.sales.compile.limits.memory=lots
 refuse 'the compile size of project sales requests 512Mi of memory, over its limit of 256Mi' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.projectJobSizes.sales.compile.limits.memory=256Mi
+refuse "/worker/maxJobSize/projects/ml/memory': 'lots' does not match" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.maxJobSize.projects.ml.memory=lots
+refuse 'worker.maxJobSize.default sets no cpu' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.maxJobSize.default.cpu=null
 refuse "additional properties 'pki' not allowed" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.pki.existingSecret=x
 refuse "additional properties 'postgresql' not allowed" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set postgresql.enabled=false
 refuse "/worker/paused': got string, want boolean" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set-string worker.paused=yes

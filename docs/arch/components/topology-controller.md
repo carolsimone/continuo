@@ -6,7 +6,7 @@ One sentence per line, so git merges edits to different sentences.
 `topology-controller` parses each project's candidate release artifact — a dbt `manifest.json`, or a python project's `odcs-bundle.json`, one ODCS contract per node (kind `python`) — and resolves cross-project dependencies for a release.
 It consumes `release.requested:v1`, downloads the artifact named by each of the event's explicit `manifest_keys` entries (one per project; the entry's `kind` selects which parser reads it), resolves dependencies, writes the resolved candidate topology to S3 as one gzipped topology artifact per release and the stored form of every contract (a dbt node's and a Python node's) as one gzipped contract bundle per release, and announces both artifacts' URIs and SHA-256s to `release-controller` on `release.parsed:v1` (used to validate a candidate release before promotion).
 No node list and no contract travels on the stream.
-It generates the ODCS contract of every dbt model, seed and snapshot it keeps and checks it, and it checks every Python contract, with the pinned `continuo-contracts` library (0.5.0), the same code the producer CI's `continuo-contracts dbt check`, `continuo-runtime validate` and `pack` run, and both outcomes of a parse name that library's version.
+It generates the ODCS contract of every dbt model, seed and snapshot it keeps and checks it, and it checks every Python contract, with the pinned `continuo-contracts` library (0.6.0), the same code the producer CI's `continuo-contracts dbt check`, `continuo-runtime validate` and `pack` run, and both outcomes of a parse name that library's version.
 Beside each dbt manifest it also reads the `compile-extras.json` the compile Job wrote (see "Compile extras"), and it computes every dbt node's `content_hash` itself (see "Content hash").
 A dbt manifest and its compile extras sit in the folder of the tenant's projects, sealed with the tenant's key, and a Python node's validation spec sits in the tenant's `candidate-sql/` folder, sealed the same way: topology-controller opens the first and seals the second with a key derived from the install key (see "Sealed files").
 With the install's ontology switch on it also reads the manifest of kind `ontology`, fills in the stored contracts of the projects the ontology declares and checks them against it (see "Ontology").
@@ -78,7 +78,7 @@ On success: `{release_id, status: "ok", topology_uri, topology_sha256, node_coun
 `contracts_by_family` (on `ok` only) is the contract bundle's count by family, `{"dbt": n, "python": n}`, with a family that has no contract left out and `{}` for a release with none.
 The message carries no node list and no contract.
 The artifact is immutable and is the release's one topology document for its whole life: release-controller validates against it, points the live release at it on promotion, and catalog loads the same object from the URI and SHA-256 on `release.promoted:v1`.
-The artifact's document is `{schema_version, tenant_id, release_id, nodes}`, where each node has `unique_id`, `schema_name`, `table_name`, `resolved_relation_id`, `project_name`, `node_type`, `test_count`, `content_hash`, `image_tag`, `original_file_path`, `upstream_unique_ids`, `schedule`, and, when set, `secret_ref`, `timeout_seconds`, `relation_name` and `seed_columns_hash`; it holds no candidate-artifact URI.
+The artifact's document is `{schema_version, tenant_id, release_id, nodes}`, where each node has `unique_id`, `schema_name`, `table_name`, `resolved_relation_id`, `project_name`, `node_type`, `test_count`, `content_hash`, `image_tag`, `original_file_path`, `upstream_unique_ids`, `schedule`, and, when set, `secret_ref`, `timeout_seconds`, `memory_bytes`, `cpu_millicores`, `relation_name` and `seed_columns_hash`; it holds no candidate-artifact URI.
 `relation_name` is the relation a node's build writes, in its declared spelling, when it differs from `table_name` (an alias, or a versioned model's `<name>_v<version>`).
 `seed_columns_hash` is a dbt seed's column fingerprint, set when its project's compile extras name the seed (see "Compile extras").
 A versioned dbt model is one node per version: its `table_name` is `<name>.v<version>`, which is also dbt's selector of that version, so its `unique_id` is `<schema>.<name>.v<version>`, and its relation is its alias, which dbt defaults to `<name>_v<version>`.
@@ -216,7 +216,7 @@ The document is `{bundle_version: 1, project, producer: {continuo_python_runtime
   - *A valid contract* becomes a `ManifestNode` (`build_python_node` in `service/python_node_builder.py`).
     Its `kind` custom property selects `python-node` (the default), `python-csv` or `python-api`.
     `team.name` is its owner, and its `schema` object's properties are its output columns.
-    The custom properties `schedule`, `criticality`, `script`, `readQueries`, `csvSource`, `secretRef`, `timeoutMinutes`, `modeType`, `extraColumns`, `assets` and `config` set the node's other fields, and the `primaryKey` columns are a key only on an upsert node.
+    The custom properties `schedule`, `criticality`, `script`, `readQueries`, `csvSource`, `secretRef`, `timeoutMinutes`, `memory`, `cpu`, `modeType`, `extraColumns`, `assets` and `config` set the node's other fields, and the `primaryKey` columns are a key only on an upsert node.
     The node keeps its contract (`NodeContract`: family `python`, the document, the file's path and the SHA-256 of its text).
 
 The parse returns the valid nodes (each with its contract), the failed contracts (`ParsedArtifact.failed`) and the producer's provenance (`continuo_python_runtime` and `image_packages`).
@@ -231,7 +231,7 @@ A dbt test and an unknown-external table have none.
 The parser's own test pass (the `test_count` and the `dbt-test` nodes) does not read `tests_by_node`, so it counts a disabled test that `tests_by_node` leaves out.
 
 - *The run facts come from the contract.*
-  `dbt.run_facts(document)` gives the node's `table_name`, `resolved_relation` (the `physicalName`), `project_name`, `node_type` (the `kind`), `schedule_name`, `criticality`, `owner`, `original_file_path`, `materialized` and `timeout_seconds` (`node_timeout.timeout_seconds` of `timeoutMinutes`, `None` when the contract sets none).
+  `dbt.run_facts(document)` gives the node's `table_name`, `resolved_relation` (the `physicalName`), `project_name`, `node_type` (the `kind`), `schedule_name`, `criticality`, `owner`, `original_file_path`, `materialized`, `timeout_seconds` (`node_timeout.timeout_seconds` of `timeoutMinutes`, `None` when the contract sets none) and `memory_bytes` and `cpu_millicores` (`node_job_size.asked_job_size` of `memory` and `cpu`, each `None` when the contract asks for none).
   Everything else comes from the manifest: the `schema_name` (the schema the project declares, in its own spelling, which dbt builds the relation under and validation's `PROD_SCHEMA` names, while the contract's `id` and the node's `unique_id` hold it in lower case), the SQL, `raw_code`, `config`, the hash parts and `content_hash`, `hashed_config`, `code_unit_ids`, `declared_columns`, `full_refresh`, a seed's columns and the `test_count`.
   The edges come from the compiled SQL.
   The contract's `NodeContract.path` is the run facts' `original_file_path`.
@@ -408,6 +408,15 @@ An invalid value makes the contract an invalid contract (`invalid_contract`, see
 `meta` is outside `config_hash`, so declaring or changing a timeout never changes a node's `content_hash`.
 Once the release is promoted, `run-controller` sends the timeout with every dispatch of a task at the node (a node that declares none gets the install's `TASK_TIMEOUT_SECONDS`), and the task's Job runs it at most: its pod's deadline, which the recipe execution-controller writes carries, is the start timeout plus that timeout, counted from the moment the pod has a machine (see `components/execution-controller.md`, "Recipes").
 
+**Memory and CPU.**
+A node's team may ask for more memory or CPU for the node's Jobs than its size group gives, and the topology carries what it asks for as `memory_bytes` and `cpu_millicores` (thousandths of a core), each left out when the node asks for none.
+For a dbt model, seed or snapshot the declaration is `meta.memory` and `meta.cpu`, which dbt resolves from the project, folder and model `meta` as it does the timeout, and which the node's contract carries as the properties `memory` and `cpu`; a dbt test carries none.
+For a python node they are the optional `memory` and `cpu` custom properties of its ODCS contract.
+The `continuo-contracts` library alone reads both values (`continuo_contracts.job_size`: `memory_bytes`, `cpu_millicores`), for its contract check and for the topology (`service/node_job_size.py`), so a value that passed the check always converts: memory is a whole number of `Mi` or `Gi` from 64Mi to 1Ti, and CPU a number of cores with at most three decimals, or of thousandths of a core (`500m`), from 50m to 64 cores.
+An invalid value makes the contract an invalid contract (`invalid_contract`), naming the node and the field, and the release publishes no topology.
+Like a timeout, neither is part of a node's `content_hash`, so a release that changes nothing else is promoted with no validation.
+topology-controller does not compare them with the maximum Job size, which release-controller does right after the parse (see "Processing" in `components/release-controller.md`).
+
 `release-controller` diffs `content_hash` against the live release to derive the changed-node set for the validation gate, detecting model SQL, seed CSV, snapshot, compiled SQL, macro, function, unit test, project hook and config changes uniformly — a macro edit, a `var()` that changes the compiled SQL or a config change re-validates every node that depends on it even when those nodes' own `.sql` is untouched.
 
 topology-controller writes no SQL for validation.
@@ -429,7 +438,7 @@ An S3 connection error or 5xx during any upload pauses the consumer and retries 
 The document is `{contract_version, release_id, nodes, shared_code, tests, provenance}`; `dbt-test` nodes and `unknown-external` nodes are excluded from `nodes` — a test is never a fix target and, having no relation of its own, is never read as source by the remediation LLM either, and an `unknown-external` node has no code of continuo's to read.
 For every other node, `nodes` is keyed by the same `schema_name.table_name` unique_id and carries, per node, `runtime` (`"dbt"` or `"python"`), `raw_code`, `compiled_code` (the node's compiled SQL as dbt wrote it — empty for a python node, which has no compiled SQL), the node's resolved `config`, the four hash parts (`source_hash`, `shared_code_hash`, `config_hash`, `compiled_hash`, the last `""` for a seed and a python node), `content_hash`, and `code_unit_ids` (every shared-code unit the node's shared part folds).
 A dbt node also carries `hashed_config`, the dict its config part hashes.
-For a dbt node, `raw_code` is dbt's own pre-compilation source; for a python node it is a deterministic pretty-printed JSON dump of the parsed contract entry (hash fields and `timeout_minutes` excluded; `script` and `secret_ref` included when set, and `mode_type`, `primary_key` and `assets` when they differ from the default) — the node's script itself never reaches topology-controller, so this entry is what the code bundle, and the remediation LLM reading it, see as the node's source.
+For a dbt node, `raw_code` is dbt's own pre-compilation source; for a python node it is a deterministic pretty-printed JSON dump of the parsed contract entry (hash fields, `timeout_minutes`, `memory` and `cpu` excluded; `script` and `secret_ref` included when set, and `mode_type`, `primary_key` and `assets` when they differ from the default) — the node's script itself never reaches topology-controller, so this entry is what the code bundle, and the remediation LLM reading it, see as the node's source.
 A python node also carries `projection`, the pretty-printed JSON of the code projection its config part hashes.
 `shared_code` maps each folded unit id to `{source, checksum, depends_on}`: `source` is a macro's `macro_sql`, a hook's `raw_code`, a function's canonical body record, a unit test's JSON or the flags block's canonical JSON; `checksum` is the unit's digest; `depends_on` lists only the folded macros it runs directly. dbt's built-in macros are never in it.
 A Python bundle carries no shared-code units, so a python-only release contributes nothing to this map.
@@ -636,7 +645,7 @@ Pass 4 — Upload each python node's validation spec to S3, and shape the topolo
     → upload connection error or 5xx: the error propagates, the message is not ACKed, the consumer
       pauses and runs it again (the release is not rejected)
     → any other upload error: publish status=failed, failure_kind=internal, failed_nodes=[], ACK
-  Shape each node as {unique_id, schema_name, table_name, resolved_relation_id, project_name, node_type, test_count, content_hash, image_tag, image_digest when set, original_file_path, upstream_unique_ids, schedule, secret_ref when set, timeout_seconds when declared, relation_name when the relation differs from table_name, seed_columns_hash when set,
+  Shape each node as {unique_id, schema_name, table_name, resolved_relation_id, project_name, node_type, test_count, content_hash, image_tag, image_digest when set, original_file_path, upstream_unique_ids, schedule, secret_ref when set, timeout_seconds when declared, memory_bytes and cpu_millicores when asked for, relation_name when the relation differs from table_name, seed_columns_hash when set,
     materialized when the dbt node has one (its config.materialized), full_refresh when a seed's
     config.full_refresh is a boolean, seed_columns when a seed's extras list its header:
     [{name, type}] in file order, type "" where column_types declares none,
