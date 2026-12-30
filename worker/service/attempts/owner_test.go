@@ -256,7 +256,7 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 		outputs = append(outputs, recipe.File{ID: out.ID, Optional: out.Optional, StampName: out.StampName, Archive: out.Archive})
 	}
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Task: task, Intent: intent, CreatedAt: time.Now(),
-		StartTimeout: time.Duration(r.Job.StartTimeoutSeconds) * time.Second, Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second,
+		Limits:           attempt.LimitsOf(r.Job),
 		StopOnStartError: r.Job.StopOnStartError, Inputs: inputs, Outputs: outputs}, live: attempt.Observation{JobPresent: true}, copied: attempt.Observation{JobPresent: true}}
 	return f.jobs[name].held.CreatedAt, false, nil
 }
@@ -475,6 +475,17 @@ func (f *fakeJobs) setCopy(name string, copied attempt.Observation) {
 // AddPod gives the Job its pod, which waits for a machine (jobstest.Cluster).
 func (f *fakeJobs) AddPod(_ testing.TB, name string) { f.set(name, waiting(), "") }
 
+// FindNoMachine writes on the Job's pod why no machine can take it
+// (jobstest.Cluster).
+func (f *fakeJobs) FindNoMachine(_ testing.TB, name, why string) {
+	obs := f.job(name).live
+	obs.Pods = slices.Clone(obs.Pods)
+	for i := range obs.Pods {
+		obs.Pods[i].NoMachineReason = why
+	}
+	f.set(name, obs, "")
+}
+
 // GiveMachine gives the Job's pod the machine, since now (jobstest.Cluster).
 func (f *fakeJobs) GiveMachine(_ testing.TB, name, machine string) {
 	f.set(name, onMachine(f.job(name).live, machine, time.Now()), "")
@@ -531,7 +542,7 @@ func (f *fakeJobs) Adopt(_ context.Context, att string, intent uint64, job proto
 	}
 	j.foreign, j.adopted = false, true
 	j.held = ports.HeldJob{Name: job.Name, Attempt: att, Run: j.labels[recipe.RunLabel], Intent: intent, CreatedAt: j.held.CreatedAt,
-		StartTimeout: j.deadline, Deadline: j.deadline, StopOnStartError: true}
+		Limits: attempt.Limits{Start: j.deadline, Deadline: j.deadline}, StopOnStartError: true}
 	return j.held, true, nil
 }
 
@@ -660,7 +671,7 @@ const continuoDbtImage = "ghcr.io/carolsimone/continuo-dbt@" + teamDigest
 // images: the team image prefix acme and continuo's own repositories, the
 // tests' continuo-dbt image, the longest deadline continuo writes, and the
 // project sales's own login and CSV source, with no verify login.
-var testRules = rules.Rules{ContinuoDbt: continuoDbtImage, AllowedImages: []string{"acme", "ghcr.io/carolsimone"}, MaxDeadlineSeconds: 612000,
+var testRules = rules.Rules{ContinuoDbt: continuoDbtImage, AllowedImages: []string{"acme", "ghcr.io/carolsimone"}, MaxDeadlineSeconds: 698400,
 	SecretRoles: secretroles.Map{"sales": {Roles: map[pkgmodel.SecretRole]secretroles.Mapping{
 		pkgmodel.SecretRoleWarehouse: {Secret: "warehouse-sales"},
 		pkgmodel.SecretRoleCSVSource: {Secret: "job-s3", Keys: []secretroles.Key{{Env: "AWS_ACCESS_KEY_ID", Key: "access-key-id"}}},
@@ -846,6 +857,7 @@ func onMachine(obs attempt.Observation, machine string, at time.Time) attempt.Ob
 	obs.Pods = slices.Clone(obs.Pods)
 	for i := range obs.Pods {
 		obs.Pods[i].MachineName, obs.Pods[i].HasMachineAt, obs.Pods[i].ScheduledAt = machine, at, at.Truncate(time.Second)
+		obs.Pods[i].NoMachineReason = ""
 	}
 	return obs
 }
@@ -1055,7 +1067,7 @@ func TestARestartedWorkerFindsItsJobs(t *testing.T) {
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now()},
 		live: ended(0), sealed: &sealed}
 	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	r := start(t, jobs)
 
 	r.owner.Welcomed(2)
@@ -1181,7 +1193,7 @@ func TestTheRecordWaitsForTheOutputsAndSaysWhatBecameOfThem(t *testing.T) {
 func TestARestartedWorkerKnowsTheOutputsOfAJob(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour, Outputs: []recipe.File{{ID: "manifest"}}}, live: endedWithStageOut(true)}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}, Outputs: []recipe.File{{ID: "manifest"}}}, live: endedWithStageOut(true)}
 	r := start(t, jobs)
 	rec := r.nextExit(t)
 	require.Len(t, rec.Files, 1)

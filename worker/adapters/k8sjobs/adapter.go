@@ -379,7 +379,8 @@ func (j *Jobs) podsOf(ctx context.Context, name string) ([]*corev1.Pod, error) {
 // container, and the stage-out step on its own.
 func podOf(p *corev1.Pod) attempt.Pod {
 	out := attempt.Pod{Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason, Message: p.Status.Message,
-		Deleting: p.DeletionTimestamp != nil, MachineName: p.Spec.NodeName, ScheduledAt: scheduledAt(p)}
+		Deleting: p.DeletionTimestamp != nil, MachineName: p.Spec.NodeName, ScheduledAt: scheduledAt(p),
+		NoMachineReason: noMachineReason(p)}
 	inits := p.Spec.InitContainers
 	stagesOut := len(p.Spec.Containers) > 0 && p.Spec.Containers[0].Name == recipe.StageOutContainer && len(inits) > 0
 	if stagesOut {
@@ -528,8 +529,9 @@ func heldJobOf(job *batchv1.Job) ports.HeldJob {
 	h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
 	h.Inputs = decodeFiles(a[annotationInputs])
 	h.Outputs = decodeFiles(a[annotationOutputs])
-	h.StartTimeout = seconds(a[annotationStartTimeout])
-	h.Deadline = seconds(a[annotationDeadline])
+	h.Limits.Machine = seconds(a[annotationMachineTimeout])
+	h.Limits.Start = seconds(a[annotationStartTimeout])
+	h.Limits.Deadline = seconds(a[annotationDeadline])
 	h.Task = decodeTaskAttempt(a[annotationTaskAttempt])
 	if raw := a[annotationJudged]; raw != "" {
 		var jj judgedJSON
@@ -558,7 +560,8 @@ func heldJobOf(job *batchv1.Job) ports.HeldJob {
 // label, every label job names and an active deadline; then one merge patch,
 // which the API server refuses when the Job changed since the read, labels
 // the Job with the worker's id, notes the attempt, intent, the Job's deadline
-// as both its start timeout and its deadline, a stop on a start error, and
+// as both its start timeout and its deadline and no machine timeout, so both
+// count from its creation, a stop on a start error, and
 // that the worker adopted it (annotationAdopted), whose pods carry no worker
 // label, so Observe reads them live, and gives it the time-to-live of the
 // worker's own Jobs (jobTTL). A patch the API server refuses for a change

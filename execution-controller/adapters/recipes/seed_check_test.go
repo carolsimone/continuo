@@ -23,7 +23,7 @@ import (
 func TestSeedBuildPod_LoadsTheSeedWithNoRowsOnEveryEngine(t *testing.T) {
 	t.Setenv("S3_BUCKET", "")
 	for _, engine := range warehouse.Engines() {
-		b := New(commandcfg.Defaults(), 15*time.Minute, 30*time.Minute, engine)
+		b := New(commandcfg.Defaults(), Timeouts{Machine: time.Hour, Start: 15 * time.Minute, Leg: 30 * time.Minute}, engine)
 		r := legRecipeOf(t, b, seedBuildLeg, seedBuildParams())
 
 		team := r.Main()

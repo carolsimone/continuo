@@ -18,6 +18,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/registry
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/versions.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/kindnet.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tenants.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/machines.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -115,9 +116,9 @@ apply_admission_policy() {
 }
 
 # prepare_namespace makes namespace ns ready for a worker and its Jobs: the
-# namespace itself, no ResourceQuota a killed test run left behind, the Secret
-# the Job pods read their S3 keys from and the Secret of the headers the worker
-# exports its spans with. It prints each project's WORKER_SECRET_ROLES
+# namespace itself, no ResourceQuota and no cordoned machine a killed test run
+# left behind, the Secret the Job pods read their S3 keys from and the Secret of
+# the headers the worker exports its spans with. It prints each project's WORKER_SECRET_ROLES
 # (warehouse-logins.sh), whose logins and Secrets it creates there.
 prepare_namespace() {
     local ns=$1
@@ -134,11 +135,17 @@ prepare_namespace() {
         exit 1
     }
 
-    # The start-timeout and dormant-node e2e tests apply the e2e-no-pods
-    # ResourceQuota, which forbids every new pod in the namespace, and delete
-    # it when they end. Delete one a killed test run left behind, or no pod
-    # could start here, the worker's included.
+    # The dormant-node e2e test applies the e2e-no-pods ResourceQuota, which
+    # forbids every new pod in the namespace, and deletes it when it ends; the
+    # machine-timeout and node-deadline ones cordon the machines, so none takes
+    # a new pod, and uncordon them. Undo what a killed test run left behind, or
+    # no pod could start here, the worker's included. A machine the suite did not
+    # cordon stays as it is.
     kubectl delete resourcequota e2e-no-pods -n "${ns}" --ignore-not-found=true >&2
+    uncordon_suite_machines >&2 || {
+        log_error "Failed to uncordon the machines"
+        exit 1
+    }
 
     # A python project's csv_source role maps the MinIO keys of this Secret; a
     # Job pod referencing a missing Secret never starts.

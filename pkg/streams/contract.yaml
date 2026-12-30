@@ -604,12 +604,15 @@ vocabularies:
       - value: create_failed
         const: CreateFailed
         description: the container runtime could not create a container (CreateContainerError); the worker deleted the Job.
+      - value: machine_timeout
+        const: MachineTimeout
+        description: the attempt's pod had no machine, or Kubernetes had created no pod for its Job, when the recipe's machine timeout expired, counted from the Job's creation; the worker deleted the Job, and the text holds Kubernetes' own reason.
       - value: start_timeout
         const: StartTimeout
-        description: no container of the pod, init or main, had started when the recipe's start timeout expired; the worker deleted the Job.
+        description: no container of the pod, init or main, had started when the recipe's start timeout expired, counted from the moment the pod got its machine (from the Job's creation in a recipe with no machine timeout); the worker deleted the Job.
       - value: deadline_exceeded
         const: DeadlineExceeded
-        description: the Job ran past the recipe's deadline and was stopped.
+        description: the pod ran past its own deadline, or the Job past its outer one, and was stopped.
       - value: name_taken
         const: NameTaken
         description: the recipe's Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt), so the worker created none.
@@ -650,7 +653,7 @@ vocabularies:
         description: an image of the recipe lies under none of the repositories the worker's settings allow (WORKER_ALLOWED_IMAGES), so the worker creates no Job.
       - value: deadline_over_cap
         const: DeadlineOverCap
-        description: the recipe gives its Job a deadline longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
+        description: the recipe gives its Job a deadline, its machine timeout included, longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
       - value: folder_refused
         const: FolderRefused
         description: a container that does not carry every secret role of a container with a role writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
@@ -1072,7 +1075,7 @@ vocabularies:
         description: the pod could not start its containers (an image pull, a missing Secret or ConfigMap, a container the runtime could not create).
       - value: timeout
         const: Timeout
-        description: the attempt ran out of time, before any container of its pod started or before it finished.
+        description: the attempt ran out of time, before its pod got a machine, before any container of its pod started or before it finished.
       - value: invalid
         const: Invalid
         description: the task as dispatched cannot produce its result; dbt found nothing to build, or the dispatch cannot run.
@@ -1145,14 +1148,18 @@ vocabularies:
         const: ImageUser
         class: start
         description: "an image of the pod names its user by name, or runs as root (user 0, or no user), so Kubernetes cannot run it as a user other than root (CreateContainerConfigError under runAsNonRoot); the image must name a user by number other than 0."
+      - value: machine_timeout
+        const: MachineTimeout
+        class: timeout
+        description: no machine had room for the attempt's Job, or Kubernetes created no pod for it, within the machine timeout (JOB_MACHINE_TIMEOUT_SECONDS), counted from the Job's creation; the message holds Kubernetes' own reason.
       - value: start_timeout
         const: StartTimeout
         class: timeout
-        description: no container of the pod, init or main, had started when the start timeout expired.
+        description: no container of the pod, init or main, had started when the start timeout (JOB_START_TIMEOUT_SECONDS) expired, counted from the moment the pod got its machine.
       - value: deadline_exceeded
         const: DeadlineExceeded
         class: timeout
-        description: the Job ran past its active deadline and Kubernetes stopped it.
+        description: the attempt ran past its deadline and Kubernetes stopped it.
       - value: dbt_nothing_to_do
         const: DbtNothingToDo
         class: invalid

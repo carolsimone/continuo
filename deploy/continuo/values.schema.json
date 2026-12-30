@@ -536,11 +536,17 @@
             }
           }
         },
+        "machineTimeoutMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "description": "How long a Job may wait for a machine, from its creation until Kubernetes gave its pod one (JOB_MACHINE_TIMEOUT_SECONDS). Past it the worker deletes the Job, and the attempt fails with machine_timeout and is not retried."
+        },
         "startTimeoutMinutes": {
           "type": "integer",
           "minimum": 1,
           "maximum": 120,
-          "description": "How long a Job's pod may take, after the Job is created, to start any container (init or main). Past it the worker deletes the Job, and the attempt fails with start_timeout."
+          "description": "How long a Job's pod may take, once Kubernetes gave it a machine, to start any container (init or main) (JOB_START_TIMEOUT_SECONDS). Past it the worker deletes the Job, and the attempt fails with start_timeout and is not retried."
         },
         "jobTTLMinutes": {
           "type": "integer",
@@ -661,8 +667,8 @@
             "maxDeadlineSeconds": {
               "type": "integer",
               "minimum": 60,
-              "maximum": 612000,
-              "description": "The longest deadline a recipe may give its Job, in seconds (WORKER_MAX_DEADLINE_SECONDS)."
+              "maximum": 698400,
+              "description": "The longest deadline a recipe may give its Job, its wait for a machine included, in seconds (WORKER_MAX_DEADLINE_SECONDS)."
             },
             "scratchSizeLimit": {
               "type": "string",

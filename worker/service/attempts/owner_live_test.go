@@ -34,7 +34,7 @@ func waitingOn(waiting string) attempt.Observation {
 // and whose live read shows live.
 func jobOne(createdAt time.Time, copied, live attempt.Observation) *fakeJob {
 	return &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: createdAt,
-		StartTimeout: 15 * time.Minute, Deadline: 75 * time.Minute, StopOnStartError: true}, live: live, copied: copied}
+		Limits: attempt.Limits{Start: 15 * time.Minute, Deadline: 75 * time.Minute}, StopOnStartError: true}, live: live, copied: copied}
 }
 
 // followed returns a fake cluster holding jobOne, created age ago, and the

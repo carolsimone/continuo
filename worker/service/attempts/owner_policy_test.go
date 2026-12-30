@@ -81,7 +81,7 @@ func TestWithNoPolicyFileEveryRunIsRefusedNotReadyUntilTheFileReads(t *testing.T
 func TestARunSentAgainIsAnsweredAsBeforeWithNoPolicyFile(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	r := start(t, jobs)
 	r.policy.Missing()
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))

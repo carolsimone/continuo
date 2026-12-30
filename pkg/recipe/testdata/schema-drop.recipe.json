@@ -8,6 +8,7 @@
       "candidate-schema": "candidate_e2e_rel_669e6eb5",
       "schema-op": "drop_schema"
     },
+    "machine_timeout_seconds": 3600,
     "start_timeout_seconds": 900,
     "deadline_seconds": 1200,
     "stop_on_start_error": true,

@@ -183,6 +183,11 @@ func (c *apiCluster) AddPod(t testing.TB, name string) {
 	c.pods[name] = addPod(t, c.f, c.job(t, name))
 }
 
+func (c *apiCluster) FindNoMachine(t testing.TB, name, why string) {
+	t.Helper()
+	c.pods[name] = findNoMachine(t, c.f, c.pods[name], why)
+}
+
 func (c *apiCluster) GiveMachine(t testing.TB, name, machine string) {
 	t.Helper()
 	c.pods[name] = giveMachine(t, c.f, c.pods[name], machine)
@@ -351,7 +356,7 @@ func TestTheWorkersJobRunsOnePodToOneCompletion(t *testing.T) {
 	assert.Equal(t, corev1.RestartPolicyNever, job.Spec.Template.Spec.RestartPolicy)
 }
 
-// An attempt the worker ends itself, here past its start timeout with no
+// An attempt the worker ends itself, here past its machine timeout with no
 // pod, sends the API server these requests: the Job's creation, one live
 // read before it judges the attempt, the note of the judgement and the
 // Delete, one live read once the watch's copy shows the Job deleting, and
@@ -364,12 +369,12 @@ func TestAnAttemptTheWorkerEndsSendsTheseRequests(t *testing.T) {
 	f.requests.reset()
 
 	r := readGoldenRecipe(t, "dbt-run")
-	r.Job.StartTimeoutSeconds = 1
+	r.Job.MachineTimeoutSeconds = 1
 	require.NoError(t, owner.Take(ctx, runOf(r)))
 	accepted := nextOut(t, owner)
 	require.NotNil(t, accepted.Progress)
 	time.Sleep(2 * time.Second)
-	// A change of the Job wakes the check that finds the start timeout
+	// A change of the Job wakes the check that finds the machine timeout
 	// passed; the test's own request is not the worker's.
 	_, err := f.admin.BatchV1().Jobs(f.settings.Namespace).Patch(ctx, r.Job.Name, types.MergePatchType,
 		[]byte(`{"metadata":{"annotations":{"test/wake":"1"}}}`), metav1.PatchOptions{})
@@ -377,7 +382,7 @@ func TestAnAttemptTheWorkerEndsSendsTheseRequests(t *testing.T) {
 
 	ended := nextOut(t, owner)
 	require.NotNil(t, ended.Exit)
-	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, ended.Exit.Ending)
+	assert.Equal(t, pkgmodel.WorkerEndingMachineTimeout, ended.Exit.Ending)
 	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 2, "list pods": 2, "patch jobs": 2, "delete jobs": 1},
 		f.requests.counted())
 }

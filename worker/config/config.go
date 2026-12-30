@@ -76,12 +76,11 @@ const (
 	MaxFileStreams     = 256
 	// LargestDeadlineCap is the largest WORKER_MAX_DEADLINE_SECONDS, the
 	// longest deadline a recipe may be allowed to give its Job, and its
-	// default: the longest a container may run (pkgconfig.MaxTaskTimeout, a
-	// node's longest timeout too) plus the longest start timeout
-	// (pkgconfig.MaxJobStartTimeout), the longest deadline
-	// execution-controller writes. smallestDeadlineCap is the smallest the
+	// default: the longest a Job of continuo's may exist
+	// (pkgconfig.MaxJobLifetime), the longest deadline a recipe of
+	// execution-controller's gives. smallestDeadlineCap is the smallest the
 	// worker accepts.
-	LargestDeadlineCap  = uint32((pkgconfig.MaxTaskTimeout + pkgconfig.MaxJobStartTimeout) / time.Second)
+	LargestDeadlineCap  = uint32(pkgconfig.MaxJobLifetime / time.Second)
 	smallestDeadlineCap = 60
 	// defaultScratchSizeLimit, MinScratchSizeLimit and MaxScratchSizeLimit
 	// are how many bytes each scratch folder of a Job may hold

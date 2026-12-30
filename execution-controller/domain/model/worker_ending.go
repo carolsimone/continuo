@@ -141,6 +141,7 @@ var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 	pkgmodel.WorkerEndingMissingConfig:   pkgmodel.FailureReasonMissingConfig,
 	pkgmodel.WorkerEndingImageUser:       pkgmodel.FailureReasonImageUser,
 	pkgmodel.WorkerEndingCreateFailed:    pkgmodel.FailureReasonCreateContainer,
+	pkgmodel.WorkerEndingMachineTimeout:  pkgmodel.FailureReasonMachineTimeout,
 	pkgmodel.WorkerEndingStartTimeout:    pkgmodel.FailureReasonStartTimeout,
 	pkgmodel.WorkerEndingNameTaken:       pkgmodel.FailureReasonJobNameCollision,
 	pkgmodel.WorkerEndingRefused:         pkgmodel.FailureReasonRecipeRefused,

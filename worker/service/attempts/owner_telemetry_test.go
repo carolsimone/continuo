@@ -50,7 +50,7 @@ func (r rig) checkShowed(t *testing.T, att string, shown func(attempt.Observatio
 // heldJob is the Job of attempt att, created at workerCreated, that shows obs.
 func heldJob(name, att string, obs attempt.Observation) *fakeJob {
 	return &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Intent: 1, CreatedAt: workerCreated,
-		StartTimeout: 15 * time.Minute, Deadline: 75 * time.Minute}, live: obs, copied: obs}
+		Limits: attempt.Limits{Start: 15 * time.Minute, Deadline: 75 * time.Minute}}, live: obs, copied: obs}
 }
 
 // The worker tells when the call that created the Job returned, on its own

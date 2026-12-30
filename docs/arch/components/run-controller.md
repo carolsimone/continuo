@@ -245,7 +245,7 @@ The planner applies the seed reload rules of that family and names the engine (`
 
 Both task settings are keys of the shared ConfigMap, rendered from the chart's `runs.taskMaxRetries` and `runs.taskTimeoutHours` (the render fails outside the ranges) and mirrored in `docker-compose.yml`.
 `run-controller` refuses to start on a value that is not a whole number in its range (`pkg/config.LoadTaskTimeout` reads the timeout, which execution-controller reads too).
-A dispatch's `timeout_seconds` is how long the attempt's container may run once its Job has started its pod; execution-controller turns it into the Job's deadline.
+A dispatch's `timeout_seconds` is how long the attempt's container may run once its Job has started its pod; execution-controller turns it into the deadline of the Job's pod.
 It is decided once, at the attempt's first dispatch, and stored with the attempt (`task_attempts.timeout_seconds`), so every later message about the attempt, a question of the attempt reconcile or a cancel sent again, carries the timeout its Job was given, whatever the node or `TASK_TIMEOUT_SECONDS` says by then.
 
 ### Startup settle

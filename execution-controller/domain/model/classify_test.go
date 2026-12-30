@@ -34,6 +34,8 @@ func TestClassify(t *testing.T) {
 			model.Verdict{Reason: pkgmodel.FailureReasonNodeLost}},
 		{"gone before it started", model.AttemptFacts{},
 			model.Verdict{Reason: pkgmodel.FailureReasonNodeLost}},
+		{"no machine within the machine timeout, as the worker's ending says", model.AttemptFacts{EndingReason: pkgmodel.FailureReasonMachineTimeout},
+			model.Verdict{Reason: pkgmodel.FailureReasonMachineTimeout}},
 		{"ended by execution-controller at the start timeout", model.AttemptFacts{Reason: pkgmodel.FailureReasonStartTimeout},
 			model.Verdict{Reason: pkgmodel.FailureReasonStartTimeout}},
 		{"a decided reason wins over what the pod showed", model.AttemptFacts{ExitCode: code(1), Reason: pkgmodel.FailureReasonImagePull},

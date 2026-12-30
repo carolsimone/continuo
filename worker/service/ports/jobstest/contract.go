@@ -20,9 +20,11 @@ import (
 // Kubernetes holds of a Job, as the Job controller and the kubelet would.
 type Cluster interface {
 	ports.Jobs
-	// AddPod gives the Job of the name its pod, which waits for a machine, and
-	// GiveMachine gives that pod the machine of the name machine.
+	// AddPod gives the Job of the name its pod, which waits for a machine,
+	// FindNoMachine writes on that pod why no machine can take it, as the
+	// scheduler does, and GiveMachine gives it the machine of the name machine.
 	AddPod(t testing.TB, name string)
+	FindNoMachine(t testing.TB, name, why string)
 	GiveMachine(t testing.TB, name, machine string)
 	// StartMain gives the Job of the name a pod whose main container runs.
 	StartMain(t testing.TB, name string)
@@ -41,8 +43,8 @@ const changeWait = 30 * time.Second
 // ports.Jobs shares: ObserveLive shows a change as soon as it is written,
 // Observe shows it once its change arrived on Changes (a Delete included),
 // Observe reads live a Job the watch's copy does not hold, and a pod has its
-// machine since the watch showed it. Each test gets a cluster of its own,
-// holding no Job.
+// machine since the watch showed it and shows until then why it has none. Each
+// test gets a cluster of its own, holding no Job.
 func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 	t.Helper()
 	ctx := context.Background()
@@ -112,12 +114,20 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		assert.NotEmpty(t, waiting.Pods[0].Name)
 		assert.Empty(t, waiting.Pods[0].MachineName, "the pod waits for a machine")
 		assert.Zero(t, waiting.Pods[0].HasMachineAt)
+		assert.Empty(t, waiting.Pods[0].NoMachineReason, "Kubernetes has not said why yet")
+
+		const why = "0/3 nodes are available: 3 Insufficient memory."
+		c.FindNoMachine(t, "job-1", why)
+		refused := ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 && o.Pods[0].NoMachineReason != "" })
+		assert.Equal(t, why, refused.Pods[0].NoMachineReason)
+		assert.Empty(t, refused.Pods[0].MachineName, "the pod still waits for a machine")
 
 		before := time.Now()
 		c.GiveMachine(t, "job-1", "machine-1")
 		placed := ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 && !o.Pods[0].HasMachineAt.IsZero() })
 		assert.Equal(t, waiting.Pods[0].Name, placed.Pods[0].Name)
 		assert.Equal(t, "machine-1", placed.Pods[0].MachineName)
+		assert.Empty(t, placed.Pods[0].NoMachineReason, "the pod has its machine")
 		assert.WithinRange(t, placed.Pods[0].HasMachineAt, before, time.Now(), "the worker's own clock, not Kubernetes' whole second")
 		assert.WithinRange(t, placed.Pods[0].ScheduledAt, before.Truncate(time.Second), time.Now(), "Kubernetes' whole second")
 		assert.Zero(t, placed.Pods[0].ScheduledAt.Nanosecond())

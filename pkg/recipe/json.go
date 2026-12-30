@@ -49,14 +49,15 @@ func fileFromJSON(f fileJSON) File {
 }
 
 type jobJSON struct {
-	Name                string            `json:"name"`
-	Kind                string            `json:"kind"`
-	Labels              map[string]string `json:"labels,omitempty"`
-	StartTimeoutSeconds uint32            `json:"start_timeout_seconds"`
-	DeadlineSeconds     uint32            `json:"deadline_seconds"`
-	StopOnStartError    bool              `json:"stop_on_start_error"`
-	Fix                 bool              `json:"fix,omitempty"`
-	Project             string            `json:"project,omitempty"`
+	Name                  string            `json:"name"`
+	Kind                  string            `json:"kind"`
+	Labels                map[string]string `json:"labels,omitempty"`
+	MachineTimeoutSeconds uint32            `json:"machine_timeout_seconds,omitempty"`
+	StartTimeoutSeconds   uint32            `json:"start_timeout_seconds"`
+	DeadlineSeconds       uint32            `json:"deadline_seconds"`
+	StopOnStartError      bool              `json:"stop_on_start_error"`
+	Fix                   bool              `json:"fix,omitempty"`
+	Project               string            `json:"project,omitempty"`
 }
 
 type containerJSON struct {
@@ -90,7 +91,7 @@ type mountJSON struct {
 func Encode(r Recipe) ([]byte, error) {
 	out := recipeJSON{Version: r.Version, Scratch: r.Scratch, Job: jobJSON{
 		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels,
-		StartTimeoutSeconds: r.Job.StartTimeoutSeconds, DeadlineSeconds: r.Job.DeadlineSeconds,
+		MachineTimeoutSeconds: r.Job.MachineTimeoutSeconds, StartTimeoutSeconds: r.Job.StartTimeoutSeconds, DeadlineSeconds: r.Job.DeadlineSeconds,
 		StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix, Project: r.Job.Project,
 	}}
 	for _, c := range r.Containers {
@@ -127,7 +128,7 @@ func Decode(raw []byte) (Recipe, error) {
 	}
 	r := Recipe{Version: in.Version, Scratch: in.Scratch, Job: Job{
 		Name: in.Job.Name, Kind: in.Job.Kind, Labels: in.Job.Labels,
-		StartTimeoutSeconds: in.Job.StartTimeoutSeconds, DeadlineSeconds: in.Job.DeadlineSeconds,
+		MachineTimeoutSeconds: in.Job.MachineTimeoutSeconds, StartTimeoutSeconds: in.Job.StartTimeoutSeconds, DeadlineSeconds: in.Job.DeadlineSeconds,
 		StopOnStartError: in.Job.StopOnStartError, Fix: in.Job.Fix, Project: in.Job.Project,
 	}}
 	for _, cj := range in.Containers {

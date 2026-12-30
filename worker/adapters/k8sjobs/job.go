@@ -77,8 +77,11 @@ type Steps struct {
 // recipe's time limits, what the worker judged before it deleted the Job to end
 // the attempt, the sealed exit record and when execution-controller stored it.
 const (
-	annotationAttempt          = "continuo-worker/attempt"
-	annotationIntent           = "continuo-worker/intent"
+	annotationAttempt = "continuo-worker/attempt"
+	annotationIntent  = "continuo-worker/intent"
+	// annotationMachineTimeout is the recipe's machine timeout; a Job whose
+	// start timeout and deadline count from its creation has no such note.
+	annotationMachineTimeout   = "continuo-worker/machine-timeout-seconds"
 	annotationStartTimeout     = "continuo-worker/start-timeout-seconds"
 	annotationDeadline         = "continuo-worker/deadline-seconds"
 	annotationStopOnStartError = "continuo-worker/stop-on-start-error"
@@ -138,9 +141,11 @@ const podTokenLifetime = time.Hour
 // JobOf returns the Job r describes for attempt, created at now for Run
 // intent intent: its labels, the worker's label and the Job network label
 // (recipe.JobNetworkLabel) on the Job and its pod, the worker's notes (the
-// project r names among them), no retry inside Kubernetes, the recipe's
-// deadline as the Job's active deadline, Kubernetes' own time-to-live a week
-// past the worker's debugging window, a pod that never restarts and runs under
+// project r names among them), no retry inside Kubernetes, the longest the Job
+// may exist, its wait for a machine included, as the Job's active deadline
+// (recipe.Job.Lifetime), Kubernetes' own time-to-live a week past the worker's
+// debugging window, a pod with the recipe's deadline as its own (podSpec), that
+// never restarts and runs under
 // the Job ServiceAccount with no token for the Kubernetes API and with
 // Kubernetes' Restricted settings, an emptyDir for each scratch folder, the pod
 // token and the address of the worker's telemetry port in the main container of
@@ -161,7 +166,8 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.
 	}
 	podLabels := maps.Clone(labels)
 	backoffLimit, ttl := int32(0), jobTTL(s)
-	deadline := int64(r.Job.DeadlineSeconds)
+	lifetime := r.Job.Lifetime()
+	deadline := int64(lifetime / time.Second)
 	annotations := map[string]string{
 		annotationAttempt:          attempt,
 		annotationIntent:           strconv.FormatUint(intent, 10),
@@ -169,13 +175,16 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.
 		annotationDeadline:         strconv.FormatUint(uint64(r.Job.DeadlineSeconds), 10),
 		annotationStopOnStartError: strconv.FormatBool(r.Job.StopOnStartError),
 	}
+	if r.Job.MachineTimeoutSeconds > 0 {
+		annotations[annotationMachineTimeout] = strconv.FormatUint(uint64(r.Job.MachineTimeoutSeconds), 10)
+	}
 	if len(r.Inputs) > 0 {
 		annotations[annotationInputs] = encodeInputs(r.Inputs)
 	}
 	if len(r.Outputs) > 0 {
 		annotations[annotationOutputs] = encodeOutputs(r.Outputs)
 	}
-	expires := now.Add(time.Duration(r.Job.DeadlineSeconds) * time.Second)
+	expires := now.Add(lifetime)
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: r.Job.Name, Namespace: s.Namespace, Labels: labels, Annotations: withProject(annotations, r),
@@ -192,11 +201,16 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.
 	}
 }
 
+// podSpec is the pod of r's Job, with links that work until expires. The
+// recipe's deadline is the pod's own active deadline, which the kubelet counts
+// from the moment the pod's machine took it: a pod that waited for its machine
+// has all of its time to start and run.
 func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) corev1.PodSpec {
 	noToken, nonRoot := false, true
-	grace := int64(workerprotocol.PodStopGrace.Seconds())
+	deadline, grace := int64(r.Job.DeadlineSeconds), int64(workerprotocol.PodStopGrace.Seconds())
 	spec := corev1.PodSpec{
 		RestartPolicy:                 corev1.RestartPolicyNever,
+		ActiveDeadlineSeconds:         &deadline,
 		TerminationGracePeriodSeconds: &grace,
 		ServiceAccountName:            s.JobServiceAccount,
 		AutomountServiceAccountToken:  &noToken,

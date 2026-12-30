@@ -53,7 +53,7 @@ const chartRelease = "continuo"
 // longestDeadline is the longest deadline, in seconds, of the golden
 // settings and of the chart values the tests render the policy with
 // (worker.recipes.maxDeadlineSeconds).
-const longestDeadline = 612000
+const longestDeadline = 698400
 
 // policyValues are the chart values the tests render the admission policy
 // with: those that give the worker the golden settings (goldenSettings).
@@ -462,22 +462,29 @@ func TestTheAdmissionPolicyRefusesAJobThatBreaksARuleWhoeverCreatesIt(t *testing
 // whose deadline is exactly that long, or a second, is admitted, and one a
 // second longer, or of no second, is refused, by the policy and by the worker
 // alike (a recipe it can follow, recipe.Check, that keeps its rules,
-// rules.Rules.Check).
+// rules.Rules.Check). A Job's deadline is the recipe's machine timeout and its
+// deadline together.
 func TestTheAdmissionPolicyAndTheWorkerAgreeOnTheDeadlines(t *testing.T) {
 	f := newPolicyFixture(t)
 	longest, err := strconv.Atoi(workerSetting(t, f.ns, "WORKER_MAX_DEADLINE_SECONDS"))
 	require.NoError(t, err)
 	require.Equal(t, longestDeadline, longest, "the chart gives the worker the longest deadline of its values")
 	worker := rules.Rules{AllowedImages: []string{"acme"}, MaxDeadlineSeconds: longestDeadline}
-	for deadline, admitted := range map[uint32]bool{1: true, longestDeadline: true, 0: false, longestDeadline + 1: false} {
-		seconds := int64(deadline)
-		job := dbtRunJob(t, f.ns, func(j *batchv1.Job) { j.Spec.ActiveDeadlineSeconds = &seconds })
+	for _, c := range []struct {
+		machine, deadline uint32
+		admitted          bool
+	}{
+		{0, 1, true}, {0, longestDeadline, true}, {0, 0, false}, {0, longestDeadline + 1, false},
+		{3600, longestDeadline - 3600, true}, {3600, longestDeadline - 3599, false},
+	} {
+		r := recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: "deadline", Kind: recipe.KindTask, MachineTimeoutSeconds: c.machine,
+			StartTimeoutSeconds: 60, DeadlineSeconds: c.deadline}, Containers: []recipe.Container{{Name: "c", Image: "acme/sales@" + digest, Profile: recipe.ProfileBase}}}
+		built := k8sjobs.JobOf(goldenSettings(t), r, "a-1", 1, time.Now())
+		job := dbtRunJob(t, f.ns, func(j *batchv1.Job) { j.Spec.ActiveDeadlineSeconds = built.Spec.ActiveDeadlineSeconds })
 		err := dryRun(f.worker, job)
-		assert.Equal(t, admitted, err == nil, "the policy and a deadline of %d seconds: %v", deadline, err)
-		r := recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: "deadline", Kind: recipe.KindTask, StartTimeoutSeconds: 60,
-			DeadlineSeconds: deadline}, Containers: []recipe.Container{{Name: "c", Image: "acme/sales@" + digest, Profile: recipe.ProfileBase}}}
+		assert.Equal(t, c.admitted, err == nil, "the policy and %+v: %v", c, err)
 		refusal, refused := worker.Check(r)
-		assert.Equal(t, admitted, r.Check() == nil && !refused, "the worker and a deadline of %d seconds: %v, %s", deadline, r.Check(), refusal.Text)
+		assert.Equal(t, c.admitted, r.Check() == nil && !refused, "the worker and %+v: %v, %s", c, r.Check(), refusal.Text)
 	}
 }
 

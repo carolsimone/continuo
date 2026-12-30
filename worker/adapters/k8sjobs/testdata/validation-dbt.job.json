@@ -18,13 +18,14 @@
       "continuo-worker/deadline-seconds": "2700",
       "continuo-worker/inputs": "[{\"id\":\"candidate\"}]",
       "continuo-worker/intent": "1041",
+      "continuo-worker/machine-timeout-seconds": "3600",
       "continuo-worker/project": "sales",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }
   },
   "spec": {
-    "activeDeadlineSeconds": 2700,
+    "activeDeadlineSeconds": 6300,
     "backoffLimit": 0,
     "template": {
       "metadata": {
@@ -120,7 +121,7 @@
             "env": [
               {
                 "name": "CONTINUO_STAGE_FILES",
-                "value": "[{\"file\":\"candidate\",\"url\":\"http://worker-files.continuo:8098/files/MzQ6dmFsaWRhdGUtc2FsZXMtZmN0LW9yZGVycy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQ5OmNhbmRpZGF0ZTU6ZmFsc2UwOjEwOjE3OTY4MTMxMDA0OnRydWUxMjpyZWwtNjY5ZTZlYjU0MTpzYWxlcy9jb21waWxlZC9tb2RlbC5zYWxlcy5mY3Rfb3JkZXJzLnNxbA.rl1r7PMbSw2M2v1uI-X0FbDpZdnrlXgfRo3vBhobeS8\",\"path\":\"/stage/candidate/compiled.sql\"}]"
+                "value": "[{\"file\":\"candidate\",\"url\":\"http://worker-files.continuo:8098/files/MzQ6dmFsaWRhdGUtc2FsZXMtZmN0LW9yZGVycy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQ5OmNhbmRpZGF0ZTU6ZmFsc2UwOjEwOjE3OTY4MTY3MDA0OnRydWUxMjpyZWwtNjY5ZTZlYjU0MTpzYWxlcy9jb21waWxlZC9tb2RlbC5zYWxlcy5mY3Rfb3JkZXJzLnNxbA.haL2foWnvVwaky2TJNYVmcF5nMqsWC_U1AQSkTTtKL8\",\"path\":\"/stage/candidate/compiled.sql\"}]"
               }
             ],
             "resources": {},
@@ -250,6 +251,7 @@
         ],
         "restartPolicy": "Never",
         "terminationGracePeriodSeconds": 30,
+        "activeDeadlineSeconds": 2700,
         "serviceAccountName": "continuo-job",
         "automountServiceAccountToken": false,
         "securityContext": {

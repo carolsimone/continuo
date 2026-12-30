@@ -17,13 +17,14 @@
       "continuo-worker/attempt": "3f9c2a7e-attempt",
       "continuo-worker/deadline-seconds": "2700",
       "continuo-worker/intent": "1041",
+      "continuo-worker/machine-timeout-seconds": "3600",
       "continuo-worker/project": "sales",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }
   },
   "spec": {
-    "activeDeadlineSeconds": 2700,
+    "activeDeadlineSeconds": 6300,
     "backoffLimit": 0,
     "template": {
       "metadata": {
@@ -195,6 +196,7 @@
         ],
         "restartPolicy": "Never",
         "terminationGracePeriodSeconds": 30,
+        "activeDeadlineSeconds": 2700,
         "serviceAccountName": "continuo-job",
         "automountServiceAccountToken": false,
         "securityContext": {

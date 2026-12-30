@@ -1,6 +1,7 @@
 package k8sjobs
 
 import (
+	"cmp"
 	"sync"
 	"time"
 
@@ -61,13 +62,34 @@ func (m *machines) of(pod *corev1.Pod) time.Time {
 	return m.since[pod.UID]
 }
 
+// noMachineReason is why pod has no machine, as its PodScheduled condition
+// says: its message, such as "0/3 nodes are available: 3 Insufficient memory.",
+// or its one-word reason when it has none; empty while Kubernetes has said
+// nothing and once the pod has its machine.
+func noMachineReason(pod *corev1.Pod) string {
+	if pod.Spec.NodeName != "" {
+		return ""
+	}
+	c, _ := podScheduled(pod)
+	return cmp.Or(c.Message, c.Reason)
+}
+
 // scheduledAt is when Kubernetes gave pod its machine, the time of its
 // PodScheduled condition, in whole seconds; zero while it has none.
 func scheduledAt(pod *corev1.Pod) time.Time {
-	for _, c := range pod.Status.Conditions {
-		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionTrue {
-			return c.LastTransitionTime.Time
-		}
+	if c, scheduled := podScheduled(pod); scheduled {
+		return c.LastTransitionTime.Time
 	}
 	return time.Time{}
+}
+
+// podScheduled returns pod's PodScheduled condition, which is empty while
+// Kubernetes set none, and whether it says that pod has a machine.
+func podScheduled(pod *corev1.Pod) (c corev1.PodCondition, scheduled bool) {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled {
+			return c, c.Status == corev1.ConditionTrue
+		}
+	}
+	return corev1.PodCondition{}, false
 }

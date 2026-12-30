@@ -24,8 +24,8 @@ import (
 // protocol's messages and service (contractDigest of pkg/proto/worker/v1) that
 // version speaks. execution-controller accepts a worker of its own minor
 // version or the one before, so during a rolling upgrade one side can run the
-// previous build: a message either side starts to send or to rely on must come
-// with a new ProtocolVersion, which refuses the older peer.
+// previous build: a message either side starts to rely on must come with a new
+// ProtocolVersion, which refuses the older peer.
 var contractDigests = map[uint32]string{
 	6: "sha256:53ef19c1d8069a851e8f04dcddda342fc0e933db66760886093039f6eb23a282",
 	7: "sha256:862799227ff0d1a8a3b300adf93dbe18f602ab23bd801730e52b44747f126a4e",
@@ -43,14 +43,19 @@ var contractDigests = map[uint32]string{
 	17: "sha256:0bf5f64a7f5826074064360e486acc4d5ea473e3fa9022b5f72011545d4aadbe",
 	18: "sha256:26fb2b6b393cc10b2078ef7ec2bd6890946eab45805eaebe3fe832cb8c935011",
 	19: "sha256:744023f4e3334caa1394663790a986282a791614d96610eb77ddadaa33e60a8b",
-	20: "sha256:f9591791b9bdafb14ec5cd10d92f5447880c0f7b4dfd5e2a18daeff2a84bb3c9",
+	// RecipeJob's machine_timeout_seconds needs no version of its own: a worker
+	// that does not know it counts the start timeout and the deadline from the
+	// Job's creation, as a recipe without it asks for.
+	20: "sha256:da7d888da9e31a624200c2d5853584725ec65428aaaa27b1c51d7f0d94d0c7ad",
 }
 
 // A change to the worker protocol's messages or service comes with a new
 // ProtocolVersion and the digest of the new contract recorded for it here.
-// The only change that keeps the version is one no side relies on yet (a
-// field written and read by no code); recording its digest under the current
-// version says so in the diff, for the reviewer to check.
+// The only change that keeps the version is one an older peer may miss: a
+// field no code reads yet, or one whose absence keeps the older behaviour, on
+// the side that sends it and on the side that does not know it. Recording its
+// digest under the current version says so in the diff, for the reviewer to
+// check.
 func TestTheWorkerContractChangesOnlyWithItsProtocolVersion(t *testing.T) {
 	got := contractDigest(workerv1.File_proto_worker_v1_worker_proto)
 	want, ok := contractDigests[workerprotocol.ProtocolVersion]
@@ -61,7 +66,7 @@ func TestTheWorkerContractChangesOnlyWithItsProtocolVersion(t *testing.T) {
 	if got != want {
 		t.Fatalf("pkg/proto/worker/v1/worker.proto changed, but ProtocolVersion is still %d: raise ProtocolVersion "+
 			"(pkg/workerprotocol/protocol.go), say in its comment why an older peer is refused, and record %d: %q in contractDigests; "+
-			"keep the version only when no side relies on the change yet, and record the new digest under it",
+			"keep the version only when an older peer that misses the change behaves as it did before, and record the new digest under it",
 			workerprotocol.ProtocolVersion, workerprotocol.ProtocolVersion+1, got)
 	}
 }

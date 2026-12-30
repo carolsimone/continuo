@@ -8,6 +8,7 @@ import (
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,8 +18,10 @@ import (
 // ending execution-controller's own watch handles, and the worker's end of an
 // attempt once its pod succeeded, with the worker's word for each.
 type endingsTable struct {
-	StartTimeoutSeconds int `json:"start_timeout_seconds"`
-	Cases               []struct {
+	MachineTimeoutSeconds uint32 `json:"machine_timeout_seconds"`
+	StartTimeoutSeconds   uint32 `json:"start_timeout_seconds"`
+	DeadlineSeconds       uint32 `json:"deadline_seconds"`
+	Cases                 []struct {
 		Name string `json:"name"`
 		Job  struct {
 			Present      bool   `json:"present"`
@@ -26,18 +29,24 @@ type endingsTable struct {
 			FailedReason string `json:"failed_reason"`
 		} `json:"job"`
 		Pods []struct {
-			Phase   string `json:"phase"`
-			Reason  string `json:"reason"`
-			Message string `json:"message"`
-			Inits   []box  `json:"inits"`
-			Main    box    `json:"main"`
+			Phase           string `json:"phase"`
+			Reason          string `json:"reason"`
+			Message         string `json:"message"`
+			NoMachineReason string `json:"no_machine_reason"`
+			// GotMachineAfterSeconds is how long after the Job's creation the
+			// pod got its machine; nil for a pod that has none.
+			GotMachineAfterSeconds *int  `json:"got_machine_after_seconds"`
+			Inits                  []box `json:"inits"`
+			Main                   box   `json:"main"`
 		} `json:"pods"`
 		// AfterDeletion is the main container as Kubernetes shows it once the
 		// worker deleted the Job of an attempt it ended itself.
-		AfterDeletion      *box   `json:"after_deletion"`
-		StartTimeoutPassed bool   `json:"start_timeout_passed"`
-		Ending             string `json:"ending"`
-		PlatformText       string `json:"platform_text"`
+		AfterDeletion *box `json:"after_deletion"`
+		// WaitedSeconds is how long after the Job's creation the worker judges
+		// an attempt that has not started; 0 for every other case.
+		WaitedSeconds int    `json:"waited_seconds"`
+		Ending        string `json:"ending"`
+		PlatformText  string `json:"platform_text"`
 	} `json:"cases"`
 }
 
@@ -70,20 +79,27 @@ func readTable(t *testing.T) endingsTable {
 
 // For every Kubernetes ending execution-controller's own watch handles, the
 // worker describes it by the table's word and text: while the pod waits, a
-// start error or the start timeout ends the attempt; once it ended, what its
+// start error, the machine timeout or the start timeout ends the attempt; once
+// it ended, what its
 // pods show, the pod's own message being the text; a Job that is gone with no
 // pod message has the worker's own sentence, and any other ending whose pod says
 // nothing has no text. An attempt the worker ended itself keeps that judgement
 // once it deleted the Job and the pod shows its container unknown.
 func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 	table := readTable(t)
-	timeout := time.Duration(table.StartTimeoutSeconds) * time.Second
+	limits := attempt.LimitsOf(recipe.Job{MachineTimeoutSeconds: table.MachineTimeoutSeconds, StartTimeoutSeconds: table.StartTimeoutSeconds,
+		DeadlineSeconds: table.DeadlineSeconds})
+	created := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	for _, c := range table.Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			o := attempt.Observation{JobPresent: c.Job.Present, JobSucceeded: c.Job.Succeeded,
 				JobFailed: c.Job.FailedReason != "", JobFailureReason: c.Job.FailedReason}
+			var reached attempt.Reached
 			for _, p := range c.Pods {
-				pod := attempt.Pod{Phase: p.Phase, Reason: p.Reason, Message: p.Message, Main: p.Main.container()}
+				pod := attempt.Pod{Phase: p.Phase, Reason: p.Reason, Message: p.Message, NoMachineReason: p.NoMachineReason, Main: p.Main.container()}
+				if after := p.GotMachineAfterSeconds; after != nil {
+					reached = attempt.Reached{HasMachine: true, MachineAt: created.Add(time.Duration(*after) * time.Second)}
+				}
 				for _, i := range p.Inits {
 					pod.Inits = append(pod.Inits, i.container())
 				}
@@ -95,8 +111,13 @@ func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 			judgedByWorker := false
 			if word, msg, ok := o.StartError(); ok {
 				ending, text, judgedByWorker = word, msg, true
-			} else if c.StartTimeoutPassed && !o.Started() {
-				ending, text, judgedByWorker = pkgmodel.WorkerEndingStartTimeout, o.StartTimeoutText(timeout), true
+			} else if c.WaitedSeconds > 0 {
+				now := created.Add(time.Duration(c.WaitedSeconds) * time.Second)
+				_, early := limits.Passed(o, reached, created, now.Add(-time.Second), time.Minute)
+				require.False(t, early, "a second earlier no limit passed")
+				judged, passed := limits.Passed(o, reached, created, now, time.Minute)
+				require.True(t, passed, "a limit passed")
+				ending, text, judgedByWorker = judged.Ending, judged.Text, true
 			} else {
 				require.True(t, o.Ended(), "the attempt ended")
 				ending, text = o.Ending(nil)

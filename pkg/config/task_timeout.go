@@ -1,11 +1,6 @@
 package config
 
-import (
-	"fmt"
-	"os"
-	"strconv"
-	"time"
-)
+import "time"
 
 // TaskTimeoutEnvKey names the task timeout: how long the container of a task
 // whose node declares no timeout may run, and how long the container of every
@@ -23,20 +18,7 @@ const (
 
 // LoadTaskTimeout reads TASK_TIMEOUT_SECONDS, a whole number of seconds from
 // MinTaskTimeout to MaxTaskTimeout; unset selects DefaultTaskTimeout. Any other
-// value is recorded on v, so the component refuses to start. The seconds are
-// compared with the range before they become a duration, so a value too large
-// for one is refused rather than wrapped into the range.
+// value is recorded on v, so the component refuses to start.
 func LoadTaskTimeout(v *Validator) time.Duration {
-	raw := os.Getenv(TaskTimeoutEnvKey)
-	if raw == "" {
-		return DefaultTaskTimeout
-	}
-	minSecs, maxSecs := int(MinTaskTimeout.Seconds()), int(MaxTaskTimeout.Seconds())
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < minSecs || n > maxSecs {
-		v.Add(fmt.Sprintf("%s (invalid value %q: expected whole seconds from %d to %d)",
-			TaskTimeoutEnvKey, raw, minSecs, maxSecs))
-		return DefaultTaskTimeout
-	}
-	return time.Duration(n) * time.Second
+	return wholeSecondsInRange(v, TaskTimeoutEnvKey, DefaultTaskTimeout, MinTaskTimeout, MaxTaskTimeout)
 }

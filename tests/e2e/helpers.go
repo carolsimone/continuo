@@ -203,7 +203,10 @@ type k8sJob struct {
 		TTLSecondsAfterFinished *int64 `json:"ttlSecondsAfterFinished"`
 		Template                struct {
 			Spec struct {
-				InitContainers []struct {
+				// ActiveDeadlineSeconds is the deadline of the Job's pod, which
+				// Kubernetes counts from the moment the pod is on a machine.
+				ActiveDeadlineSeconds *int64 `json:"activeDeadlineSeconds"`
+				InitContainers        []struct {
 					Name    string   `json:"name"`
 					Image   string   `json:"image"`
 					Command []string `json:"command"`
@@ -282,31 +285,56 @@ func kubectlApply(ctx context.Context, manifest []byte) (string, error) {
 
 // k8sPodList is the part of kubectl get pods JSON output the tests read.
 type k8sPodList struct {
-	Items []struct {
-		Metadata struct {
-			Name   string            `json:"name"`
-			Labels map[string]string `json:"labels"`
-		} `json:"metadata"`
-		Spec struct {
-			// NodeName is the machine Kubernetes gave the pod; "" until then.
-			NodeName string `json:"nodeName"`
-		} `json:"spec"`
-		Status struct {
-			Phase string `json:"phase"`
-			// StartTime is when the kubelet accepted the pod, before any of its
-			// containers started; nil until then.
-			StartTime             *time.Time           `json:"startTime"`
-			InitContainerStatuses []k8sContainerStatus `json:"initContainerStatuses"`
-			ContainerStatuses     []k8sContainerStatus `json:"containerStatuses"`
-		} `json:"status"`
-	} `json:"items"`
+	Items []k8sPod `json:"items"`
+}
+
+// k8sPod is the part of a pod the tests read.
+type k8sPod struct {
+	Metadata struct {
+		Name   string            `json:"name"`
+		Labels map[string]string `json:"labels"`
+	} `json:"metadata"`
+	Spec struct {
+		// NodeName is the machine Kubernetes gave the pod; "" until then.
+		NodeName string `json:"nodeName"`
+	} `json:"spec"`
+	Status struct {
+		Phase string `json:"phase"`
+		// Reason says why Kubernetes ended the pod, such as DeadlineExceeded;
+		// "" for a pod whose containers ended by themselves.
+		Reason     string `json:"reason"`
+		Conditions []struct {
+			Type               string    `json:"type"`
+			Status             string    `json:"status"`
+			LastTransitionTime time.Time `json:"lastTransitionTime"`
+		} `json:"conditions"`
+		// StartTime is when the kubelet accepted the pod, before any of its
+		// containers started; nil until then.
+		StartTime             *time.Time           `json:"startTime"`
+		InitContainerStatuses []k8sContainerStatus `json:"initContainerStatuses"`
+		ContainerStatuses     []k8sContainerStatus `json:"containerStatuses"`
+	} `json:"status"`
+}
+
+// onMachineSince returns when Kubernetes gave the pod a machine, or false
+// while it has none.
+func (p k8sPod) onMachineSince() (time.Time, bool) {
+	for _, c := range p.Status.Conditions {
+		if c.Type == "PodScheduled" && c.Status == "True" {
+			return c.LastTransitionTime, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // k8sContainerStatus is the part of a pod's container status the tests read:
-// when the container ran, once it has terminated.
+// whether the container runs, and when it ran, once it has terminated.
 type k8sContainerStatus struct {
 	Name  string `json:"name"`
 	State struct {
+		Running *struct {
+			StartedAt time.Time `json:"startedAt"`
+		} `json:"running"`
 		Terminated *struct {
 			StartedAt  time.Time `json:"startedAt"`
 			FinishedAt time.Time `json:"finishedAt"`
@@ -363,11 +391,21 @@ func waitForAttemptJob(t *testing.T, ctx context.Context, taskID uuid.UUID, n in
 	return job
 }
 
+// jobMachineTimeout returns the machine timeout execution-controller runs with:
+// how long a Job may wait, from its creation, until its pod has a machine. It
+// is the JOB_MACHINE_TIMEOUT_SECONDS of the execution-controller container
+// (docker-compose.yml); a container without it fails the test rather than
+// leave it to wait out the component's default.
+func jobMachineTimeout(t *testing.T, ctx context.Context) time.Duration {
+	t.Helper()
+	return containerEnvSeconds(t, ctx, executionControllerContainer, "JOB_MACHINE_TIMEOUT_SECONDS")
+}
+
 // jobStartTimeout returns the start timeout execution-controller runs with:
-// how long a Job's pod may take, after the Job is created, to start a
-// container. It is the JOB_START_TIMEOUT_SECONDS of the execution-controller
-// container (docker-compose.yml); a container without it fails the test rather
-// than leave it to wait out the component's default.
+// how long a Job's pod may take, once it has a machine, to start a container.
+// It is the JOB_START_TIMEOUT_SECONDS of the execution-controller container
+// (docker-compose.yml); a container without it fails the test rather than
+// leave it to wait out the component's default.
 func jobStartTimeout(t *testing.T, ctx context.Context) time.Duration {
 	t.Helper()
 	return containerEnvSeconds(t, ctx, executionControllerContainer, "JOB_START_TIMEOUT_SECONDS")

@@ -1556,11 +1556,11 @@ recipe_env() {
     | uv run --project scripts python -c 'import sys,yaml; d=[d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"]=="Deployment" and d["metadata"]["name"]=="worker"][0]; print("\n".join(sorted("%s=%s" % (e["name"], e.get("value","")) for e in d["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] in ("WORKER_ALLOWED_IMAGES","WORKER_MAX_DEADLINE_SECONDS","WORKER_SCRATCH_SIZE_LIMIT"))))'
 }
 got=$(recipe_env)
-[ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,docker.io/library\nWORKER_MAX_DEADLINE_SECONDS=612000\nWORKER_SCRATCH_SIZE_LIMIT=10Gi' ] \
+[ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,docker.io/library\nWORKER_MAX_DEADLINE_SECONDS=698400\nWORKER_SCRATCH_SIZE_LIMIT=10Gi' ] \
   || { echo "FAIL: worker.recipes must reach the worker with its defaults, got:"; echo "$got"; exit 1; }
 got=$(recipe_env --set global.teamImagePrefix=acme --set 'worker.recipes.allowedImages={registry.acme.com}' \
-  --set worker.recipes.maxDeadlineSeconds=7200 --set runs.taskTimeoutHours=1 --set worker.recipes.scratchSizeLimit=512Mi)
-[ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,acme,registry.acme.com\nWORKER_MAX_DEADLINE_SECONDS=7200\nWORKER_SCRATCH_SIZE_LIMIT=512Mi' ] \
+  --set worker.recipes.maxDeadlineSeconds=8100 --set runs.taskTimeoutHours=1 --set worker.recipes.scratchSizeLimit=512Mi)
+[ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,acme,registry.acme.com\nWORKER_MAX_DEADLINE_SECONDS=8100\nWORKER_SCRATCH_SIZE_LIMIT=512Mi' ] \
   || { echo "FAIL: worker.recipes must reach the worker as set, after continuo's own repository and the team image prefix, got:"; echo "$got"; exit 1; }
 # Both ends of the scratch folder range reach the worker, which accepts them
 # too (worker/config's TestLoad_AcceptsAScratchSizeLimitAtEitherEnd).
@@ -1569,15 +1569,16 @@ for size in 64Mi 1Ti 1024Gi 1048576Mi; do
   [ "$got" = "WORKER_SCRATCH_SIZE_LIMIT=${size}" ] \
     || { echo "FAIL: worker.recipes.scratchSizeLimit=${size} is an end of the range and must reach the worker, got: ${got}"; exit 1; }
 done
-# A cap below the deadline of a release check Job (execution.startTimeoutMinutes
-# plus runs.taskTimeoutHours, 87300 seconds by default), and a team image prefix
+# A cap below the deadline of a release check Job (execution.machineTimeoutMinutes
+# plus execution.startTimeoutMinutes plus runs.taskTimeoutHours, 90900 seconds by
+# default), and a team image prefix
 # or a repository of continuo's own images the worker cannot allow, fail the
 # install too. Each case is "<value>|<what the error says>".
 for bad in 'worker.recipes.scratchSizeLimit=63Mi|outside 64Mi to 1Ti' 'worker.recipes.scratchSizeLimit=1048577Mi|outside 64Mi to 1Ti' \
   'worker.recipes.scratchSizeLimit=1025Gi|outside 64Mi to 1Ti' 'worker.recipes.scratchSizeLimit=2Ti|outside 64Mi to 1Ti' \
   'worker.recipes.scratchSizeLimit=02000Gi|scratchSizeLimit' \
-  'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}|allowedImages' 'worker.recipes.maxDeadlineSeconds=612001|maxDeadlineSeconds' \
-  'worker.recipes.maxDeadlineSeconds=87299|is below the deadline continuo gives every release check Job' \
+  'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}|allowedImages' 'worker.recipes.maxDeadlineSeconds=698401|maxDeadlineSeconds' \
+  'worker.recipes.maxDeadlineSeconds=90899|is below the deadline continuo gives every release check Job' \
   'global.teamImagePrefix=Acme|global.teamImagePrefix="Acme"' \
   'global.imageRepositoryPrefix=Acme|global.imageRegistry and global.imageRepositoryPrefix make'; do
   value=${bad%%|*} want=${bad#*|}
@@ -1787,6 +1788,26 @@ grep -q 'name: continuo-object-encryption$' "${tmp}/object-key-existing.yaml" \
 [ "$(grep -A4 'name: OBJECT_ENCRYPTION_KEY$' "${tmp}/object-key-existing.yaml" | grep -c 'name: "my-object-key"')" = 4 ] \
   && [ "$(grep -A4 'name: OBJECT_ENCRYPTION_KEY$' "${tmp}/object-key-existing.yaml" | grep -c 'key: "key"')" = 4 ] \
   || { echo "FAIL: the four components do not read the install key from objectEncryption.existingSecret"; exit 1; }
+
+# execution.machineTimeoutMinutes reaches execution-controller through the shared
+# ConfigMap in seconds; a value outside 1-1440 fails the render, and values
+# without the key (as `helm upgrade --reuse-values` can produce) render the
+# 60-minute default.
+echo "--- execution.machineTimeoutMinutes reaches the ConfigMap in seconds; values outside 1-1440 are refused"
+grep -q 'JOB_MACHINE_TIMEOUT_SECONDS: "3600"' "${tmp}/defaults.yaml" \
+  || { echo "FAIL: the default render does not set JOB_MACHINE_TIMEOUT_SECONDS to 3600"; exit 1; }
+for minutes in 1 1440; do
+  helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.machineTimeoutMinutes=${minutes} > "${tmp}/machine-set.yaml"
+  grep -q "JOB_MACHINE_TIMEOUT_SECONDS: \"$((minutes * 60))\"" "${tmp}/machine-set.yaml" \
+    || { echo "FAIL: execution.machineTimeoutMinutes=${minutes} does not reach the shared ConfigMap in seconds"; exit 1; }
+done
+for bad in 0 1441 1.5; do
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.machineTimeoutMinutes=${bad} > /dev/null 2>&1; then
+    echo "FAIL: execution.machineTimeoutMinutes=${bad} must fail the render"; exit 1
+  fi
+done
+grep -q 'JOB_MACHINE_TIMEOUT_SECONDS: "3600"' "${tmp}/execution-null.yaml" \
+  || { echo "FAIL: a release without execution values must get the default machine timeout"; exit 1; }
 
 # execution.startTimeoutMinutes reaches execution-controller through the shared
 # ConfigMap in seconds; a value outside 1-120 fails the render, and values

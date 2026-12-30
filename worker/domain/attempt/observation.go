@@ -62,7 +62,11 @@ type Pod struct {
 	// ScheduledAt is since when the pod has its machine by Kubernetes, in whole
 	// seconds.
 	ScheduledAt time.Time
-	Inits       []Container
+	// NoMachineReason is Kubernetes' own reason why the pod has no machine,
+	// such as "0/3 nodes are available: 3 Insufficient memory."; empty while it
+	// has given none and once the pod has a machine.
+	NoMachineReason string
+	Inits           []Container
 	// Main is the recipe's main container.
 	Main Container
 	// StageOut is the worker's stage-out step, which runs once the recipe's
@@ -98,8 +102,8 @@ type Observation struct {
 }
 
 // Started reports whether a container of a pod, init or main, has started:
-// the attempt is past scheduling, image pulls and configuration. The start
-// timeout runs until then.
+// the attempt is past the wait for a machine, image pulls and configuration.
+// The start timeout runs until then.
 func (o Observation) Started() bool { return slices.ContainsFunc(o.Pods, Pod.started) }
 
 // MainRunningSince returns when a pod's main container started, and whether
@@ -219,18 +223,6 @@ func (o Observation) StartError() (ending pkgmodel.WorkerEnding, text string, ok
 	return "", "", false
 }
 
-// StartTimeoutText says why an attempt that started no container within
-// timeout of its Job's creation ended: its pod started no container, or its
-// Job had no pod at all, which happens when something keeps Kubernetes from
-// creating one.
-func (o Observation) StartTimeoutText(timeout time.Duration) string {
-	if len(o.Pods) == 0 {
-		return fmt.Sprintf("%s after the Job was created, the Job had no pod: "+
-			"a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one", timeout)
-	}
-	return fmt.Sprintf("no container of the pod had started %s after the Job was created", timeout)
-}
-
 // imageUserText returns what is wrong with the image of c, and how to fix it,
 // when the kubelet refused c because its image names its user by name or runs
 // as root; isUser is false for any other refusal.
@@ -249,7 +241,7 @@ func imageUserText(c Container) (sentence string, isUser bool) {
 }
 
 // Judged is how the worker judged an attempt it ended itself, by deleting its
-// Job: a start error, the start timeout, the deadline or a stop
+// Job: a start error, one of its time limits (Limits.Passed) or a stop
 // execution-controller asked for, with its text. The worker notes it on the
 // Job before it deletes the Job, so a restarted worker ends the attempt with
 // the same word.
@@ -286,13 +278,13 @@ const (
 // gave for it. What the worker judged when it ended the attempt itself
 // stands; otherwise, in this order: a pod that succeeded on its own (none,
 // though the Job controller, which checks the deadline before the completion,
-// may have marked the Job's deadline a moment after); the Job's deadline; the
-// container that decides the attempt (the main container once it terminated,
-// else the first init container that failed) killed for its memory; the pod
-// evicted; that container's exit (killed_by_signal for a signal's exit code,
-// none otherwise); the Job's success; a Job gone that the worker did not
-// delete (vanished, with the pod's text, else jobGoneText); and a node lost
-// with the pod.
+// may have marked the Job's deadline a moment after); a deadline, the pod's own
+// or the Job's; the container that decides the attempt (the main container once
+// it terminated, else the first init container that failed) killed for its
+// memory; the pod evicted; that container's exit (killed_by_signal for a
+// signal's exit code, none otherwise); the Job's success; a Job gone that the
+// worker did not delete (vanished, with the pod's text, else jobGoneText); and
+// a node lost with the pod.
 func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 	if judged != nil {
 		return judged.Ending, judged.Text
@@ -306,7 +298,7 @@ func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 	if o.succeededOnItsOwn() {
 		return pkgmodel.WorkerEndingNone, podText
 	}
-	if o.JobFailureReason == reasonDeadlineExceeded {
+	if o.ranPastDeadline() {
 		return pkgmodel.WorkerEndingDeadlineExceeded, podText
 	}
 	deciding := o.decidingContainer()
@@ -334,6 +326,14 @@ func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 		return pkgmodel.WorkerEndingVanished, podText
 	}
 	return pkgmodel.WorkerEndingNodeLost, podText
+}
+
+// ranPastDeadline reports whether Kubernetes ended the attempt at a deadline:
+// the kubelet a pod at the pod's own, which counts from the moment the machine
+// took the pod, or the Job controller the Job at its own.
+func (o Observation) ranPastDeadline() bool {
+	return o.JobFailureReason == reasonDeadlineExceeded ||
+		slices.ContainsFunc(o.Pods, func(p Pod) bool { return p.Phase == PhaseFailed && p.Reason == reasonDeadlineExceeded })
 }
 
 // LogContainer names the container whose log stands for the attempt's: the

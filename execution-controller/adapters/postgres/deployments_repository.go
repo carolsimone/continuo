@@ -736,7 +736,7 @@ func (r *deploymentsRepository) lockOffline(ctx context.Context, only *uuid.UUID
 				r.logger.Warn("The recipe of an attempt's Run intent cannot be read; its Job's deadline is the longest its mode's recipe can have carried",
 					"attempt", d.ID(), "error", err)
 			} else {
-				stop.JobDeadline = time.Duration(rec.Job.DeadlineSeconds) * time.Second
+				stop.JobDeadline = rec.Job.Lifetime()
 			}
 		}
 		out = append(out, stop)

@@ -14,6 +14,7 @@
       "table_name": "churn_score",
       "task-id": "7d21e0b4-0000-4000-8000-000000000003"
     },
+    "machine_timeout_seconds": 3600,
     "start_timeout_seconds": 900,
     "deadline_seconds": 4500,
     "stop_on_start_error": true,

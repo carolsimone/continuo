@@ -14,8 +14,9 @@ import (
 
 // The break-on-purpose tests of the worker connection run the deadline fixture,
 // service-1's ftable_deadline: a dbt model the worker runs, which sleeps for
-// ten minutes under a task timeout of one minute, so its Job runs until its
-// deadline (the start timeout plus that minute) and Kubernetes stops it there.
+// ten minutes under a task timeout of one minute, so its pod runs until its
+// deadline (the start timeout plus that minute, from the moment it is on a
+// machine) and Kubernetes stops it there.
 // That gives each test a Job that is running while it breaks something, and an
 // ending that needs no help: the attempt fails timeout:deadline_exceeded, which
 // run-controller never retries.
@@ -139,7 +140,7 @@ func waitForJobEnded(t *testing.T, ctx context.Context, name string, timeout tim
 //	a Job of the worker runs → the worker's only way to execution-controller,
 //	the forward proxy's container, is stopped → the lease is released and the
 //	worker cannot connect
-//	→ Kubernetes stops the Job at its deadline, with execution-controller still
+//	→ Kubernetes stops the pod at its deadline, with execution-controller still
 //	  holding the attempt as running
 //	→ the proxy returns → the worker connects at a higher epoch and sends its
 //	  snapshot, then the attempt's exit record
@@ -148,7 +149,7 @@ func TestE2E_Worker_ADroppedConnectionLosesNoExitRecord(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
 	}
-	// The Job's deadline (start timeout + 1m), the reconnect wait (up to 1m),
+	// The pod's deadline (start timeout + 1m), the reconnect wait (up to 1m),
 	// the log's delivery and the topology, with headroom.
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
@@ -171,7 +172,7 @@ func TestE2E_Worker_ADroppedConnectionLosesNoExitRecord(t *testing.T) {
 		return err == nil && !l.HeldBy.Valid && l.DisconnectedSince.Valid, err
 	}, func() string { return "the dropped connection never released the lease: " + last.String() })
 
-	// The Job ends at its deadline while nobody is connected, and
+	// The Job ends at its pod's deadline while nobody is connected, and
 	// execution-controller still holds the attempt as running.
 	waitForJobEnded(t, ctx, a.job.Metadata.Name, startTimeout+deadlineTimeoutMinutes*time.Minute+3*time.Minute)
 	exit, err := exitOf(ctx, clients, a.deployment)
@@ -412,10 +413,10 @@ func TestE2E_Worker_ACancelWhileTheWorkerIsOfflineStopsItsJobWhenItReturns(t *te
 
 	scale(t, ctx, "worker", 1)
 	back := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
-	// The StopRun must reach the worker before the Job's own deadline (the
+	// The StopRun must reach the worker before the pod's own deadline (the
 	// start timeout plus the fixture's one-minute task timeout), or the Job
 	// ends deadline_exceeded on its own; the log shows how much was used.
-	t.Logf("the worker is back at epoch %d, %s after the Job was created; its deadline is %s after",
+	t.Logf("the worker is back at epoch %d, %s after the Job was created; its pod's deadline is %s after it got its machine",
 		back.Epoch, time.Since(a.job.Metadata.CreationTimestamp).Round(time.Second), jobStartTimeout(t, ctx)+deadlineTimeoutMinutes*time.Minute)
 
 	ended := waitForTaskEnded(t, ctx, clients, a.taskID, deadlineTable, 5*time.Minute)
@@ -538,10 +539,11 @@ func TestE2E_Worker_AnUnansweredRunFailsWorkerOfflineAndItsRetryWaitsForTheStop(
 
 	scale(t, ctx, "worker", 1)
 	back := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
-	// The Stop must reach the worker before attempt 0's own deadline (the start
-	// timeout plus the fixture's one-minute task timeout), or the Job ends on
-	// its own and the Stop finds nothing to stop; the log shows the margin.
-	t.Logf("the worker is back at epoch %d, %s after attempt 0's Job was created; its deadline is %s after",
+	// The Stop must reach the worker before the own deadline of attempt 0's pod
+	// (the start timeout plus the fixture's one-minute task timeout), or the Job
+	// ends on its own and the Stop finds nothing to stop; the log shows the
+	// margin.
+	t.Logf("the worker is back at epoch %d, %s after attempt 0's Job was created; its pod's deadline is %s after it got its machine",
 		back.Epoch, time.Since(job.Metadata.CreationTimestamp).Round(time.Second), jobStartTimeout(t, ctx)+deadlineTimeoutMinutes*time.Minute)
 
 	retry := waitForAttemptJob(t, ctx, taskID, 1, 5*time.Minute)

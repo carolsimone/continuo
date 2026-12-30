@@ -459,10 +459,11 @@ message RecipeJob {
   string kind = 2;
   // The labels of the Job and of its pod.
   map<string, string> labels = 3;
-  // How long the pod may take, from the Job's creation, to start any
-  // container, init or main.
+  // How long the pod may take, from the moment it got its machine, to start
+  // any container, init or main. With no machine_timeout_seconds it counts
+  // from the Job's creation, and so does deadline_seconds.
   uint32 start_timeout_seconds = 4;
-  // How long the Job may run, from its creation.
+  // How long the pod may exist, from the moment its machine took it.
   uint32 deadline_seconds = 5;
   // Whether a start error that never resolves by itself (an image that
   // cannot be pulled, a missing Secret) ends the attempt at once.
@@ -474,6 +475,11 @@ message RecipeJob {
   // The project whose secret roles the containers' roles map to, in the
   // worker's settings (WORKER_SECRET_ROLES).
   string project = 8;
+  // How long the Job may wait, from its creation, until its pod has a machine;
+  // the Job itself may then exist for this long and deadline_seconds
+  // together. 0 is a Job with no wait of its own, which is how a worker that
+  // does not know this field runs every Job.
+  uint32 machine_timeout_seconds = 9;
 }
 
 message RecipeContainer {

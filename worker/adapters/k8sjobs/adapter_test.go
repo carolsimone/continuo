@@ -157,7 +157,7 @@ func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
 	assert.Equal(t, goldenImage, out.Image)
 	assert.Equal(t, []corev1.VolumeMount{{Name: "out", MountPath: "/stage/out", ReadOnly: true}}, out.VolumeMounts)
 	require.Len(t, out.Env, 1)
-	token := settings.Steps.Links.Token(filelink.Link{Job: r.Job.Name, Attempt: "a-1", File: "manifest", Out: true, Expires: goldenNow.Add(4500 * time.Second)})
+	token := settings.Steps.Links.Token(filelink.Link{Job: r.Job.Name, Attempt: "a-1", File: "manifest", Out: true, Expires: goldenNow.Add(r.Job.Lifetime())})
 	assert.Contains(t, out.Env[0].Value, `{"file":"manifest","url":"`+goldenFileURL+`/files/`+token+`","path":"/stage/out/manifest.json"}`)
 	assert.Contains(t, out.Env[0].Value, `"path":"/stage/out/extras.json","optional":true}`)
 	assert.Equal(t, `[{"id":"manifest","stamp_name":{"release":"rel-1","path":"sales/manifest.json"}},`+
@@ -220,7 +220,7 @@ func TestTheLinkOfAnInputASecretContainerReadsNamesItsStamp(t *testing.T) {
 		stageIn := job.Spec.Template.Spec.InitContainers[1]
 		require.Equal(t, "stage-in", stageIn.Name)
 		token := settings.Steps.Links.Token(filelink.Link{Job: r.Job.Name, Attempt: "a-1", File: "parse-cache",
-			CacheKey: r.Inputs[0].CacheKey, Expires: goldenNow.Add(4500 * time.Second), Stamped: want.Stamped, StampName: want.StampName})
+			CacheKey: r.Inputs[0].CacheKey, Expires: goldenNow.Add(r.Job.Lifetime()), Stamped: want.Stamped, StampName: want.StampName})
 		assert.Contains(t, stageIn.Env[0].Value, `/files/`+token+`"`, "fix=%v", fix)
 		assert.Equal(t, `[{"id":"parse-cache","optional":true}]`, job.Annotations["continuo-worker/inputs"])
 	}

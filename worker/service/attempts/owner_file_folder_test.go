@@ -94,7 +94,7 @@ func TestARunIsRefusedNotReadyWhileTheFileFolderIsFull(t *testing.T) {
 func TestARunSentAgainIsAnsweredAsBeforeWhileTheFileFolderIsFull(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+		Limits: attempt.Limits{Start: time.Hour, Deadline: time.Hour}}, live: attempt.Observation{JobPresent: true}}
 	folder := filefoldertest.NewFake()
 	folder.Put("outputs/a-0/target.tar", 10*gib)
 	r := startWith(t, jobs, attempts.Config{}, attempts.WithFileFolderCheck(runFolderCheck(t, folder)))

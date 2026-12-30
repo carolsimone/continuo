@@ -1,6 +1,8 @@
 {
-  "about": "Every Kubernetes ending the worker handles, and the worker's end of an attempt once its pod succeeded, before the Job's Complete condition, with the word the worker's Kubernetes adapter describes it by, the failure reason execution-controller decides from that word and the message the failed attempt reports. worker/adapters/k8sjobs and worker/domain/attempt are held to ending and platform_text; execution-controller/domain/model is held to the same failure reason and the same message from the worker's exit record. A start error and the start timeout are judged while the pod waits, so platform_text is the message the attempt reports; after_deletion is the main container as Kubernetes shows it once the worker deleted the Job, which the exit record carries, and the attempt still reports platform_text. For an attempt that ended, platform_text is the pod's own message and message is what its containers, its pod or the fallback of its reason say; at the Job's deadline it is execution-controller's own sentence, here for an attempt of a task whose timeout is one minute. An attempt that succeeded reports no message. One state is left out: a pod that succeeded on its own whose Job the Job controller then marked DeadlineExceeded, which the worker reads as none, the pod having finished its work (worker/AGENTS.md).",
+  "about": "Every Kubernetes ending the worker handles, and the worker's end of an attempt once its pod succeeded, before the Job's Complete condition, with the word the worker's Kubernetes adapter describes it by, the failure reason execution-controller decides from that word and the message the failed attempt reports. worker/adapters/k8sjobs and worker/domain/attempt are held to ending and platform_text; execution-controller/domain/model is held to the same failure reason and the same message from the worker's exit record. A start error, the machine timeout and the start timeout are judged while the pod waits, so platform_text is the message the attempt reports; waited_seconds is how long after the Job's creation the worker judges, by the table's machine_timeout_seconds, start_timeout_seconds and deadline_seconds, and got_machine_after_seconds how long after it the pod got its machine; after_deletion is the main container as Kubernetes shows it once the worker deleted the Job, which the exit record carries, and the attempt still reports platform_text. For an attempt that ended, platform_text is the pod's own message and message is what its containers, its pod or the fallback of its reason say; at the Job's deadline it is execution-controller's own sentence, here for an attempt of a task whose timeout is one minute. An attempt that succeeded reports no message. One state is left out: a pod that succeeded on its own whose Job the Job controller then marked DeadlineExceeded, which the worker reads as none, the pod having finished its work (worker/AGENTS.md).",
+  "machine_timeout_seconds": 3600,
   "start_timeout_seconds": 900,
+  "deadline_seconds": 960,
   "cases": [
     {
       "name": "the main container exits 0",
@@ -129,21 +131,36 @@
       "message": "CreateContainerError: failed to reserve container name"
     },
     {
-      "name": "no container starts within the start timeout",
-      "job": {"present": true},
-      "pods": [{"phase": "Pending", "main": {"name": "dbt-job", "waiting_reason": "ContainerCreating"}}],
-      "after_deletion": {"terminated": true, "exit_code": 137, "reason": "ContainerStatusUnknown", "message": "The container could not be located when the pod was terminated"},
-      "start_timeout_passed": true,
-      "ending": "start_timeout", "platform_text": "no container of the pod had started 15m0s after the Job was created", "failure_reason": "start_timeout", "failed_container": "dbt-job",
-      "message": "no container of the pod had started 15m0s after the Job was created"
+      "name": "the pod runs past its own deadline",
+      "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
+      "pods": [{"phase": "Failed", "reason": "DeadlineExceeded", "message": "Pod was active on the node longer than the specified deadline", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 143, "reason": "Error", "finished_at": "2026-12-06T10:18:01Z"}}],
+      "ending": "deadline_exceeded", "platform_text": "Pod was active on the node longer than the specified deadline", "failure_reason": "deadline_exceeded", "failed_container": "dbt-job",
+      "message": "stopped at its deadline: its timeout of 1 minute, plus the time its pod was given to start"
     },
     {
-      "name": "the Job has no pod when the start timeout passes",
+      "name": "no machine has room for the pod within the machine timeout",
+      "job": {"present": true},
+      "pods": [{"phase": "Pending", "no_machine_reason": "0/3 nodes are available: 3 Insufficient memory.", "main": {"name": "dbt-job"}}],
+      "waited_seconds": 3600,
+      "ending": "machine_timeout", "platform_text": "no machine for 60 minutes: 0/3 nodes are available: 3 Insufficient memory.", "failure_reason": "machine_timeout",
+      "message": "no machine for 60 minutes: 0/3 nodes are available: 3 Insufficient memory."
+    },
+    {
+      "name": "the Job has no pod when the machine timeout passes",
       "job": {"present": true},
       "pods": [],
-      "start_timeout_passed": true,
-      "ending": "start_timeout", "platform_text": "15m0s after the Job was created, the Job had no pod: a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one", "failure_reason": "start_timeout",
-      "message": "15m0s after the Job was created, the Job had no pod: a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one"
+      "waited_seconds": 3600,
+      "ending": "machine_timeout", "platform_text": "no machine for 60 minutes: the Job has no pod: a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one", "failure_reason": "machine_timeout",
+      "message": "no machine for 60 minutes: the Job has no pod: a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one"
+    },
+    {
+      "name": "a pod that waited for its machine starts no container within the start timeout",
+      "job": {"present": true},
+      "pods": [{"phase": "Pending", "got_machine_after_seconds": 1800, "main": {"name": "dbt-job", "waiting_reason": "ContainerCreating"}}],
+      "after_deletion": {"terminated": true, "exit_code": 137, "reason": "ContainerStatusUnknown", "message": "The container could not be located when the pod was terminated"},
+      "waited_seconds": 2700,
+      "ending": "start_timeout", "platform_text": "no container of the pod had started 15 minutes after it got its machine", "failure_reason": "start_timeout", "failed_container": "dbt-job",
+      "message": "no container of the pod had started 15 minutes after it got its machine"
     }
   ]
 }

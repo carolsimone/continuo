@@ -31,6 +31,7 @@ func TestACheckJobIsTheWorkersOwnAndRunsUnderMask(t *testing.T) {
 	assert.NotContains(t, job.Labels, recipe.WorkerLabel)
 	assert.Equal(t, int32(0), *job.Spec.BackoffLimit)
 	assert.Equal(t, int64(180), *job.Spec.ActiveDeadlineSeconds)
+	assert.Equal(t, int64(180), *job.Spec.Template.Spec.ActiveDeadlineSeconds, "every pod of the worker has a deadline of its own")
 	assert.Equal(t, int32(600), *job.Spec.TTLSecondsAfterFinished)
 	pod := job.Spec.Template.Spec
 	assert.False(t, *pod.AutomountServiceAccountToken)

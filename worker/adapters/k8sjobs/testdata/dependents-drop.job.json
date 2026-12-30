@@ -167,6 +167,7 @@
         ],
         "restartPolicy": "Never",
         "terminationGracePeriodSeconds": 30,
+        "activeDeadlineSeconds": 30,
         "serviceAccountName": "continuo-job",
         "automountServiceAccountToken": false,
         "securityContext": {

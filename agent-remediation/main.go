@@ -731,7 +731,7 @@ func runnerCollaborators(cfg config.Config, a runnerAdapters, logger *slog.Logge
 
 // newRunnerDeps is what the runner works with. The registry is built from
 // collab, so the gate's budget is the one collab carries, and the verifying
-// try's deadline is built on the same RELEASE_CHECK_TIMEOUT.
+// try's deadline is built on the same Config.ReleaseCheckTimeout.
 func newRunnerDeps(cfg config.Config, collab runner.Collaborators, files flow.Set, w runnerWiring) runner.Deps {
 	return runner.Deps{
 		NewUoW:              w.newUoW,

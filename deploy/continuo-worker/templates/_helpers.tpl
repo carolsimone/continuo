@@ -117,10 +117,10 @@ either. */}}
 {{- end -}}
 
 {{/* WORKER_MAX_DEADLINE_SECONDS: worker.recipes.maxDeadlineSeconds. The
-schema holds it to 60 to 612000; the deadlines continuo gives a release check
+schema holds it to 60 to 698400; the deadlines continuo gives a release check
 are the control plane's settings, which this chart cannot read. */}}
 {{- define "continuo.worker.maxDeadlineSeconds" -}}
-{{- dig "recipes" "maxDeadlineSeconds" 612000 (.Values.worker | default dict) | int -}}
+{{- dig "recipes" "maxDeadlineSeconds" 698400 (.Values.worker | default dict) | int -}}
 {{- end -}}
 
 {{/* This chart creates no Job of its own. */}}

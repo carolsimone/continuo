@@ -226,7 +226,7 @@ func TestRecordAttemptReport_AnOfflineOrNotReadyWorkerUsesTheRetryBudget(t *test
 // A failure run-controller would never retry fails the task at once, budget or not: a
 // timeout would take as long again, and an invalid dispatch can never run.
 func TestRecordAttemptReport_ANonRetryableFailureFailsTheTaskWithBudgetLeft(t *testing.T) {
-	for _, reason := range []model.FailureReason{model.FailureReasonStartTimeout, model.FailureReasonDeadlineExceeded,
+	for _, reason := range []model.FailureReason{model.FailureReasonMachineTimeout, model.FailureReasonStartTimeout, model.FailureReasonDeadlineExceeded,
 		model.FailureReasonDbtNothingToDo, model.FailureReasonJobNameCollision, model.FailureReasonImageContractMismatch} {
 		t.Run(string(reason), func(t *testing.T) {
 			r, tc, g := startedFailureRun(t)

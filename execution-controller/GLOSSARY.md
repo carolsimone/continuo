@@ -28,7 +28,7 @@ An empty folder of a Job's pod, gone when the pod ends, where a container writes
 _Avoid_: temp folder, tmp volume
 
 **Start timeout**:
-How long an attempt's Job may take to start its container before the attempt fails.
+How long an attempt's Job may take, once its pod has a machine, to start its container before the attempt fails.
 _Avoid_: boot timeout, pending timeout
 
 **Machine timeout**:
@@ -36,7 +36,7 @@ How long an attempt's Job may wait for a machine with room for it before the att
 _Avoid_: scheduling timeout, queue timeout, start timeout (how long the Job may take to start its container)
 
 **Deadline**:
-The latest moment an attempt's Job may still be running: its start timeout plus its task timeout.
+The latest moment an attempt's Job may still be running: its start timeout plus its task timeout after its pod got a machine.
 _Avoid_: hard timeout, TTL
 
 **Lost attempt**:
@@ -56,7 +56,7 @@ continuo's own Job that creates a release check's candidate schema before its le
 _Avoid_: schema op, pre-create, schema-op Job
 
 **Schema gate**:
-What holds a release check leg's nodes back until the schema Job has created their candidate schema. A created schema opens it; a schema that could not be created after three tries, or whose schema Job the worker refused, fails the leg.
+What holds a release check leg's nodes back until the schema Job has created their candidate schema. A created schema opens it; a schema that could not be created after three tries, or whose schema Job the worker refused or got no machine in time, fails the leg.
 _Avoid_: schema barrier, schema lock
 
 ### After a seed reload

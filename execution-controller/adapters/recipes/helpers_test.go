@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 // testBuilder is a Builder with the built-in dbt commands, a start timeout of
 // 15 minutes and a leg timeout of 30, on a Postgres warehouse.
 func testBuilder() *Builder {
-	return New(commandcfg.Defaults(), 15*time.Minute, 30*time.Minute, "postgres")
+	return New(commandcfg.Defaults(), Timeouts{Machine: time.Hour, Start: 15 * time.Minute, Leg: 30 * time.Minute}, "postgres")
 }
 
 // The recipes the builders lay out, for the tests that read only the pod

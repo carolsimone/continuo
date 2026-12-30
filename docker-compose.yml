@@ -221,11 +221,13 @@ services:
       - TENANT_FILE_BYTES_PER_SECOND=1073741824
       - TENANT_OUTPUT_BYTES_PER_SECOND=67108864
       - TENANT_QUOTAS={}
-      # A pod has 1 minute to start a container, the lowest value the
-      # component accepts; the chart default is 15 minutes. The start-timeout
-      # and node-deadline e2e tests each wait out this value (a Job's deadline
-      # is the start timeout plus the node's own timeout), so it sets how long
-      # they run; they read it from this container's environment.
+      # A Job has 1 minute to get a machine, and its pod 1 minute more to start
+      # a container, the lowest values the component accepts; the chart defaults
+      # are 60 and 15 minutes. The machine-timeout, start-timeout and
+      # node-deadline e2e tests each wait one of them out (a pod's deadline is
+      # the start timeout plus the node's own timeout), so they set how long
+      # those run; the tests read them from this container's environment.
+      - JOB_MACHINE_TIMEOUT_SECONDS=60
       - JOB_START_TIMEOUT_SECONDS=60
       # Validation, seed-build, compile and table check Jobs run up to the chart's default
       # runs.taskTimeoutHours.
@@ -552,6 +554,8 @@ services:
       - WAREHOUSE_ENGINE=postgres
       - RELEASE_CONTROLLER_URL=http://release-controller:8088
       - RELEASE_CHECK_TIMEOUT=${RELEASE_CHECK_TIMEOUT:-20m}
+      # As execution-controller's: a release check may take this much longer.
+      - JOB_MACHINE_TIMEOUT_SECONDS=60
       - RELEASE_CHECK_POLL_INTERVAL=${RELEASE_CHECK_POLL_INTERVAL:-5s}
       - MAINTENANCE_ENABLED=false
       # Outbound HTTP (the LLM, GitHub, release-controller, S3) goes through

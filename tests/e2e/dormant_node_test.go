@@ -474,7 +474,7 @@ func removeRuns(t *testing.T, clients *testClients, runIDs []uuid.UUID) {
 // requireNoActivePromoteSeedRun fails the test, naming each run, when a
 // promote-seed run of any release is still active. The e2e-no-pods quota
 // stops every pod in the Jobs' namespace, whatever run it belongs to, so such
-// a run would fail its attempt as timeout start_timeout, which run-controller
+// a run would fail its attempt as timeout machine_timeout, which run-controller
 // never retries.
 func requireNoActivePromoteSeedRun(t *testing.T, ctx context.Context, clients *testClients) {
 	t.Helper()

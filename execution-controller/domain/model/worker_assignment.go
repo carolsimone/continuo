@@ -141,7 +141,7 @@ func (d *Deployment) RecordExit(r ExitRecord) (bool, error) {
 	return true, nil
 }
 
-// deadlineMessage says that the attempt was stopped at its Job's deadline. For
+// deadlineMessage says that the attempt was stopped at its deadline. For
 // a task's attempt it names the task timeout and that the time its pod was
 // given to start came on top, so it agrees with an attempt that ran longer
 // than its timeout. Only a task's command carries a timeout: every other Job
@@ -232,8 +232,9 @@ func (d *Deployment) ExitDigest() string                { return d.worker.exitDi
 // OfflineStop is an attempt of the worker asked to stop that awaits its exit
 // record while its worker has no working connection, offline since
 // OfflineSince: since its connection closed, or since its lease ran out.
-// JobDeadline is the deadline its Run's recipe gave its Job, zero when no Run
-// intent of it is held or its recipe cannot be read.
+// JobDeadline is the deadline its Run's recipe gave its Job, its wait for a
+// machine included (recipe.Job.Lifetime), zero when no Run intent of it is held
+// or its recipe cannot be read.
 type OfflineStop struct {
 	Deployment   *Deployment
 	OfflineSince time.Time
@@ -244,8 +245,8 @@ type OfflineStop struct {
 // still run in the worker's cluster, whether or not the worker watches it:
 // its start-by time (the latest the worker may create its Job), plus
 // jobDeadline (the deadline its recipe gave the Job, which Kubernetes
-// enforces from the Job's creation: the start timeout plus the task's
-// timeout), plus the pods' termination grace period
+// enforces from the Job's creation: the machine timeout plus the start timeout
+// plus the task's timeout), plus the pods' termination grace period
 // (workerprotocol.PodStopGrace, which the worker sets on every Job pod). ok
 // is false for an attempt with no start-by time or no known deadline.
 func (d *Deployment) NoPodRunsAfter(jobDeadline time.Duration) (time.Time, bool) {

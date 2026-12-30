@@ -211,9 +211,9 @@ func (s *Service) failBeforeHandOver(ctx context.Context, st Store, d *model.Dep
 // record is recorded on d, or the try failed without one: its Job was lost
 // or its Run went unanswered) and decides what follows: a created schema
 // opens its leg's gate; a failed try is followed by the next one, and a
-// create whose tries are spent, or whose recipe the worker refused, fails its
-// leg with the try's message; such a drop is logged, and the schema stays
-// behind. message is the try's failure message.
+// create whose tries are spent, whose recipe the worker refused or whose Job
+// got no machine, fails its leg with the try's message; such a drop is logged,
+// and the schema stays behind. message is the try's failure message.
 func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, message string) error {
 	v := model.Classify(d.Facts())
 	if err := d.EndTry(v, message, s.now()); err != nil {
@@ -236,13 +236,15 @@ func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, mes
 
 // afterFailedTry writes the schema Job's next try when it has one left and
 // the failure is not final, else fails the create's leg with message, or
-// logs that the drop gave up. A try whose recipe the worker refused, by a
-// rule of its own settings such as a role the project does not map, is final:
-// no later try passes the rule.
+// logs that the drop gave up. Two failures are final: a recipe the worker
+// refused by a rule of its own settings, such as a role the project does not
+// map, since no later try passes the rule, and a Job that got no machine within
+// the machine timeout, the longest continuo waits for one.
 func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deployment, message string, final bool) error {
 	job := d.WorkerJob()
-	refused := d.Facts().Reason == pkgmodel.FailureReasonRecipeRefused
-	final = final || refused
+	reason := model.Classify(d.Facts()).Reason
+	refused := reason == pkgmodel.FailureReasonRecipeRefused
+	final = final || refused || reason == pkgmodel.FailureReasonMachineTimeout
 	if next, ok := d.NextTry(s.now()); ok && !final {
 		s.deps.Logger.Warn("A schema Job's try failed; it is tried again", "mode", d.Mode(),
 			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "try", job.Try,

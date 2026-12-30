@@ -328,7 +328,7 @@ The vocabularies that carry a failure or the status of an attempt are:
   (`resource`); `node_lost`, `job_missing`, `worker_offline`, `worker_not_ready`,
   `control_plane_unavailable`, `attempt_lost`, `create_failed`,
   `warehouse_unreachable`, `compiled_code_unwritten` (`infra`); `image_pull`, `invalid_image`,
-  `missing_config`, `create_container` (`start`); `start_timeout`,
+  `missing_config`, `create_container` (`start`); `machine_timeout`, `start_timeout`,
   `deadline_exceeded` (`timeout`); `dbt_nothing_to_do`, `invalid_node_type`,
   `malformed_dispatch`, `job_name_collision`, `recipe_refused`, `image_contract_mismatch`,
   `seed_full_refresh_disabled`, `seed_full_refresh_macro_conflict`,
@@ -573,7 +573,7 @@ stream:
   ended, in the plain word its Kubernetes adapter turns Kubernetes' words into:
   `none`, `killed_by_signal`, `out_of_memory`, `evicted`, `node_lost`,
   `vanished`, `launch_failed`, `image_pull_failed`, `invalid_image`,
-  `missing_config`, `image_user`, `create_failed`, `start_timeout`,
+  `missing_config`, `image_user`, `create_failed`, `machine_timeout`, `start_timeout`,
   `deadline_exceeded`, `name_taken`, `refused` (the worker refused the Run
   before it created a Job, or a required input of its recipe before any
   container that reads it ran), `stopped` (the worker ended
@@ -599,7 +599,7 @@ stream:
   `image_without_digest` (an image of the recipe is named by no
   sha256 digest), `image_not_allowed` (an image of the recipe lies under none
   of the repositories the worker's settings allow), `deadline_over_cap` (the
-  recipe's deadline is over the worker's maximum), `unknown_secret_role` (a
+  recipe's deadline, its machine timeout included, is over the worker's maximum), `unknown_secret_role` (a
   container names a secret role the worker's settings map to no Secret for
   the recipe's project), these four read as
   `recipe_refused`, `invalid`; `stamp_mismatch` (an input a container with a secret role reads does not
@@ -1394,7 +1394,7 @@ status, dbt_log_uri?, run_results_uri?, attempt_id?, duration_ms?, detail?}`) of
 failed carries `detail`, what the node's Job said of the failure (its result
 block's message, else its last lines, else what Kubernetes or the worker said),
 such as a seed check's refusal naming one CSV value, its column and its line;
-the `detail` of a node stopped at its Job's deadline starts with
+the `detail` of a node stopped at its deadline starts with
 `stopped at its deadline`; release-controller keeps it as the node's per-node
 result's `detail`.
 A node of any leg's result whose attempt wrote its full log to the customer's

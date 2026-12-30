@@ -21,8 +21,8 @@ import (
 // and whether it is an archive, never by where it is stored.
 func ToProto(r recipe.Recipe) *workerv1.Recipe {
 	out := &workerv1.Recipe{Version: r.Version, Scratch: r.Scratch, Job: &workerv1.RecipeJob{
-		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels, StartTimeoutSeconds: r.Job.StartTimeoutSeconds,
-		DeadlineSeconds: r.Job.DeadlineSeconds, StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix,
+		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels, MachineTimeoutSeconds: r.Job.MachineTimeoutSeconds,
+		StartTimeoutSeconds: r.Job.StartTimeoutSeconds, DeadlineSeconds: r.Job.DeadlineSeconds, StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix,
 		Project: r.Job.Project,
 	}}
 	for _, c := range r.Containers {
@@ -53,8 +53,8 @@ func ToProto(r recipe.Recipe) *workerv1.Recipe {
 func FromProto(r *workerv1.Recipe) recipe.Recipe {
 	j := r.GetJob()
 	out := recipe.Recipe{Version: r.GetVersion(), Scratch: r.GetScratch(), Job: recipe.Job{
-		Name: j.GetName(), Kind: j.GetKind(), Labels: j.GetLabels(), StartTimeoutSeconds: j.GetStartTimeoutSeconds(),
-		DeadlineSeconds: j.GetDeadlineSeconds(), StopOnStartError: j.GetStopOnStartError(), Fix: j.GetFix(),
+		Name: j.GetName(), Kind: j.GetKind(), Labels: j.GetLabels(), MachineTimeoutSeconds: j.GetMachineTimeoutSeconds(),
+		StartTimeoutSeconds: j.GetStartTimeoutSeconds(), DeadlineSeconds: j.GetDeadlineSeconds(), StopOnStartError: j.GetStopOnStartError(), Fix: j.GetFix(),
 		Project: j.GetProject(),
 	}}
 	for _, c := range r.GetContainers() {

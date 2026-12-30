@@ -198,8 +198,9 @@ func TestLoad_SQLDialectRejectsUnsupportedEngine(t *testing.T) {
 
 // TestLoad_ReleaseChecksDefaults verifies that an install which never
 // set RELEASE_CONTROLLER_URL or RELEASE_CHECK_TIMEOUT gets the documented
-// defaults: the release-controller's in-cluster service address, and a 20
-// minute cap on how long a release check is polled for.
+// defaults: the release-controller's in-cluster service address, and a cap on
+// how long a release check is polled for of 20 minutes plus the hour a Job may
+// wait for a machine.
 func TestLoad_ReleaseChecksDefaults(t *testing.T) {
 	setBaseEnv(t)
 	t.Setenv("RELEASE_CONTROLLER_URL", "")
@@ -208,7 +209,7 @@ func TestLoad_ReleaseChecksDefaults(t *testing.T) {
 	cfg := Load(v)
 	require.Empty(t, v.Missing())
 	assert.Equal(t, "http://release-controller:8088", cfg.ReleaseControllerURL)
-	assert.Equal(t, 20*time.Minute, cfg.ReleaseCheckTimeout)
+	assert.Equal(t, 80*time.Minute, cfg.ReleaseCheckTimeout)
 }
 
 // TestLoad_ReleaseChecksOverrides verifies both env vars override
@@ -217,11 +218,30 @@ func TestLoad_ReleaseChecksOverrides(t *testing.T) {
 	setBaseEnv(t)
 	t.Setenv("RELEASE_CONTROLLER_URL", "http://release-controller.other:9000")
 	t.Setenv("RELEASE_CHECK_TIMEOUT", "5m")
+	t.Setenv("JOB_MACHINE_TIMEOUT_SECONDS", "60")
 	v := &pkgconfig.Validator{}
 	cfg := Load(v)
 	require.Empty(t, v.Missing())
 	assert.Equal(t, "http://release-controller.other:9000", cfg.ReleaseControllerURL)
-	assert.Equal(t, 5*time.Minute, cfg.ReleaseCheckTimeout)
+	assert.Equal(t, 6*time.Minute, cfg.ReleaseCheckTimeout)
+}
+
+// TestLoad_AReleaseCheckMayWaitForAMachine verifies that a release check gets
+// the install's machine timeout on top of RELEASE_CHECK_TIMEOUT, so a fix is
+// not given up while a Job of its check may still get a machine, and that a
+// machine timeout execution-controller refuses stops this component too.
+func TestLoad_AReleaseCheckMayWaitForAMachine(t *testing.T) {
+	setBaseEnv(t)
+	t.Setenv("JOB_MACHINE_TIMEOUT_SECONDS", "7200")
+	v := &pkgconfig.Validator{}
+	cfg := Load(v)
+	require.Empty(t, v.Missing())
+	assert.Equal(t, 140*time.Minute, cfg.ReleaseCheckTimeout)
+
+	t.Setenv("JOB_MACHINE_TIMEOUT_SECONDS", "2h")
+	v = &pkgconfig.Validator{}
+	Load(v)
+	assert.Contains(t, strings.Join(v.Missing(), " "), "JOB_MACHINE_TIMEOUT_SECONDS")
 }
 
 // TestLoad_ReleaseCheckTimeoutNonPositiveFallsBackToDefault verifies a zero
@@ -235,7 +255,7 @@ func TestLoad_ReleaseCheckTimeoutNonPositiveFallsBackToDefault(t *testing.T) {
 			v := &pkgconfig.Validator{}
 			cfg := Load(v)
 			require.Empty(t, v.Missing())
-			assert.Equal(t, 20*time.Minute, cfg.ReleaseCheckTimeout)
+			assert.Equal(t, 80*time.Minute, cfg.ReleaseCheckTimeout)
 		})
 	}
 }
@@ -321,7 +341,7 @@ func TestLoad_UnsetDurationIsNotAMisconfiguration(t *testing.T) {
 	assert.Equal(t, time.Hour, cfg.LLMCacheTTL)
 	assert.Equal(t, time.Minute, cfg.PRPollInterval)
 	assert.Equal(t, 10*time.Minute, cfg.PROpeningGracePeriod)
-	assert.Equal(t, 20*time.Minute, cfg.ReleaseCheckTimeout)
+	assert.Equal(t, 80*time.Minute, cfg.ReleaseCheckTimeout)
 	assert.Equal(t, 15*time.Second, cfg.ReleaseCheckPollInterval)
 }
 

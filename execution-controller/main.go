@@ -259,10 +259,11 @@ func main() {
 		logger.Error("Invalid dbt commands config", "error", err)
 		os.Exit(1)
 	}
-	// The recipe of every Job the worker runs: a task's attempt runs up to
-	// the start timeout plus the task's own timeout, a release leg's up to
-	// the start timeout plus the install's task timeout.
-	recipeBuilder := recipes.New(cmdResolver, cfg.JobStartTimeout, cfg.TaskTimeout, cfg.WarehouseEngine)
+	// The recipe of every Job the worker runs: a Job waits for a machine up to
+	// the machine timeout; on it, a task's attempt runs up to the start timeout
+	// plus the task's own timeout, a release leg's up to the start timeout plus
+	// the install's task timeout.
+	recipeBuilder := recipes.New(cmdResolver, recipes.Timeouts{Machine: cfg.JobMachineTimeout, Start: cfg.JobStartTimeout, Leg: cfg.TaskTimeout}, cfg.WarehouseEngine)
 
 	// The schema Jobs that create and drop a release check's candidate schema,
 	// and the dependents drop after a late-binding seed load, are tries the worker runs: each is

@@ -2074,6 +2074,22 @@ values.schema.json does.
 {{- end -}}
 
 {{/*
+JOB_MACHINE_TIMEOUT_SECONDS for the shared ConfigMap:
+execution.machineTimeoutMinutes in seconds. A release without an execution
+block, or without the key (helm upgrade --reuse-values), gets 60 minutes; a
+value outside 1-1440 fails the render.
+*/ -}}
+{{- define "continuo.execution.machineTimeoutSeconds" -}}
+{{- $e := .Values.execution | default dict -}}
+{{- $m := 60 -}}
+{{- if hasKey $e "machineTimeoutMinutes" -}}{{- $m = int $e.machineTimeoutMinutes -}}{{- end -}}
+{{- if or (lt $m 1) (gt $m 1440) -}}
+{{- fail (printf "execution.machineTimeoutMinutes=%v must be a whole number of minutes from 1 to 1440" $e.machineTimeoutMinutes) -}}
+{{- end -}}
+{{- mul $m 60 -}}
+{{- end -}}
+
+{{/*
 JOB_START_TIMEOUT_SECONDS for the shared ConfigMap: execution.startTimeoutMinutes
 in seconds. A release without an execution block, or without the key (helm
 upgrade --reuse-values), gets 15 minutes; a value outside
@@ -2364,15 +2380,15 @@ worker port.
 {{- end -}}
 
 {{/* WORKER_MAX_DEADLINE_SECONDS: worker.recipes.maxDeadlineSeconds. A cap
-     below execution.startTimeoutMinutes plus runs.taskTimeoutHours fails the
-     render: every release check Job, and every task whose node declares no
-     timeout, gets that deadline, so the worker would refuse them all
-     deadline_over_cap. */}}
+     below execution.machineTimeoutMinutes plus execution.startTimeoutMinutes
+     plus runs.taskTimeoutHours fails the render: every release check Job, and
+     every task whose node declares no timeout, gets that deadline, so the
+     worker would refuse them all deadline_over_cap. */}}
 {{- define "continuo.worker.maxDeadlineSeconds" -}}
-{{- $cap := dig "recipes" "maxDeadlineSeconds" 612000 (.Values.worker | default dict) | int -}}
-{{- $needed := add (include "continuo.execution.startTimeoutSeconds" . | int) (include "continuo.runs.taskTimeoutSeconds" . | int) -}}
+{{- $cap := dig "recipes" "maxDeadlineSeconds" 698400 (.Values.worker | default dict) | int -}}
+{{- $needed := add (include "continuo.execution.machineTimeoutSeconds" . | int) (include "continuo.execution.startTimeoutSeconds" . | int) (include "continuo.runs.taskTimeoutSeconds" . | int) -}}
 {{- if lt $cap $needed -}}
-{{- fail (printf "worker.recipes.maxDeadlineSeconds=%d is below the deadline continuo gives every release check Job and every task whose node declares no timeout, execution.startTimeoutMinutes plus runs.taskTimeoutHours, %d seconds: the worker would refuse them all deadline_over_cap" $cap $needed) -}}
+{{- fail (printf "worker.recipes.maxDeadlineSeconds=%d is below the deadline continuo gives every release check Job and every task whose node declares no timeout, execution.machineTimeoutMinutes plus execution.startTimeoutMinutes plus runs.taskTimeoutHours, %d seconds: the worker would refuse them all deadline_over_cap" $cap $needed) -}}
 {{- end -}}
 {{- $cap -}}
 {{- end -}}

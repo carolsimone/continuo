@@ -262,6 +262,53 @@ func TestExit_ACreateTheWorkerRefusedFailsItsLegAtOnceAsARefusal(t *testing.T) {
 	assert.Equal(t, text, leg["error_detail"])
 }
 
+// noMachine is the exit record of a try whose Job got no machine within the
+// machine timeout.
+func noMachine() model.ExitRecord {
+	return model.ExitRecord{Ending: pkgmodel.WorkerEndingMachineTimeout,
+		PlatformText: "no machine for 60 minutes: 0/3 nodes are available: 3 Insufficient memory.", Digest: "sha256:" + uuid.NewString()}
+}
+
+// A create whose Job got no machine within the machine timeout is not tried
+// again: its release check waited that long already. Its leg fails at once with
+// Kubernetes' reason, which is no refusal of the recipe.
+func TestExit_ACreateThatGotNoMachineFailsItsLegAtOnce(t *testing.T) {
+	f := newFixture(t)
+	release := f.gatedLeg(t)
+	first := f.tries(t, model.ModeSchemaCreate, release)[0]
+	record := noMachine()
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, first.ID(), record))
+
+	assert.Len(t, f.tries(t, model.ModeSchemaCreate, release), 1, "a Job that got no machine is not run again")
+	assert.Equal(t, map[string]string{"model.shop.orders": "skipped", "model.shop.daily": "skipped"}, f.legStatuses(t, release))
+	results := f.legResults(t, release)
+	require.NotEmpty(t, results)
+	leg := results[len(results)-1]
+	assert.Equal(t, "complete", leg["kind"])
+	assert.Equal(t, true, leg["candidate_schema_not_created"])
+	assert.NotEqual(t, true, leg["recipe_refused"])
+	assert.Equal(t, record.PlatformText, leg["error_detail"])
+}
+
+// A drop whose Job got no machine within the machine timeout is not tried
+// again either.
+func TestExit_ADropThatGotNoMachineIsNotTriedAgain(t *testing.T) {
+	f := newFixture(t)
+	release := f.gatedLeg(t)
+	f.inTx(t, func(u uow.UnitOfWork) {
+		require.NoError(t, f.jobs.DropSchema(context.Background(), u, model.ReleaseCheckKey{TenantID: acme.TenantID, ReleaseID: release}, "_candidate_"+release))
+	})
+	drop := f.tries(t, model.ModeSchemaDrop, release)[0]
+	f.launch(t, drop)
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, drop.ID(), noMachine()))
+
+	tries := f.tries(t, model.ModeSchemaDrop, release)
+	require.Len(t, tries, 1)
+	assert.Equal(t, "failed", tries[0].Outcome())
+}
+
 // A schema Job's Run the worker never answered counts as a failed try: the
 // next try waits its turn, and no task's report is written.
 func TestFailUnansweredRuns_AnUnansweredSchemaJobIsTriedAgain(t *testing.T) {

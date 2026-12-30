@@ -2109,10 +2109,11 @@ type RecipeJob struct {
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The labels of the Job and of its pod.
 	Labels map[string]string `protobuf:"bytes,3,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// How long the pod may take, from the Job's creation, to start any
-	// container, init or main.
+	// How long the pod may take, from the moment it got its machine, to start
+	// any container, init or main. With no machine_timeout_seconds it counts
+	// from the Job's creation, and so does deadline_seconds.
 	StartTimeoutSeconds uint32 `protobuf:"varint,4,opt,name=start_timeout_seconds,json=startTimeoutSeconds,proto3" json:"start_timeout_seconds,omitempty"`
-	// How long the Job may run, from its creation.
+	// How long the pod may exist, from the moment its machine took it.
 	DeadlineSeconds uint32 `protobuf:"varint,5,opt,name=deadline_seconds,json=deadlineSeconds,proto3" json:"deadline_seconds,omitempty"`
 	// Whether a start error that never resolves by itself (an image that
 	// cannot be pulled, a missing Secret) ends the attempt at once.
@@ -2123,9 +2124,14 @@ type RecipeJob struct {
 	Fix bool `protobuf:"varint,7,opt,name=fix,proto3" json:"fix,omitempty"`
 	// The project whose secret roles the containers' roles map to, in the
 	// worker's settings (WORKER_SECRET_ROLES).
-	Project       string `protobuf:"bytes,8,opt,name=project,proto3" json:"project,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Project string `protobuf:"bytes,8,opt,name=project,proto3" json:"project,omitempty"`
+	// How long the Job may wait, from its creation, until its pod has a machine;
+	// the Job itself may then exist for this long and deadline_seconds
+	// together. 0 is a Job with no wait of its own, which is how a worker that
+	// does not know this field runs every Job.
+	MachineTimeoutSeconds uint32 `protobuf:"varint,9,opt,name=machine_timeout_seconds,json=machineTimeoutSeconds,proto3" json:"machine_timeout_seconds,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *RecipeJob) Reset() {
@@ -2212,6 +2218,13 @@ func (x *RecipeJob) GetProject() string {
 		return x.Project
 	}
 	return ""
+}
+
+func (x *RecipeJob) GetMachineTimeoutSeconds() uint32 {
+	if x != nil {
+		return x.MachineTimeoutSeconds
+	}
+	return 0
 }
 
 type RecipeContainer struct {
@@ -4884,7 +4897,7 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\rstamp_release\x18\x06 \x01(\tR\fstampRelease\x12\x1d\n" +
 	"\n" +
 	"stamp_path\x18\a \x01(\tR\tstampPath\x12\x18\n" +
-	"\aarchive\x18\b \x01(\bR\aarchive\"\xe2\x02\n" +
+	"\aarchive\x18\b \x01(\bR\aarchive\"\x9a\x03\n" +
 	"\tRecipeJob\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x128\n" +
@@ -4893,7 +4906,8 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\x10deadline_seconds\x18\x05 \x01(\rR\x0fdeadlineSeconds\x12-\n" +
 	"\x13stop_on_start_error\x18\x06 \x01(\bR\x10stopOnStartError\x12\x10\n" +
 	"\x03fix\x18\a \x01(\bR\x03fix\x12\x18\n" +
-	"\aproject\x18\b \x01(\tR\aproject\x1a9\n" +
+	"\aproject\x18\b \x01(\tR\aproject\x126\n" +
+	"\x17machine_timeout_seconds\x18\t \x01(\rR\x15machineTimeoutSeconds\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa1\x02\n" +

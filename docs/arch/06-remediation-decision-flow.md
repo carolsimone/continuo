@@ -568,14 +568,15 @@ stateDiagram-v2
   `RemediationFixes.AnswerCheckApproval`, and kept whatever the row becomes.
 - **Gate poller.**
   Polls every 15 s (`RELEASE_CHECK_POLL_INTERVAL`), times out at
-  20 min (`RELEASE_CHECK_TIMEOUT`).
+  80 min: 20 min (`RELEASE_CHECK_TIMEOUT`) plus the machine timeout, 60 min
+  (`JOB_MACHINE_TIMEOUT_SECONDS`).
 
 | Gate observation | Outcome |
 |---|---|
 | any release check `failed` | fix row `failed`, `verify_error` recorded, try `failed`, the next try opens |
 | all release checks terminal, none failed | the `pull_request` output: `proposed`; `fix.proposed:v1` enqueued in the same transaction |
-| release checks still queued or running | wait; a release check is timed out only 20 min after it **activated**, so a queued one never times out |
-| status read errors | not a failure until 20 min after the gate step started; five failed polls in a row end the remediation as a `system_failure` |
+| release checks still queued or running | wait; a release check is timed out only 80 min after it **activated**, so a queued one never times out |
+| status read errors | not a failure until 80 min after the gate step started; five failed polls in a row end the remediation as a `system_failure` |
 | compare-and-set misses | no-op, nothing emitted |
 
 - **Retry.**
@@ -633,7 +634,7 @@ sequenceDiagram
 |---|---|---|
 | tries per release per round | `agent-remediation`, the flow's `tries` | 3, then status `handed_over` |
 | rounds per release | `release-controller`, `MaxRounds` (`domain/releasecheck/check.go`) | 3 (the rejection plus 2 retries), then `ErrRoundsExhausted` |
-| release check timeout | `RELEASE_CHECK_TIMEOUT` | 20 min |
+| release check timeout | `RELEASE_CHECK_TIMEOUT` plus `JOB_MACHINE_TIMEOUT_SECONDS`, the machine timeout | 20 min plus 60 min |
 
 The `remediation` component never counts rounds and has no hand-over path: it
 records each node as emit or drop, and forwards both, a dropped node marked

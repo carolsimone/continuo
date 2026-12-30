@@ -18,13 +18,14 @@
       "continuo-worker/deadline-seconds": "2700",
       "continuo-worker/inputs": "[{\"id\":\"candidate\"}]",
       "continuo-worker/intent": "1041",
+      "continuo-worker/machine-timeout-seconds": "3600",
       "continuo-worker/project": "sales",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }
   },
   "spec": {
-    "activeDeadlineSeconds": 2700,
+    "activeDeadlineSeconds": 6300,
     "backoffLimit": 0,
     "template": {
       "metadata": {
@@ -137,7 +138,7 @@
             "env": [
               {
                 "name": "CONTINUO_STAGE_FILES",
-                "value": "[{\"file\":\"candidate\",\"url\":\"http://worker-files.continuo:8098/files/MzA6dmFsaWRhdGUtc2FsZXMtZngtY3N2LTY2OWU2ZWI1MTY6M2Y5YzJhN2UtYXR0ZW1wdDk6Y2FuZGlkYXRlNTpmYWxzZTA6MTA6MTc5NjgxMzEwMDU6ZmFsc2UwOjA6.Osrsyc2aSzXrEfUmOVILF6KIstJQF1GWlCXJF0dJt50\",\"path\":\"/stage/candidate/spec.json\"}]"
+                "value": "[{\"file\":\"candidate\",\"url\":\"http://worker-files.continuo:8098/files/MzA6dmFsaWRhdGUtc2FsZXMtZngtY3N2LTY2OWU2ZWI1MTY6M2Y5YzJhN2UtYXR0ZW1wdDk6Y2FuZGlkYXRlNTpmYWxzZTA6MTA6MTc5NjgxNjcwMDU6ZmFsc2UwOjA6.bUjlzGSwxK4xs9n4mHqT7YmtCY5pwwo2_6opKO-8e6U\",\"path\":\"/stage/candidate/spec.json\"}]"
               }
             ],
             "resources": {},
@@ -298,6 +299,7 @@
         ],
         "restartPolicy": "Never",
         "terminationGracePeriodSeconds": 30,
+        "activeDeadlineSeconds": 2700,
         "serviceAccountName": "continuo-job",
         "automountServiceAccountToken": false,
         "securityContext": {

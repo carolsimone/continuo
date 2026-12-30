@@ -12,6 +12,7 @@
       "schema_name": "analytics",
       "table_name": "fx_csv"
     },
+    "machine_timeout_seconds": 3600,
     "start_timeout_seconds": 900,
     "deadline_seconds": 2700,
     "stop_on_start_error": true,

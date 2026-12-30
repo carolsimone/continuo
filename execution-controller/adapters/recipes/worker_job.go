@@ -64,11 +64,10 @@ var candidateSchemaNameRe = regexp.MustCompile(`^_candidate_[a-zA-Z0-9_]+$`)
 // are refused, permanently.
 func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
 	var (
-		p                 pod
-		err               error
-		kind              string
-		labels            map[string]string
-		startTimeout, end time.Duration
+		p      pod
+		err    error
+		kind   string
+		labels map[string]string
 	)
 	switch mode {
 	case model.ModeSchemaCreate, model.ModeSchemaDrop:
@@ -81,7 +80,7 @@ func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recip
 				fmt.Errorf("refusing to run %s on non-candidate schema %q", op, job.CandidateSchema))
 		}
 		p, err = schemaJobPod(op, job.CandidateSchema)
-		kind, startTimeout, end = recipe.KindSchema, b.startTimeout, b.jobDeadline(mode, 0)
+		kind = recipe.KindSchema
 		// app=continuo-schema-op names the Job's kind to an operator; the
 		// chart's NetworkPolicies select the pods of every Job of the worker
 		// by the worker's own label, continuo.dev/worker.
@@ -89,7 +88,7 @@ func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recip
 			"candidate-schema": labelValue(job.CandidateSchema)}
 	case model.ModeDependentsDrop:
 		p, err = dropPod(job.Schema, job.Table, job.Objects)
-		kind, startTimeout, end = recipe.KindDependentsDrop, dropStartTimeout, b.jobDeadline(mode, 0)
+		kind = recipe.KindDependentsDrop
 		labels = map[string]string{"app": "continuo-dependents-drop"}
 	default:
 		return recipe.Recipe{}, errors.Join(events.ErrPermanent, fmt.Errorf("a %s deployment is no schema Job or dependents drop", mode))
@@ -97,21 +96,15 @@ func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recip
 	if err != nil {
 		return recipe.Recipe{}, err
 	}
-	start, err := recipeSeconds(int64(startTimeout.Seconds()))
-	if err != nil {
-		return recipe.Recipe{}, fmt.Errorf("job %s: start timeout: %w", job.JobName, err)
-	}
-	deadline, err := recipeSeconds(int64(end.Seconds()))
-	if err != nil {
-		return recipe.Recipe{}, fmt.Errorf("job %s: deadline: %w", job.JobName, err)
-	}
 	if job.Project == "" {
 		return recipe.Recipe{}, errors.Join(events.ErrPermanent,
 			fmt.Errorf("job %s names no project, whose login it runs with", job.JobName))
 	}
 	r := p.recipe()
-	r.Job = recipe.Job{Name: job.JobName, Kind: kind, Project: job.Project, Labels: labels,
-		StartTimeoutSeconds: start, DeadlineSeconds: deadline, StopOnStartError: true}
+	r.Job, err = b.withLimits(recipe.Job{Name: job.JobName, Kind: kind, Project: job.Project, Labels: labels, StopOnStartError: true}, mode, 0)
+	if err != nil {
+		return recipe.Recipe{}, err
+	}
 	return r, nil
 }
 

@@ -92,10 +92,12 @@ type HeldJob struct {
 	Task *protocol.TaskAttempt
 	// Intent is the intent the worker holds the Job for: the Run it created it
 	// for, or the Claim it adopted it for.
-	Intent           uint64
-	CreatedAt        time.Time
-	StartTimeout     time.Duration
-	Deadline         time.Duration
+	Intent    uint64
+	CreatedAt time.Time
+	// Limits are the Job's time limits; its machine timeout is zero for a Job
+	// with no wait for a machine of its own: a dependents drop's, one the worker
+	// adopted and one a worker that knew no machine timeout created.
+	Limits           attempt.Limits
 	StopOnStartError bool
 	// Judged is how the worker judged the attempt before it deleted the Job
 	// to end it, nil when it did not.

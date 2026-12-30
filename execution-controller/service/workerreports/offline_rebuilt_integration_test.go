@@ -17,9 +17,9 @@ import (
 )
 
 // A row with no Run intent is judged by the longest deadline its mode's
-// recipe can have carried under any setting: the longest start timeout (2
-// hours) plus a task's 60-second timeout here, or plus the longest leg
-// timeout (168 hours), and no pod of it runs 30 seconds (the pods' grace
+// recipe can have carried under any setting: the longest machine timeout (24
+// hours) and the longest start timeout (2 hours), plus a task's 60-second
+// timeout here, or plus the longest leg timeout (168 hours), and no pod of it runs 30 seconds (the pods' grace
 // period) after that, counted from its start-by time.
 
 // claimAt runs the claim pass as if it ran at at, so the attempts it claims
@@ -46,17 +46,17 @@ func (f *fixture) earlierLeg(t *testing.T) *model.Deployment {
 
 // A terminating attempt an earlier execution-controller started, claimed from
 // its worker, has no Run intent to give its Job's deadline: its deadline is
-// the longest a task's recipe can have carried (the longest start timeout
-// plus the task's timeout), counted from the claim, which no Job of it is
+// the longest a task's recipe can have carried (the longest machine and start
+// timeouts plus the task's timeout), counted from the claim, which no Job of it is
 // created after. Once its worker stays offline past that moment and the grace
 // period, it ends stopped; before, it waits.
 func TestSettleStopsOfOfflineWorkers_SettlesAClaimedEarlierAttemptOnceNoPodOfItCanRun(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	due := f.earlierAttempt(t, acme.TenantID, model.StatusTerminating)
-	f.claimAt(t, time.Now().Add(-2*time.Hour-5*time.Minute))
+	f.claimAt(t, time.Now().Add(-26*time.Hour-5*time.Minute))
 	early := f.earlierAttempt(t, acme.TenantID, model.StatusTerminating)
-	f.claimAt(t, time.Now().Add(-2*time.Hour))
+	f.claimAt(t, time.Now().Add(-26*time.Hour))
 	f.goOffline(t)
 
 	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx)
@@ -75,16 +75,16 @@ func TestSettleStopsOfOfflineWorkers_SettlesAClaimedEarlierAttemptOnceNoPodOfItC
 
 // A release check leg's node an earlier execution-controller started, claimed
 // from its worker, fails once its worker stays offline past the claim plus
-// the longest deadline a leg's recipe can have carried (the longest start
-// timeout plus the longest leg timeout) and the grace period, and its leg
+// the longest deadline a leg's recipe can have carried (the longest machine
+// and start timeouts plus the longest leg timeout) and the grace period, and its leg
 // settles; before, it waits.
 func TestSettleStopsOfOfflineWorkers_FailsAClaimedEarlierLegNodeOnceNoPodOfItCanRun(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	due := f.earlierLeg(t)
-	f.claimAt(t, time.Now().Add(-171*time.Hour))
+	f.claimAt(t, time.Now().Add(-195*time.Hour))
 	early := f.earlierLeg(t)
-	f.claimAt(t, time.Now().Add(-170*time.Hour))
+	f.claimAt(t, time.Now().Add(-194*time.Hour))
 	f.goOffline(t)
 
 	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx)
@@ -121,8 +121,8 @@ func (f *fixture) rebuiltStopping(t *testing.T, timeoutSeconds int64, rebuiltAt 
 func TestSettleStopsOfOfflineWorkers_SettlesARecordACancelRebuiltOnceNoPodOfItCanRun(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	due := f.rebuiltStopping(t, 60, time.Now().Add(-4*time.Hour-5*time.Minute))
-	early := f.rebuiltStopping(t, 60, time.Now().Add(-4*time.Hour))
+	due := f.rebuiltStopping(t, 60, time.Now().Add(-28*time.Hour-5*time.Minute))
+	early := f.rebuiltStopping(t, 60, time.Now().Add(-28*time.Hour))
 	noTimeout := f.rebuiltStopping(t, 0, time.Now().Add(-200*time.Hour))
 	f.goOffline(t)
 

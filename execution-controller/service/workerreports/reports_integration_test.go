@@ -108,7 +108,7 @@ func newFixture(t testing.TB) *fixture {
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
 		Uploader: f.logs, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Outcomes: outcomes.NewRecorder(logger()),
 		Logger:    slog.New(slog.NewTextHandler(io.MultiWriter(f.warnings, os.Stderr), &slog.HandlerOptions{Level: slog.LevelWarn})),
-		Deadlines: recipes.New(commandcfg.Defaults(), 2*time.Minute, time.Minute, "postgres"), ErrorMessageMaxLen: 2000,
+		Deadlines: recipes.New(commandcfg.Defaults(), recipes.Timeouts{Machine: time.Hour, Start: 2 * time.Minute, Leg: time.Minute}, "postgres"), ErrorMessageMaxLen: 2000,
 	})
 	lease, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
 		workerconn.Taking{Identity: acme, Instance: "ec-1"}, 45*time.Second)
@@ -490,7 +490,7 @@ func TestExit_FailedReportsTheLastLinesItCarries(t *testing.T) {
 	assert.Equal(t, strings.Join(rows, "\n"), f.load(t, d.ID()).Facts().LogMessage, "the attempt's facts keep the same message")
 }
 
-// An attempt Kubernetes stopped at its Job's deadline reports that it was, with
+// An attempt Kubernetes stopped at its deadline reports that it was, with
 // the task's timeout, then the last lines its log carried; one whose log is
 // not on the record reports the deadline alone. An attempt that exited
 // non-zero with no log reports its exit code.
@@ -880,7 +880,7 @@ func TestExit_AStoppedEndingIsReportedStopped(t *testing.T) {
 
 // stoppedLongAgo stores an attempt of acme's worker, asked to stop, whose
 // start-by time lies startByAgo in the past, with the Run intent that gave
-// its Job a deadline of three minutes.
+// its Job a minute to wait for a machine and its pod a deadline of three.
 func (f *fixture) stoppedLongAgo(t *testing.T, startByAgo time.Duration) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
@@ -898,7 +898,7 @@ func (f *fixture) stoppedLongAgo(t *testing.T, startByAgo time.Duration) *model.
 	require.NoError(t, repo.Save(ctx, d))
 	require.NoError(t, postgres.NewWorkerIntentRepository(f.db).AddRun(ctx, workerconn.RunIntent{Identity: acme, Attempt: d.ID(),
 		StartBy: *d.StartBy(), Recipe: recipe.Recipe{Version: recipe.Version,
-			Job: recipe.Job{Name: d.JobName(), Kind: recipe.KindTask, StartTimeoutSeconds: 120, DeadlineSeconds: 180}}}))
+			Job: recipe.Job{Name: d.JobName(), Kind: recipe.KindTask, MachineTimeoutSeconds: 60, StartTimeoutSeconds: 120, DeadlineSeconds: 180}}}))
 	return d
 }
 
@@ -911,16 +911,17 @@ func (f *fixture) goOffline(t *testing.T) {
 }
 
 // An attempt asked to stop whose worker stays away is settled stopped once
-// its start-by time plus its Job's deadline (and the pods' grace period) has
-// passed: by then Kubernetes stopped every pod of it.
+// its start-by time plus its Job's deadline, the wait for a machine included,
+// (and the pods' grace period) has passed: by then Kubernetes stopped every pod of it.
 // The report notes since when the worker is offline. Before the window ends,
 // or while the worker is connected, the attempt waits for the worker.
 func TestSettleStopsOfOfflineWorkers_SettlesAnAttemptOnceNoPodOfItCanRun(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	// The window is the Job's 3m deadline + 30s grace.
-	due := f.stoppedLongAgo(t, 4*time.Minute)
-	early := f.stoppedLongAgo(t, 3*time.Minute)
+	// The window is the Job's 1m to wait for a machine + the pod's 3m deadline
+	// + 30s grace.
+	due := f.stoppedLongAgo(t, 5*time.Minute)
+	early := f.stoppedLongAgo(t, 4*time.Minute)
 
 	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx)
 	require.NoError(t, err)
@@ -1207,7 +1208,7 @@ func TestExit_ARefusalIsCountedByItsRuleOnceAndFailsRecipeRefused(t *testing.T) 
 	for rule, sentence := range map[pkgmodel.WorkerRefusal]string{
 		pkgmodel.WorkerRefusalImageWithoutDigest: "refused (image_without_digest): container dbt-job runs the image acme/sales:v1, which names no sha256 digest",
 		pkgmodel.WorkerRefusalImageNotAllowed:    "refused (image_not_allowed): container dbt-job runs the image evil.io/sales@sha256:4be1, which is under none of the repositories the worker allows (WORKER_ALLOWED_IMAGES)",
-		pkgmodel.WorkerRefusalDeadlineOverCap:    "refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)",
+		pkgmodel.WorkerRefusalDeadlineOverCap:    "refused (deadline_over_cap): the Job's deadline of 698401 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)",
 	} {
 		t.Run(string(rule), func(t *testing.T) {
 			f := newFixture(t)

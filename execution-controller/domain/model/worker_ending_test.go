@@ -36,13 +36,12 @@ type endingsCase struct {
 	} `json:"pods"`
 	// AfterDeletion is the main container as Kubernetes shows it once the
 	// worker deleted the Job of an attempt it ended itself.
-	AfterDeletion      *endingsCaseBox `json:"after_deletion"`
-	StartTimeoutPassed bool            `json:"start_timeout_passed"`
-	Ending             string          `json:"ending"`
-	PlatformText       string          `json:"platform_text"`
-	FailureReason      string          `json:"failure_reason"`
-	Succeeded          bool            `json:"succeeded"`
-	FailedContainer    string          `json:"failed_container"`
+	AfterDeletion   *endingsCaseBox `json:"after_deletion"`
+	Ending          string          `json:"ending"`
+	PlatformText    string          `json:"platform_text"`
+	FailureReason   string          `json:"failure_reason"`
+	Succeeded       bool            `json:"succeeded"`
+	FailedContainer string          `json:"failed_container"`
 	// Message is what the attempt reports when it fails; the table names it
 	// for every case, empty for an attempt that succeeded.
 	Message *string `json:"message"`
