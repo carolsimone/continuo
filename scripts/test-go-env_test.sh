@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Test for the Makefile's test-deps-up and test-go targets. A stub compose and a
+# Test for the Makefile's test-deps-up, test-go and test-empty-table-identity
+# targets. A stub compose and a
 # stub go record what the targets run and the environment they run it in, so no
 # container starts and no test runs.
 set -uo pipefail
@@ -231,6 +232,20 @@ own "postgres 5432 25432" "redis 6379 26379" "neo4j 7687 27687" "neo4j 7474 2747
 STUB_PROJECT=custom run test-deps-up COMPOSE_PROJECT_NAME=custom
 assert "the stack of the named compose project is reused" "[ $rc -eq 0 ] && logged 'ports 25432 26379 27687 27474 29000 29001'"
 assert "the compose project named is not another stack's" "[ \"\$(remembered)\" = '25432 26379 27687 27474 29000 29001' ]"
+
+# test-empty-table-identity picks free ports too, and runs the service of the
+# engine ENGINE names.
+rm -f "$ports_file"
+busy 5432; own
+run test-empty-table-identity ENGINE=trino
+assert "test-empty-table-identity passes with a default port in use" "[ $rc -eq 0 ]"
+assert "test-empty-table-identity gives compose the ports it chose, none in use" \
+  "logged \"ports \$(remembered)\" && ! logged 'ports 5432 6379 7687 7474 9000 9001'"
+assert "test-empty-table-identity runs the engine's service" "logged 'compose run --rm --build empty-table-identity-trino'"
+run test-empty-table-identity
+assert "test-empty-table-identity with no engine fails, naming the engines, and starts nothing" \
+  "[ $rc -ne 0 ] && grep -q 'ENGINE must be postgres, trino or duckdb' \"$tmp/out\" && ! grep -q '^compose run' \"$tmp/log\""
+busy; own
 
 # With no free port at all, test-deps-up fails before it starts anything.
 rm -f "$ports_file"; own

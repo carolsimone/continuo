@@ -36,6 +36,13 @@ x-private-files: &private-files
       chown -R 65532:65532 /to
       chmod -R u=rX,go= /to
 
+# The bucket tests/empty-table-identity reads a python-csv node's file from.
+x-identity-bucket: &identity-bucket
+  S3_ENDPOINT_URL: http://minio:9000
+  AWS_ACCESS_KEY_ID: minioadmin
+  AWS_SECRET_ACCESS_KEY: minioadmin
+  AWS_DEFAULT_REGION: us-east-1
+
 services:
 
   postgres:
@@ -1360,16 +1367,12 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
-      - TRINO_HOST=seed-load-trino
-      - TRINO_PORT=8080
-      - TRINO_CATALOG=iceberg
-      - TRINO_USER=identity
-      - TRINO_HTTP_SCHEME=http
-      # The bucket a python-csv node's file is read from.
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - AWS_DEFAULT_REGION=us-east-1
+      <<: *identity-bucket
+      TRINO_HOST: seed-load-trino
+      TRINO_PORT: "8080"
+      TRINO_CATALOG: iceberg
+      TRINO_USER: identity
+      TRINO_HTTP_SCHEME: http
     volumes:
       - ./tests/empty-table-identity:/tests:ro
 
@@ -1431,17 +1434,13 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
-      - DUCKDB_CATALOG_HOST=seed-load-ducklake-catalog
-      - DUCKDB_CATALOG_PORT=5432
-      - DUCKDB_CATALOG_DB=identity
-      - DUCKDB_CATALOG_USER=postgres
-      - DUCKDB_CATALOG_PASSWORD=postgres
-      - DUCKDB_DATA_PATH=/tmp/lake/
-      # The bucket a python-csv node's file is read from.
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - AWS_DEFAULT_REGION=us-east-1
+      <<: *identity-bucket
+      DUCKDB_CATALOG_HOST: seed-load-ducklake-catalog
+      DUCKDB_CATALOG_PORT: "5432"
+      DUCKDB_CATALOG_DB: identity
+      DUCKDB_CATALOG_USER: postgres
+      DUCKDB_CATALOG_PASSWORD: postgres
+      DUCKDB_DATA_PATH: /tmp/lake/
     volumes:
       - ./tests/empty-table-identity:/tests:ro
 
@@ -1460,16 +1459,12 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
-      - POSTGRES_HOST=postgres
-      - POSTGRES_PORT=5432
-      - POSTGRES_DB=continuo_dbt
-      - POSTGRES_USER=continuo_warehouse
-      - POSTGRES_PASSWORD=local-continuo_warehouse
-      # The bucket a python-csv node's file is read from.
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - AWS_DEFAULT_REGION=us-east-1
+      <<: *identity-bucket
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: continuo_dbt
+      POSTGRES_USER: continuo_warehouse
+      POSTGRES_PASSWORD: local-continuo_warehouse
     volumes:
       - ./tests/empty-table-identity:/tests:ro
 

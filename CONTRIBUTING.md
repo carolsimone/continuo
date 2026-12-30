@@ -87,6 +87,10 @@ run in test images of their own (`agent-remediation/Dockerfile.dev` and
 topology-controller's tests alone, against the stack's Redis and MinIO, and a test whose
 store does not answer fails there instead of skipping (`REQUIRE_TEST_DEPS=1`).
 
+`make test-empty-table-identity ENGINE=<postgres|trino|duckdb>` compares the empty tables a
+release check builds with the tables a production run creates, on that warehouse engine
+(`tests/empty-table-identity/README.md`). It needs no stack: it starts what the engine needs.
+
 The Go tests run on the host. `make test-go` covers every component and `make test-go
 COMPONENT=pkg` one of them. Both first run `make test-deps-up`, which starts Postgres,
 Neo4j, Redis and MinIO, rebuilds the one-shot jobs that migrate them and create the Redis
@@ -98,7 +102,7 @@ On macOS `make` also sets `TESTCONTAINERS_RYUK_DISABLED=true`, because the testc
 reaper (Ryuk) dies as it starts under colima; set the variable yourself to override it.
 
 Several worktrees can run their stacks side by side. With no port named, `make
-test-deps-up` (and `make test-go`, which runs it) picks free host ports for Postgres,
+test-deps-up` (and `make test-go`, which runs it, and `make test-empty-table-identity`) picks free host ports for Postgres,
 Redis, Neo4j and MinIO itself: the ports `.test-ports` remembers, else the defaults (5432, 6379,
 7687, 7474, 9000 and 9001), else the defaults moved by an offset that the worktree's directory name
 gives, until all six are free. A port is free when nothing listens on it, or when this

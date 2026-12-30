@@ -69,10 +69,9 @@ func readIdentityFiles(t *testing.T) identityFiles {
 	}
 }
 
-// The columns, types and sizes of a release check's empty tables are the ones a
-// production run creates, on every warehouse engine continuo supports. Only a
-// run of the identity test on the engine's own warehouse shows it, so an engine
-// added to pkg/warehouse gets one.
+// The identity test compares a release check's empty tables with the tables a
+// production run creates, and only a run on the engine's own warehouse tells
+// whether they are the same there, so an engine added to pkg/warehouse gets one.
 func TestEveryWarehouseEngineRunsTheIdentityTest(t *testing.T) {
 	missing, err := missingIdentityRuns(warehouse.Engines(), readIdentityFiles(t))
 	if err != nil {

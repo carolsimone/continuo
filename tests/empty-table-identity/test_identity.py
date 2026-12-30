@@ -42,12 +42,13 @@ def production(warehouse, tmp_path_factory):
     built.run()
     built.add_rows()
     built.run()
-    return built
+    yield built
+    built.drop()
 
 
 @pytest.fixture(scope="module")
 def check(warehouse, production, tmp_path_factory):
-    built = ReleaseCheck(ENGINE, warehouse, tmp_path_factory.mktemp("check"))
+    built = ReleaseCheck(ENGINE, tmp_path_factory.mktemp("check"))
     built.run()
     yield built
     built.drop_schema()
@@ -75,6 +76,26 @@ def test_the_empty_tables_are_productions_but_for_the_known_differences(warehous
                                  *(f"the check could not build {table}: {why}" for table, why in check.failed.items())])
 
 
+def test_only_a_model_that_reads_a_snapshots_own_columns_cannot_be_built(check):
+    assert {table: "dbt_valid_from" in why for table, why in check.failed.items()} in ({}, {"r_snap": True}), check.failed
+
+
+def test_a_table_copied_from_production_differs_only_in_its_required_columns(warehouse, production, tmp_path):
+    """The check copies the tables of the nodes a release does not change, with a
+    CREATE TABLE AS SELECT, which keeps no required column on any engine."""
+    required = sorted({"t_contract", "i_contract"} | PYTHON_TABLES)
+    copies = ReleaseCheck(ENGINE, tmp_path, schema="_candidate_identity_copies")
+    try:
+        copies.copy_from_production(sorted(DBT_TABLES | PYTHON_TABLES))
+        tables = warehouse.tables(copies.schema)
+        assert {table: warehouse.rows(copies.schema, table) for table in tables} == dict.fromkeys(DBT_TABLES | PYTHON_TABLES, 0)
+        found = differences(warehouse.tables(PRODUCTION_SCHEMA), tables)
+        wrong = judge(found, [f"{table}.id: production integer required, check integer" for table in required])
+        assert not wrong, "\n".join([f"{ENGINE}: the copies are not production's tables without their required columns:", *wrong])
+    finally:
+        copies.drop_schema()
+
+
 def test_the_python_tables_and_the_seed_are_identical(warehouse, production, check):
     def only(tables):
         return {name: columns for name, columns in tables.items() if name in PYTHON_TABLES | {"countries"}}
@@ -86,7 +107,7 @@ def test_a_changed_size_is_named_with_its_column_and_both_types(warehouse, produ
     """The contract the check reads gives one number another size than the one
     production ran with. Iceberg and DuckLake keep no text sizes, so a number."""
     changed = python_project.COLUMNS | {"amount": "NUMERIC(16,2)"}
-    other = ReleaseCheck(ENGINE, warehouse, tmp_path, schema="_candidate_identity_changed_size")
+    other = ReleaseCheck(ENGINE, tmp_path, schema="_candidate_identity_changed_size")
     try:
         other.build_python_node(python_project.Node("python-csv", "replace"), columns=changed)
         table = "python_csv_replace"

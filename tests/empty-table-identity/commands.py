@@ -28,11 +28,17 @@ def runtime(command: Sequence[str], env: Mapping[str, str]) -> None:
     _run(["continuo-runtime", *command], env, Path("/app"))
 
 
-def _run(command: Sequence[str], env: Mapping[str, str], folder: Path) -> None:
+def runtime_python(script: Path, *arguments: str) -> str:
+    """Run a script with the Python of the runtime image and return what it prints."""
+    return _run(["/usr/local/bin/python3", str(script), *arguments], {}, Path("/app"))
+
+
+def _run(command: Sequence[str], env: Mapping[str, str], folder: Path) -> str:
     done = subprocess.run(command, cwd=folder, env={**os.environ, **env}, capture_output=True, text=True, check=False)
     if done.returncode:
         logger.info("%s exited %d:\n%s%s", " ".join(command), done.returncode, done.stdout, done.stderr)
         raise CommandFailed(_message(done.stdout) or (done.stdout + done.stderr)[-2000:])
+    return done.stdout
 
 
 def _message(output: str) -> str:

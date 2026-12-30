@@ -839,7 +839,8 @@ test-empty-table-identity:
 	$(DOCKER_COMPOSE) run --rm --build empty-table-identity-$(ENGINE)
 
 # Runs CI's checks locally, one after another, on one stack: what the ci-sharded
-# workflow's jobs run at the same time (its trino-seed-load job and the
-# topology-controller production image build aside).
+# workflow's jobs run at the same time (its trino-seed-load and
+# empty-table-identity jobs and the topology-controller production image build
+# aside).
 .PHONY: ci
 ci: guards test-go test-ui stack-up wait-for-components test-containers e2e

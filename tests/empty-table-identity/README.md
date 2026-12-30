@@ -1,6 +1,7 @@
 # The identity test
 
-A release check builds each changed node's table empty, in the candidate schema.
+A release check builds each changed node's table empty, in the candidate schema,
+and copies there, empty, the production tables that the changed nodes read.
 This test holds the rule those tables must keep: their columns, types, sizes and
 required columns are the ones a production run creates, for every kind of node
 and on every warehouse engine.
@@ -24,13 +25,15 @@ the three engines at the same time, in the `empty-table-identity` job of
 
 ## What it does
 
-1. `production.py` builds both projects with rows, twice: `dbt build` of the
-   team's dbt, and `continuo-runtime run` for each Python node. New rows arrive
-   between the two runs.
+1. `production.py` builds both projects with rows, twice: `dbt seed` (on Trino
+   through `continuo-dbt --seed-load=trino`) and `dbt build` of the team's dbt,
+   and `continuo-runtime run` for each Python node. New rows arrive between the
+   two runs.
 2. `check.py` builds both projects empty with the commands of a release check's
    Jobs: `continuo-dbt` with `dbt compile`, `continuo-dbt --empty-seed` with
    `dbt seed`, and `continuo-runtime validation-op` for each model, snapshot and
-   Python node.
+   Python node. It also copies every production table, as a check does for a node
+   the release does not change.
 3. `comparison.py` compares every column's name, type, size and whether it is
    required, and words each difference:
 
@@ -46,7 +49,8 @@ the two together). It adds the team's dbt and `continuo-dbt`.
 
 - `dbt-project/`: a view, tables, incremental models with and without a key, a
   snapshot, a seed, an enforced contract on a table, a view and an incremental
-  model, a pivot, and a model that reads each of these kinds.
+  model, a pivot, and models that read the seed, the snapshot, the pivot and the
+  table with a contract.
 - `python_project.py`: `python-node` and `python-api` in the modes `replace`,
   `append` and `upsert`, and `python-csv`, with a column of every type a contract
   may name.
@@ -56,6 +60,10 @@ the two together). It adds the team's dbt and `continuo-dbt`.
 `known_differences.yaml` lists, per engine, where the two differ today. The test
 fails on a difference that is not in the list, and on a line of the list that it
 no longer finds. A change that removes a difference also removes its line.
+
+The list is about the tables built from the nodes' own code. A table copied from
+production has one difference, the same on every engine: a required column is no
+longer required. `test_identity.py` holds it.
 
 ## Add a warehouse engine
 

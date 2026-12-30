@@ -15,11 +15,13 @@ RAW_SCHEMA = "identity_raw"
 
 class Production:
     def __init__(self, engine: str, warehouse: Warehouse, folder: Path) -> None:
+        self._engine = engine
         self._warehouse = warehouse
+        self._runs = 0
         self._folder = folder
         self._python = python_project.write(folder / "app")
+        self.drop()
         for schema in (PRODUCTION_SCHEMA, RAW_SCHEMA):
-            warehouse.drop_schema(schema)
             warehouse.create_schema(schema)
         warehouse.query(
             f"CREATE TABLE {RAW_SCHEMA}.orders (id integer, customer integer, country varchar(2), city varchar(20), free varchar, "
@@ -28,6 +30,10 @@ class Production:
         boto3.client("s3", endpoint_url=os.environ["S3_ENDPOINT_URL"]).put_object(
             Bucket=python_project.CSV_BUCKET, Key=python_project.CSV_KEY, Body=python_project.CSV.encode())
 
+    def drop(self) -> None:
+        for schema in (PRODUCTION_SCHEMA, RAW_SCHEMA):
+            self._warehouse.drop_schema(schema)
+
     def add_rows(self) -> None:
         """Two new orders, and another country for the first one."""
         self._insert({4: "DE", 5: "FR"})
@@ -35,11 +41,22 @@ class Production:
 
     def run(self) -> None:
         """Run every node once."""
-        dbt(["dbt", "build"], self._folder)
+        self._runs += 1
+        self._load_seeds()
+        dbt(["dbt", "build", "--exclude", "resource_type:seed"], self._folder)
         for node in python_project.NODES:
             runtime(["run"], {
                 "NODE_ID": f"{PRODUCTION_SCHEMA}.{node.table}", "TABLE_NAME": node.table, "TARGET_SCHEMA": PRODUCTION_SCHEMA,
                 "CONTRACT_DIR": str(self._python / "contracts"), "APP_ROOT": str(self._python)})
+
+    def _load_seeds(self) -> None:
+        """Load the seeds as a seed's task does: on Trino through continuo-dbt's
+        seed load macro (execution-controller/adapters/recipes/seed_macros.go),
+        elsewhere with the team's dbt alone."""
+        command = ["dbt", "seed"]
+        if self._engine == "trino":
+            command = ["continuo-dbt", f"--workdir={self._folder / f'seeds-{self._runs}'}", "--seed-load=trino", "--", *command]
+        dbt(command, self._folder)
 
     def _insert(self, countries: dict[int, str]) -> None:
         self._warehouse.query(f"INSERT INTO {RAW_SCHEMA}.orders VALUES " + ", ".join(

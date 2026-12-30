@@ -3,23 +3,19 @@ candidate schema, with the commands execution-controller writes into the Jobs of
 a release check (execution-controller/adapters/recipes) and the operation
 release-controller chooses for each kind of node (ValidationOpFor)."""
 import json
-import subprocess
 import tarfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from graphlib import TopologicalSorter
 from pathlib import Path
 
 import python_project
-from commands import CommandFailed, dbt, runtime
-from warehouse import Warehouse
-
-RUNTIME_PYTHON = "/usr/local/bin/python3"
+from commands import CommandFailed, dbt, runtime, runtime_python
 
 
 class ReleaseCheck:
-    def __init__(self, engine: str, warehouse: Warehouse, folder: Path, schema: str = "_candidate_identity") -> None:
+    def __init__(self, engine: str, folder: Path, schema: str = "_candidate_identity") -> None:
         self._engine = engine
-        self._warehouse = warehouse
         self._folder = folder
         self.schema = schema
         # Why each table that could not be built was not.
@@ -38,12 +34,17 @@ class ReleaseCheck:
         for python_node in python_project.NODES:
             self._attempt(python_node.table, self.build_python_node, python_node)
 
+    def copy_from_production(self, tables: Iterable[str]) -> None:
+        """Build tables as a release check builds a node the release does not
+        change: empty, in the shape of production's table."""
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            list(workers.map(lambda table: self._validation("build_from_prod", table, {"PROD_SCHEMA": python_project.SCHEMA}, []), tables))
+
     def build_python_node(self, node: python_project.Node, columns: Mapping[str, str] = python_project.COLUMNS) -> None:
         contract = self._folder / f"{node.table}.odcs.yaml"
         contract.write_text(python_project.contract(node, columns))
         spec = self._folder / f"{node.table}.spec.json"
-        spec.write_text(subprocess.run([RUNTIME_PYTHON, str(Path(__file__).parent / "validation_spec.py"), str(contract)],
-                                       capture_output=True, text=True, check=True).stdout)
+        spec.write_text(runtime_python(Path(__file__).parent / "validation_spec.py", str(contract)))
         reads = [(python_project.SCHEMA, "v_orders")] if node.kind == "python-node" else []
         self._validation("build_from_columns", node.table, {"CANDIDATE_SPEC_PATH": str(spec)}, reads)
 

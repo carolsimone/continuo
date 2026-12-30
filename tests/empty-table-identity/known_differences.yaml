@@ -1,12 +1,14 @@
-# Where the empty tables of a release check differ from production's tables
-# today, per warehouse engine, as comparison.py words a difference. The test
-# fails on a difference that is not here, and on a line here that it no longer
-# finds.
+# Where the empty tables a release check builds from the nodes' own code differ
+# from production's tables today, per warehouse engine, as comparison.py words a
+# difference. The test fails on a difference that is not here, and on a line here
+# that it no longer finds. The tables the check copies from production lose the
+# same columns' NOT NULL on every engine; test_identity.py holds that.
 #
 # The check builds a dbt node from its compiled SQL alone. So it does not see the
-# types and the required columns of an enforced contract, nor the four columns
-# dbt adds to a snapshot, and a model that reads one of those four cannot be
-# built (r_snap). Issue #1436 empties the lists.
+# types and the required columns of an enforced contract, and a model that reads
+# such a table inherits the wrong types (r_contract). Nor does it see the four
+# columns dbt adds to a snapshot, and a model that reads one of those four cannot
+# be built (r_snap).
 postgres:
   - "t_contract.id: production integer required, check integer"
   - "t_contract.code: production varchar(10), check varchar(2)"
