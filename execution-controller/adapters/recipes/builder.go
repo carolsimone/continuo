@@ -16,6 +16,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
@@ -102,11 +103,16 @@ func limitsOf(mode model.Mode, t Timeouts, taskTimeout time.Duration) jobLimits 
 	return jobLimits{machine: t.Machine, start: t.Start, deadline: t.Start + runs}
 }
 
-// withLimits is j with the time limits of a Job of mode, taskTimeout being a
-// task's attempt's own timeout. A limit a recipe cannot hold is permanent.
-func (b *Builder) withLimits(j recipe.Job, mode model.Mode, taskTimeout time.Duration) (recipe.Job, error) {
+// withSizeAndLimits is j with the size group and the time limits of a Job of mode,
+// nodeType being the type of a task's node and taskTimeout its attempt's own
+// timeout, which no other mode has. A Job with no size group (sizeGroupOf) and
+// a limit a recipe cannot hold are permanent.
+func (b *Builder) withSizeAndLimits(j recipe.Job, mode model.Mode, nodeType pkgmodel.NodeType, taskTimeout time.Duration) (recipe.Job, error) {
 	l := limitsOf(mode, b.timeouts, taskTimeout)
 	var err error
+	if j.SizeGroup, err = sizeGroupOf(mode, nodeType); err != nil {
+		return recipe.Job{}, fmt.Errorf("job %s: %w", j.Name, err)
+	}
 	if l.machine != 0 {
 		if j.MachineTimeoutSeconds, err = recipeSeconds(l.machine); err != nil {
 			return recipe.Job{}, fmt.Errorf("job %s: machine timeout: %w", j.Name, err)

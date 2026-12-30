@@ -480,6 +480,12 @@ message RecipeJob {
   // together. 0 is a Job with no wait of its own, which is how a worker that
   // does not know this field runs every Job.
   uint32 machine_timeout_seconds = 9;
+  // Which Job size of the worker's settings the containers run with, a word of
+  // the size_group vocabulary (pkg/streams/contract.yaml), never a CPU or
+  // memory number. A worker that reads none, or a word it does not know, runs
+  // the Job with its settings' default size; a worker that does not know this
+  // field gives the Job no size.
+  string size_group = 10;
 }
 
 message RecipeContainer {

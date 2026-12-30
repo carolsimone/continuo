@@ -18,6 +18,7 @@
       "continuo-worker/machine-timeout-seconds": "3600",
       "continuo-worker/outputs": "[{\"id\":\"manifest\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/manifest.json\"}},{\"id\":\"compiled-code\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/compiled\"},\"archive\":true},{\"id\":\"compile-extras\"},{\"id\":\"seed-checks\",\"archive\":true},{\"id\":\"parse-cache-prod\",\"stamp_name\":{\"path\":\"sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack\"}},{\"id\":\"parse-cache-candidate\",\"stamp_name\":{\"release\":\"rel-669e6eb5\",\"path\":\"sales/partial_parse.candidate.msgpack\"}}]",
       "continuo-worker/project": "sales",
+      "continuo-worker/size-group": "compile",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }
@@ -152,7 +153,15 @@
               "install",
               "/continuo-bin"
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "continuo-bin",
@@ -187,7 +196,15 @@
               "/compile_extras.py",
               "/shared/compile_extras.py"
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "4Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "512Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "shared",
@@ -254,7 +271,15 @@
                 "value": "false"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "4Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "512Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "compile-target",
@@ -313,7 +338,15 @@
               "--seed-checks-out",
               "/shared/seed-checks.tar"
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "4Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "512Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "shared",
@@ -378,7 +411,15 @@
                 "value": "false"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "4Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "512Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "parse-prod-target",
@@ -460,7 +501,15 @@
                 "value": "false"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "4Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "512Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "parse-prod-target",
@@ -521,7 +570,15 @@
                 "value": "/dbt-target/parse-prod-rehearsal-log/dbt.log"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "4Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "512Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "parse-prod-target",
@@ -592,7 +649,15 @@
                 "value": "false"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "4Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "512Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "parse-candidate-target",
@@ -678,7 +743,15 @@
                 "value": "false"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "4Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "512Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "parse-candidate-target",
@@ -739,7 +812,15 @@
                 "value": "/dbt-target/parse-candidate-rehearsal-log/dbt.log"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "4Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "512Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "parse-candidate-target",
@@ -787,7 +868,15 @@
                 "value": "[{\"file\":\"manifest\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQ4Om1hbmlmZXN0NDp0cnVlMDoxMDoxNzk2ODE2NzAwNTpmYWxzZTA6MDo.jrTcTHXJMCYHQAtG5sFBqmR-TmVfi_Qsgzserqq2hIM\",\"path\":\"/stage/compile-target/manifest.json\"},{\"file\":\"compiled-code\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxMzpjb21waWxlZC1jb2RlNDp0cnVlMDoxMDoxNzk2ODE2NzAwNTpmYWxzZTA6MDo.atl984pMK-xPdStBRTPZlkOM4C0UMF-TZjHNXSx0T_I\",\"path\":\"/stage/compile-target/compiled-code.tar\"},{\"file\":\"compile-extras\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxNDpjb21waWxlLWV4dHJhczQ6dHJ1ZTA6MTA6MTc5NjgxNjcwMDU6ZmFsc2UwOjA6.j68-V_JnutPC6TnqpWDn61NkeCY0croVpmA9LDLDkF8\",\"path\":\"/stage/shared/compile-extras.json\"},{\"file\":\"seed-checks\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxMTpzZWVkLWNoZWNrczQ6dHJ1ZTA6MTA6MTc5NjgxNjcwMDU6ZmFsc2UwOjA6.Lp4iCDuqeWZsyrofWTyUd34NuKhX-R7o2uUtUiyoS8U\",\"path\":\"/stage/shared/seed-checks.tar\"},{\"file\":\"parse-cache-prod\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxNjpwYXJzZS1jYWNoZS1wcm9kNDp0cnVlMDoxMDoxNzk2ODE2NzAwNTpmYWxzZTA6MDo._JaaB7Ap1AckVpCvzmXw31st_H4R4S9esGBwl7QcBlI\",\"path\":\"/stage/parse-prod-target/partial_parse.msgpack\"},{\"file\":\"parse-cache-candidate\",\"url\":\"http://worker-files.continuo:8098/files/MjI6Y29tcGlsZS1zYWxlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQyMTpwYXJzZS1jYWNoZS1jYW5kaWRhdGU0OnRydWUwOjEwOjE3OTY4MTY3MDA1OmZhbHNlMDowOg.IG5SdH4N5W5mNcBBGcEoMxQ_8aEudoHrwfd9tnbxfVI\",\"path\":\"/stage/parse-candidate-target/partial_parse.msgpack\"}]"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "compile-target",

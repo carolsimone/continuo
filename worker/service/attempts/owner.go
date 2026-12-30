@@ -37,6 +37,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/clock"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/rules"
@@ -212,6 +213,9 @@ type held struct {
 	createdAt        time.Time
 	limits           attempt.Limits
 	stopOnStartError bool
+	// sizeKey is what the sizes of the Job's containers were looked up by, which
+	// the text of a container killed for its memory names.
+	sizeKey jobsize.Key
 	// inputs are the recipe's inputs, with whether each is optional: a
 	// required one the worker refused for its stamp refuses the attempt.
 	inputs []recipe.File
@@ -262,7 +266,7 @@ type held struct {
 func heldOf(j ports.HeldJob) *held {
 	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, task: j.Task, intent: j.Intent, createdAt: j.CreatedAt,
 		limits:           j.Limits,
-		stopOnStartError: j.StopOnStartError, inputs: j.Inputs, outputs: j.Outputs,
+		stopOnStartError: j.StopOnStartError, sizeKey: j.SizeKey, inputs: j.Inputs, outputs: j.Outputs,
 		judged: j.Judged, facts: facts{telemetry: telemetryOf(j)}, taken: telemetry.Resumed()}
 }
 
@@ -877,7 +881,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	h, ok := o.held[j.Name]
 	if !ok {
 		h = &held{name: j.Name, attempt: run.Attempt, run: runID, task: run.TaskAttempt, intent: number, createdAt: createdAt,
-			limits: attempt.LimitsOf(j), stopOnStartError: j.StopOnStartError, inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
+			limits: attempt.LimitsOf(j), stopOnStartError: j.StopOnStartError, sizeKey: jobsize.KeyOf(j), inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
 			facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt}}}
 		o.held[j.Name] = h
 	}
@@ -1313,7 +1317,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	o.mu.Lock()
 	judged := h.judged
 	o.mu.Unlock()
-	ending, text := obs.Ending(judged)
+	ending, text := obs.Ending(judged, h.sizeKey)
 	var refusal pkgmodel.WorkerRefusal
 	detail, stampRefused := refusedRequiredInput(h.inputs, files)
 	if stampRefused {

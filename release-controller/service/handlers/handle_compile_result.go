@@ -22,6 +22,24 @@ type HandleCompileResultInput struct {
 	// Job ran, by a rule of its own settings; ErrorDetail then carries the
 	// worker's sentence.
 	RecipeRefused bool
+	// JobOutOfMemory says a container of the compile Job was killed at its
+	// memory limit; ErrorDetail then carries the worker's sentence.
+	JobOutOfMemory bool
+}
+
+// settingReason is the reject reason of a leg one of whose Jobs failed for a
+// setting of the worker, which no change to the release's code fixes: the worker
+// refused its recipe, or a container of it was killed at its memory limit. The
+// leg's error_detail then carries the worker's sentence, which names the setting.
+// It is false for every other leg.
+func settingReason(recipeRefused, jobOutOfMemory bool) (pkg_model.RejectReason, bool) {
+	switch {
+	case recipeRefused:
+		return pkg_model.RejectReasonRecipeRefused, true
+	case jobOutOfMemory:
+		return pkg_model.RejectReasonJobOutOfMemory, true
+	}
+	return "", false
 }
 
 // compileRejection derives the reject reason and the operator/remediation-facing
@@ -73,7 +91,8 @@ func compileRejection(perNode []NodeResult) (reason pkg_model.RejectReason, deta
 //
 // failed path: Fail with a reason derived from the per-node failed_container
 // attribution (compile_failed, parse_rehearsal_failed, or
-// artifact_upload_failed — see compileRejection). A candidate emits
+// artifact_upload_failed — see compileRejection), or the setting that stopped
+// the Job (settingReason). A candidate emits
 // release.rejected:v1; a check of either kind emits release_check.finished:v1.
 //
 // unknown release: drops the message (ack).
@@ -107,10 +126,9 @@ func HandleCompileResult(ctx context.Context, d *Deps, in HandleCompileResultInp
 				"release_id", in.ReleaseID)
 		}
 		reason, errorDetail := compileRejection(in.PerNode)
-		if in.RecipeRefused {
-			// No container ran: the worker refused the recipe by a rule of its
-			// own settings, which no change to the release's code fixes.
-			reason, errorDetail = pkg_model.RejectReasonRecipeRefused, in.ErrorDetail
+		if setting, ok := settingReason(in.RecipeRefused, in.JobOutOfMemory); ok {
+			// Whatever step the Job stopped at, a setting stopped it.
+			reason, errorDetail = setting, in.ErrorDetail
 		}
 		if errorDetail == "" {
 			errorDetail = in.ErrorDetail

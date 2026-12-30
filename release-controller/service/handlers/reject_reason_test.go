@@ -123,6 +123,8 @@ func TestIsHealableReasonMatchesTheContract(t *testing.T) {
 		// A recipe the worker refused by a rule of its own settings is a setting
 		// or a new release to make, not a change to the release's code.
 		pkg_model.RejectReasonRecipeRefused: false,
+		// A Job killed at its memory limit needs a larger limit, a setting too.
+		pkg_model.RejectReasonJobOutOfMemory: false,
 	}
 	for _, reason := range pkg_model.RejectReasons() {
 		if got := IsHealableReason(string(reason)); got != healable[reason] {

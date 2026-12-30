@@ -21,6 +21,7 @@
       "continuo-worker/intent": "1041",
       "continuo-worker/machine-timeout-seconds": "3600",
       "continuo-worker/project": "crm",
+      "continuo-worker/size-group": "python-csv",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }
@@ -113,7 +114,15 @@
               "install",
               "/continuo-bin"
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "continuo-bin",
@@ -214,7 +223,15 @@
                 "value": "http://worker.continuo:8101"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "2Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "256Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "telemetry",

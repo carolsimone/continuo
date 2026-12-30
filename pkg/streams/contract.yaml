@@ -403,6 +403,10 @@ vocabularies:
         const: RecipeRefused
         healable: false
         description: the worker refused the recipe of a Job of the release check before the Job ran, by a rule of its own settings (a secret role the project does not map, an image named by no digest or from a registry it does not allow, a deadline over its maximum, a file whose stamp does not match); the detail carries the worker's sentence, which names the rule, and the fix is a setting or a new release, not a change to the release's code.
+      - value: job_out_of_memory
+        const: JobOutOfMemory
+        healable: false
+        description: a container of a Job of the release check was killed at its memory limit; the detail carries the worker's sentence, which names the Job, the limit and the setting an admin raises it with (worker.projectJobSizes, worker.jobSizes; none for one of continuo's own steps, whose limit is fixed), and the Job is not run again, since its next try has the same limit.
 
   - name: validation_op
     const: ValidationOp
@@ -576,7 +580,7 @@ vocabularies:
         description: that container exited with the code of a signal kill (137 or 143); its exit code decides the attempt.
       - value: out_of_memory
         const: OutOfMemory
-        description: that container was killed for exceeding its memory (OOMKilled).
+        description: a container of the pod, init or main, was killed at its memory limit (OOMKilled).
       - value: evicted
         const: Evicted
         description: the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
@@ -742,6 +746,29 @@ vocabularies:
       - value: api_secret
         const: APISecret
         description: a continuo-api-<name> Secret a Python node's contract names; the recipe names the Secret, and the project's mapping lists the ones it may use.
+
+  - name: size_group
+    const: SizeGroup
+    description: Which Job size the Job of a recipe runs with. A recipe names the group, never a CPU or memory number; the worker's settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES, the chart's worker.jobSizes and worker.projectJobSizes) say what each group's containers request and may use. Travels as the `size_group` of a recipe's Job (pkg/recipe, pkg/proto/worker/v1).
+    values:
+      - value: dbt
+        const: Dbt
+        description: a Job that builds, tests or loads one node with dbt - every dbt task, whatever its operation, and a release check's seed build.
+      - value: compile
+        const: Compile
+        description: a release check's compile, which parses and compiles the whole project with dbt.
+      - value: python-node
+        const: PythonNode
+        description: a task that runs or builds a python-node.
+      - value: python-csv
+        const: PythonCsv
+        description: a task that runs or builds a python-csv node.
+      - value: python-api
+        const: PythonApi
+        description: a task that runs or builds a python-api node.
+      - value: validation
+        const: Validation
+        description: a Job of the validation image - a node's validation, a seed check and a table check of a release check, a schema Job, a dependents drop, and a check Job of the worker.
 
   - name: intent_withdrawal_reason
     const: IntentWithdrawalReason
@@ -1095,7 +1122,7 @@ vocabularies:
       - value: oom_killed
         const: OOMKilled
         class: resource
-        description: the main container was killed for exceeding its memory.
+        description: a container of the pod, init or main, was killed at its memory limit.
       - value: evicted
         const: Evicted
         class: resource

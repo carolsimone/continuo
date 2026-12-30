@@ -8,12 +8,14 @@
 package attempt
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 )
 
 // Pod phases as Kubernetes reports them.
@@ -40,6 +42,9 @@ type Container struct {
 	// WaitingReason and WaitingMessage say why the container is not running.
 	WaitingReason  string
 	WaitingMessage string
+	// MemoryLimit is how much memory the container may use, as Kubernetes
+	// writes it ("2Gi"); empty for a container with no limit.
+	MemoryLimit string
 }
 
 // Pod is what Kubernetes shows of one pod of the attempt's Job.
@@ -279,13 +284,15 @@ const (
 // stands; otherwise, in this order: a pod that succeeded on its own (none,
 // though the Job controller, which checks the deadline before the completion,
 // may have marked the Job's deadline a moment after); a deadline, the pod's own
-// or the Job's; the container that decides the attempt (the main container once
-// it terminated, else the first init container that failed) killed for its
-// memory; the pod evicted; that container's exit (killed_by_signal for a
-// signal's exit code, none otherwise); the Job's success; a Job gone that the
-// worker did not delete (vanished, with the pod's text, else jobGoneText); and
-// a node lost with the pod.
-func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
+// or the Job's; a container killed for its memory (killedForMemory), whose text
+// names the Job by what its size was looked up by and the limit
+// (jobsize.Key.KilledText), or is the pod's for a container with no limit; the
+// pod evicted; the exit of the container that decides the attempt (the main
+// container once it terminated, else the first init container that failed:
+// killed_by_signal for a signal's exit code, none otherwise); the Job's success;
+// a Job gone that the worker did not delete (vanished, with the pod's text, else
+// jobGoneText); and a node lost with the pod.
+func (o Observation) Ending(judged *Judged, key jobsize.Key) (pkgmodel.WorkerEnding, string) {
 	if judged != nil {
 		return judged.Ending, judged.Text
 	}
@@ -302,8 +309,8 @@ func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 		return pkgmodel.WorkerEndingDeadlineExceeded, podText
 	}
 	deciding := o.decidingContainer()
-	if deciding != nil && deciding.Reason == reasonOOMKilled {
-		return pkgmodel.WorkerEndingOutOfMemory, podText
+	if killed := o.killedForMemory(deciding); killed != nil {
+		return pkgmodel.WorkerEndingOutOfMemory, cmp.Or(key.KilledText(killed.Name, killed.MemoryLimit), podText)
 	}
 	for _, p := range o.Pods {
 		if p.Reason == reasonEvicted {
@@ -326,6 +333,22 @@ func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 		return pkgmodel.WorkerEndingVanished, podText
 	}
 	return pkgmodel.WorkerEndingNodeLost, podText
+}
+
+// killedForMemory returns the container Kubernetes killed for its memory:
+// deciding, the container that decides the attempt, or the stage-out step of a
+// pod whose recipe's containers all succeeded; nil when neither was.
+func (o Observation) killedForMemory(deciding *Container) *Container {
+	if deciding == nil {
+		return nil
+	}
+	if deciding.Reason == reasonOOMKilled {
+		return deciding
+	}
+	if p := o.mainEnded(); p != nil && p.Main.ExitCode == 0 && p.StageOut != nil && p.StageOut.Reason == reasonOOMKilled {
+		return p.StageOut
+	}
+	return nil
 }
 
 // ranPastDeadline reports whether Kubernetes ended the attempt at a deadline:

@@ -9,7 +9,8 @@
     "start_timeout_seconds": 20,
     "deadline_seconds": 30,
     "stop_on_start_error": true,
-    "project": "sales"
+    "project": "sales",
+    "size_group": "validation"
   },
   "scratch": [
     "continuo-bin",

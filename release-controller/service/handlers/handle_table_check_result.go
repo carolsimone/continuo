@@ -50,12 +50,15 @@ type HandleTableCheckResultInput struct {
 	Status    string // "ok" | "failed"
 	Projects  []ProjectTableCheck
 	// ErrorDetail is the leg's own message: the worker's sentence when it
-	// refused a Job's recipe.
+	// refused a Job's recipe or a Job was killed at its memory limit.
 	ErrorDetail string
 	// RecipeRefused says the worker refused the recipe of a table check Job
 	// before it ran, by a rule of its own settings; ErrorDetail then carries
 	// the worker's sentence.
 	RecipeRefused bool
+	// JobOutOfMemory says a table check Job was killed at its memory limit;
+	// ErrorDetail then carries the worker's sentence.
+	JobOutOfMemory bool
 }
 
 // tableCheckRequest is the body of table.check.requested:v1: the releasing
@@ -127,8 +130,8 @@ func requestTableCheck(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releas
 // check, fixes the plan with them (release.PlanValidation: each one a rebuilt
 // node reads is built from its code, and the tables it reads join the plan by
 // the same rule) and starts the candidate build. On failure it rejects the
-// release production_tables_not_checked, or recipe_refused when the worker
-// refused a Job's recipe. A result for an unknown check, or for one no longer
+// release production_tables_not_checked, or for the setting that stopped a Job
+// (settingReason). A result for an unknown check, or for one no longer
 // in checking_tables (a redelivery), changes nothing.
 func HandleTableCheckResult(ctx context.Context, d *Deps, in HandleTableCheckResultInput) error {
 	u := d.NewUoW()
@@ -254,9 +257,8 @@ func rejectTableCheckFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	failed []release.FailedTableCheck, now time.Time) error {
 	reason := pkg_model.RejectReasonProductionTablesNotChecked
 	detail := release.SummarizeTableCheckFailure(failed)
-	if in.RecipeRefused {
-		reason = pkg_model.RejectReasonRecipeRefused
-		detail = in.ErrorDetail
+	if setting, ok := settingReason(in.RecipeRefused, in.JobOutOfMemory); ok {
+		reason, detail = setting, in.ErrorDetail
 	}
 	if err := r.Fail(string(reason), detail, nil, now); err != nil {
 		return fmt.Errorf("transition to rejected: %w", err)

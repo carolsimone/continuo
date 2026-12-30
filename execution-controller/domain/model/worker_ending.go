@@ -193,10 +193,11 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 // else the first init container that failed), the first container that exited
 // non-zero, the failure reason the ending stands for (decided outright, or
 // read by Classify against a stop as Kubernetes' words are), and the message:
-// the record's platform text for an ending the worker decided outright, else
-// what the deciding container said (endMessage), else the record's platform
-// text. An ending execution-controller does not know leaves the reason to the
-// exit code. The parse cache's state is read from the record's files
+// the record's platform text for an ending the worker decided outright and for
+// a container killed at its memory limit, else what the deciding container said
+// (endMessage), else the record's platform text. An ending
+// execution-controller does not know leaves the reason to the exit code. The
+// parse cache's state is read from the record's files
 // (parseCacheFacts), and so are a required input the worker's stage-in step
 // did not stage and an output the worker did not store (fileFacts). A main
 // container that failed naming one of fullRefreshReasons, seedLoadMacroReasons
@@ -253,7 +254,10 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 		f.FailedContainer = main.Name
 	}
 	r.fileFacts(&f)
-	if f.Message == "" || (f.Reason != "" && decidedEnding(r.Ending) && r.PlatformText != "") {
+	// Of a container killed at its memory limit Kubernetes says only OOMKilled;
+	// the worker names the Job, the limit and the setting that raises it.
+	explained := (f.Reason != "" && decidedEnding(r.Ending)) || (f.Reason == "" && r.Ending == pkgmodel.WorkerEndingOutOfMemory)
+	if f.Message == "" || (explained && r.PlatformText != "") {
 		f.Message = r.PlatformText
 	}
 	return f

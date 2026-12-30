@@ -221,6 +221,11 @@ type Job struct {
 	// releasing project for a compile, a schema Job and a Job that runs a
 	// fix's code.
 	Project string
+	// SizeGroup names which Job size of the worker's settings the containers
+	// run with, never a CPU or memory number: the worker looks it up with the
+	// Job's project. A recipe with none, or with one the worker does not know,
+	// runs with the settings' default size.
+	SizeGroup model.SizeGroup
 	// Labels go on the Job and on its pod.
 	Labels map[string]string
 	// MachineTimeoutSeconds is how long the Job may wait, from its creation,

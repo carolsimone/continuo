@@ -18,8 +18,8 @@ import (
 // Kubernetes, kept 10 minutes by Kubernetes once finished, with the worker's
 // check label and app=dbt-job and no worker label, so the attempt owner never
 // sees it; each container leaves the end of its log as its termination message,
-// one with a secret role mounts it where mask reads it, and its pod meets the
-// Restricted Pod Security Standard.
+// asks for no room and has a memory limit, one with a secret role mounts it where
+// mask reads it, and its pod meets the Restricted Pod Security Standard.
 func TestACheckJobIsTheWorkersOwnAndRunsUnderMask(t *testing.T) {
 	settings := goldenSettings(t)
 	plan := checks.PlanWarehouse(checks.Warehouse{Engine: "postgres", WorkerID: "worker", Images: checks.Images{Worker: "w@sha256:1",
@@ -37,6 +37,9 @@ func TestACheckJobIsTheWorkersOwnAndRunsUnderMask(t *testing.T) {
 	assert.False(t, *pod.AutomountServiceAccountToken)
 	for _, c := range append(slices.Clone(pod.InitContainers), pod.Containers...) {
 		assert.Equal(t, corev1.TerminationMessageFallbackToLogsOnError, c.TerminationMessagePolicy, c.Name)
+		require.Len(t, c.Resources.Requests, 2, "%s: Kubernetes copies a limit into a request that is not written", c.Name)
+		assert.True(t, c.Resources.Requests.Cpu().IsZero() && c.Resources.Requests.Memory().IsZero(), "%s asks for no room", c.Name)
+		assert.False(t, c.Resources.Limits.Memory().IsZero(), "%s has a memory limit", c.Name)
 	}
 	create := pod.Containers[0]
 	assert.Equal(t, "create", create.Name)

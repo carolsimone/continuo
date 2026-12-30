@@ -145,7 +145,7 @@ func pinnedRecipe() recipe.Recipe {
 		Version: 1,
 		Job: recipe.Job{
 			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
-			MachineTimeoutSeconds: 3600, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true, Project: "project-name",
+			MachineTimeoutSeconds: 3600, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true, Project: "project-name", SizeGroup: "size-group",
 		},
 		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []recipe.Container{{
@@ -175,7 +175,7 @@ func pinnedMessage() *workerv1.Recipe {
 		Version: 1,
 		Job: &workerv1.RecipeJob{
 			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
-			MachineTimeoutSeconds: 3600, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true, Project: "project-name",
+			MachineTimeoutSeconds: 3600, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true, Project: "project-name", SizeGroup: "size-group",
 		},
 		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []*workerv1.RecipeContainer{{

@@ -18,6 +18,12 @@ worker:
   jobCapacity: 20
   kubeClientQPS: 30
   kubeClientBurst: 60
+  jobSizes:
+    default: {limits: {cpu: 2}}
+    compile: {requests: {cpu: 0.5}}
+  projectJobSizes:
+    sales:
+      compile: {requests: {memory: 2Gi}, limits: {memory: 4Gi}}
   files:
     diskSizeLimit: 9Gi
   recipes:

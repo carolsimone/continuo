@@ -21,6 +21,9 @@ type tableCheckResultDTO struct {
 	PerNode       []tableCheckProjectDTO `json:"per_node"`
 	ErrorDetail   string                 `json:"error_detail,omitempty"`
 	RecipeRefused bool                   `json:"recipe_refused,omitempty"`
+	// JobOutOfMemory is true when a table check Job was killed at its memory
+	// limit.
+	JobOutOfMemory bool `json:"job_out_of_memory,omitempty"`
 }
 
 type tableCheckProjectDTO struct {
@@ -39,7 +42,7 @@ func (d tableCheckResultDTO) toInput() handlers.HandleTableCheckResultInput {
 		ReleaseID:     d.ReleaseID,
 		Status:        d.Status,
 		ErrorDetail:   d.ErrorDetail,
-		RecipeRefused: d.RecipeRefused,
+		RecipeRefused: d.RecipeRefused, JobOutOfMemory: d.JobOutOfMemory,
 	}
 	for _, p := range d.PerNode {
 		check := handlers.ProjectTableCheck{

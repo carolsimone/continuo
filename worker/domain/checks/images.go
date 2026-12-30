@@ -17,25 +17,23 @@ type Images struct {
 	Validation  string
 }
 
-// The containers of the images check's Job, by the image each runs.
-const (
-	imagesWorker      = "worker"
-	imagesContinuoDbt = "continuo-dbt"
-	imagesValidation  = "validation"
-)
+// imagesValidation is the container of the images check's Job that runs the
+// validation runtime.
+const imagesValidation = "validation"
 
 // ImagesJob is the recipe of the images check's Job. Its three containers
 // start together, so each image that cannot be pulled is named: the worker's
 // image runs its stage-in step with no file, continuo-dbt's copies mask into
-// a scratch folder, and the validation runtime prints its version. None of
-// them carries a secret role.
+// a scratch folder, and the validation runtime prints its version. The first two
+// are the steps every Job runs, so they carry those steps' names and get their
+// fixed size (jobsize.Settings.Of). None of the three carries a secret role.
 func ImagesJob(im Images) recipe.Recipe {
 	r := newJob("images", "")
 	r.Containers = []recipe.Container{
-		{Name: imagesWorker, Image: im.Worker, Command: []string{"worker", "stage-in"},
+		{Name: recipe.StageInContainer, Image: im.Worker, Command: []string{"worker", "stage-in"},
 			Env: []recipe.EnvVar{{Name: StageFilesEnv, Value: "[]"}}, Profile: recipe.ProfileNonroot},
-		{Name: imagesContinuoDbt, Image: im.ContinuoDbt, Command: recipe.MaskInstallCommand(continuoBinPath), Profile: recipe.ProfileNonroot,
-			Mounts: []recipe.Mount{{Scratch: continuoBin, Path: continuoBinPath}, {Scratch: "tmp-" + imagesContinuoDbt, Path: "/tmp"}}},
+		{Name: recipe.MaskSetupContainer, Image: im.ContinuoDbt, Command: recipe.MaskInstallCommand(continuoBinPath), Profile: recipe.ProfileNonroot,
+			Mounts: []recipe.Mount{{Scratch: continuoBin, Path: continuoBinPath}, {Scratch: "tmp-" + recipe.MaskSetupContainer, Path: "/tmp"}}},
 		{Name: imagesValidation, Image: im.Validation, Command: []string{"continuo-runtime", "--version"}, Profile: recipe.ProfileNonroot,
 			Mounts: []recipe.Mount{{Scratch: "tmp-" + imagesValidation, Path: "/tmp"}}},
 	}

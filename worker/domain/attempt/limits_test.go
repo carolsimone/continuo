@@ -39,7 +39,7 @@ func TestAnAttemptRunsOutOfTimeByTheLimitThatPassed(t *testing.T) {
 		"no machine took its pod and Kubernetes says nothing": {obs: fresh, now: after(time.Hour), ending: pkgmodel.WorkerEndingMachineTimeout,
 			text: "no machine for 60 minutes: Kubernetes has not said why"},
 		"Kubernetes created no pod in time": {obs: noPod, now: after(time.Hour), ending: pkgmodel.WorkerEndingMachineTimeout,
-			text: "no machine for 60 minutes: the Job has no pod: a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one"},
+			text: "no machine for 60 minutes: the Job has no pod: a missing Job ServiceAccount, a ResourceQuota, a LimitRange or an admission policy keeps Kubernetes from creating one"},
 		"its pod got a machine at the last second": {obs: creating, reached: attempt.Reached{HasMachine: true, MachineAt: after(59*time.Minute + 59*time.Second)},
 			now: after(time.Hour)},
 		"its pod has a machine since an unknown moment": {obs: creating, reached: attempt.Reached{HasMachine: true}, now: after(time.Hour)},
@@ -87,7 +87,7 @@ func TestWithoutAMachineTimeoutEveryLimitCountsFromTheJobsCreation(t *testing.T)
 	judged, passed = limits.Passed(attempt.Observation{JobPresent: true}, attempt.Reached{}, created, created.Add(20*time.Second), grace)
 	assert.True(t, passed)
 	assert.Equal(t, attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: "20s after the Job was created, the Job had no pod: " +
-		"a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one"}, judged)
+		"a missing Job ServiceAccount, a ResourceQuota, a LimitRange or an admission policy keeps Kubernetes from creating one"}, judged)
 
 	late.Started = true
 	_, passed = limits.Passed(creating, late, created, created.Add(89*time.Second), grace)

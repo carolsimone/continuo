@@ -41,6 +41,7 @@ class RejectReason(StrEnum):
     PRODUCTION_TABLES_NOT_CHECKED = "production_tables_not_checked"
     CANDIDATE_SCHEMA_NOT_CREATED = "candidate_schema_not_created"
     RECIPE_REFUSED = "recipe_refused"
+    JOB_OUT_OF_MEMORY = "job_out_of_memory"
 
 
 REJECT_REASON_HEALABLE = frozenset({RejectReason.COMPILE_FAILED, RejectReason.INVALID_SQL, RejectReason.UNQUALIFIED_REFERENCE, RejectReason.DUPLICATE_TABLE, RejectReason.SEED_BUILD_FAILED, RejectReason.VALIDATION_FAILED})
@@ -179,6 +180,16 @@ class SecretRole(StrEnum):
     WAREHOUSE_VERIFY = "warehouse_verify"
     CSV_SOURCE = "csv_source"
     API_SECRET = "api_secret"
+
+
+class SizeGroup(StrEnum):
+    """Which Job size the Job of a recipe runs with. A recipe names the group, never a CPU or memory number; the worker's settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES, the chart's worker.jobSizes and worker.projectJobSizes) say what each group's containers request and may use. Travels as the `size_group` of a recipe's Job (pkg/recipe, pkg/proto/worker/v1)."""
+    DBT = "dbt"
+    COMPILE = "compile"
+    PYTHON_NODE = "python-node"
+    PYTHON_CSV = "python-csv"
+    PYTHON_API = "python-api"
+    VALIDATION = "validation"
 
 
 class IntentWithdrawalReason(StrEnum):

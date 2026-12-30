@@ -20,6 +20,7 @@
       "continuo-worker/intent": "1041",
       "continuo-worker/machine-timeout-seconds": "3600",
       "continuo-worker/project": "sales",
+      "continuo-worker/size-group": "validation",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }
@@ -101,7 +102,15 @@
               "install",
               "/continuo-bin"
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "continuo-bin",
@@ -141,7 +150,15 @@
                 "value": "[{\"file\":\"candidate\",\"url\":\"http://worker-files.continuo:8098/files/MzA6dmFsaWRhdGUtc2FsZXMtZngtY3N2LTY2OWU2ZWI1MTY6M2Y5YzJhN2UtYXR0ZW1wdDk6Y2FuZGlkYXRlNTpmYWxzZTA6MTA6MTc5NjgxNjcwMDU6ZmFsc2UwOjA6.bUjlzGSwxK4xs9n4mHqT7YmtCY5pwwo2_6opKO-8e6U\",\"path\":\"/stage/candidate/spec.json\"}]"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "candidate",
@@ -253,7 +270,15 @@
                 "value": "[[\"analytics\",\"stg_orders\"]]"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "1Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "128Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "candidate",

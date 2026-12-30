@@ -5,11 +5,14 @@ package jobstest
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
@@ -78,6 +81,26 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 			tasks[j.Name] = j.Task
 		}
 		assert.Equal(t, map[string]*protocol.TaskAttempt{"job-1": &task, "job-2": nil}, tasks, "a worker that restarted knows whose Job it finds")
+	})
+
+	t.Run("a Job lists what the size of its containers was looked up by", func(t *testing.T) {
+		c := newCluster(t)
+		compile, none := recipeOf("job-1"), recipeOf("job-2")
+		compile.Job.Project, compile.Job.SizeGroup = "sales", model.SizeGroupCompile
+		none.Job.Project, none.Job.SizeGroup = "", ""
+		for i, r := range []recipe.Recipe{compile, none} {
+			_, _, err := c.Create(ctx, fmt.Sprintf("a-%d", i), uint64(i+1), r, nil)
+			require.NoError(t, err)
+		}
+
+		listed, err := c.List(ctx)
+
+		require.NoError(t, err)
+		sizeKey := map[string]jobsize.Key{}
+		for _, j := range listed {
+			sizeKey[j.Name] = j.SizeKey
+		}
+		assert.Equal(t, map[string]jobsize.Key{"job-1": {Project: "sales", Group: model.SizeGroupCompile}, "job-2": {}}, sizeKey)
 	})
 
 	t.Run("a Job the watch's copy does not hold reads live", func(t *testing.T) {

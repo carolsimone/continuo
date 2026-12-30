@@ -14,6 +14,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	"github.com/carolsimone/continuo/worker/service/ports"
@@ -387,23 +388,28 @@ func podOf(p *corev1.Pod) attempt.Pod {
 		inits = inits[:len(inits)-1]
 	}
 	for _, c := range inits {
-		out.Inits = append(out.Inits, containerOf(c.Name, p.Status.InitContainerStatuses))
+		out.Inits = append(out.Inits, containerOf(c, p.Status.InitContainerStatuses))
 	}
 	switch {
 	case stagesOut:
-		out.Main = containerOf(p.Spec.InitContainers[len(inits)].Name, p.Status.InitContainerStatuses)
-		stageOut := containerOf(recipe.StageOutContainer, p.Status.ContainerStatuses)
+		out.Main = containerOf(p.Spec.InitContainers[len(inits)], p.Status.InitContainerStatuses)
+		stageOut := containerOf(p.Spec.Containers[0], p.Status.ContainerStatuses)
 		out.StageOut = &stageOut
 	case len(p.Spec.Containers) > 0:
-		out.Main = containerOf(p.Spec.Containers[0].Name, p.Status.ContainerStatuses)
+		out.Main = containerOf(p.Spec.Containers[0], p.Status.ContainerStatuses)
 	}
 	return out
 }
 
-func containerOf(name string, statuses []corev1.ContainerStatus) attempt.Container {
-	c := attempt.Container{Name: name}
+// containerOf is the container of a pod that spec describes, as its status in
+// statuses shows it.
+func containerOf(spec corev1.Container, statuses []corev1.ContainerStatus) attempt.Container {
+	c := attempt.Container{Name: spec.Name}
+	if limit, ok := spec.Resources.Limits[corev1.ResourceMemory]; ok {
+		c.MemoryLimit = limit.String()
+	}
 	for _, s := range statuses {
-		if s.Name != name {
+		if s.Name != spec.Name {
 			continue
 		}
 		if r := s.State.Running; r != nil {
@@ -525,7 +531,8 @@ func (j *Jobs) List(ctx context.Context) ([]ports.HeldJob, error) {
 func heldJobOf(job *batchv1.Job) ports.HeldJob {
 	a := job.Annotations
 	h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], Run: job.Labels[recipe.RunLabel], CreatedAt: job.CreationTimestamp.Time,
-		StopOnStartError: a[annotationStopOnStartError] == "true"}
+		StopOnStartError: a[annotationStopOnStartError] == "true",
+		SizeKey:          jobsize.Key{Project: a[annotationProject], Group: pkgmodel.SizeGroup(a[annotationSizeGroup])}}
 	h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
 	h.Inputs = decodeFiles(a[annotationInputs])
 	h.Outputs = decodeFiles(a[annotationOutputs])

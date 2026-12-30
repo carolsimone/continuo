@@ -188,7 +188,8 @@ worker:
   # WORKER_KUBE_CLIENT_BURST).
   kubeClientQPS: 100
   kubeClientBurst: 200
-  # Empty: requests 50m / 64Mi, limits 500m / 256Mi. The worker reads each
+  # The worker's own pod, not its Jobs' (jobSizes).
+  # Empty: requests 50m / 256Mi, limits 500m / 512Mi. The worker reads each
   # container's log as it prints, and again after the container ended,
   # holding some tens of KiB per container (about 4.5 MiB at most, for lines
   # over 1 MiB), and uploads it in parts: a container that prints more than
@@ -197,6 +198,51 @@ worker:
   # runs many loud Jobs at once. The worker sets Go's soft memory limit to 90%
   # of the limit set here.
   resources: {}
+  # How much CPU and memory each container of the worker's Jobs requests and
+  # how much it may use at most, by size group, the kind of work a Job does:
+  #   dbt: a dbt task of a run, and the seed build of a release check
+  #   compile: the compile of a release check
+  #   python-node, python-csv, python-api: a Python task, by its node type
+  #   validation: every other Job of a release check, and the worker's own
+  #     check Jobs
+  # A request is the room Kubernetes keeps free for the container on a machine,
+  # used or not: a Job whose requests fit on no machine waits
+  # (deploy/README.md, "Job sizes", says how to size an install). A container
+  # that uses more memory than its limit is killed, alone: a task's attempt
+  # fails oom_killed, and a release check is rejected with the Job, its limit
+  # and this setting. A container over a CPU limit is slowed down; by default
+  # none has one. A value a group leaves out is taken from default, which must
+  # set requests.cpu, requests.memory and limits.memory. In a namespace whose
+  # ResourceQuota names limits.cpu, Kubernetes refuses every pod with a
+  # container that has no CPU limit, so set default.limits.cpu there.
+  # CPU is a number of cores or thousandths of one (0.5 or 500m), memory a whole
+  # number of a unit (512Mi, 2Gi; 1536Mi, not 1.5Gi). A name that is no size
+  # group, a value in any other form and a request over its limit fail the
+  # render, and the worker refuses to start on them. Two kinds of Job request
+  # nothing, whatever is set here, and so never wait for room: the drop of a
+  # seed's dependents, which must start within 20 seconds, and the worker's own
+  # check Jobs, without which it takes no work. continuo's own steps, which copy
+  # the files of a Job in and out, have a fixed size (10m and 32Mi requested, at
+  # most 256Mi). The worker reads the sizes at start, so a change applies with
+  # helm upgrade, which restarts it, to the Jobs it creates from then on
+  # (WORKER_JOB_SIZES).
+  jobSizes:
+    default:     {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
+    dbt:         {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
+    compile:     {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+    python-node: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 2Gi}}
+    python-csv:  {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 2Gi}}
+    python-api:  {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 2Gi}}
+    validation:  {requests: {cpu: 250m, memory: 128Mi}, limits: {memory: 1Gi}}
+  # A project's own Job sizes, by the name it releases under, for a project
+  # whose Jobs need more, or less, than the others'. Each value set here stands
+  # in for its size group's above, for that project alone; a value left out is
+  # the group's (WORKER_PROJECT_JOB_SIZES). Example, for a project with too many
+  # models to compile in 2Gi:
+  #   projectJobSizes:
+  #     sales:
+  #       compile: {requests: {memory: 2Gi}, limits: {memory: 4Gi}}
+  projectJobSizes: {}
   # The files the worker's Jobs read and write go through the worker, so no
   # Job pod needs continuo's storage keys for them. Each Job whose recipe names inputs
   # gets a stage-in step, which reads them (such as a dbt task's parse cache)

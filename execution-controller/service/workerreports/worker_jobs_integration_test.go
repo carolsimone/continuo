@@ -291,22 +291,53 @@ func TestExit_ACreateThatGotNoMachineFailsItsLegAtOnce(t *testing.T) {
 	assert.Equal(t, record.PlatformText, leg["error_detail"])
 }
 
-// A drop whose Job got no machine within the machine timeout is not tried
-// again either.
-func TestExit_ADropThatGotNoMachineIsNotTriedAgain(t *testing.T) {
+// A create whose Job was killed at its memory limit is not tried again, since
+// every try has the same limit: its leg fails at once, and the leg's result says
+// so with the worker's sentence alone, whatever the container printed; the try
+// keeps both.
+func TestExit_ACreateKilledForMemoryFailsItsLegAtOnce(t *testing.T) {
 	f := newFixture(t)
 	release := f.gatedLeg(t)
-	f.inTx(t, func(u uow.UnitOfWork) {
-		require.NoError(t, f.jobs.DropSchema(context.Background(), u, model.ReleaseCheckKey{TenantID: acme.TenantID, ReleaseID: release}, "_candidate_"+release))
-	})
-	drop := f.tries(t, model.ModeSchemaDrop, release)[0]
-	f.launch(t, drop)
+	first := f.tries(t, model.ModeSchemaCreate, release)[0]
+	record := killedForMemory("ensure-schema", "the validation Job of project shop was killed at its memory limit of 1Gi; an admin can raise it (worker.projectJobSizes)", "connecting to the warehouse")
 
-	require.NoError(t, f.svc.Exit(context.Background(), acme, drop.ID(), noMachine()))
+	require.NoError(t, f.svc.Exit(context.Background(), acme, first.ID(), record))
 
-	tries := f.tries(t, model.ModeSchemaDrop, release)
-	require.Len(t, tries, 1)
-	assert.Equal(t, "failed", tries[0].Outcome())
+	tries := f.tries(t, model.ModeSchemaCreate, release)
+	require.Len(t, tries, 1, "a Job killed for memory is not run again")
+	assert.Equal(t, record.PlatformText+"\nconnecting to the warehouse", *tries[0].ErrorMessage())
+	assert.Equal(t, map[string]string{"model.shop.orders": "skipped", "model.shop.daily": "skipped"}, f.legStatuses(t, release))
+	results := f.legResults(t, release)
+	require.NotEmpty(t, results)
+	leg := results[len(results)-1]
+	assert.Equal(t, "complete", leg["kind"])
+	assert.Equal(t, true, leg["candidate_schema_not_created"])
+	assert.Equal(t, true, leg["job_out_of_memory"])
+	assert.NotContains(t, leg, "recipe_refused")
+	assert.Equal(t, record.PlatformText, leg["error_detail"])
+}
+
+// A drop whose Job got no machine within the machine timeout, or was killed at
+// its memory limit, is not tried again either.
+func TestExit_ADropThatGotNoMachineOrWasKilledForMemoryIsNotTriedAgain(t *testing.T) {
+	for name, record := range map[string]model.ExitRecord{"no machine": noMachine(),
+		"killed for memory": killedForMemory("drop-schema", "the validation Job of project shop was killed", "")} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			release := f.gatedLeg(t)
+			f.inTx(t, func(u uow.UnitOfWork) {
+				require.NoError(t, f.jobs.DropSchema(context.Background(), u, model.ReleaseCheckKey{TenantID: acme.TenantID, ReleaseID: release}, "_candidate_"+release))
+			})
+			drop := f.tries(t, model.ModeSchemaDrop, release)[0]
+			f.launch(t, drop)
+
+			require.NoError(t, f.svc.Exit(context.Background(), acme, drop.ID(), record))
+
+			tries := f.tries(t, model.ModeSchemaDrop, release)
+			require.Len(t, tries, 1)
+			assert.Equal(t, "failed", tries[0].Outcome())
+		})
+	}
 }
 
 // A schema Job's Run the worker never answered counts as a failed try: the

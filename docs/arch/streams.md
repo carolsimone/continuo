@@ -293,18 +293,19 @@ The vocabularies that carry a failure or the status of an attempt are:
   candidate release's or a fix's release check short of promotion.
   It travels as `reason`
   on `release.rejected:v1` and as the check's stored fail reason.
-  Of its eighteen
+  Of its nineteen
   values, six are healable — `compile_failed`, `seed_build_failed`, `validation_failed`,
   `duplicate_table`, `invalid_sql`, `unqualified_reference` — and those are
   exactly the rejections the remediation classifier turns into a heal trigger
   and that release-controller's retry endpoint accepts.
-  The other twelve —
+  The other thirteen —
   `parse_rehearsal_failed`, `artifact_upload_failed`, `invalid_contract`, `invalid_artifact`,
   `internal_error`, `unbuildable_cross_project_upstream`,
   `nothing_to_validate`, `upgrade_interrupted`, `upstream_build_from_prod_failed`,
   `production_tables_not_checked` (the table check could not learn which tables production holds, so the check could not plan its candidate build),
   `candidate_schema_not_created` (no node of the leg ran, since the warehouse refused the candidate schema),
-  `recipe_refused` (the worker refused a Job of the leg by a rule of its own settings, such as a secret role the project does not map) — are refused as not healable, since a retry of one
+  `recipe_refused` (the worker refused a Job of the leg by a rule of its own settings, such as a secret role the project does not map),
+  `job_out_of_memory` (a Job of the leg was killed at its memory limit) — are refused as not healable, since a retry of one
   would spend a round for nothing, and remediation's binding drops a
   rejection of any of them before it reads a node.
 
@@ -665,6 +666,19 @@ see `components/worker.md`, "Secret roles").
 roles the chart's `worker.secretRoles` schema accepts to it, and
 `TestTheChartsPolicySchemaIsTheWorkers` the roles its `worker.policy` schema
 accepts.
+
+One vocabulary names which Job size of the worker's settings a Job runs with:
+`size_group` (`model.SizeGroup`): `dbt` (a dbt task of a run and the seed build
+of a release check), `compile` (the compile of a release check), `python-node`,
+`python-csv` and `python-api` (a Python task, by its node type) and
+`validation` (every other Job of a release check, the dependents drop and the
+worker's own check Jobs).
+It travels on no stream: execution-controller writes it as the `size_group` of
+a recipe's Job (`pkg/recipe`, `pkg/proto/worker/v1`), and the worker looks the
+size up in its settings (`WORKER_JOB_SIZES`, `WORKER_PROJECT_JOB_SIZES`; see
+`components/worker.md`, "The size of a Job").
+`TestTheChartsJobSizesAreTheWorkers` (`worker/config`) holds the
+groups the chart's `worker.jobSizes` accepts to it.
 
 One vocabulary names why execution-controller withdrew a worker intent before
 it was sent, so it never reaches the worker: `intent_withdrawal_reason`
@@ -1034,7 +1048,8 @@ additionally carries `repo`, `commit_sha`, `code_bundle_uri`, `failing_nodes`, a
 (each entry: `node_id`, `status`, `dbt_log_uri`, optional `run_results_uri`);
 `unbuildable_cross_project_upstream`'s payload is the narrower `{release_id, reason, error_detail}`
 alone, and the table check's (`production_tables_not_checked`, or `recipe_refused`
-when the worker refused a table check Job's recipe) is `{release_id, stage,
+when the worker refused a table check Job's recipe, or `job_out_of_memory` when one
+was killed at its memory limit) is `{release_id, stage,
 reason, error_detail, repo, commit_sha, code_bundle_uri}`, naming no node.
 `stage` (`parse` | `compile` | `table_check` | `seed_build` | `validation`) travels on every one of those
 but `duplicate_table`, which is otherwise full-shaped.
@@ -1115,8 +1130,8 @@ vocabulary's `healable` flag (`compile_failed`, `seed_build_failed`,
 `parse_rehearsal_failed`, `artifact_upload_failed`,
 `unbuildable_cross_project_upstream`, `nothing_to_validate`,
 `upgrade_interrupted`, `upstream_build_from_prod_failed`,
-`production_tables_not_checked`, `candidate_schema_not_created` and
-`recipe_refused`, is refused here as not healable), it has
+`production_tables_not_checked`, `candidate_schema_not_created`,
+`recipe_refused` and `job_out_of_memory`, is refused here as not healable), it has
 a stored rejection payload at all (every reason's rejection handler stores
 one regardless of whether that reason later turns out to be healable), its round is below the cap
 (`MaxRounds = 3`), and agent-remediation's `ListFixes` reports
@@ -1357,7 +1372,7 @@ deduplicated per release) writes one `table_check` row per project, whose Job
 runs the validation image's `tables_exist` op with that login.
 The result's payload is `{release_id, status, per_node[{node_id, status,
 dbt_log_uri?, run_results_uri?, attempt_id?, duration_ms?, tables[{schema, name, present}],
-error_detail?}], recipe_refused?, error_detail?}`: one `per_node` entry per
+error_detail?}], recipe_refused?, job_out_of_memory?, error_detail?}`: one `per_node` entry per
 project, `node_id` the project, `tables` its Job's answer in the order asked
 (`[]` when the Job printed none), and, for an entry that is not `ok`, the Job's
 message as `error_detail`; it names no candidate schema.
@@ -1365,7 +1380,8 @@ release-controller (group `release-controller-table-check-completed`) stores
 the tables production lacks on the check (`release_checks.missing_production_tables`)
 and plans from them, or rejects the release `production_tables_not_checked`
 (not healable), or `recipe_refused` when the result says the worker refused a
-Job's recipe.
+Job's recipe, or `job_out_of_memory` when it says a Job was killed at its memory
+limit.
 See `docs/arch/components/release-controller.md` ("The table check") and
 `docs/arch/components/execution-controller.md` ("The table check").
 
@@ -1395,7 +1411,8 @@ failed carries `detail`, what the node's Job said of the failure (its result
 block's message, else its last lines, else what Kubernetes or the worker said),
 such as a seed check's refusal naming one CSV value, its column and its line;
 the `detail` of a node stopped at its deadline starts with
-`stopped at its deadline`; release-controller keeps it as the node's per-node
+`stopped at its deadline`, and that of one killed at its memory limit with the
+worker's sentence; release-controller keeps it as the node's per-node
 result's `detail`.
 A node of any leg's result whose attempt wrote its full log to the customer's
 bucket carries `attempt_id`, the attempt's id in execution-controller (a
@@ -1409,7 +1426,9 @@ whose candidate schema execution-controller could not create carries
 `candidate_schema_not_created` (`true`) and the schema Job's message as
 `error_detail`, every node `skipped`; release-controller rejects it
 `candidate_schema_not_created`, or `recipe_refused` when the result also says
-`recipe_refused` (the worker refused the schema Job's recipe).
+`recipe_refused` (the worker refused the schema Job's recipe), or
+`job_out_of_memory` when it says `job_out_of_memory` (the schema Job was killed
+at its memory limit, so it is not tried again).
 A leg result (`compile.completed:v1`, `table.check.completed:v1`,
 `seed.build.completed:v1` or a validation result's `kind=complete` row) of a
 leg one of whose Jobs the
@@ -1422,6 +1441,12 @@ the lowest id as `error_detail`, such as
 warehouse_verify, which the worker's settings (WORKER_SECRET_ROLES) map to no
 Secret for the project sales`; release-controller rejects the release
 `recipe_refused`, which is not healable, with that sentence in its detail.
+A leg result of which no Job was refused and one was killed at its memory limit
+carries `job_out_of_memory` (`true`) and the worker's sentence in the same way,
+such as `the compile Job of project sales was killed at its memory limit of
+2Gi; an admin can raise it (worker.projectJobSizes)`; release-controller rejects
+the release `job_out_of_memory`, which is not healable either, with that sentence
+in its detail.
 A `compile.completed:v1` node entry names the container that failed first as
 `failed_container` and, when that container named why on its termination
 message, the reason as `failure_reason`: `compiled_code_unwritten`, continuo-dbt

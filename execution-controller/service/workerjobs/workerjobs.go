@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
@@ -211,9 +212,10 @@ func (s *Service) failBeforeHandOver(ctx context.Context, st Store, d *model.Dep
 // record is recorded on d, or the try failed without one: its Job was lost
 // or its Run went unanswered) and decides what follows: a created schema
 // opens its leg's gate; a failed try is followed by the next one, and a
-// create whose tries are spent, whose recipe the worker refused or whose Job
-// got no machine, fails its leg with the try's message; such a drop is logged,
-// and the schema stays behind. message is the try's failure message.
+// create whose tries are spent, or whose failure is final (finalReasons), fails
+// its leg with the try's message, or with the worker's sentence alone when the
+// Job was killed at its memory limit; such a drop is logged, and the schema
+// stays behind. message is the try's failure message.
 func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, message string) error {
 	v := model.Classify(d.Facts())
 	if err := d.EndTry(v, message, s.now()); err != nil {
@@ -234,17 +236,22 @@ func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, mes
 	return validation.OpenSchemaGate(ctx, st.Deployments, d.ReleaseCheck(), model.Mode(job.Gates), s.now())
 }
 
+// finalReasons are the failures of a schema Job's try that no later try
+// follows: a recipe the worker refused by a rule of its own settings, such as a
+// role the project does not map, since no later try passes the rule; a Job that
+// got no machine within the machine timeout, the longest continuo waits for one;
+// and a Job killed at its memory limit, which every later try has too.
+var finalReasons = []pkgmodel.FailureReason{pkgmodel.FailureReasonRecipeRefused, pkgmodel.FailureReasonMachineTimeout,
+	pkgmodel.FailureReasonOOMKilled}
+
 // afterFailedTry writes the schema Job's next try when it has one left and
-// the failure is not final, else fails the create's leg with message, or
-// logs that the drop gave up. Two failures are final: a recipe the worker
-// refused by a rule of its own settings, such as a role the project does not
-// map, since no later try passes the rule, and a Job that got no machine within
-// the machine timeout, the longest continuo waits for one.
+// the failure is not final, by final or by its reason (finalReasons), else
+// fails the create's leg with message, or with the worker's sentence alone for a
+// Job killed at its memory limit, or logs that the drop gave up.
 func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deployment, message string, final bool) error {
 	job := d.WorkerJob()
 	reason := model.Classify(d.Facts()).Reason
-	refused := reason == pkgmodel.FailureReasonRecipeRefused
-	final = final || refused || reason == pkgmodel.FailureReasonMachineTimeout
+	final = final || slices.Contains(finalReasons, reason)
 	if next, ok := d.NextTry(s.now()); ok && !final {
 		s.deps.Logger.Warn("A schema Job's try failed; it is tried again", "mode", d.Mode(),
 			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "try", job.Try,
@@ -253,11 +260,17 @@ func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deploym
 	}
 	if d.Mode() == model.ModeSchemaDrop {
 		s.deps.Logger.Error("Dropping a candidate schema failed and is not tried again; the schema stays in the warehouse",
-			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "tries", job.Try, "refused", refused, "message", message)
+			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "tries", job.Try, "reason", reason, "message", message)
 		return nil
 	}
 	s.deps.Logger.Error("Creating a candidate schema failed and is not tried again; its leg fails", "candidate_schema", job.CandidateSchema,
-		"release_id", job.ReleaseID, "leg", job.Gates, "tries", job.Try, "refused", refused, "message", message)
+		"release_id", job.ReleaseID, "leg", job.Gates, "tries", job.Try, "reason", reason, "message", message)
+	if reason == pkgmodel.FailureReasonOOMKilled {
+		// The leg's result carries the worker's sentence alone, as it does for a
+		// node's Job (validation.failureFields); the try's message holds the last
+		// lines of its log too.
+		message = d.Facts().Message
+	}
 	return validation.FailSchemaGate(ctx, st.Deployments, st.Outbox, st.Aggregates, d.ReleaseCheck(), model.Mode(job.Gates),
-		validation.SchemaFailure{Message: message, Refused: refused}, s.now())
+		validation.SchemaFailure{Message: message, Reason: reason}, s.now())
 }

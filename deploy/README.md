@@ -21,6 +21,7 @@ publishes both with one version.
 | Give each project its own warehouse logins and grants, and map them in `worker.secretRoles` | [WAREHOUSE-LOGINS.md](WAREHOUSE-LOGINS.md) — the secret roles, what each login needs, and grants for Postgres, Trino and DuckDB |
 | Run my tenant's Jobs in my own cluster, beside my data, with an existing control plane | [continuo-worker](continuo-worker/README.md) — `helm install continuo oci://ghcr.io/carolsimone/charts/continuo-worker --version <X.Y.Z>`, what the control plane's operator gives you, and the warehouse grant |
 | Let Job pods reach my warehouse and nothing else | [JOB-NETWORK.md](JOB-NETWORK.md) — the Job network policy, `networkPolicy.jobs.destinations`, the API server's addresses, and the worker's network policy check |
+| Decide how much CPU and memory my Jobs get, and how large a cluster they need | [Job sizes](#job-sizes) — `worker.jobSizes`, a size for one project, and what happens at the limit |
 | Understand the security posture before adopting | [SECURITY.md](SECURITY.md) and the chart's [Security defaults](continuo/README.md#3-security-defaults) |
 | Configure real OIDC authentication | [AUTH.md](AUTH.md) |
 | Release a project from my CD pipeline | [Releasing from CI](#releasing-from-ci-github-actions) — the public `/api/v1` API with a GitHub Actions token |
@@ -427,6 +428,117 @@ uv run --project scripts scripts/install-test/test-component-controls-live.py co
 
 `scripts/pyproject.toml` names the Python version the test runs with.
 uv downloads that version when the machine has none.
+
+## Job sizes
+
+Each task, each part of a release check and each of the worker's own checks runs
+as a Kubernetes Job. `worker.jobSizes` says how much CPU and memory each
+container of a Job gets, in both charts:
+
+- **A request** is the room Kubernetes keeps free for the container on a
+  machine, used or not. A Job whose requests fit on no machine waits.
+- **A memory limit** is the most memory the container may use. Kubernetes kills
+  a container that uses more, and nothing else on the machine.
+- **A CPU limit** slows a container down at the limit and never kills it. No Job
+  has one by default, so a Job may use the CPU that nobody else needs.
+
+The size goes by the kind of work, the size group:
+
+| Size group | What runs with it | CPU request | Memory request | Memory limit |
+|---|---|---|---|---|
+| `dbt` | a dbt task, and the seed build of a release check | `250m` | `256Mi` | `1Gi` |
+| `compile` | the compile of a release check, which reads the whole project | `250m` | `512Mi` | `2Gi` |
+| `python-node`, `python-csv`, `python-api` | a Python task, by its node type | `250m` | `256Mi` | `2Gi` |
+| `validation` | every other Job of a release check, and the worker's own checks | `250m` | `128Mi` | `1Gi` |
+| `default` | every value a group leaves out | `250m` | `256Mi` | `1Gi` |
+
+continuo's own steps in a Job, which copy its files in and out, have a fixed
+size: they request `10m` and `32Mi` and use at most `256Mi`. Two kinds of Job
+request nothing, so they start on a full cluster too: the drop of the tables that
+depend on a seed, which must start within 20 seconds, and the worker's own
+checks, without which the worker takes no work.
+
+### How many Jobs fit in your cluster
+
+Multiply the Jobs you want to run at once by the request of one Job. That much
+CPU and memory must be free on your machines, beside what everything else
+requests. For example, 50 dbt Jobs at once (`worker.jobCapacity`, default `50`)
+reserve 12.5 CPU cores and 12.5 GiB of memory.
+
+With less room, continuo still works, and fewer Jobs run at once. The others
+wait for a machine, at most `execution.machineTimeoutMinutes` (default 60
+minutes). Then they fail `machine_timeout`, and the message holds Kubernetes'
+reason, such as `Insufficient cpu`. To run more Jobs at once:
+
+- **Add machines**, or let your cluster add them.
+- **Lower the CPU request**, when your Jobs mostly wait for the warehouse. A dbt
+  Job uses CPU while it starts and little while its query runs. For example, to
+  request a tenth of a core for every Job:
+
+```yaml
+worker:
+  jobSizes:
+    default:     {requests: {cpu: 100m}}
+    dbt:         {requests: {cpu: 100m}}
+    compile:     {requests: {cpu: 100m}}
+    python-node: {requests: {cpu: 100m}}
+    python-csv:  {requests: {cpu: 100m}}
+    python-api:  {requests: {cpu: 100m}}
+    validation:  {requests: {cpu: 100m}}
+```
+
+Set each group you want to change: each group has its own values in the chart,
+and `default` fills in only what a group leaves out.
+
+Keep the memory request near what your Jobs really use. When it is far below,
+Kubernetes can put too many Jobs on one machine, and the machine itself runs out
+of memory. [OBSERVABILITY.md](OBSERVABILITY.md#cpu-and-memory-per-table) shows
+how to read the memory each table used.
+
+### A project that needs more
+
+`worker.projectJobSizes` gives one project a size of its own, by the name it
+releases under. A value you leave out is the size group's. For example, for a
+project with too many models to compile in 2 GiB:
+
+```yaml
+worker:
+  projectJobSizes:
+    sales:
+      compile: {requests: {memory: 2Gi}, limits: {memory: 4Gi}}
+```
+
+A changed size applies with `helm upgrade`, which restarts the worker, to the
+Jobs it creates from then on. A Job that runs already keeps its size.
+
+### What happens at the memory limit
+
+- **A task** fails `oom_killed` and is tried again with the same memory while it
+  has retries left (`runs.taskMaxRetries`).
+- **A release check** is not tried again. The release is rejected with the reason
+  `job_out_of_memory`.
+
+Both say which Job it was, its limit and the setting that raises it: `the
+compile Job of project sales was killed at its memory limit of 2Gi; an admin can
+raise it (worker.projectJobSizes)`. The limit of continuo's own steps in a Job is
+fixed, so the message of such a step names no setting.
+
+### Quotas and limit ranges in the namespace of the Jobs
+
+- **A ResourceQuota that limits `limits.cpu`** makes Kubernetes refuse every pod
+  with a container that has no CPU limit, so no Job starts. Give every Job one
+  there: `worker.jobSizes.default.limits.cpu`, which each group takes unless it
+  sets its own.
+- **A ResourceQuota that limits `requests.cpu`, `requests.memory` or
+  `limits.memory`** counts the Jobs' values. Leave room for
+  `worker.jobCapacity` Jobs, or fewer run at once.
+- **A ResourceQuota with the scope `NotBestEffort`** counts the pods of the Jobs,
+  and one with the scope `BestEffort` does not: every pod has requests or a
+  memory limit.
+- **A LimitRange with a `min` or a `maxLimitRequestRatio`** makes Kubernetes
+  refuse a container that requests zero, so the worker's own checks fail, naming
+  the LimitRange as a possible cause, and the worker takes no work. Remove both
+  from the namespace of the Jobs.
 
 ## Outbound traffic
 

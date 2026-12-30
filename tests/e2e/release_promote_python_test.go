@@ -38,6 +38,12 @@ const (
 	// the namespace the e2e Jobs run in, so its presence is under test control.
 	pyAPISecret = "continuo-api-probe"
 
+	// pyAPIMemoryLimit is the memory limit WORKER_PROJECT_JOB_SIZES of
+	// k8s/worker-deployment.yaml gives the python-api Jobs of pyE2EProject, and
+	// pyAPIHoldMiB how many MiB the py_api script takes to pass it.
+	pyAPIMemoryLimit = "512Mi"
+	pyAPIHoldMiB     = "1024"
+
 	// pyCsvSourceKey is the S3 key the py_csv node's contract points at
 	// (s3://<e2eS3Bucket>/pyCsvSourceKey). Seeded from pyCsvFixtureData before
 	// the release posts, so both the validation runner's header-only fetch and
@@ -368,7 +374,9 @@ func promotePythonContractRelease(t *testing.T, ctx context.Context, clients *te
 // Finally the python-api node runs twice: with its continuo-api-* Secret
 // present the script sees the Secret's key as an env var, and the pod token it
 // logs is masked in its log; with the Secret deleted the pod cannot start and
-// the run fails rather than hanging.
+// the run fails rather than hanging. With a Secret that makes the script take
+// more memory than its project's python-api Jobs may use, its container is
+// killed, and the node running beside it on the same machine succeeds.
 func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -506,7 +514,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 	})
 
 	t.Run("python-api node receives its Secret as env vars", func(t *testing.T) {
-		createAPISecret(t, ctx)
+		createAPISecret(t, ctx, nil)
 		defer deleteAPISecret(t, ctx)
 		runID, scheduleName := startPythonNodeRun(t, ctx, clients, "py_api")
 		defer cleanupSingleNodeRun(t, ctx, clients, runID, scheduleName)
@@ -531,15 +539,45 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		verifySchedulerFailed(t, ctx, clients, runID)
 		t.Log("✅ a missing continuo-api-* Secret fails the run instead of hanging it")
 	})
+
+	t.Run("a node over its memory limit is killed alone", func(t *testing.T) {
+		createAPISecret(t, ctx, map[string]string{"PROBE_HOLD_MIB": pyAPIHoldMiB})
+		defer deleteAPISecret(t, ctx)
+		reports := startStreamTap(t, ctx, clients.redisClient, streams.TaskStatusUpdatedV1)
+		runID, scheduleName := startPythonNodeRun(t, ctx, clients, "py_api")
+		defer cleanupSingleNodeRun(t, ctx, clients, runID, scheduleName)
+		besideID, besideSchedule := startPythonNodeRun(t, ctx, clients, "py_probe")
+		defer cleanupSingleNodeRun(t, ctx, clients, besideID, besideSchedule)
+
+		ended := waitForTaskEnded(t, ctx, clients, taskOfRun(t, ctx, clients, runID, "py_api"), "py_api", 5*time.Minute)
+		assert.Equal(t, "failed", ended.status)
+		// Each retry runs with the same memory, so each is killed too.
+		var want []string
+		for n := range ended.maxRetries + 1 {
+			want = append(want, fmt.Sprintf("%d:failed:%s:%s", n, model.FailureClassResource, model.FailureReasonOOMKilled))
+		}
+		assert.Equal(t, want, ended.attempts, "every attempt is killed at its memory limit")
+		failed := waitForReport(t, ctx, reports, runID, model.AttemptStatusFailed)
+		assert.True(t, strings.HasPrefix(failed.ErrorMessage, fmt.Sprintf(
+			"the python-api Job of project %s was killed at its memory limit of %s; an admin can raise it (worker.projectJobSizes)", pyE2EProject, pyAPIMemoryLimit)),
+			"the message says first which Job was killed, at which limit, and which setting raises it: %q", failed.ErrorMessage)
+
+		verifySchedulerSucceeded(t, ctx, clients, besideID)
+		t.Log("✅ a node over its memory limit was killed, and the node beside it succeeded")
+	})
 }
 
 // createAPISecret (re)creates the py_api node's continuo-api-* Secret in the
-// namespace the e2e Jobs run in, holding a dummy PROBE_API_KEY.
-func createAPISecret(t *testing.T, ctx context.Context) {
+// namespace the e2e Jobs run in, holding a dummy PROBE_API_KEY and the keys of
+// extra.
+func createAPISecret(t *testing.T, ctx context.Context, extra map[string]string) {
 	t.Helper()
+	args := []string{"create", "secret", "generic", pyAPISecret, "-n", "default", "--from-literal=PROBE_API_KEY=e2e-dummy"}
+	for key, value := range extra {
+		args = append(args, "--from-literal="+key+"="+value)
+	}
 	_ = exec.CommandContext(ctx, "kubectl", "delete", "secret", pyAPISecret, "-n", "default", "--ignore-not-found").Run()
-	out, err := exec.CommandContext(ctx, "kubectl", "create", "secret", "generic", pyAPISecret,
-		"-n", "default", "--from-literal=PROBE_API_KEY=e2e-dummy").CombinedOutput()
+	out, err := exec.CommandContext(ctx, "kubectl", args...).CombinedOutput() //nolint:gosec // fixed arguments of this test
 	require.NoError(t, err, "create %s: %s", pyAPISecret, out)
 }
 

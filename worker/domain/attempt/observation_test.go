@@ -6,6 +6,7 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -61,7 +62,7 @@ func TestAnAttemptEndsOnceItsPodSucceededOrItsJobFinished(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, c.ended, c.obs.Ended())
 			if c.ended {
-				ending, _ := c.obs.Ending(nil)
+				ending, _ := c.obs.Ending(nil, jobsize.Key{})
 				assert.Equal(t, c.ending, ending)
 			}
 		})

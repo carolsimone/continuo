@@ -2130,8 +2130,14 @@ type RecipeJob struct {
 	// together. 0 is a Job with no wait of its own, which is how a worker that
 	// does not know this field runs every Job.
 	MachineTimeoutSeconds uint32 `protobuf:"varint,9,opt,name=machine_timeout_seconds,json=machineTimeoutSeconds,proto3" json:"machine_timeout_seconds,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Which Job size of the worker's settings the containers run with, a word of
+	// the size_group vocabulary (pkg/streams/contract.yaml), never a CPU or
+	// memory number. A worker that reads none, or a word it does not know, runs
+	// the Job with its settings' default size; a worker that does not know this
+	// field gives the Job no size.
+	SizeGroup     string `protobuf:"bytes,10,opt,name=size_group,json=sizeGroup,proto3" json:"size_group,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RecipeJob) Reset() {
@@ -2225,6 +2231,13 @@ func (x *RecipeJob) GetMachineTimeoutSeconds() uint32 {
 		return x.MachineTimeoutSeconds
 	}
 	return 0
+}
+
+func (x *RecipeJob) GetSizeGroup() string {
+	if x != nil {
+		return x.SizeGroup
+	}
+	return ""
 }
 
 type RecipeContainer struct {
@@ -4897,7 +4910,7 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\rstamp_release\x18\x06 \x01(\tR\fstampRelease\x12\x1d\n" +
 	"\n" +
 	"stamp_path\x18\a \x01(\tR\tstampPath\x12\x18\n" +
-	"\aarchive\x18\b \x01(\bR\aarchive\"\x9a\x03\n" +
+	"\aarchive\x18\b \x01(\bR\aarchive\"\xb9\x03\n" +
 	"\tRecipeJob\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x128\n" +
@@ -4907,7 +4920,10 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\x13stop_on_start_error\x18\x06 \x01(\bR\x10stopOnStartError\x12\x10\n" +
 	"\x03fix\x18\a \x01(\bR\x03fix\x12\x18\n" +
 	"\aproject\x18\b \x01(\tR\aproject\x126\n" +
-	"\x17machine_timeout_seconds\x18\t \x01(\rR\x15machineTimeoutSeconds\x1a9\n" +
+	"\x17machine_timeout_seconds\x18\t \x01(\rR\x15machineTimeoutSeconds\x12\x1d\n" +
+	"\n" +
+	"size_group\x18\n" +
+	" \x01(\tR\tsizeGroup\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa1\x02\n" +

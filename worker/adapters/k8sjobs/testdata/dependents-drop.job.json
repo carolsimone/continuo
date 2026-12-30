@@ -12,6 +12,7 @@
       "continuo-worker/deadline-seconds": "30",
       "continuo-worker/intent": "1041",
       "continuo-worker/project": "sales",
+      "continuo-worker/size-group": "validation",
       "continuo-worker/start-timeout-seconds": "20",
       "continuo-worker/stop-on-start-error": "true"
     }
@@ -64,7 +65,15 @@
               "install",
               "/continuo-bin"
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "0",
+                "memory": "0"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "continuo-bin",
@@ -131,7 +140,15 @@
                 "value": "analytics.fx_rates"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "1Gi"
+              },
+              "requests": {
+                "cpu": "0",
+                "memory": "0"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "continuo-bin",

@@ -21,6 +21,7 @@
       "continuo-worker/intent": "1041",
       "continuo-worker/machine-timeout-seconds": "3600",
       "continuo-worker/project": "sales",
+      "continuo-worker/size-group": "dbt",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }
@@ -107,7 +108,15 @@
               "install",
               "/continuo-bin"
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "continuo-bin",
@@ -147,7 +156,15 @@
                 "value": "[{\"file\":\"parse-cache\",\"url\":\"http://worker-files.continuo:8098/files/NDE6cHJvZC1zYWxlcy1hbmFseXRpY3MtZmN0LW9yZGVycy0zZjljMmEtYTIxNjozZjljMmE3ZS1hdHRlbXB0MTE6cGFyc2UtY2FjaGU1OmZhbHNlODk6cGFyc2UtY2FjaGUvc2FsZXMvc2hhMjU2LTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTExMDoxNzk2ODE4NTAwNDp0cnVlMDoxMTE6c2FsZXMvcGFyc2UtY2FjaGUvc2hhMjU2LTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTEvcGFydGlhbF9wYXJzZS5tc2dwYWNr.p0IR9DBeSNiwNQSoCDliokA9TaGuhE9a-6s1m-p9kPk\",\"path\":\"/stage/parse-cache/partial_parse.msgpack\",\"optional\":true}]"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "parse-cache",
@@ -277,7 +294,15 @@
                 "value": "http://worker.continuo:8101"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "1Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "256Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "parse-cache",

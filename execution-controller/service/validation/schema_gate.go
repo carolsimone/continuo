@@ -7,6 +7,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/outbox"
 )
 
@@ -47,23 +48,23 @@ func eachGatedRow(ctx context.Context, repo repository.DeploymentRepository, che
 }
 
 // SchemaFailure is why a leg's candidate schema could not be created: the
-// schema Job's message, and whether the worker refused the Job's recipe by a
-// rule of its own settings, which no try passes.
+// schema Job's message, and the reason its last try failed for.
 type SchemaFailure struct {
 	Message string
-	Refused bool
+	Reason  pkgmodel.FailureReason
 }
 
 // FailSchemaGate ends, skipped with failure's message, every row of
 // release's leg held for a candidate schema that could not be created, under
 // the leg's advisory lock, and emits the leg's result: a validation leg's
 // per-node rows first, then the result of the whole leg, which says the
-// candidate schema was not created, and that the worker refused the recipe
-// when it did, and carries the message, or a sentence that says the schema
-// Job failed when it has none, as its error_detail.
+// candidate schema was not created, and that the worker refused the recipe or
+// that the Job was killed at its memory limit when it was so (failureFields),
+// and carries the message, or a sentence that says the schema Job failed when it
+// has none, as its error_detail.
 func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository, check model.ReleaseCheckKey, leg model.Mode, failure SchemaFailure, now time.Time) error {
-	if failure.Message == "" && failure.Refused {
+	if failure.Message == "" && failure.Reason == pkgmodel.FailureReasonRecipeRefused {
 		failure.Message = "the worker refused the recipe of the schema Job that creates the candidate schema"
 	} else if failure.Message == "" {
 		failure.Message = "the schema Job that creates the candidate schema failed with no message"

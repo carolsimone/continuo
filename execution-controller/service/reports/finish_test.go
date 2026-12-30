@@ -44,3 +44,16 @@ func TestFailureMessage_AnyOtherFailureReportsItsLogsMessageAlone(t *testing.T) 
 	assert.Equal(t, "exited with code 1", FailureMessage(f, 4096))
 	assert.Equal(t, "exited...[truncated]", FailureMessage(f, 6))
 }
+
+const killed = "the dbt Job of project sales was killed at its memory limit of 1Gi; an admin can raise it (worker.projectJobSizes)"
+
+// An attempt killed at its memory limit says so first, with the limit and the
+// setting that raises it, then what its log said: the log of a killed container
+// stops wherever it was.
+func TestFailureMessage_AMemoryKillComesBeforeTheLogsMessage(t *testing.T) {
+	f := model.AttemptFacts{Reason: pkgmodel.FailureReasonOOMKilled, Message: killed, LogMessage: "12:04:03  1 of 1 START sql table model"}
+	assert.Equal(t, killed+"\n12:04:03  1 of 1 START sql table model", FailureMessage(f, 4096))
+
+	f.LogMessage = ""
+	assert.Equal(t, killed, FailureMessage(f, 4096), "an attempt with no log says it alone")
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -52,7 +53,7 @@ func TestObserveReadsTheJobAndItsPods(t *testing.T) {
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "continuo-jobs"},
 		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "DeadlineExceeded"}}}}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-1-x", Namespace: "continuo-jobs", Labels: map[string]string{"job-name": "job-1"}},
-		Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "setup"}}, Containers: []corev1.Container{{Name: "dbt-job"}}},
+		Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "setup"}}, Containers: []corev1.Container{limited("dbt-job", "2Gi")}},
 		Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted", Message: "low memory",
 			InitContainerStatuses: []corev1.ContainerStatus{{Name: "setup", State: corev1.ContainerState{
 				Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, StartedAt: started, FinishedAt: started}}}},
@@ -74,6 +75,8 @@ func TestObserveReadsTheJobAndItsPods(t *testing.T) {
 	assert.Equal(t, "dbt-job", p.Main.Name)
 	assert.Equal(t, int32(137), p.Main.ExitCode)
 	assert.Equal(t, "OOMKilled", p.Main.Reason)
+	assert.Equal(t, "2Gi", p.Main.MemoryLimit)
+	assert.Empty(t, p.Inits[0].MemoryLimit, "a container with no limit")
 	assert.Equal(t, started.Time, *p.Main.StartedAt)
 
 	gone, err := jobs.Observe(context.Background(), "job-2")
@@ -244,14 +247,19 @@ func TestTheNotesOfAJobsFilesAreReadBack(t *testing.T) {
 	assert.Equal(t, []recipe.File{{ID: "compiled-code", Archive: true, StampName: out.StampName}, {ID: "compile-extras"}}, held[0].Outputs)
 }
 
+// limited is a container of the name that may use memory.
+func limited(name, memory string) corev1.Container {
+	return corev1.Container{Name: name, Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(memory)}}}
+}
+
 // In the pod of a recipe with outputs, the recipe's main container, the last
 // init container, is read as the pod's main container, and the stage-out
 // step on its own.
 func TestObserveReadsTheRecipesMainContainerBeforeTheStageOutStep(t *testing.T) {
 	started := metav1.NewTime(time.Date(2026, 12, 9, 10, 2, 9, 0, time.UTC))
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-1-x", Namespace: "continuo-jobs", Labels: map[string]string{"job-name": "job-1"}},
-		Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "stage-in"}, {Name: "compile"}},
-			Containers: []corev1.Container{{Name: "stage-out"}}},
+		Spec: corev1.PodSpec{InitContainers: []corev1.Container{limited("stage-in", "256Mi"), limited("compile", "2Gi")},
+			Containers: []corev1.Container{limited("stage-out", "128Mi")}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning,
 			InitContainerStatuses: []corev1.ContainerStatus{
 				{Name: "stage-in", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{StartedAt: started, FinishedAt: started}}},
@@ -268,6 +276,7 @@ func TestObserveReadsTheRecipesMainContainerBeforeTheStageOutStep(t *testing.T) 
 	assert.Equal(t, "stage-in", p.Inits[0].Name)
 	require.NotNil(t, p.StageOut)
 	assert.Equal(t, started.Time, *p.StageOut.StartedAt)
+	assert.Equal(t, []string{"256Mi", "2Gi", "128Mi"}, []string{p.Inits[0].MemoryLimit, p.Main.MemoryLimit, p.StageOut.MemoryLimit})
 	assert.True(t, o.StageOutRan())
 	assert.True(t, o.Decided(), "the recipe's main container ended: a stop no longer changes the attempt's end")
 	assert.False(t, o.Ended(), "the attempt ends once the stage-out step finished too")

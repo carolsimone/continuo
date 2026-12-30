@@ -227,11 +227,18 @@ func (r *fakeDepRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.D
 // before its Job ran, with the worker's sentence.
 func refusedNode(t *testing.T, nodeID, sentence string) *model.Deployment {
 	t.Helper()
+	return failedNode(t, nodeID, pkgmodel.FailureReasonRecipeRefused, sentence)
+}
+
+// failedNode is a validation node of release rel that failed for reason, with
+// the worker's sentence.
+func failedNode(t *testing.T, nodeID string, reason pkgmodel.FailureReason, sentence string) *model.Deployment {
+	t.Helper()
 	dep := model.NewValidationDeployment(command.ValidationDeployTask{TenantID: legTenant, ReleaseID: "rel", NodeID: nodeID,
 		CandidateSchema: "_candidate_rel", JobName: "j-" + nodeID, NodeType: "dbt-model", ImageTag: "t"}, nil, time.Now(), false)
 	require.NoError(t, dep.Reserve())
 	require.NoError(t, handToWorker(dep, time.Now()))
-	dep.Observe(model.AttemptFacts{Reason: pkgmodel.FailureReasonRecipeRefused, Message: sentence})
+	dep.Observe(model.AttemptFacts{Reason: reason, Message: sentence})
 	require.NoError(t, dep.RecordOutcome("failed", "", "", "", time.Now()))
 	return dep
 }
@@ -270,4 +277,44 @@ func TestEmitValidationAggregate_ARefusedNodeWithNoSentenceStillSaysRecipeRefuse
 	}
 	require.NoError(t, json.Unmarshal(outboxRepo.last.Payload, &entry))
 	require.Equal(t, true, entry.Payload["recipe_refused"])
+}
+
+// resultOf is the payload of the result of a validation leg whose nodes settled
+// as results.
+func resultOf(t *testing.T, results ...*model.Deployment) map[string]any {
+	t.Helper()
+	outboxRepo := &captureOutbox{}
+	require.NoError(t, validation.EmitValidationAggregateIfComplete(context.Background(), &fakeDepRepo{results: results},
+		outboxRepo, &fakeAggRepo{won: true}, validation.DedupNamespace, legCheck("rel"), time.Now()))
+	require.NotNil(t, outboxRepo.last)
+	var entry struct {
+		Payload map[string]any `json:"payload"`
+	}
+	require.NoError(t, json.Unmarshal(outboxRepo.last.Payload, &entry))
+	return entry.Payload
+}
+
+// A leg one of whose nodes was killed at its memory limit says so
+// (job_out_of_memory) and carries the worker's sentence, which names the limit
+// and the setting, of the killed node with the lowest id, in any order, and
+// beside a node that failed on its own code. A node the worker refused comes
+// first: its rule keeps every later try out too.
+func TestEmitValidationAggregate_ANodeKilledForMemoryGivesItsSentence(t *testing.T) {
+	const sentence = "the validation Job of project sales was killed at its memory limit of 1Gi; an admin can raise it (worker.projectJobSizes)"
+	a := failedNode(t, "model.a", pkgmodel.FailureReasonExitCode, "exited with code 1")
+	b := failedNode(t, "model.b", pkgmodel.FailureReasonOOMKilled, sentence)
+	c := failedNode(t, "model.c", pkgmodel.FailureReasonOOMKilled, "the validation Job of project core was killed")
+	for _, results := range [][]*model.Deployment{{a, b, c}, {c, b, a}} {
+		payload := resultOf(t, results...)
+		require.Equal(t, true, payload["job_out_of_memory"])
+		require.Equal(t, sentence, payload["error_detail"])
+		require.NotContains(t, payload, "recipe_refused")
+	}
+
+	payload := resultOf(t, b, refusedNode(t, "model.z", "refused (unknown_secret_role)"))
+	require.Equal(t, true, payload["recipe_refused"])
+	require.Equal(t, "refused (unknown_secret_role)", payload["error_detail"])
+	require.NotContains(t, payload, "job_out_of_memory")
+
+	require.NotContains(t, resultOf(t, a), "job_out_of_memory")
 }

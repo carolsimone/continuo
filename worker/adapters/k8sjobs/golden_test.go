@@ -17,10 +17,12 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/stage"
 	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -76,10 +78,18 @@ func goldenSettings(t testing.TB) k8sjobs.Settings {
 	require.NoError(t, err)
 	return k8sjobs.Settings{Namespace: "continuo-jobs", WorkerID: "worker", JobServiceAccount: "continuo-job",
 		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}, TelemetryURL: goldenTelemetryURL,
-		ScratchSizeLimitBytes: 10 << 30,
+		ScratchSizeLimitBytes: 10 << 30, Sizes: goldenSizes(),
 		Rules: rules.Rules{ContinuoDbt: goldenContinuoDbt, ContinuoImages: []string{goldenRuntime},
 			AllowedImages: []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"}, MaxDeadlineSeconds: 698400,
 			SecretRoles: goldenSecretRoles}}
+}
+
+// goldenSizes are the worker's default Job sizes, with a compile of the project
+// sales that may use 4 GiB.
+func goldenSizes() jobsize.Settings {
+	sizes, limit := jobsize.Defaults(), int64(4)<<30
+	sizes.Projects = map[string]map[model.SizeGroup]jobsize.Size{"sales": {model.SizeGroupCompile: {MemoryLimit: &limit}}}
+	return sizes
 }
 
 // goldenSecretRoles map the roles of the golden recipes' projects, sales (dbt)
@@ -203,6 +213,43 @@ func TestTheLinksOfAJobsStageStepsWorkUntilTheJobsDeadline(t *testing.T) {
 		}
 	}
 	assert.NotZero(t, links, "the recipe names files")
+}
+
+// Every container of every Job the worker builds, the worker's own steps
+// included, has a CPU request, a memory request and a memory limit, and no CPU
+// limit unless an admin sets one.
+func TestEveryContainerOfEveryJobHasASize(t *testing.T) {
+	for _, name := range goldenCases(t) {
+		job := k8sjobs.JobOf(goldenSettings(t), readGoldenRecipe(t, name), goldenAttempt, goldenIntent, goldenNow)
+		for _, c := range containersOf(job) {
+			assert.Contains(t, c.Resources.Requests, corev1.ResourceCPU, "%s: %s", name, c.Name)
+			assert.Contains(t, c.Resources.Requests, corev1.ResourceMemory, "%s: %s", name, c.Name)
+			assert.Contains(t, c.Resources.Limits, corev1.ResourceMemory, "%s: %s", name, c.Name)
+			assert.NotContains(t, c.Resources.Limits, corev1.ResourceCPU, "%s: %s", name, c.Name)
+		}
+	}
+}
+
+// A project's own compile size reaches the compile of that project only.
+func TestAProjectsOwnSizeReachesOnlyItsJobsOfThatGroup(t *testing.T) {
+	limit := func(name, project, container string) string {
+		r := readGoldenRecipe(t, name)
+		r.Job.Project = project
+		for _, c := range containersOf(k8sjobs.JobOf(goldenSettings(t), r, goldenAttempt, goldenIntent, goldenNow)) {
+			if c.Name == container {
+				return c.Resources.Limits.Memory().String()
+			}
+		}
+		return "no container " + container
+	}
+	assert.Equal(t, "4Gi", limit("compile", "sales", "compile"))
+	assert.Equal(t, "2Gi", limit("compile", "crm", "compile"))
+	assert.Equal(t, "1Gi", limit("dbt-run", "sales", "dbt-job"))
+	assert.Equal(t, "256Mi", limit("compile", "sales", recipe.StageOutContainer))
+}
+
+func containersOf(job *batchv1.Job) []corev1.Container {
+	return slices.Concat(job.Spec.Template.Spec.InitContainers, job.Spec.Template.Spec.Containers)
 }
 
 // Every Job the worker builds, and its pod, carries the worker's label and the

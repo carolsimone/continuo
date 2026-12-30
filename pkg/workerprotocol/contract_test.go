@@ -46,7 +46,10 @@ var contractDigests = map[uint32]string{
 	// RecipeJob's machine_timeout_seconds needs no version of its own: a worker
 	// that does not know it counts the start timeout and the deadline from the
 	// Job's creation, as a recipe without it asks for.
-	20: "sha256:da7d888da9e31a624200c2d5853584725ec65428aaaa27b1c51d7f0d94d0c7ad",
+	// Its size_group needs none either: a worker that does not know it gives
+	// the Job no size, as it gives every Job, and a worker that reads none runs
+	// the Job with its settings' default size.
+	20: "sha256:3efbfd3f9bcba547e481e67808ffeffc96747ee1111c9f23e9f173fc752db8d3",
 }
 
 // A change to the worker protocol's messages or service comes with a new
