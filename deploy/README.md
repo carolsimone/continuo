@@ -514,7 +514,8 @@ Jobs it creates from then on. A Job that runs already keeps its size.
 
 Both say which Job it was, its limit and the setting that raises it: `the
 compile Job of project sales was killed at its memory limit of 2Gi; an admin can
-raise it (worker.projectJobSizes)`.
+raise it (worker.projectJobSizes)`. The limit of continuo's own steps in a Job is
+fixed, so the message of such a step names no setting.
 
 ### Quotas in the namespace of the Jobs
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -89,6 +90,13 @@ func TestTheChartsJobSizesAreTheWorkers(t *testing.T) {
 	require.NotNil(t, limits, "continuo-lib defines continuo.worker.jobQuantityMaximums")
 	assert.JSONEq(t, string(limits[1]), mustJSON(t, MaxJobCPU), "thousandths of a core")
 	assert.JSONEq(t, string(limits[2]), mustJSON(t, MaxJobMemory), "bytes")
+	var patterns []string
+	for _, m := range regexp.MustCompile(`regexMatch ("[^"]+") \$text`).FindAllSubmatch(lib, -1) {
+		pattern, err := strconv.Unquote(string(m[1]))
+		require.NoError(t, err)
+		patterns = append(patterns, pattern)
+	}
+	assert.Equal(t, []string{JobCPUPattern, JobMemoryPattern}, patterns, "how the helper reads a quantity")
 }
 
 // The sizes values.yaml gives are the ones a worker with no setting uses.

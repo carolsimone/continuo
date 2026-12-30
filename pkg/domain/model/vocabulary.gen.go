@@ -108,7 +108,7 @@ const (
 	RejectReasonCandidateSchemaNotCreated RejectReason = "candidate_schema_not_created"
 	// RejectReasonRecipeRefused — the worker refused the recipe of a Job of the release check before the Job ran, by a rule of its own settings (a secret role the project does not map, an image named by no digest or from a registry it does not allow, a deadline over its maximum, a file whose stamp does not match); the detail carries the worker's sentence, which names the rule, and the fix is a setting or a new release, not a change to the release's code.
 	RejectReasonRecipeRefused RejectReason = "recipe_refused"
-	// RejectReasonJobOutOfMemory — a container of a Job of the release check was killed at its memory limit; the detail carries the worker's sentence, which names the Job, the limit and the setting an admin raises it with (worker.projectJobSizes, worker.jobSizes), and the Job is not run again, since its next try has the same limit.
+	// RejectReasonJobOutOfMemory — a container of a Job of the release check was killed at its memory limit; the detail carries the worker's sentence, which names the Job, the limit and the setting an admin raises it with (worker.projectJobSizes, worker.jobSizes; none for one of continuo's own steps, whose limit is fixed), and the Job is not run again, since its next try has the same limit.
 	RejectReasonJobOutOfMemory RejectReason = "job_out_of_memory"
 )
 
@@ -570,7 +570,7 @@ const (
 	WorkerEndingNone WorkerEnding = "none"
 	// WorkerEndingKilledBySignal — that container exited with the code of a signal kill (137 or 143); its exit code decides the attempt.
 	WorkerEndingKilledBySignal WorkerEnding = "killed_by_signal"
-	// WorkerEndingOutOfMemory — that container was killed for exceeding its memory (OOMKilled).
+	// WorkerEndingOutOfMemory — a container of the pod, init or main, was killed at its memory limit (OOMKilled).
 	WorkerEndingOutOfMemory WorkerEnding = "out_of_memory"
 	// WorkerEndingEvicted — the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
 	WorkerEndingEvicted WorkerEnding = "evicted"
@@ -1654,7 +1654,7 @@ type FailureReason string
 const (
 	// FailureReasonExitCode — a container of the pod, init or main, exited with a non-zero code.
 	FailureReasonExitCode FailureReason = "exit_code"
-	// FailureReasonOOMKilled — the main container was killed for exceeding its memory.
+	// FailureReasonOOMKilled — a container of the pod, init or main, was killed at its memory limit.
 	FailureReasonOOMKilled FailureReason = "oom_killed"
 	// FailureReasonEvicted — the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (the worker's WORKER_SCRATCH_SIZE_LIMIT); a retry that writes as much is evicted again.
 	FailureReasonEvicted FailureReason = "evicted"

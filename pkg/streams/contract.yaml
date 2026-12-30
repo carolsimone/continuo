@@ -406,7 +406,7 @@ vocabularies:
       - value: job_out_of_memory
         const: JobOutOfMemory
         healable: false
-        description: a container of a Job of the release check was killed at its memory limit; the detail carries the worker's sentence, which names the Job, the limit and the setting an admin raises it with (worker.projectJobSizes, worker.jobSizes), and the Job is not run again, since its next try has the same limit.
+        description: a container of a Job of the release check was killed at its memory limit; the detail carries the worker's sentence, which names the Job, the limit and the setting an admin raises it with (worker.projectJobSizes, worker.jobSizes; none for one of continuo's own steps, whose limit is fixed), and the Job is not run again, since its next try has the same limit.
 
   - name: validation_op
     const: ValidationOp
@@ -580,7 +580,7 @@ vocabularies:
         description: that container exited with the code of a signal kill (137 or 143); its exit code decides the attempt.
       - value: out_of_memory
         const: OutOfMemory
-        description: that container was killed for exceeding its memory (OOMKilled).
+        description: a container of the pod, init or main, was killed at its memory limit (OOMKilled).
       - value: evicted
         const: Evicted
         description: the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
@@ -1122,7 +1122,7 @@ vocabularies:
       - value: oom_killed
         const: OOMKilled
         class: resource
-        description: the main container was killed for exceeding its memory.
+        description: a container of the pod, init or main, was killed at its memory limit.
       - value: evicted
         const: Evicted
         class: resource

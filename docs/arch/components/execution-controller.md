@@ -1515,6 +1515,7 @@ Otherwise the facts are read in this order: the worker's ending reason (`ending_
 Each reason is filed under a `failure_class` of the contract's vocabulary (see `docs/arch/05-error-classification.md`, "execution-controller: how an attempt ended"); `workerreports.Service.settle` logs both on its `Attempt ended` line and the failed report carries both, and the class is what `run-controller` decides a retry by.
 A failed attempt's error message is the one its log carried (`log_message`: its result block's message, else its last lines), else the container's or the worker's (`message`, `reports.FailureMessage`), each cut to at most `ERROR_MESSAGE_MAX_LENGTH` bytes and marked `...[truncated]` (`reports.TruncateMessage`).
 An attempt that failed `deadline_exceeded` reports both, `message` first and `log_message` on the lines after it, cut together to that length, so the cut falls in the log's part: its `message` is `stopped at its deadline`, for a task's attempt with its task timeout and that the time its pod was given to start came on top (see `docs/arch/05-error-classification.md`, "execution-controller: how an attempt ended").
+An attempt that failed `oom_killed` reports both the same way, its `message` the worker's sentence that names the Job and its memory limit.
 The cut never falls inside a character, since Postgres stores no half of one: a schema Job's try with such a message could not end.
 The message of an attempt that could not be handed to the worker is cut the same way (the dispatcher and the worker reports share `reports.TruncateMessage`).
 

@@ -41,6 +41,13 @@ func TestTheWorkerReadsTheJobSizes(t *testing.T) {
 	}, got)
 }
 
+// The maximums themselves are sizes a Job may have.
+func TestTheWorkerReadsTheLargestJobSizes(t *testing.T) {
+	got, missing := sizesOf(t, `{`+wholeDefault+`, "dbt": {"limits": {"cpu": 1000, "memory": "64Ti"}}}`, "")
+	require.Empty(t, missing)
+	assert.Equal(t, jobsize.Size{CPULimit: n(1000_000), MemoryLimit: n(64 << 40)}, got.Groups[model.SizeGroupDbt])
+}
+
 // A worker with neither setting gives its Jobs the built-in sizes, and one with
 // project sizes alone lays those over them.
 func TestAWorkerWithNoJobSizesUsesTheBuiltInOnes(t *testing.T) {
@@ -85,6 +92,8 @@ func TestJobSizesTheWorkerCannotReadStopItAtStart(t *testing.T) {
 			`WORKER_JOB_SIZES (dbt: limits.cpu is 0, which Kubernetes reads as no limit)`},
 		"CPU that is no number": {`{` + wholeDefault + `, "dbt": {"requests": {"cpu": "half"}}}`, ``,
 			`WORKER_JOB_SIZES (dbt: requests.cpu "half" is no number of cores or thousandths of one up to 1000 cores, such as 0.5 or 500m)`},
+		"more CPU than any machine has": {`{` + wholeDefault + `, "dbt": {"requests": {"cpu": "1000001m"}}}`, ``,
+			`WORKER_JOB_SIZES (dbt: requests.cpu "1000001m" is no number of cores or thousandths of one up to 1000 cores, such as 0.5 or 500m)`},
 		"CPU finer than a thousandth": {`{` + wholeDefault + `, "dbt": {"requests": {"cpu": 0.0001}}}`, ``,
 			`WORKER_JOB_SIZES (dbt: requests.cpu "0.0001" is no number of cores or thousandths of one up to 1000 cores, such as 0.5 or 500m)`},
 		"no default": {`{"dbt": {"limits": {"memory": "1Gi"}}}`, ``,

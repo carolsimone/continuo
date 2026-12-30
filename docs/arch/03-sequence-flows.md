@@ -946,7 +946,7 @@ When no node remains non-terminal, a per-release advisory lock plus an insert-on
 `aggregate_status` is `ok` iff every per-node status is `ok`.
 
 **Reject reasons.**
-A release check's `fail_reason` takes one of eighteen values.
+A release check's `fail_reason` takes one of nineteen values.
 Eighteen of them end a candidate release in `Rejected` and emit a uniform `release.rejected:v1`; the nineteenth, `nothing_to_validate`, only ends a fix's release check — never a candidate — as `Failed`, announced solely by `release_check.finished:v1` (the failure of a fix's release check never rides `release.rejected:v1` at all, whatever reason it failed on, so a failed fix is never handed back to the remediation classifier as though it were a new failure someone had shipped).
 For the eighteen that reach `release.rejected:v1`, the event always carries `release_id`, `reason`, and `error_detail`.
 Sixteen of the eighteen additionally carry `repo`, `commit_sha`, `failing_nodes`, `per_node[]` (each entry: `node_id`, `status`, `dbt_log_uri`, optional `run_results_uri`), and a top-level `code_bundle_uri` (the release's code-bundle S3 URI); the two exceptions are `unbuildable_cross_project_upstream`, whose payload is the narrower `{release_id, reason, error_detail}` with none of those keys, and `production_tables_not_checked`, whose payload `{release_id, stage, reason, error_detail, repo, commit_sha, code_bundle_uri}` names no node, the shape a `recipe_refused` or `job_out_of_memory` of the table check takes too.

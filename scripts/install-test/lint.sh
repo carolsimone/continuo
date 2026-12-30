@@ -1737,11 +1737,12 @@ worker:
   projectJobSizes:
     sales:
       compile: {requests: {memory: 2Gi}, limits: {memory: 4Gi}}
+      python-api: {limits: {cpu: 1000, memory: 64Ti}}
 YAML
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" -f "${tmp}/job-sizes-values.yaml" > "${tmp}/job-sizes.yaml" \
   || { echo "FAIL: Job sizes the worker can apply must render"; exit 1; }
 got=$(job_size_env "${tmp}/job-sizes.yaml")
-[ "$got" = '{"limits": {"memory": "2Gi"}, "requests": {"cpu": 0.5, "memory": "512Mi"}} {"sales":{"compile":{"limits":{"memory":"4Gi"},"requests":{"memory":"2Gi"}}}} 256Mi 512Mi' ] \
+[ "$got" = '{"limits": {"memory": "2Gi"}, "requests": {"cpu": 0.5, "memory": "512Mi"}} {"sales":{"compile":{"limits":{"memory":"4Gi"},"requests":{"memory":"2Gi"}},"python-api":{"limits":{"cpu":1000,"memory":"64Ti"}}}} 256Mi 512Mi' ] \
   || { echo "FAIL: worker.jobSizes and projectJobSizes do not reach the worker as set, got: ${got}"; exit 1; }
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set worker.jobSizes=null --set worker.projectJobSizes=null > "${tmp}/job-sizes-null.yaml" \
   || { echo "FAIL: values without worker.jobSizes must render"; exit 1; }
