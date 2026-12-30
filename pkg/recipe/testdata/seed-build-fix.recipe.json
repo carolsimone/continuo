@@ -17,7 +17,8 @@
     "deadline_seconds": 2700,
     "stop_on_start_error": true,
     "fix": true,
-    "project": "sales"
+    "project": "sales",
+    "size_group": "dbt"
   },
   "scratch": [
     "parse-cache",

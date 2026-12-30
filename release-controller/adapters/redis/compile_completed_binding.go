@@ -23,6 +23,9 @@ type compileResultDTO struct {
 	// RecipeRefused is true when the worker refused the compile's recipe
 	// before its Job ran.
 	RecipeRefused bool `json:"recipe_refused,omitempty"`
+	// JobOutOfMemory is true when a container of the compile Job was killed at
+	// its memory limit.
+	JobOutOfMemory bool `json:"job_out_of_memory,omitempty"`
 }
 
 // toInput maps the decoded wire DTO to the handler's input.
@@ -32,7 +35,7 @@ func (d compileResultDTO) toInput() handlers.HandleCompileResultInput {
 		Status:        d.Status,
 		PerNode:       stageNodeResultsToInput(d.PerNode),
 		ErrorDetail:   d.ErrorDetail,
-		RecipeRefused: d.RecipeRefused,
+		RecipeRefused: d.RecipeRefused, JobOutOfMemory: d.JobOutOfMemory,
 	}
 }
 

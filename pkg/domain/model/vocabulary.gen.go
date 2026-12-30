@@ -108,6 +108,8 @@ const (
 	RejectReasonCandidateSchemaNotCreated RejectReason = "candidate_schema_not_created"
 	// RejectReasonRecipeRefused — the worker refused the recipe of a Job of the release check before the Job ran, by a rule of its own settings (a secret role the project does not map, an image named by no digest or from a registry it does not allow, a deadline over its maximum, a file whose stamp does not match); the detail carries the worker's sentence, which names the rule, and the fix is a setting or a new release, not a change to the release's code.
 	RejectReasonRecipeRefused RejectReason = "recipe_refused"
+	// RejectReasonJobOutOfMemory — a container of a Job of the release check was killed at its memory limit; the detail carries the worker's sentence, which names the Job, the limit and the setting an admin raises it with (worker.projectJobSizes, worker.jobSizes), and the Job is not run again, since its next try has the same limit.
+	RejectReasonJobOutOfMemory RejectReason = "job_out_of_memory"
 )
 
 // RejectReasons returns every value in contract.yaml declaration order.
@@ -131,6 +133,7 @@ func RejectReasons() []RejectReason {
 		RejectReasonProductionTablesNotChecked,
 		RejectReasonCandidateSchemaNotCreated,
 		RejectReasonRecipeRefused,
+		RejectReasonJobOutOfMemory,
 	}
 }
 
@@ -172,6 +175,8 @@ func (v RejectReason) IsValid() bool {
 	case RejectReasonCandidateSchemaNotCreated:
 		return true
 	case RejectReasonRecipeRefused:
+		return true
+	case RejectReasonJobOutOfMemory:
 		return true
 	}
 	return false
@@ -874,6 +879,57 @@ func (v SecretRole) IsValid() bool {
 	case SecretRoleCSVSource:
 		return true
 	case SecretRoleAPISecret:
+		return true
+	}
+	return false
+}
+
+// SizeGroup — Which Job size the Job of a recipe runs with. A recipe names the group, never a CPU or memory number; the worker's settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES, the chart's worker.jobSizes and worker.projectJobSizes) say what each group's containers request and may use. Travels as the `size_group` of a recipe's Job (pkg/recipe, pkg/proto/worker/v1).
+// Values come from the vocabulary "size_group" in contract.yaml, in
+// declaration order.
+type SizeGroup string
+
+const (
+	// SizeGroupDbt — a Job that builds, tests or loads one node with dbt - every dbt task, whatever its operation, and a release check's seed build.
+	SizeGroupDbt SizeGroup = "dbt"
+	// SizeGroupCompile — a release check's compile, which parses and compiles the whole project with dbt.
+	SizeGroupCompile SizeGroup = "compile"
+	// SizeGroupPythonNode — a task that runs or builds a python-node.
+	SizeGroupPythonNode SizeGroup = "python-node"
+	// SizeGroupPythonCsv — a task that runs or builds a python-csv node.
+	SizeGroupPythonCsv SizeGroup = "python-csv"
+	// SizeGroupPythonApi — a task that runs or builds a python-api node.
+	SizeGroupPythonApi SizeGroup = "python-api"
+	// SizeGroupValidation — a Job of the validation image - a node's validation, a seed check and a table check of a release check, a schema Job, a dependents drop, and a check Job of the worker.
+	SizeGroupValidation SizeGroup = "validation"
+)
+
+// SizeGroups returns every value in contract.yaml declaration order.
+func SizeGroups() []SizeGroup {
+	return []SizeGroup{
+		SizeGroupDbt,
+		SizeGroupCompile,
+		SizeGroupPythonNode,
+		SizeGroupPythonCsv,
+		SizeGroupPythonApi,
+		SizeGroupValidation,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v SizeGroup) IsValid() bool {
+	switch v {
+	case SizeGroupDbt:
+		return true
+	case SizeGroupCompile:
+		return true
+	case SizeGroupPythonNode:
+		return true
+	case SizeGroupPythonCsv:
+		return true
+	case SizeGroupPythonApi:
+		return true
+	case SizeGroupValidation:
 		return true
 	}
 	return false

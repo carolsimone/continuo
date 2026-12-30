@@ -129,9 +129,9 @@ func TestTheAdapterKeepsTheContract(t *testing.T) {
 
 // A quota counts only the pods its scopes match, as Kubernetes judges them:
 // the worker's pods carry a deadline of their own beside their Job's, so they
-// are Terminating, and no resource requests or limits, no priority class and no
-// cross-namespace affinity, so only the quotas whose scopes match such a pod
-// limit them.
+// are Terminating, a memory limit, so they are NotBestEffort, and no priority
+// class and no cross-namespace affinity, so only the quotas whose scopes match
+// such a pod limit them.
 func TestAQuotaWhoseScopesTheWorkersPodsDoNotMatchLeavesThemOut(t *testing.T) {
 	n := newNamespace(t).(*namespace)
 	pods := map[string]int64{"pods": 1}
@@ -161,5 +161,5 @@ func TestAQuotaWhoseScopesTheWorkersPodsDoNotMatchLeavesThemOut(t *testing.T) {
 	for _, q := range quotas {
 		names = append(names, q.Name)
 	}
-	assert.Equal(t, []string{"best-effort", "not-high-priority", "terminating", "unscoped"}, names)
+	assert.Equal(t, []string{"not-best-effort", "not-high-priority", "terminating", "terminating-nbe", "unscoped"}, names)
 }

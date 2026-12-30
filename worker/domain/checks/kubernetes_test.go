@@ -3,6 +3,7 @@ package checks_test
 import (
 	"testing"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/stretchr/testify/assert"
@@ -57,18 +58,34 @@ func TestTheImagesJobRunsEachImageAtOnceWithNoSecret(t *testing.T) {
 		assert.Empty(t, c.Roles)
 		assert.Equal(t, recipe.ProfileNonroot, c.Profile)
 	}
+	// The worker's and continuo-dbt's images run a Job's own steps, so the check
+	// asks a machine for the room of one validation, not of three.
+	assert.Equal(t, []string{"stage-in", "mask-setup", "validation"},
+		[]string{r.Containers[0].Name, r.Containers[1].Name, r.Containers[2].Name})
 	assert.Equal(t, []string{"worker", "stage-in"}, r.Containers[0].Command)
 	assert.Equal(t, []recipe.EnvVar{{Name: checks.StageFilesEnv, Value: "[]"}}, r.Containers[0].Env)
 	assert.Equal(t, recipe.MaskInstallCommand("/continuo-bin"), r.Containers[1].Command)
 	assert.Equal(t, []string{"continuo-runtime", "--version"}, r.Containers[2].Command)
 
 	assert.Empty(t, checks.ImagesProblem(checks.JobOutcome{Containers: []checks.ContainerOutcome{
-		{Name: "worker", Ended: true}, {Name: "continuo-dbt", Ended: true}, {Name: "validation", Ended: true}}}))
-	assert.Equal(t, "cannot pull or start v@sha256:3: ErrImagePull: unauthorized; d@sha256:2 did not run: its container continuo-dbt exited 1: no such file",
+		{Name: "stage-in", Ended: true}, {Name: "mask-setup", Ended: true}, {Name: "validation", Ended: true}}}))
+	assert.Equal(t, "cannot pull or start v@sha256:3: ErrImagePull: unauthorized; d@sha256:2 did not run: its container mask-setup exited 1: no such file",
 		checks.ImagesProblem(checks.JobOutcome{Containers: []checks.ContainerOutcome{
-			{Name: "worker", Image: im.Worker, Ended: true},
+			{Name: "stage-in", Image: im.Worker, Ended: true},
 			{Name: "validation", Image: im.Validation, Waiting: "ErrImagePull: unauthorized"},
-			{Name: "continuo-dbt", Image: im.ContinuoDbt, Ended: true, ExitCode: 1, Message: "starting\nno such file\n"}}}))
+			{Name: "mask-setup", Image: im.ContinuoDbt, Ended: true, ExitCode: 1, Message: "starting\nno such file\n"}}}))
 	assert.Equal(t, "the images check's Job did not start a container within 2m0s",
 		checks.ImagesProblem(checks.JobOutcome{Problem: "did not start a container within 2m0s"}))
+}
+
+// Every check Job runs with the validation size, so an admin sizes them with
+// one setting.
+func TestEveryCheckJobNamesTheValidationSizeGroup(t *testing.T) {
+	images := checks.Images{Worker: "w@sha256:1", ContinuoDbt: "d@sha256:2", Validation: "v@sha256:3"}
+	plan := checks.PlanWarehouse(checks.Warehouse{Tenant: "acme", WorkerID: "worker", Engine: "postgres", Images: images}, []checks.Login{
+		{Uses: []checks.Use{{Project: "sales", Role: model.SecretRoleWarehouse}}}, {Uses: []checks.Use{{Project: "crm", Role: model.SecretRoleWarehouse}}}})
+	for name, r := range map[string]recipe.Recipe{"images": checks.ImagesJob(images), "network": checks.NetworkJob(checks.Network{Image: "w@sha256:1"}),
+		"create": plan.CreateJob(), "login": plan.LoginJob(0, true), "drop": plan.DropJob()} {
+		assert.Equal(t, model.SizeGroupValidation, r.Job.SizeGroup, name)
+	}
 }

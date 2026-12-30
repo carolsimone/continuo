@@ -65,6 +65,10 @@ describe('reasonLabel', () => {
     expect(reasonLabel('recipe_refused')).toBe('Recipe refused by the worker');
   });
 
+  it('says a Job of the release check ran out of memory', () => {
+    expect(reasonLabel('job_out_of_memory')).toBe('A Job ran out of memory');
+  });
+
   it('falls back to the raw token for an unrecognized reason', () => {
     expect(reasonLabel('mystery_failed')).toBe('mystery');
   });

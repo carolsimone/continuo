@@ -38,3 +38,15 @@ egress:
     resources:
       requests: {cpu: 15m, memory: 32Mi}
       limits: {cpu: 200m, memory: 128Mi}
+# The Jobs of the install test ask for a few thousandths of a core each, so as
+# many run at once as the machine's CPU holds; their memory is the chart's
+# default. A group's own CPU request stands before the default's, so each is set.
+worker:
+  jobSizes:
+    default: {requests: {cpu: 10m}}
+    dbt: {requests: {cpu: 10m}}
+    compile: {requests: {cpu: 10m}}
+    python-node: {requests: {cpu: 10m}}
+    python-csv: {requests: {cpu: 10m}}
+    python-api: {requests: {cpu: 10m}}
+    validation: {requests: {cpu: 10m}}

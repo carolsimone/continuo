@@ -1,0 +1,196 @@
+// Package jobsize holds how much CPU and memory each container of the worker's
+// Jobs requests and how much it may use. A recipe names a size group
+// (recipe.Job.SizeGroup) and never a number: the worker looks the numbers up in
+// its settings (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES) by the group and
+// the recipe's project.
+package jobsize
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+
+	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
+)
+
+// Size is what one container requests, the room Kubernetes keeps free for it on
+// a machine, and what it may use at most: CPU in thousandths of a core, memory
+// in bytes. A nil value is not set.
+type Size struct {
+	CPURequest, CPULimit       *int64
+	MemoryRequest, MemoryLimit *int64
+}
+
+// over is s with each value it does not set taken from under.
+func (s Size) over(under Size) Size {
+	return Size{CPURequest: first(s.CPURequest, under.CPURequest), CPULimit: first(s.CPULimit, under.CPULimit),
+		MemoryRequest: first(s.MemoryRequest, under.MemoryRequest), MemoryLimit: first(s.MemoryLimit, under.MemoryLimit)}
+}
+
+func first(a, b *int64) *int64 {
+	if a != nil {
+		return a
+	}
+	return b
+}
+
+// Settings are the worker's Job sizes: Default for every Job, Groups for each
+// size group and Projects for a group of one project, by the project's name.
+type Settings struct {
+	Default  Size
+	Groups   map[model.SizeGroup]Size
+	Projects map[string]map[model.SizeGroup]Size
+}
+
+const mebibyte = int64(1) << 20
+
+// Defaults are the sizes of a worker whose settings name none, the defaults of
+// the chart's worker.jobSizes. No container has a CPU limit.
+func Defaults() Settings {
+	size := func(requestMi, limitMi int64) Size {
+		cpu, request, limit := int64(250), requestMi*mebibyte, limitMi*mebibyte
+		return Size{CPURequest: &cpu, MemoryRequest: &request, MemoryLimit: &limit}
+	}
+	return Settings{Default: size(256, 1024), Groups: map[model.SizeGroup]Size{
+		model.SizeGroupDbt: size(256, 1024), model.SizeGroupCompile: size(512, 2048),
+		model.SizeGroupPythonNode: size(256, 2048), model.SizeGroupPythonCsv: size(256, 2048), model.SizeGroupPythonApi: size(256, 2048),
+		model.SizeGroupValidation: size(128, 1024),
+	}}
+}
+
+// steps are continuo's own steps in a Job's pod: each copies files, so its size
+// is fixed and a large Job's size is not reserved for it.
+var steps = []string{recipe.MaskSetupContainer, recipe.StageInContainer, recipe.StageOutContainer}
+
+// The fixed size of a step.
+const (
+	stepCPURequest    = int64(10)
+	stepMemoryRequest = 32 * mebibyte
+	stepMemoryLimit   = 256 * mebibyte
+)
+
+// Of is the size of the container of the name in the Job j. Each value comes
+// from the size of j's group in j's project, else the group's, else the
+// default's; a j that names no group, or one the settings do not hold, has the
+// default size. One of continuo's own steps has a fixed size and the CPU limit
+// of its Job, because a namespace whose ResourceQuota names limits.cpu admits no
+// pod with a container that has none. A dependents drop requests nothing: its
+// pod must start within 20 seconds of its Job's creation, so it never waits for
+// room on a full cluster.
+func (s Settings) Of(j recipe.Job, container string) Size {
+	out := s.Projects[j.Project][j.SizeGroup].over(s.Groups[j.SizeGroup]).over(s.Default)
+	if slices.Contains(steps, container) {
+		cpu, request, limit := stepCPURequest, stepMemoryRequest, stepMemoryLimit
+		if out.CPULimit != nil {
+			cpu = min(cpu, *out.CPULimit)
+		}
+		out = Size{CPURequest: &cpu, CPULimit: out.CPULimit, MemoryRequest: &request, MemoryLimit: &limit}
+	}
+	if j.Kind == recipe.KindDependentsDrop {
+		var cpu, memory int64
+		out.CPURequest, out.MemoryRequest = &cpu, &memory
+	}
+	return out
+}
+
+// Check refuses settings that leave a Job without a CPU request, a memory
+// request or a memory limit, which the default size must set, and a size whose
+// request is over its limit once every value is looked up. Sizes are read in the
+// order of the vocabulary and projects by name, so one value always gives one
+// error.
+func (s Settings) Check() error {
+	for _, v := range []struct {
+		field string
+		value *int64
+	}{{"requests.cpu", s.Default.CPURequest}, {"requests.memory", s.Default.MemoryRequest}, {"limits.memory", s.Default.MemoryLimit}} {
+		if v.value == nil {
+			return fmt.Errorf("the default size sets no %s, which every Job needs", v.field)
+		}
+	}
+	if err := s.Default.check("the default size"); err != nil {
+		return err
+	}
+	for _, group := range model.SizeGroups() {
+		if err := s.Of(recipe.Job{SizeGroup: group}, "").check(fmt.Sprintf("the %s size", group)); err != nil {
+			return err
+		}
+	}
+	for _, project := range slices.Sorted(maps.Keys(s.Projects)) {
+		for _, group := range model.SizeGroups() {
+			if err := s.Of(recipe.Job{Project: project, SizeGroup: group}, "").check(fmt.Sprintf("the %s size of project %s", group, project)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// check refuses a request over its limit, naming the size as named.
+func (s Size) check(named string) error {
+	if s.CPURequest != nil && s.CPULimit != nil && *s.CPURequest > *s.CPULimit {
+		return fmt.Errorf("%s requests %s of CPU, over its limit of %s", named, cpuText(*s.CPURequest), cpuText(*s.CPULimit))
+	}
+	if s.MemoryRequest != nil && s.MemoryLimit != nil && *s.MemoryRequest > *s.MemoryLimit {
+		return fmt.Errorf("%s requests %s of memory, over its limit of %s", named, memoryText(*s.MemoryRequest), memoryText(*s.MemoryLimit))
+	}
+	return nil
+}
+
+// cpuText is thousandths of a core as Kubernetes writes them: whole cores, else
+// thousandths ("1", "250m").
+func cpuText(milli int64) string {
+	if milli%1000 == 0 {
+		return strconv.FormatInt(milli/1000, 10)
+	}
+	return strconv.FormatInt(milli, 10) + "m"
+}
+
+// memoryText is bytes in the largest unit of 1024 that holds them whole ("2Gi",
+// "400Mi"), or in bytes.
+func memoryText(bytes int64) string {
+	units := []string{"", "Ki", "Mi", "Gi", "Ti"}
+	i := 0
+	for ; i < len(units)-1 && bytes != 0 && bytes%1024 == 0; i++ {
+		bytes /= 1024
+	}
+	return strconv.FormatInt(bytes, 10) + units[i]
+}
+
+// By is what the size of a Job's containers was looked up by: the project and
+// the size group its recipe names.
+type By struct {
+	Project string
+	Group   model.SizeGroup
+}
+
+// ByOf is what the sizes of the Job j are looked up by.
+func ByOf(j recipe.Job) By { return By{Project: j.Project, Group: j.SizeGroup} }
+
+// KilledText says that the container of the name was killed at its memory
+// limit, limit as Kubernetes writes it, in one sentence for people: the Job by
+// its size group and its project, the limit, and the chart setting an admin
+// raises it with, a group of a project in worker.projectJobSizes, any other size
+// in worker.jobSizes. No setting raises the limit of one of continuo's own
+// steps, so its sentence names the step and none. It is empty for a container
+// with no limit.
+func (b By) KilledText(container, limit string) string {
+	if limit == "" {
+		return ""
+	}
+	job, setting := "Job", "worker.jobSizes"
+	if b.Group.IsValid() {
+		job = string(b.Group) + " Job"
+		if b.Project != "" {
+			setting = "worker.projectJobSizes"
+		}
+	}
+	if b.Project != "" {
+		job += " of project " + b.Project
+	}
+	if slices.Contains(steps, container) {
+		return fmt.Sprintf("the %s step of the %s was killed at its memory limit of %s, which is fixed", container, job, limit)
+	}
+	return fmt.Sprintf("the %s was killed at its memory limit of %s; an admin can raise it (%s)", job, limit, setting)
+}

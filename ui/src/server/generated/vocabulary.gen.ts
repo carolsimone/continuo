@@ -7,8 +7,8 @@
 export type ParseFailureKind = 'invalid_sql' | 'unqualified_reference' | 'invalid_contract' | 'invalid_artifact' | 'internal';
 export const PARSE_FAILURE_KINDS: readonly ParseFailureKind[] = ['invalid_sql', 'unqualified_reference', 'invalid_contract', 'invalid_artifact', 'internal'];
 
-export type RejectReason = 'compile_failed' | 'parse_rehearsal_failed' | 'artifact_upload_failed' | 'invalid_sql' | 'unqualified_reference' | 'invalid_contract' | 'invalid_artifact' | 'internal_error' | 'duplicate_table' | 'unbuildable_cross_project_upstream' | 'nothing_to_validate' | 'seed_build_failed' | 'validation_failed' | 'upgrade_interrupted' | 'upstream_build_from_prod_failed' | 'production_tables_not_checked' | 'candidate_schema_not_created' | 'recipe_refused';
-export const REJECT_REASONS: readonly RejectReason[] = ['compile_failed', 'parse_rehearsal_failed', 'artifact_upload_failed', 'invalid_sql', 'unqualified_reference', 'invalid_contract', 'invalid_artifact', 'internal_error', 'duplicate_table', 'unbuildable_cross_project_upstream', 'nothing_to_validate', 'seed_build_failed', 'validation_failed', 'upgrade_interrupted', 'upstream_build_from_prod_failed', 'production_tables_not_checked', 'candidate_schema_not_created', 'recipe_refused'];
+export type RejectReason = 'compile_failed' | 'parse_rehearsal_failed' | 'artifact_upload_failed' | 'invalid_sql' | 'unqualified_reference' | 'invalid_contract' | 'invalid_artifact' | 'internal_error' | 'duplicate_table' | 'unbuildable_cross_project_upstream' | 'nothing_to_validate' | 'seed_build_failed' | 'validation_failed' | 'upgrade_interrupted' | 'upstream_build_from_prod_failed' | 'production_tables_not_checked' | 'candidate_schema_not_created' | 'recipe_refused' | 'job_out_of_memory';
+export const REJECT_REASONS: readonly RejectReason[] = ['compile_failed', 'parse_rehearsal_failed', 'artifact_upload_failed', 'invalid_sql', 'unqualified_reference', 'invalid_contract', 'invalid_artifact', 'internal_error', 'duplicate_table', 'unbuildable_cross_project_upstream', 'nothing_to_validate', 'seed_build_failed', 'validation_failed', 'upgrade_interrupted', 'upstream_build_from_prod_failed', 'production_tables_not_checked', 'candidate_schema_not_created', 'recipe_refused', 'job_out_of_memory'];
 
 export type ValidationOp = 'build_from_sql' | 'build_from_columns' | 'check_binds' | 'check_seed' | 'build_from_prod';
 export const VALIDATION_OPS: readonly ValidationOp[] = ['build_from_sql', 'build_from_columns', 'check_binds', 'check_seed', 'build_from_prod'];
@@ -45,6 +45,9 @@ export const WORKER_CHECKS: readonly WorkerCheck[] = ['pause', 'kubernetes_permi
 
 export type SecretRole = 'warehouse' | 'warehouse_verify' | 'csv_source' | 'api_secret';
 export const SECRET_ROLES: readonly SecretRole[] = ['warehouse', 'warehouse_verify', 'csv_source', 'api_secret'];
+
+export type SizeGroup = 'dbt' | 'compile' | 'python-node' | 'python-csv' | 'python-api' | 'validation';
+export const SIZE_GROUPS: readonly SizeGroup[] = ['dbt', 'compile', 'python-node', 'python-csv', 'python-api', 'validation'];
 
 export type IntentWithdrawalReason = 'run_cancelled' | 'worker_offline' | 'control_plane_unavailable' | 'drop_overdue';
 export const INTENT_WITHDRAWAL_REASONS: readonly IntentWithdrawalReason[] = ['run_cancelled', 'worker_offline', 'control_plane_unavailable', 'drop_overdue'];

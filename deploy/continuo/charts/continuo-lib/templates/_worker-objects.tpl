@@ -39,6 +39,7 @@ port, its ServiceAccount, Role and RoleBinding. */}}
 {{- define "continuo.objects.worker" -}}
 {{- include "continuo.worker.jobImagesPinned" . }}
 {{- include "continuo.worker.assertSecretRolesNameEachEnvOnce" . }}
+{{- include "continuo.worker.assertJobSizes" . }}
 {{- $w := .Values.worker | default dict }}
 {{- $export := include "continuo.worker.nodeTelemetryExport" . | fromJson }}
 {{- /* The keys of the bucket the chart names as files, when the worker
@@ -192,6 +193,17 @@ spec:
             # by name, the worker attaches for each role a container names.
             - name: WORKER_SECRET_ROLES
               value: {{ $w.secretRoles | default dict | toJson | quote }}
+            # How much CPU and memory each container of the worker's Jobs
+            # requests and may use, by size group (worker.jobSizes) and by
+            # project and size group (worker.projectJobSizes), as JSON. Without
+            # worker.jobSizes, as after an upgrade with --reuse-values from a
+            # chart without the key, the worker uses its built-in sizes.
+            {{- with $w.jobSizes }}
+            - name: WORKER_JOB_SIZES
+              value: {{ toJson . | quote }}
+            {{- end }}
+            - name: WORKER_PROJECT_JOB_SIZES
+              value: {{ $w.projectJobSizes | default dict | toJson | quote }}
             # The ConfigMap the customer's policy file is in (worker.policy),
             # which the worker watches by name: a change applies within
             # seconds, with no restart.
@@ -278,7 +290,7 @@ spec:
             periodSeconds: 10
             failureThreshold: 3
           resources:
-            {{- toYaml (default (dict "requests" (dict "cpu" "50m" "memory" "64Mi") "limits" (dict "cpu" "500m" "memory" "256Mi")) $w.resources) | nindent 12 }}
+            {{- toYaml (default (dict "requests" (dict "cpu" "50m" "memory" "256Mi") "limits" (dict "cpu" "500m" "memory" "512Mi")) $w.resources) | nindent 12 }}
           # The root filesystem is read-only; /tmp is the defensive scratch
           # emptyDir every container of the chart gets, and /worker-files the
           # folder of the copies of inputs, the outputs waiting to be handed

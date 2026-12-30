@@ -10,6 +10,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,11 @@ type endingsTable struct {
 	MachineTimeoutSeconds uint32 `json:"machine_timeout_seconds"`
 	StartTimeoutSeconds   uint32 `json:"start_timeout_seconds"`
 	DeadlineSeconds       uint32 `json:"deadline_seconds"`
-	Cases                 []struct {
+	// Project and SizeGroup are what the size of each case's Job was looked up
+	// by.
+	Project   string `json:"project"`
+	SizeGroup string `json:"size_group"`
+	Cases     []struct {
 		Name string `json:"name"`
 		Job  struct {
 			Present      bool   `json:"present"`
@@ -60,11 +65,13 @@ type box struct {
 	FinishedAt     *time.Time `json:"finished_at"`
 	WaitingReason  string     `json:"waiting_reason"`
 	WaitingMessage string     `json:"waiting_message"`
+	MemoryLimit    string     `json:"memory_limit"`
 }
 
 func (b box) container() attempt.Container {
 	return attempt.Container{Name: b.Name, StartedAt: b.StartedAt, Terminated: b.Terminated, ExitCode: b.ExitCode,
-		Reason: b.Reason, Message: b.Message, FinishedAt: b.FinishedAt, WaitingReason: b.WaitingReason, WaitingMessage: b.WaitingMessage}
+		Reason: b.Reason, Message: b.Message, FinishedAt: b.FinishedAt, WaitingReason: b.WaitingReason, WaitingMessage: b.WaitingMessage,
+		MemoryLimit: b.MemoryLimit}
 }
 
 func readTable(t *testing.T) endingsTable {
@@ -82,11 +89,12 @@ func readTable(t *testing.T) endingsTable {
 // start error, the machine timeout or the start timeout ends the attempt; once
 // it ended, what its
 // pods show, the pod's own message being the text; a Job that is gone with no
-// pod message has the worker's own sentence, and any other ending whose pod says
-// nothing has no text. An attempt the worker ended itself keeps that judgement
+// pod message has the worker's own sentence, and so has a container killed at its
+// memory limit; any other ending whose pod says nothing has no text. An attempt the worker ended itself keeps that judgement
 // once it deleted the Job and the pod shows its container unknown.
 func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 	table := readTable(t)
+	by := jobsize.By{Project: table.Project, Group: pkgmodel.SizeGroup(table.SizeGroup)}
 	limits := attempt.LimitsOf(recipe.Job{MachineTimeoutSeconds: table.MachineTimeoutSeconds, StartTimeoutSeconds: table.StartTimeoutSeconds,
 		DeadlineSeconds: table.DeadlineSeconds})
 	created := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
@@ -120,7 +128,7 @@ func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 				ending, text, judgedByWorker = judged.Ending, judged.Text, true
 			} else {
 				require.True(t, o.Ended(), "the attempt ended")
-				ending, text = o.Ending(nil)
+				ending, text = o.Ending(nil, by)
 			}
 			assert.Equal(t, pkgmodel.WorkerEnding(c.Ending), ending)
 			assert.Equal(t, c.PlatformText, text)
@@ -135,7 +143,7 @@ func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 					p.Main.Name = name
 					deleted.Pods = append(deleted.Pods, p)
 				}
-				stands, standsText := deleted.Ending(&attempt.Judged{Ending: ending, Text: text})
+				stands, standsText := deleted.Ending(&attempt.Judged{Ending: ending, Text: text}, by)
 				assert.Equal(t, ending, stands, "the worker's judgement stands over what the deleted pod shows")
 				assert.Equal(t, text, standsText)
 			}
@@ -147,14 +155,14 @@ func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 // the pods show once they are gone.
 func TestAnEndingTheWorkerJudgedStands(t *testing.T) {
 	o := attempt.Observation{JobPresent: true, JobDeleting: true}
-	ending, text := o.Ending(&attempt.Judged{Ending: pkgmodel.WorkerEndingImagePullFailed, Text: "ErrImagePull: denied"})
+	ending, text := o.Ending(&attempt.Judged{Ending: pkgmodel.WorkerEndingImagePullFailed, Text: "ErrImagePull: denied"}, jobsize.By{})
 	assert.Equal(t, pkgmodel.WorkerEndingImagePullFailed, ending)
 	assert.Equal(t, "ErrImagePull: denied", text)
 }
 
 // A Job someone else deleted, with nothing seen of how it ended, vanished.
 func TestAJobDeletedByOthersVanished(t *testing.T) {
-	ending, _ := attempt.Observation{}.Ending(nil)
+	ending, _ := attempt.Observation{}.Ending(nil, jobsize.By{})
 	assert.Equal(t, pkgmodel.WorkerEndingVanished, ending)
 }
 
@@ -169,4 +177,16 @@ func TestAJudgedTextStaysWithinThePlatformTextBudget(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerEndingImagePullFailed, bounded.Ending)
 	assert.LessOrEqual(t, attempt.TextCost(bounded.Text), attempt.MaxPlatformTextBytes)
 	assert.NotEmpty(t, bounded.Text, "its start is kept")
+}
+
+// A pod whose recipe's containers all succeeded and whose stage-out step, one of
+// continuo's own, was killed at its memory limit ran out of memory too, with the
+// step's own sentence.
+func TestAStageOutStepKilledAtItsMemoryLimitRanOutOfMemory(t *testing.T) {
+	o := attempt.Observation{JobPresent: true, JobFailed: true, Pods: []attempt.Pod{{Phase: attempt.PhaseFailed,
+		Main:     attempt.Container{Name: "compile", Terminated: true},
+		StageOut: &attempt.Container{Name: "stage-out", Terminated: true, ExitCode: 137, Reason: "OOMKilled", MemoryLimit: "256Mi"}}}}
+	ending, text := o.Ending(nil, jobsize.By{Project: "sales", Group: pkgmodel.SizeGroupCompile})
+	assert.Equal(t, pkgmodel.WorkerEndingOutOfMemory, ending)
+	assert.Equal(t, "the stage-out step of the compile Job of project sales was killed at its memory limit of 256Mi, which is fixed", text)
 }

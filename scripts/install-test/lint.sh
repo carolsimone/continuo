@@ -1707,6 +1707,68 @@ for bad in worker.kubeClientQPS=0 worker.kubeClientQPS=1001 worker.kubeClientBur
   fi
 done
 
+# worker.jobSizes and worker.projectJobSizes reach the worker's own environment
+# as the JSON of WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES. A name that is
+# no size group, a quantity Kubernetes cannot read, a limit of zero, a default
+# without a value every Job needs and a request over the limit it is looked up
+# with fail the render. Values without worker.jobSizes, as an upgrade with
+# --reuse-values from an older chart gives, render, and the worker then uses its
+# built-in sizes. The worker's own pod has 256Mi requested and 512Mi at most.
+# lint-worker-chart.sh checks the chart continuo-worker the same way.
+echo "--- worker.jobSizes and projectJobSizes reach the worker; sizes it could not apply are refused"
+job_size_env() { # <render>: the worker's two settings, and its own memory
+  uv run --project scripts python -c '
+import json, sys, yaml
+w = next(d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "worker")
+c = w["spec"]["template"]["spec"]["containers"][0]
+env = {e["name"]: e.get("value") for e in c["env"]}
+sizes = json.loads(env.get("WORKER_JOB_SIZES", "null"))
+print(json.dumps(sizes and sizes["compile"], sort_keys=True), env.get("WORKER_PROJECT_JOB_SIZES"),
+      c["resources"]["requests"]["memory"], c["resources"]["limits"]["memory"])' < "$1"
+}
+got=$(job_size_env "${tmp}/defaults.yaml")
+[ "$got" = '{"limits": {"memory": "2Gi"}, "requests": {"cpu": "250m", "memory": "512Mi"}} {} 256Mi 512Mi' ] \
+  || { echo "FAIL: the default Job sizes do not reach the worker, or its own pod has another size, got: ${got}"; exit 1; }
+cat > "${tmp}/job-sizes-values.yaml" <<'YAML'
+worker:
+  jobSizes:
+    default: {limits: {cpu: 2}}
+    compile: {requests: {cpu: 0.5}}
+  projectJobSizes:
+    sales:
+      compile: {requests: {memory: 2Gi}, limits: {memory: 4Gi}}
+YAML
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" -f "${tmp}/job-sizes-values.yaml" > "${tmp}/job-sizes.yaml" \
+  || { echo "FAIL: Job sizes the worker can apply must render"; exit 1; }
+got=$(job_size_env "${tmp}/job-sizes.yaml")
+[ "$got" = '{"limits": {"memory": "2Gi"}, "requests": {"cpu": 0.5, "memory": "512Mi"}} {"sales":{"compile":{"limits":{"memory":"4Gi"},"requests":{"memory":"2Gi"}}}} 256Mi 512Mi' ] \
+  || { echo "FAIL: worker.jobSizes and projectJobSizes do not reach the worker as set, got: ${got}"; exit 1; }
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set worker.jobSizes=null --set worker.projectJobSizes=null > "${tmp}/job-sizes-null.yaml" \
+  || { echo "FAIL: values without worker.jobSizes must render"; exit 1; }
+got=$(job_size_env "${tmp}/job-sizes-null.yaml")
+[ "$got" = 'null {} 256Mi 512Mi' ] \
+  || { echo "FAIL: without worker.jobSizes the worker must get no WORKER_JOB_SIZES, got: ${got}"; exit 1; }
+# Each case is "<value>|<what the error says>".
+for bad in "worker.jobSizes.seed.limits.cpu=1|additional properties 'seed' not allowed" \
+  "worker.projectJobSizes.sales.default.limits.cpu=1|additional properties 'default' not allowed" \
+  "worker.jobSizes.dbt.request.cpu=1|additional properties 'request' not allowed" \
+  "worker.jobSizes.dbt.limits.memory=lots|at '/worker/jobSizes/dbt/limits/memory': 'lots' does not match pattern" \
+  "worker.jobSizes.dbt.limits.memory=512|at '/worker/jobSizes/dbt/limits/memory': got number, want string" \
+  "worker.jobSizes.dbt.requests.cpu=0.0001|at '/worker/jobSizes/dbt/requests/cpu'" \
+  'worker.jobSizes.dbt.limits.memory=65Ti|worker.jobSizes.dbt.limits.memory="65Ti" is no whole number of Ki, Mi, Gi, Ti, k, M, G or T up to 64Ti' \
+  'worker.jobSizes.dbt.requests.cpu=1000001m|worker.jobSizes.dbt.requests.cpu="1000001m" is no number of cores or thousandths of one up to 1000 cores' \
+  'worker.jobSizes.dbt.limits.cpu=0|worker.jobSizes.dbt.limits.cpu is 0, which Kubernetes reads as no limit' \
+  'worker.jobSizes.default.requests.cpu=null|worker.jobSizes.default sets no requests.cpu, which every Job needs' \
+  'worker.jobSizes.dbt.limits.memory=128Mi|the dbt size requests 256Mi of memory, over its limit of 128Mi' \
+  'worker.jobSizes.default.limits.cpu=100m|the compile size requests 250m of CPU, over its limit of 100m' \
+  'worker.projectJobSizes.sales.compile.limits.memory=256Mi|the compile size of project sales requests 512Mi of memory, over its limit of 256Mi'; do
+  value=${bad%%|*} want=${bad#*|}
+  if err=$(helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$value" 2>&1 > /dev/null); then
+    echo "FAIL: $value is a Job size the worker cannot apply and must fail the render"; exit 1
+  fi
+  grep -qF -- "$want" <<<"$err" || { echo "FAIL: $value failed the render for another reason (want: $want):"; echo "$err"; exit 1; }
+done
+
 # execution.tenantJobShares reaches execution-controller through the shared
 # ConfigMap as a JSON object; a share below 1 fails the install, and values
 # without the key name no share.

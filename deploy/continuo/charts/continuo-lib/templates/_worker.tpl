@@ -23,6 +23,106 @@
 {{- $burst -}}
 {{- end -}}
 
+{{/* The largest CPU (thousandths of a core) and memory (bytes) a Job size may
+     name, 1000 cores and 64Ti, the worker's own (worker/config's
+     TestTheChartsJobSizesAreTheWorkers holds them equal). */}}
+{{- define "continuo.worker.jobQuantityMaximums" -}}
+{"cpu": 1000000, "memory": 70368744177664}
+{{- end -}}
+
+{{/* One value of a Job size as a number: a CPU value in thousandths of a core,
+     a memory value in bytes. Fails the render on a value that is not written as
+     values.schema.json says, or is over its maximum
+     (continuo.worker.jobQuantityMaximums).
+     Call: include "continuo.worker.jobQuantity" (dict "resource" "cpu" "value" "500m" "setting" "worker.jobSizes.dbt.requests.cpu") */}}
+{{- define "continuo.worker.jobQuantity" -}}
+{{- $text := toString .value -}}
+{{- $max := get (include "continuo.worker.jobQuantityMaximums" . | fromJson) .resource -}}
+{{- $n := -1.0 -}}
+{{- if eq .resource "cpu" -}}
+{{- if regexMatch "^([0-9]{1,4}(\\.[0-9]{1,3})?|[0-9]{1,7}m)$" $text -}}
+{{- $n = ternary (trimSuffix "m" $text | float64) (mulf $text 1000) (hasSuffix "m" $text) -}}
+{{- end -}}
+{{- else if regexMatch "^(0|[0-9]{1,7}(Ki|Mi|Gi|Ti|k|M|G|T))$" $text -}}
+{{- $units := dict "" 1 "k" 1e3 "M" 1e6 "G" 1e9 "T" 1e12 "Ki" 1024 "Mi" 1048576 "Gi" 1073741824 "Ti" 1099511627776 -}}
+{{- $n = mulf (regexFind "^[0-9]+" $text) (get $units (regexReplaceAll "^[0-9]+" $text "")) -}}
+{{- end -}}
+{{- if or (lt $n 0.0) (gt $n (float64 $max)) -}}
+{{- if eq .resource "cpu" -}}
+{{- fail (printf "%s=%q is no number of cores or thousandths of one up to 1000 cores, such as 0.5 or 500m" .setting $text) -}}
+{{- end -}}
+{{- fail (printf "%s=%q is no whole number of Ki, Mi, Gi, Ti, k, M, G or T up to 64Ti, such as 512Mi" .setting $text) -}}
+{{- end -}}
+{{- printf "%.0f" $n -}}
+{{- end -}}
+
+{{/* Fails the render on Job sizes the worker would refuse to start on
+     (worker/config/job_sizes.go): a value it cannot read, a limit of zero, a
+     default that leaves out a value every Job needs, and, once each value of
+     each project's group is looked up (worker.projectJobSizes, worker.jobSizes'
+     group, its default), a request over its limit. Groups and projects are read
+     in name order, so one values file always gives one error. A release without
+     worker.jobSizes, one upgraded with --reuse-values from a chart without the
+     key, runs the worker's built-in sizes: there is nothing to compare, and the
+     worker checks its projects' sizes itself. */}}
+{{- define "continuo.worker.assertJobSizes" -}}
+{{- $w := .Values.worker | default dict -}}
+{{- $sizes := $w.jobSizes | default dict -}}
+{{- $projects := $w.projectJobSizes | default dict -}}
+{{- $all := dict "worker.jobSizes" $sizes -}}
+{{- range $project, $groups := $projects -}}
+{{- $_ := set $all (printf "worker.projectJobSizes.%s" $project) ($groups | default dict) -}}
+{{- end -}}
+{{- range $block := keys $all | sortAlpha -}}
+{{- $groups := get $all $block -}}
+{{- range $group := keys $groups | sortAlpha -}}
+{{- range $part := list "limits" "requests" -}}
+{{- $amounts := get (get $groups $group | default dict) $part | default dict -}}
+{{- range $resource := keys $amounts | sortAlpha -}}
+{{- $setting := printf "%s.%s.%s.%s" $block $group $part $resource -}}
+{{- $n := include "continuo.worker.jobQuantity" (dict "resource" $resource "value" (get $amounts $resource) "setting" $setting) -}}
+{{- if and (eq $part "limits") (eq $n "0") -}}
+{{- fail (printf "%s is 0, which Kubernetes reads as no limit" $setting) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $sizes -}}
+{{- $default := $sizes.default | default dict -}}
+{{- range list "requests.cpu" "requests.memory" "limits.memory" -}}
+{{- $path := splitList "." . -}}
+{{- if not (hasKey (get $default (first $path) | default dict) (last $path)) -}}
+{{- fail (printf "worker.jobSizes.default sets no %s, which every Job needs" .) -}}
+{{- end -}}
+{{- end -}}
+{{- range $project := prepend (keys $projects | sortAlpha) "" -}}
+{{- $own := get $projects $project | default dict -}}
+{{- $names := keys $own | sortAlpha -}}
+{{- if not $project -}}{{- $names = keys $sizes | sortAlpha -}}{{- end -}}
+{{- range $group := $names -}}
+{{- range $resource := list "cpu" "memory" -}}
+{{- $found := dict -}}
+{{- range $part := list "requests" "limits" -}}
+{{- range $size := list $default (get $sizes $group | default dict) (get $own $group | default dict) -}}
+{{- $amounts := get $size $part | default dict -}}
+{{- if hasKey $amounts $resource -}}{{- $_ := set $found $part (get $amounts $resource) -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (hasKey $found "requests") (hasKey $found "limits") -}}
+{{- $request := include "continuo.worker.jobQuantity" (dict "resource" $resource "value" $found.requests "setting" "requests") | float64 -}}
+{{- $limit := include "continuo.worker.jobQuantity" (dict "resource" $resource "value" $found.limits "setting" "limits") | float64 -}}
+{{- if gt $request $limit -}}
+{{- $setting := ternary (printf "worker.projectJobSizes.%s.%s" $project $group) (printf "worker.jobSizes.%s" $group) (ne $project "") -}}
+{{- fail (printf "%s: the %s size%s requests %v of %s, over its limit of %v" $setting $group (ternary (printf " of project %s" $project) "" (ne $project "")) $found.requests (ternary "CPU" "memory" (eq $resource "cpu")) $found.limits) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Where node telemetry export goes (worker.nodeTelemetryExport), as JSON:
 endpoint, empty while the export is off, and headersSecret, empty when there is
 none. A Secret with no endpoint fails the render, as the worker would refuse to

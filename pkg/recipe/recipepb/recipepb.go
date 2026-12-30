@@ -23,7 +23,7 @@ func ToProto(r recipe.Recipe) *workerv1.Recipe {
 	out := &workerv1.Recipe{Version: r.Version, Scratch: r.Scratch, Job: &workerv1.RecipeJob{
 		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels, MachineTimeoutSeconds: r.Job.MachineTimeoutSeconds,
 		StartTimeoutSeconds: r.Job.StartTimeoutSeconds, DeadlineSeconds: r.Job.DeadlineSeconds, StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix,
-		Project: r.Job.Project,
+		Project: r.Job.Project, SizeGroup: string(r.Job.SizeGroup),
 	}}
 	for _, c := range r.Containers {
 		pc := &workerv1.RecipeContainer{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command,
@@ -55,7 +55,7 @@ func FromProto(r *workerv1.Recipe) recipe.Recipe {
 	out := recipe.Recipe{Version: r.GetVersion(), Scratch: r.GetScratch(), Job: recipe.Job{
 		Name: j.GetName(), Kind: j.GetKind(), Labels: j.GetLabels(), MachineTimeoutSeconds: j.GetMachineTimeoutSeconds(),
 		StartTimeoutSeconds: j.GetStartTimeoutSeconds(), DeadlineSeconds: j.GetDeadlineSeconds(), StopOnStartError: j.GetStopOnStartError(), Fix: j.GetFix(),
-		Project: j.GetProject(),
+		Project: j.GetProject(), SizeGroup: model.SizeGroup(j.GetSizeGroup()),
 	}}
 	for _, c := range r.GetContainers() {
 		rc := recipe.Container{Name: c.GetName(), Init: c.GetInit(), Image: c.GetImage(), Command: c.GetCommand(),

@@ -58,6 +58,7 @@ type jobJSON struct {
 	StopOnStartError      bool              `json:"stop_on_start_error"`
 	Fix                   bool              `json:"fix,omitempty"`
 	Project               string            `json:"project,omitempty"`
+	SizeGroup             string            `json:"size_group,omitempty"`
 }
 
 type containerJSON struct {
@@ -92,7 +93,7 @@ func Encode(r Recipe) ([]byte, error) {
 	out := recipeJSON{Version: r.Version, Scratch: r.Scratch, Job: jobJSON{
 		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels,
 		MachineTimeoutSeconds: r.Job.MachineTimeoutSeconds, StartTimeoutSeconds: r.Job.StartTimeoutSeconds, DeadlineSeconds: r.Job.DeadlineSeconds,
-		StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix, Project: r.Job.Project,
+		StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix, Project: r.Job.Project, SizeGroup: string(r.Job.SizeGroup),
 	}}
 	for _, c := range r.Containers {
 		cj := containerJSON{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command, Profile: string(c.Profile)}
@@ -129,7 +130,7 @@ func Decode(raw []byte) (Recipe, error) {
 	r := Recipe{Version: in.Version, Scratch: in.Scratch, Job: Job{
 		Name: in.Job.Name, Kind: in.Job.Kind, Labels: in.Job.Labels,
 		MachineTimeoutSeconds: in.Job.MachineTimeoutSeconds, StartTimeoutSeconds: in.Job.StartTimeoutSeconds, DeadlineSeconds: in.Job.DeadlineSeconds,
-		StopOnStartError: in.Job.StopOnStartError, Fix: in.Job.Fix, Project: in.Job.Project,
+		StopOnStartError: in.Job.StopOnStartError, Fix: in.Job.Fix, Project: in.Job.Project, SizeGroup: model.SizeGroup(in.Job.SizeGroup),
 	}}
 	for _, cj := range in.Containers {
 		c := Container{Name: cj.Name, Init: cj.Init, Image: cj.Image, Command: cj.Command, Profile: Profile(cj.Profile)}

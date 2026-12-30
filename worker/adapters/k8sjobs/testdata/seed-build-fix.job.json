@@ -20,6 +20,7 @@
       "continuo-worker/intent": "1041",
       "continuo-worker/machine-timeout-seconds": "3600",
       "continuo-worker/project": "sales",
+      "continuo-worker/size-group": "dbt",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }
@@ -121,7 +122,15 @@
               "install",
               "/continuo-bin"
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "continuo-bin",
@@ -161,7 +170,15 @@
                 "value": "[{\"file\":\"overlay\",\"url\":\"http://worker-files.continuo:8098/files/MzQ6c2VlZC1idWlsZC1zYWxlcy1meC1yYXRlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQ3Om92ZXJsYXk1OmZhbHNlMjY6b3ZlcmxheS9zYWxlcy9yZWwtNjY5ZTZlYjUxMDoxNzk2ODE2NzAwNTpmYWxzZTA6MDo.8zXOt9HOy21x03Jfv76yIgIlgIzUBzc7_2lxODj7UxE\",\"path\":\"/stage/shared/overlay.tar.gz\"},{\"file\":\"parse-cache\",\"url\":\"http://worker-files.continuo:8098/files/MzQ6c2VlZC1idWlsZC1zYWxlcy1meC1yYXRlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxMTpwYXJzZS1jYWNoZTU6ZmFsc2U0MDpwYXJzZS1jYWNoZS9zYWxlcy9jYW5kaWRhdGUvcmVsLTY2OWU2ZWI1MTA6MTc5NjgxNjcwMDU6ZmFsc2UwOjA6.BOXztiuvfYi_TkFD9SuA9t9H7tqPrATRNZ5qG0Mha6I\",\"path\":\"/stage/parse-cache/partial_parse.msgpack\",\"optional\":true}]"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "10m",
+                "memory": "32Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "shared",
@@ -209,7 +226,15 @@
                 "value": "/shared/overlay-delete-paths"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "1Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "256Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "shared",
@@ -286,7 +311,15 @@
                 "value": "sales.analytics.fx_rates"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "1Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "256Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "continuo-bin",
@@ -391,7 +424,15 @@
                 "value": "false"
               }
             ],
-            "resources": {},
+            "resources": {
+              "limits": {
+                "memory": "1Gi"
+              },
+              "requests": {
+                "cpu": "250m",
+                "memory": "256Mi"
+              }
+            },
             "volumeMounts": [
               {
                 "name": "parse-cache",

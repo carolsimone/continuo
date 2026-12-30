@@ -207,13 +207,44 @@ func emitAggregateIfComplete(
 	return emitAggregate(ctx, depRepo, outboxRepo, aggRepo, cfg, check, SchemaFailure{}, now)
 }
 
+// failureFields are the failures of a leg's Job that no change of a project's
+// code fixes and no later try passes, each with the field of the leg's result
+// that says so: a recipe the worker refused by a rule of its settings, and a
+// container killed at its memory limit. Of two in one leg the first of the list
+// is told.
+var failureFields = []struct {
+	reason pkgmodel.FailureReason
+	field  string
+}{
+	{pkgmodel.FailureReasonRecipeRefused, "recipe_refused"},
+	{pkgmodel.FailureReasonOOMKilled, "job_out_of_memory"},
+}
+
+// decidingFailure is the field of failureFields a leg's settled nodes give its
+// result, and the worker's sentence of the node that gave it, the one with the
+// lowest id of those that failed for its reason; both empty when no node did.
+func decidingFailure(results []*model.Deployment) (field, sentence string) {
+	for _, f := range failureFields {
+		var node *model.Deployment
+		for _, r := range results {
+			if r.Outcome() != "ok" && r.Facts().Reason == f.reason && (node == nil || r.NodeID() < node.NodeID()) {
+				node = r
+			}
+		}
+		if node != nil {
+			return f.field, node.Facts().Message
+		}
+	}
+	return "", ""
+}
+
 // emitAggregate is emitAggregateIfComplete for a leg whose candidate schema
 // could not be created when schemaFailure names the schema Job's message: the
-// result then says so (candidate_schema_not_created, and recipe_refused when
-// the worker refused the schema Job's recipe) and carries the message as its
-// error_detail. Otherwise a failed leg one of whose nodes
-// the worker refused (recipe_refused) says so and carries the worker's
-// sentence of the refused node with the lowest id as its error_detail.
+// result then says so (candidate_schema_not_created, and the field of
+// failureFields the schema Job's reason has) and carries the message as its
+// error_detail. Otherwise a leg one of whose nodes failed for a reason of
+// failureFields says so and carries that node's sentence as its error_detail
+// (decidingFailure).
 func emitAggregate(
 	ctx context.Context,
 	depRepo repository.DeploymentRepository,
@@ -249,7 +280,6 @@ func emitAggregate(
 
 	perNode := make([]map[string]any, 0, len(results))
 	aggregate := "ok"
-	refused, refusedNode := "", ""
 	for _, r := range results {
 		node := map[string]any{
 			"node_id": r.NodeID(),
@@ -287,9 +317,6 @@ func emitAggregate(
 		perNode = append(perNode, node)
 		if r.Outcome() != "ok" {
 			aggregate = "failed"
-			if r.Facts().Reason == pkgmodel.FailureReasonRecipeRefused && (refusedNode == "" || r.NodeID() < refusedNode) {
-				refused, refusedNode = r.Facts().Message, r.NodeID()
-			}
 		}
 	}
 
@@ -297,22 +324,21 @@ func emitAggregate(
 	// candidate schema and its tenant.
 	first := results[0]
 	result := aggregatePayload(cfg.mode, check.ReleaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
-	switch {
-	case schemaFailure.Message != "":
+	if schemaFailure.Message != "" {
 		// Every node was skipped, so the leg already failed; the result says
 		// why no node ran.
 		result["candidate_schema_not_created"] = true
-		if schemaFailure.Refused {
-			result["recipe_refused"] = true
-		}
 		result["error_detail"] = schemaFailure.Message
-	case refusedNode != "":
-		// The worker refused a node's recipe before any Job (a role its
-		// project does not map, an image it does not allow): no log says why,
-		// so the result says so and carries the worker's sentence of the
-		// refused node with the lowest id.
-		result["recipe_refused"] = true
-		result["error_detail"] = refused
+		for _, f := range failureFields {
+			if f.reason == schemaFailure.Reason {
+				result[f.field] = true
+			}
+		}
+	} else if field, sentence := decidingFailure(results); field != "" {
+		// No log says why the worker refused a recipe or which limit a killed
+		// container passed, so the result does.
+		result[field] = true
+		result["error_detail"] = sentence
 	}
 	body, err := json.Marshal(result)
 	if err != nil {

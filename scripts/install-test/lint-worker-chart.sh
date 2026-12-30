@@ -213,6 +213,9 @@ refuse "/worker/jobTTLMinutes': minimum: got 0, want 1" --kube-version "$KUBE_VE
 refuse "/worker/kubeClientQPS': minimum: got 0, want 1" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.kubeClientQPS=0
 refuse "/worker/kubeClientBurst': maximum: got 2,001, want 2,000" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.kubeClientBurst=2001
 refuse 'worker.kubeClientBurst (200) is below worker.kubeClientQPS (300): the burst must be at least the QPS' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.kubeClientQPS=300
+refuse "/worker/jobSizes': additional properties 'seed' not allowed" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.jobSizes.seed.limits.memory=1Gi
+refuse "/worker/projectJobSizes/sales/compile/limits/memory': 'lots' does not match" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.projectJobSizes.sales.compile.limits.memory=lots
+refuse 'the compile size of project sales requests 512Mi of memory, over its limit of 256Mi' --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.projectJobSizes.sales.compile.limits.memory=256Mi
 refuse "additional properties 'pki' not allowed" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set worker.pki.existingSecret=x
 refuse "additional properties 'postgresql' not allowed" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set postgresql.enabled=false
 refuse "/worker/paused': got string, want boolean" --kube-version "$KUBE_VERSION" -f "$EXAMPLE" --set-string worker.paused=yes

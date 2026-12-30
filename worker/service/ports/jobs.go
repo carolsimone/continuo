@@ -9,6 +9,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/stamp"
 )
@@ -99,6 +100,9 @@ type HeldJob struct {
 	// adopted and one a worker that knew no machine timeout created.
 	Limits           attempt.Limits
 	StopOnStartError bool
+	// SizedBy is what the sizes of the Job's containers were looked up by; empty
+	// for a Job the worker adopted.
+	SizedBy jobsize.By
 	// Judged is how the worker judged the attempt before it deleted the Job
 	// to end it, nil when it did not.
 	Judged *attempt.Judged

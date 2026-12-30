@@ -20,6 +20,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/adapters/stage"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/domain/secretroles"
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
@@ -54,6 +55,9 @@ type Settings struct {
 	// emptyDir (WORKER_SCRATCH_SIZE_LIMIT): Kubernetes evicts a pod whose
 	// folder outgrows it.
 	ScratchSizeLimitBytes int64
+	// Sizes are how much CPU and memory each container of a Job requests and may
+	// use (WORKER_JOB_SIZES, WORKER_PROJECT_JOB_SIZES).
+	Sizes jobsize.Settings
 	// MaskPatterns are the extra patterns mask masks in the output of each
 	// container with a secret role (WORKER_MASK_PATTERNS), Go regular
 	// expressions; none sets no value.
@@ -105,6 +109,11 @@ const (
 	// policy reads it: a Job gets only the Secrets worker.secretRoles maps for
 	// the project it names, and a Job that names none gets no Secret.
 	annotationProject = "continuo-worker/project"
+	// annotationSizeGroup names the size group the sizes of the Job's containers
+	// were looked up by, beside its project, so a restarted worker still names
+	// both when Kubernetes kills one for its memory. A Job of a recipe that names
+	// no group has no such note.
+	annotationSizeGroup = "continuo-worker/size-group"
 )
 
 // withProject adds the note of the project r names to annotations, and
@@ -150,7 +159,8 @@ const podTokenLifetime = time.Hour
 // Kubernetes' Restricted settings, an emptyDir for each scratch folder, the pod
 // token and the address of the worker's telemetry port in the main container of
 // a task's Job (withPodToken, withTelemetryProcess), and each
-// container with the security context of its profile. A recipe with inputs gets
+// container with the security context of its profile and the CPU and memory of
+// its size (withSizes). A recipe with inputs gets
 // the stage-in step right after its mask-setup step or first (stageInPlace);
 // one with outputs, which no task's recipe has, runs every container of its own
 // as an init container and gets the stage-out step as the pod's main container,
@@ -177,6 +187,9 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.
 	}
 	if r.Job.MachineTimeoutSeconds > 0 {
 		annotations[annotationMachineTimeout] = strconv.FormatUint(uint64(r.Job.MachineTimeoutSeconds), 10)
+	}
+	if r.Job.SizeGroup != "" {
+		annotations[annotationSizeGroup] = string(r.Job.SizeGroup)
 	}
 	if len(r.Inputs) > 0 {
 		annotations[annotationInputs] = encodeInputs(r.Inputs)
@@ -244,7 +257,41 @@ func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) cor
 	if len(r.Outputs) > 0 {
 		spec.Containers = append(spec.Containers, stepContainer(s, r, attempt, expires, true))
 	}
+	withSizes(&spec, s.Sizes, r.Job)
 	return spec
+}
+
+// withSizes gives each container of spec, the pod of the Job j, what it
+// requests and may use of CPU and memory (jobsize.Settings.Of). A request of
+// zero is written, because Kubernetes gives a container that names a limit and
+// no request a request equal to the limit.
+func withSizes(spec *corev1.PodSpec, sizes jobsize.Settings, j recipe.Job) {
+	for _, containers := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
+		for i := range containers {
+			size := sizes.Of(j, containers[i].Name)
+			containers[i].Resources = corev1.ResourceRequirements{
+				Requests: resourceList(size.CPURequest, size.MemoryRequest),
+				Limits:   resourceList(size.CPULimit, size.MemoryLimit),
+			}
+		}
+	}
+}
+
+// resourceList is cpu, in thousandths of a core, and memory, in bytes, as a
+// container's requests or limits hold them; a nil value is left out.
+func resourceList(cpu, memory *int64) corev1.ResourceList {
+	out := corev1.ResourceList{}
+	if cpu != nil {
+		out[corev1.ResourceCPU] = *resource.NewMilliQuantity(*cpu, resource.DecimalSI)
+	}
+	if memory != nil {
+		format := resource.BinarySI
+		if *memory%1024 != 0 {
+			format = resource.DecimalSI
+		}
+		out[corev1.ResourceMemory] = *resource.NewQuantity(*memory, format)
+	}
+	return out
 }
 
 // withPodToken gives main, the main container of a task's pod, the pod token:

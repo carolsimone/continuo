@@ -32,6 +32,10 @@ type HandleSeedBuildResultInput struct {
 	// ran, by a rule of its own settings; ErrorDetail then carries the
 	// worker's sentence. It decides the reason over CandidateSchemaNotCreated.
 	RecipeRefused bool
+	// JobOutOfMemory says a container of a seed's Job, or of the schema Job, was
+	// killed at its memory limit; ErrorDetail then carries the worker's sentence.
+	// It too decides the reason over CandidateSchemaNotCreated.
+	JobOutOfMemory bool
 }
 
 // HandleSeedBuildResult advances a SeedBuilding release. On success it emits
@@ -113,12 +117,10 @@ func handleSeedBuildFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 			failedNodes(failing, func(id string) string { return locByNodeID[id].project }))
 	}
 	reason := pkg_model.RejectReasonSeedBuildFailed
+	setting, bySetting := settingReason(in.RecipeRefused, in.JobOutOfMemory)
 	switch {
-	case in.RecipeRefused:
-		// The worker refused the recipe of a seed's Job or of the schema Job
-		// by a rule of its own settings, which no change to the release's code
-		// fixes.
-		reason = pkg_model.RejectReasonRecipeRefused
+	case bySetting:
+		reason = setting
 	case in.CandidateSchemaNotCreated:
 		// No seed ran: the warehouse refused the candidate schema, which no
 		// change to the release's code fixes.

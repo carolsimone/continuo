@@ -115,7 +115,7 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	}
 	r := plan.pod.recipe()
 	r.Job, err = b.withLimits(recipe.Job{Name: params.JobName, Kind: kind, Project: params.Project, Labels: legLabels(mode, params),
-		StopOnStartError: true, Fix: params.laysFixCode()}, mode, 0)
+		StopOnStartError: true, Fix: params.laysFixCode()}, mode, "", 0)
 	if err != nil {
 		return workerconn.RunPlan{}, err
 	}

@@ -21,6 +21,29 @@
       "minItems": 1,
       "items": {"type": "integer", "minimum": 1, "maximum": 65535}
     },
+    "jobSize": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What each container of a Job requests, the room Kubernetes keeps free for it on a machine, and what it may use at most. A value left out is looked up in the next size (worker.jobSizes).",
+      "properties": {
+        "requests": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {"type": ["string", "number"], "pattern": "^([0-9]{1,4}(\\.[0-9]{1,3})?|[0-9]{1,7}m)$", "minimum": 0, "maximum": 1000, "multipleOf": 0.001, "description": "Cores, or thousandths of one, such as 0.5 or 500m."},
+            "memory": {"type": "string", "pattern": "^(0|[0-9]{1,7}(Ki|Mi|Gi|Ti|k|M|G|T))$", "description": "A whole number of Ki, Mi, Gi, Ti, k, M, G or T, up to 64Ti, such as 512Mi."}
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {"type": ["string", "number"], "pattern": "^([0-9]{1,4}(\\.[0-9]{1,3})?|[0-9]{1,7}m)$", "minimum": 0, "maximum": 1000, "multipleOf": 0.001, "description": "Cores, or thousandths of one, such as 2 or 1500m, above 0."},
+            "memory": {"type": "string", "pattern": "^(0|[0-9]{1,7}(Ki|Mi|Gi|Ti|k|M|G|T))$", "description": "A whole number of Ki, Mi, Gi, Ti, k, M, G or T, up to 64Ti, above 0, such as 2Gi."}
+          }
+        }
+      }
+    },
     "secretRoleMapping": {
       "type": "object",
       "additionalProperties": false,
@@ -621,6 +644,37 @@
           "description": "execution-controller's worker port."
         },
         "resources": {"type": "object"},
+        "jobSizes": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How much CPU and memory each container of the worker's Jobs requests and may use, by size group, and default for a value a group leaves out (WORKER_JOB_SIZES).",
+          "properties": {
+            "default": {"$ref": "#/definitions/jobSize"},
+            "dbt": {"$ref": "#/definitions/jobSize"},
+            "compile": {"$ref": "#/definitions/jobSize"},
+            "python-node": {"$ref": "#/definitions/jobSize"},
+            "python-csv": {"$ref": "#/definitions/jobSize"},
+            "python-api": {"$ref": "#/definitions/jobSize"},
+            "validation": {"$ref": "#/definitions/jobSize"}
+          }
+        },
+        "projectJobSizes": {
+          "type": "object",
+          "description": "A project's own Job sizes, by the name the project releases under: each value stands in for its size group's in worker.jobSizes, for that project's Jobs alone (WORKER_PROJECT_JOB_SIZES).",
+          "propertyNames": {"type": "string", "minLength": 1},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "dbt": {"$ref": "#/definitions/jobSize"},
+              "compile": {"$ref": "#/definitions/jobSize"},
+              "python-node": {"$ref": "#/definitions/jobSize"},
+              "python-csv": {"$ref": "#/definitions/jobSize"},
+              "python-api": {"$ref": "#/definitions/jobSize"},
+              "validation": {"$ref": "#/definitions/jobSize"}
+            }
+          }
+        },
         "files": {
           "type": "object",
           "additionalProperties": false,

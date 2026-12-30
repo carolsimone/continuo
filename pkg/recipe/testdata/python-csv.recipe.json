@@ -18,7 +18,8 @@
     "start_timeout_seconds": 900,
     "deadline_seconds": 4500,
     "stop_on_start_error": true,
-    "project": "crm"
+    "project": "crm",
+    "size_group": "python-csv"
   },
   "scratch": [
     "telemetry",

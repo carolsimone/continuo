@@ -101,7 +101,7 @@ func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recip
 			fmt.Errorf("job %s names no project, whose login it runs with", job.JobName))
 	}
 	r := p.recipe()
-	r.Job, err = b.withLimits(recipe.Job{Name: job.JobName, Kind: kind, Project: job.Project, Labels: labels, StopOnStartError: true}, mode, 0)
+	r.Job, err = b.withLimits(recipe.Job{Name: job.JobName, Kind: kind, Project: job.Project, Labels: labels, StopOnStartError: true}, mode, "", 0)
 	if err != nil {
 		return recipe.Recipe{}, err
 	}

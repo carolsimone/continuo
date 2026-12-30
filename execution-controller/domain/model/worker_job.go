@@ -135,7 +135,8 @@ func (d *Deployment) FailWhileOffline(since time.Time) (string, error) {
 // seconds apart, since a release check waits for it; a drop six times, a
 // minute then each wait twice the last (31 minutes in all), since a passing
 // warehouse failure may need longer to clear. A try whose recipe the worker
-// refused, or whose Job got no machine, is the last (workerjobs.Service). A
+// refused, whose Job got no machine or whose Job was killed at its memory limit
+// is the last (workerjobs.Service). A
 // dependents drop is tried once: its seed load waits for it no longer than 55
 // seconds.
 const (

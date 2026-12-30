@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/release-controller/service/handlers"
 	goredis "github.com/redis/go-redis/v9"
 )
 
@@ -132,6 +133,36 @@ func TestSeedBuildResultDTO_CarriesACandidateSchemaNotCreated(t *testing.T) {
 	in := dto.toInput()
 	if !in.CandidateSchemaNotCreated || in.ErrorDetail != "permission denied for database warehouse" {
 		t.Errorf("want the schema failure and its message, got %+v", in)
+	}
+}
+
+// Each leg result says that a Job of the leg was killed at its memory limit, and
+// the handler's input carries it with the worker's sentence.
+func TestLegResultDTOs_CarryAJobKilledForMemory(t *testing.T) {
+	msg := goredis.XMessage{Values: map[string]any{"payload": `{"release_id":"rel-6","status":"failed","aggregate_status":"failed",` +
+		`"job_out_of_memory":true,"error_detail":"the compile Job of project core was killed at its memory limit of 2Gi"}`}}
+	var compile compileResultDTO
+	var seed seedBuildResultDTO
+	var tables tableCheckResultDTO
+	var validation handlers.HandleValidationResultInput
+	for _, dto := range []any{&compile, &seed, &tables, &validation} {
+		if err := decodePayload(msg, dto); err != nil {
+			t.Fatalf("decodePayload %T: %v", dto, err)
+		}
+	}
+	const sentence = "the compile Job of project core was killed at its memory limit of 2Gi"
+	for leg, got := range map[string]struct {
+		killed bool
+		detail string
+	}{
+		"compile":     {compile.toInput().JobOutOfMemory, compile.toInput().ErrorDetail},
+		"seed build":  {seed.toInput().JobOutOfMemory, seed.toInput().ErrorDetail},
+		"table check": {tables.toInput().JobOutOfMemory, tables.toInput().ErrorDetail},
+		"validation":  {validation.JobOutOfMemory, validation.ErrorDetail},
+	} {
+		if !got.killed || got.detail != sentence {
+			t.Errorf("%s: want the memory kill and its sentence, got %+v", leg, got)
+		}
 	}
 }
 

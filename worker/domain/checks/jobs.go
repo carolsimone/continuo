@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 )
@@ -146,10 +147,10 @@ func masked(command ...string) []string {
 }
 
 // newJob returns the recipe of a check Job of kind, run for project (whose
-// secret roles its containers' roles map to), with the check Jobs' time
-// limits.
+// secret roles its containers' roles map to), with the validation size and the
+// check Jobs' time limits.
 func newJob(kind, project string) recipe.Recipe {
-	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: kind, Kind: kind, Project: project,
+	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: kind, Kind: kind, Project: project, SizeGroup: model.SizeGroupValidation,
 		StartTimeoutSeconds: uint32(JobStartTimeout / time.Second), DeadlineSeconds: uint32(JobDeadline / time.Second), StopOnStartError: true}}
 }
 

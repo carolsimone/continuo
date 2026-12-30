@@ -445,3 +445,41 @@ func TestExit_ALegsJobStoppedAtItsDeadlineSaysSo(t *testing.T) {
 		})
 	}
 }
+
+// killedForMemory is the exit record of an attempt whose container the platform
+// killed at its memory limit, with the worker's sentence and the container's
+// last lines.
+func killedForMemory(container, sentence, lastLines string) model.ExitRecord {
+	return model.ExitRecord{Ending: pkgmodel.WorkerEndingOutOfMemory, PlatformText: sentence, LastLines: lastLines,
+		Digest:     "sha256:" + uuid.NewString(),
+		Containers: []model.ContainerEnd{{Name: container, Terminated: true, ExitCode: 137, Reason: "OOMKilled"}}}
+}
+
+// A release check leg's Job killed at its memory limit fails its leg at once,
+// and the leg's result says so (job_out_of_memory) with the worker's sentence,
+// which names the Job, its limit and the setting that raises it, whatever the
+// Job's log said last.
+func TestExit_ALegsJobKilledForMemoryGivesItsLegTheWorkersSentence(t *testing.T) {
+	for mode, container := range map[model.Mode]string{model.ModeCompile: "parse", model.ModeSeedBuild: "dbt-job",
+		model.ModeValidation: "validate", model.ModeTableCheck: "table-check"} {
+		t.Run(string(mode), func(t *testing.T) {
+			f := newFixture(t)
+			d := f.handedLeg(t, mode, time.Now().Add(15*time.Minute))
+			sentence := "the " + string(mode) + " Job of project sales was killed at its memory limit of 2Gi; an admin can raise it (worker.projectJobSizes)"
+
+			require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), killedForMemory(container, sentence, "12:04:01  Found 4012 models")))
+
+			got := f.load(t, d.ID())
+			assert.Equal(t, "failed", got.Outcome())
+			assert.Equal(t, model.StatusDone, got.Status(), "no other try")
+			assert.Equal(t, pkgmodel.FailureReasonOOMKilled, got.Facts().Reason)
+			agg := f.legAggregate(t, mode, d.ReleaseID())
+			assert.Equal(t, true, agg["job_out_of_memory"])
+			assert.Equal(t, sentence, agg["error_detail"])
+			assert.NotContains(t, agg, "recipe_refused")
+			if mode == model.ModeValidation {
+				assert.Equal(t, sentence+"\n12:04:01  Found 4012 models", f.legResultsOf(t, mode, d.ReleaseID())[0]["detail"])
+			}
+		})
+	}
+}

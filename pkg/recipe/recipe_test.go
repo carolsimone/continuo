@@ -38,6 +38,7 @@ func plainDbtRun() recipe.Recipe {
 			Name: "prod-svc-analytics-orders-abc456", Kind: recipe.KindTask, Project: "svc",
 			Labels:                map[string]string{"app": "dbt-job", "task-id": "t-1", "attempt": "2"},
 			MachineTimeoutSeconds: 3600, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true,
+			SizeGroup: model.SizeGroupDbt,
 		},
 		Scratch: []string{"parse-cache", "dbt-logs", "tmp-dbt-job"},
 		Containers: []recipe.Container{{
@@ -202,6 +203,21 @@ func TestARecipeWithNoMachineTimeoutLeavesItOut(t *testing.T) {
 	back, err := recipe.Decode(raw)
 	require.NoError(t, err)
 	assert.Zero(t, back.Job.MachineTimeoutSeconds)
+}
+
+// A stored recipe that names no size group, as one an execution-controller
+// that does not know the field wrote, reads as one with none, which the worker
+// runs with its default Job size.
+func TestAStoredRecipeWithoutASizeGroupReadsAsOneWithNone(t *testing.T) {
+	r := dbtRun()
+	r.Job.SizeGroup = ""
+	raw, err := recipe.Encode(r)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "size_group")
+	back, err := recipe.Decode(raw)
+	require.NoError(t, err)
+	assert.Empty(t, back.Job.SizeGroup)
+	require.NoError(t, back.Check())
 }
 
 // A Job may exist for its longest wait for a machine and its deadline

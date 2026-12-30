@@ -20,6 +20,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/imageref"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"golang.org/x/net/http/httpproxy"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -200,6 +201,10 @@ type Config struct {
 	// may hold (WORKER_SCRATCH_SIZE_LIMIT, a Kubernetes quantity such as
 	// 10Gi): the size limit of its emptyDir.
 	ScratchSizeLimitBytes int64
+	// JobSizes are how much CPU and memory the containers of the worker's Jobs
+	// request and may use, by size group (WORKER_JOB_SIZES) and by project
+	// (WORKER_PROJECT_JOB_SIZES, see jobSizes).
+	JobSizes jobsize.Settings
 	// MaskPatterns are the extra patterns mask masks in the output of each
 	// container with a secret role, beside the values of its Secrets
 	// (WORKER_MASK_PATTERNS, a JSON list of Go regular expressions; unset
@@ -278,6 +283,7 @@ func Load(v *pkgconfig.Validator) Config {
 		Rules: rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), ContinuoImages: continuoImages(v),
 			AllowedImages: allowedImages(v), MaxDeadlineSeconds: deadlineCap(v), SecretRoles: secretRoles(v)},
 		ScratchSizeLimitBytes: scratchSizeLimit(v),
+		JobSizes:              jobSizes(v),
 		PolicyConfigMap:       v.Require("WORKER_POLICY_CONFIGMAP"),
 		SettingsConfigMap:     v.Require("WORKER_SETTINGS_CONFIGMAP"),
 		MaskPatterns:          maskPatterns(v),
