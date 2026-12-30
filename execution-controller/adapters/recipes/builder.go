@@ -103,11 +103,11 @@ func limitsOf(mode model.Mode, t Timeouts, taskTimeout time.Duration) jobLimits 
 	return jobLimits{machine: t.Machine, start: t.Start, deadline: t.Start + runs}
 }
 
-// withLimits is j with the size group and the time limits of a Job of mode,
+// withSizeAndLimits is j with the size group and the time limits of a Job of mode,
 // nodeType being the type of a task's node and taskTimeout its attempt's own
 // timeout, which no other mode has. A Job with no size group (sizeGroupOf) and
 // a limit a recipe cannot hold are permanent.
-func (b *Builder) withLimits(j recipe.Job, mode model.Mode, nodeType pkgmodel.NodeType, taskTimeout time.Duration) (recipe.Job, error) {
+func (b *Builder) withSizeAndLimits(j recipe.Job, mode model.Mode, nodeType pkgmodel.NodeType, taskTimeout time.Duration) (recipe.Job, error) {
 	l := limitsOf(mode, b.timeouts, taskTimeout)
 	var err error
 	if j.SizeGroup, err = sizeGroupOf(mode, nodeType); err != nil {

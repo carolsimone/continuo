@@ -45,7 +45,7 @@ func (b *Builder) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error) {
 		return workerconn.RunPlan{}, fmt.Errorf("failed to build the recipe: %w", err)
 	}
 	r := p.recipe()
-	r.Job, err = b.withLimits(recipe.Job{Name: params.JobName, Kind: recipe.KindTask, Project: params.ProjectName, Labels: taskLabels(params),
+	r.Job, err = b.withSizeAndLimits(recipe.Job{Name: params.JobName, Kind: recipe.KindTask, Project: params.ProjectName, Labels: taskLabels(params),
 		StopOnStartError: true}, model.ModeProduction, params.NodeType, time.Duration(spec.TimeoutSeconds)*time.Second)
 	if err != nil {
 		return workerconn.RunPlan{}, err

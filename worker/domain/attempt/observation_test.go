@@ -62,7 +62,7 @@ func TestAnAttemptEndsOnceItsPodSucceededOrItsJobFinished(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, c.ended, c.obs.Ended())
 			if c.ended {
-				ending, _ := c.obs.Ending(nil, jobsize.By{})
+				ending, _ := c.obs.Ending(nil, jobsize.Key{})
 				assert.Equal(t, c.ending, ending)
 			}
 		})

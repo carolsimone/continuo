@@ -94,7 +94,7 @@ func readTable(t *testing.T) endingsTable {
 // once it deleted the Job and the pod shows its container unknown.
 func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 	table := readTable(t)
-	by := jobsize.By{Project: table.Project, Group: pkgmodel.SizeGroup(table.SizeGroup)}
+	by := jobsize.Key{Project: table.Project, Group: pkgmodel.SizeGroup(table.SizeGroup)}
 	limits := attempt.LimitsOf(recipe.Job{MachineTimeoutSeconds: table.MachineTimeoutSeconds, StartTimeoutSeconds: table.StartTimeoutSeconds,
 		DeadlineSeconds: table.DeadlineSeconds})
 	created := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
@@ -155,14 +155,14 @@ func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 // the pods show once they are gone.
 func TestAnEndingTheWorkerJudgedStands(t *testing.T) {
 	o := attempt.Observation{JobPresent: true, JobDeleting: true}
-	ending, text := o.Ending(&attempt.Judged{Ending: pkgmodel.WorkerEndingImagePullFailed, Text: "ErrImagePull: denied"}, jobsize.By{})
+	ending, text := o.Ending(&attempt.Judged{Ending: pkgmodel.WorkerEndingImagePullFailed, Text: "ErrImagePull: denied"}, jobsize.Key{})
 	assert.Equal(t, pkgmodel.WorkerEndingImagePullFailed, ending)
 	assert.Equal(t, "ErrImagePull: denied", text)
 }
 
 // A Job someone else deleted, with nothing seen of how it ended, vanished.
 func TestAJobDeletedByOthersVanished(t *testing.T) {
-	ending, _ := attempt.Observation{}.Ending(nil, jobsize.By{})
+	ending, _ := attempt.Observation{}.Ending(nil, jobsize.Key{})
 	assert.Equal(t, pkgmodel.WorkerEndingVanished, ending)
 }
 
@@ -186,7 +186,7 @@ func TestAStageOutStepKilledAtItsMemoryLimitRanOutOfMemory(t *testing.T) {
 	o := attempt.Observation{JobPresent: true, JobFailed: true, Pods: []attempt.Pod{{Phase: attempt.PhaseFailed,
 		Main:     attempt.Container{Name: "compile", Terminated: true},
 		StageOut: &attempt.Container{Name: "stage-out", Terminated: true, ExitCode: 137, Reason: "OOMKilled", MemoryLimit: "256Mi"}}}}
-	ending, text := o.Ending(nil, jobsize.By{Project: "sales", Group: pkgmodel.SizeGroupCompile})
+	ending, text := o.Ending(nil, jobsize.Key{Project: "sales", Group: pkgmodel.SizeGroupCompile})
 	assert.Equal(t, pkgmodel.WorkerEndingOutOfMemory, ending)
 	assert.Equal(t, "the stage-out step of the compile Job of project sales was killed at its memory limit of 256Mi, which is fixed", text)
 }

@@ -71,16 +71,14 @@ const (
 	stepMemoryLimit   = 256 * mebibyte
 )
 
-// Of is the size of the container of the name in the Job j. Each value comes
-// from the size of j's group in j's project, else the group's, else the
-// default's; a j that names no group, or one the settings do not hold, has the
-// default size. One of continuo's own steps has a fixed size and the CPU limit
-// of its Job, because a namespace whose ResourceQuota names limits.cpu admits no
+// Of is the size of the container of the name in the Job j: the one its key
+// looks up. One of continuo's own steps has a fixed size and the CPU limit of
+// its Job, because a namespace whose ResourceQuota names limits.cpu admits no
 // pod with a container that has none. A dependents drop requests nothing: its
 // pod must start within 20 seconds of its Job's creation, so it never waits for
 // room on a full cluster.
 func (s Settings) Of(j recipe.Job, container string) Size {
-	out := s.Projects[j.Project][j.SizeGroup].over(s.Groups[j.SizeGroup]).over(s.Default)
+	out := s.lookup(KeyOf(j))
 	if slices.Contains(steps, container) {
 		cpu, request, limit := stepCPURequest, stepMemoryRequest, stepMemoryLimit
 		if out.CPULimit != nil {
@@ -93,6 +91,13 @@ func (s Settings) Of(j recipe.Job, container string) Size {
 		out.CPURequest, out.MemoryRequest = &cpu, &memory
 	}
 	return out
+}
+
+// lookup is the size k names. Each value comes from the size of the group in
+// the project, else the group's, else the default's; a key with no group, or one
+// the settings do not hold, has the default size.
+func (s Settings) lookup(k Key) Size {
+	return s.Projects[k.Project][k.Group].over(s.Groups[k.Group]).over(s.Default)
 }
 
 // Check refuses settings that leave a Job without a CPU request, a memory
@@ -113,13 +118,13 @@ func (s Settings) Check() error {
 		return err
 	}
 	for _, group := range model.SizeGroups() {
-		if err := s.Of(recipe.Job{SizeGroup: group}, "").check(fmt.Sprintf("the %s size", group)); err != nil {
+		if err := s.lookup(Key{Group: group}).check(fmt.Sprintf("the %s size", group)); err != nil {
 			return err
 		}
 	}
 	for _, project := range slices.Sorted(maps.Keys(s.Projects)) {
 		for _, group := range model.SizeGroups() {
-			if err := s.Of(recipe.Job{Project: project, SizeGroup: group}, "").check(fmt.Sprintf("the %s size of project %s", group, project)); err != nil {
+			if err := s.lookup(Key{Project: project, Group: group}).check(fmt.Sprintf("the %s size of project %s", group, project)); err != nil {
 				return err
 			}
 		}
@@ -158,15 +163,15 @@ func memoryText(bytes int64) string {
 	return strconv.FormatInt(bytes, 10) + units[i]
 }
 
-// By is what the size of a Job's containers was looked up by: the project and
+// Key is what the size of a Job's containers was looked up by: the project and
 // the size group its recipe names.
-type By struct {
+type Key struct {
 	Project string
 	Group   model.SizeGroup
 }
 
-// ByOf is what the sizes of the Job j are looked up by.
-func ByOf(j recipe.Job) By { return By{Project: j.Project, Group: j.SizeGroup} }
+// KeyOf is what the sizes of the Job j are looked up by.
+func KeyOf(j recipe.Job) Key { return Key{Project: j.Project, Group: j.SizeGroup} }
 
 // KilledText says that the container of the name was killed at its memory
 // limit, limit as Kubernetes writes it, in one sentence for people: the Job by
@@ -175,19 +180,19 @@ func ByOf(j recipe.Job) By { return By{Project: j.Project, Group: j.SizeGroup} }
 // in worker.jobSizes. No setting raises the limit of one of continuo's own
 // steps, so its sentence names the step and none. It is empty for a container
 // with no limit.
-func (b By) KilledText(container, limit string) string {
+func (k Key) KilledText(container, limit string) string {
 	if limit == "" {
 		return ""
 	}
 	job, setting := "Job", "worker.jobSizes"
-	if b.Group.IsValid() {
-		job = string(b.Group) + " Job"
-		if b.Project != "" {
+	if k.Group.IsValid() {
+		job = string(k.Group) + " Job"
+		if k.Project != "" {
 			setting = "worker.projectJobSizes"
 		}
 	}
-	if b.Project != "" {
-		job += " of project " + b.Project
+	if k.Project != "" {
+		job += " of project " + k.Project
 	}
 	if slices.Contains(steps, container) {
 		return fmt.Sprintf("the %s step of the %s was killed at its memory limit of %s, which is fixed", container, job, limit)

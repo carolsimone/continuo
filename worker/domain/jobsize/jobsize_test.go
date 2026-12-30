@@ -130,19 +130,19 @@ func TestSettingsWithNoWholeDefaultOrARequestOverItsLimitAreRefused(t *testing.T
 // group, the project, the limit and the setting that raises it; one of
 // continuo's own steps, whose limit no setting raises, is named as that.
 func TestTheTextOfAMemoryKillNamesTheJobItsLimitAndTheSetting(t *testing.T) {
-	compile := jobsize.By{Project: "sales", Group: model.SizeGroupCompile}
+	compile := jobsize.Key{Project: "sales", Group: model.SizeGroupCompile}
 	for name, c := range map[string]struct {
-		by               jobsize.By
+		by               jobsize.Key
 		container, limit string
 		want             string
 	}{
 		"a compile": {compile, "compile", "2Gi",
 			"the compile Job of project sales was killed at its memory limit of 2Gi; an admin can raise it (worker.projectJobSizes)"},
-		"a recipe that names no group": {jobsize.By{Project: "sales"}, "dbt-job", "1Gi",
+		"a recipe that names no group": {jobsize.Key{Project: "sales"}, "dbt-job", "1Gi",
 			"the Job of project sales was killed at its memory limit of 1Gi; an admin can raise it (worker.jobSizes)"},
-		"a group the worker does not know": {jobsize.By{Project: "sales", Group: "python-gpu"}, "python-job", "1Gi",
+		"a group the worker does not know": {jobsize.Key{Project: "sales", Group: "python-gpu"}, "python-job", "1Gi",
 			"the Job of project sales was killed at its memory limit of 1Gi; an admin can raise it (worker.jobSizes)"},
-		"no project": {jobsize.By{Group: model.SizeGroupValidation}, "validation", "1Gi",
+		"no project": {jobsize.Key{Group: model.SizeGroupValidation}, "validation", "1Gi",
 			"the validation Job was killed at its memory limit of 1Gi; an admin can raise it (worker.jobSizes)"},
 		"one of continuo's own steps": {compile, recipe.StageInContainer, "256Mi",
 			"the stage-in step of the compile Job of project sales was killed at its memory limit of 256Mi, which is fixed"},

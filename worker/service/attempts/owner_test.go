@@ -258,7 +258,7 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 	}
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Task: task, Intent: intent, CreatedAt: time.Now(),
 		Limits:           attempt.LimitsOf(r.Job),
-		SizedBy:          jobsize.ByOf(r.Job),
+		SizeKey:          jobsize.KeyOf(r.Job),
 		StopOnStartError: r.Job.StopOnStartError, Inputs: inputs, Outputs: outputs}, live: attempt.Observation{JobPresent: true}, copied: attempt.Observation{JobPresent: true}}
 	return f.jobs[name].held.CreatedAt, false, nil
 }

@@ -96,11 +96,11 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		listed, err := c.List(ctx)
 
 		require.NoError(t, err)
-		sizedBy := map[string]jobsize.By{}
+		sizeKey := map[string]jobsize.Key{}
 		for _, j := range listed {
-			sizedBy[j.Name] = j.SizedBy
+			sizeKey[j.Name] = j.SizeKey
 		}
-		assert.Equal(t, map[string]jobsize.By{"job-1": {Project: "sales", Group: model.SizeGroupCompile}, "job-2": {}}, sizedBy)
+		assert.Equal(t, map[string]jobsize.Key{"job-1": {Project: "sales", Group: model.SizeGroupCompile}, "job-2": {}}, sizeKey)
 	})
 
 	t.Run("a Job the watch's copy does not hold reads live", func(t *testing.T) {
