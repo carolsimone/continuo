@@ -2,8 +2,6 @@ package workerreports_test
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"log/slog"
 	"testing"
 	"time"
@@ -16,7 +14,6 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
-	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,24 +62,6 @@ type recordingIntents struct {
 func (r *recordingIntents) WithdrawUnsentRun(_ context.Context, attempt uuid.UUID, because pkgmodel.IntentWithdrawalReason) (bool, error) {
 	r.withdrawn[attempt] = because
 	return true, nil
-}
-
-// heldDeployment holds one attempt, as the worker's report finds it.
-type heldDeployment struct {
-	repository.DeploymentRepository
-	held *model.Deployment
-}
-
-func (h *heldDeployment) LoadForWorker(_ context.Context, id uuid.UUID) (*model.Deployment, error) {
-	if h.held.ID() != id {
-		return nil, sql.ErrNoRows
-	}
-	return h.held, nil
-}
-
-func (h *heldDeployment) Save(_ context.Context, d *model.Deployment) error {
-	h.held = d
-	return nil
 }
 
 type noStops struct{}
@@ -189,49 +168,4 @@ func TestSettleStopsOfOfflineWorkers_LeavesATryWhoseWorkerReconnectedMeanwhile(t
 	require.NoError(t, err)
 	assert.Zero(t, settled)
 	assert.Empty(t, deployments.saved, "the try is left for its worker's exit record")
-}
-
-// The memory limit the worker tells of an attempt is in every report published
-// from then on, the final one included, whatever later messages leave out. The
-// report of an attempt whose worker tells none does not name one.
-func TestTheMemoryLimitTheWorkerTellsIsInEveryReport(t *testing.T) {
-	acme := workerconn.Identity{TenantID: "acme", WorkerID: "worker"}
-	created, placed := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC), time.Date(2026, 12, 30, 10, 0, 1, 0, time.UTC)
-	for name, c := range map[string]struct {
-		first, record int64
-		want          []any
-	}{
-		"told with the first message":            {1 << 30, 1 << 30, []any{1073741824.0, 1073741824.0, 1073741824.0}},
-		"the exit record names none":             {1 << 30, 0, []any{1073741824.0, 1073741824.0, 1073741824.0}},
-		"told with the exit record alone":        {0, 1 << 30, []any{nil, nil, 1073741824.0}},
-		"a worker that does not know the limits": {0, 0, []any{nil, nil, nil}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			run := offlineRun(t, time.Now().Add(time.Hour))
-			deployments, published := &heldDeployment{held: run.Deployment}, &fakes.FakeOutboxRepository{}
-			svc := workerreports.New(workerreports.Deps{
-				NewUoW:      func() uow.UnitOfWork { return &fakes.FakeUnitOfWork{Deployments: deployments, Outbox: published} },
-				StopMetrics: noStops{}, Intents: noNotify{}, Logger: slog.New(slog.DiscardHandler),
-			})
-			attempt := run.Deployment.ID()
-
-			require.NoError(t, svc.Progress(ctx, acme, workerconn.Progress{Attempt: attempt, AcceptedIntent: 1,
-				Telemetry: workerconn.Telemetry{JobCreatedAt: &created, MemoryLimitBytes: c.first}}))
-			require.NoError(t, svc.Progress(ctx, acme, workerconn.Progress{Attempt: attempt, AcceptedIntent: 1,
-				Telemetry: workerconn.Telemetry{JobCreatedAt: &created, PodHasMachineAt: &placed, PodName: "p", MachineName: "m"}}))
-			require.NoError(t, svc.Exit(ctx, acme, attempt, model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:one", JobSucceeded: true,
-				Telemetry: workerconn.Telemetry{MemoryLimitBytes: c.record}}))
-
-			var got []any
-			for _, entry := range published.Entries() {
-				_, raw, err := outbox.UnwrapTenant(entry.Payload)
-				require.NoError(t, err)
-				var report map[string]any
-				require.NoError(t, json.Unmarshal(raw, &report))
-				got = append(got, report["memory_limit_bytes"])
-			}
-			assert.Equal(t, c.want, got)
-		})
-	}
 }

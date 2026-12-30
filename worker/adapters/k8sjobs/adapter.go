@@ -406,8 +406,7 @@ func podOf(p *corev1.Pod) attempt.Pod {
 	switch {
 	case stageOut != nil:
 		out.Main = containerOf(*main, p.Status.InitContainerStatuses)
-		stagesOut := containerOf(*stageOut, p.Status.ContainerStatuses)
-		out.StageOut = &stagesOut
+		out.StageOut = new(containerOf(*stageOut, p.Status.ContainerStatuses))
 	case main != nil:
 		out.Main = containerOf(*main, p.Status.ContainerStatuses)
 	}

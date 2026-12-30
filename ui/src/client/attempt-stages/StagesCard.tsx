@@ -161,10 +161,11 @@ function MedianUse({ name, median, medians, format }: {
   return median && <><Separator />median {name} {medianText(median, medians, format)}</>;
 }
 
-// LiveLine says what the main container of an attempt that runs uses, as its pod told last,
-// beside its memory peak how much memory it can use (memoryLimit), when that was, and the query that has waited longest for its answer. Each stands in a place
-// of its own, and the place of the query stays while no query waits, so that nothing moves
-// when a number gets longer or a query comes and goes.
+// LiveLine says what the main container of an attempt that runs uses, as its pod told last, when
+// that was, and the query that has waited longest for its answer. The memory peak names the memory
+// limit (memoryLimit) beside it. Each stands in a place of its own, and the place of the query
+// stays while no query waits, so that nothing moves when a number gets longer or a query comes
+// and goes.
 function LiveLine({ numbers, memoryLimit }: { numbers: LiveTelemetry; memoryLimit: number | null }) {
   const { at, memory_bytes, memory_peak_bytes, cpu_time_milliseconds, waiting } = numbers;
   return (

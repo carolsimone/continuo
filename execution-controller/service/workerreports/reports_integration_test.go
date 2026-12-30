@@ -369,6 +369,42 @@ func TestProgress_EachNewFactIsReportedOnce(t *testing.T) {
 	}, f.told(t))
 }
 
+// The memory limit the worker tells of an attempt is in every report written
+// from then on, the final one included, whatever later messages leave out. The
+// reports of an attempt whose worker tells none have none.
+func TestExit_TheMemoryLimitTheWorkerToldIsInEveryReport(t *testing.T) {
+	for name, c := range map[string]struct {
+		first, record int64
+		want          []int64
+	}{
+		"told with the first message":           {limitSeen, limitSeen, []int64{limitSeen, limitSeen, limitSeen}},
+		"the exit record names none":            {limitSeen, 0, []int64{limitSeen, limitSeen, limitSeen}},
+		"told with the exit record alone":       {0, limitSeen, []int64{0, 0, limitSeen}},
+		"a worker that does not know the limit": {0, 0, []int64{0, 0, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			d := f.handed(t)
+			ctx := context.Background()
+			created := workerconn.Telemetry{JobCreatedAt: &jobCreated, MemoryLimitBytes: c.first}
+			placed := allSeen
+			placed.MemoryLimitBytes = 0
+			rec := ended(0, "Completed successfully")
+			rec.Telemetry.MemoryLimitBytes = c.record
+
+			require.NoError(t, f.svc.Progress(ctx, acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, Telemetry: created}))
+			require.NoError(t, f.svc.Progress(ctx, acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, Telemetry: placed}))
+			require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+			var got []int64
+			for _, r := range f.reports(t) {
+				got = append(got, r.MemoryLimitBytes)
+			}
+			assert.Equal(t, c.want, got)
+		})
+	}
+}
+
 // A worker that measured its clock only after the main container started tells
 // the moments then: they are reported on the running attempt.
 func TestProgress_AMomentToldAfterTheStartIsReportedRunning(t *testing.T) {
