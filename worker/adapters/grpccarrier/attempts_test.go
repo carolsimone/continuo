@@ -134,7 +134,7 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 		Output: []attempt.OutputTotal{{Container: "dbt-job", Bytes: 9, Complete: true}}}
 	createdAt, machineAt := at.Add(123*time.Millisecond), at.Add(456*time.Millisecond)
 	startedAt, codeAt, exitedAt := at.Add(1789*time.Millisecond), at.Add(2*time.Second), at.Add(9*time.Second)
-	rec.Telemetry = attempt.Telemetry{JobCreatedAt: createdAt, PodHasMachineAt: machineAt, PodName: "job-1-x7k2p", MachineName: "machine-3",
+	rec.Telemetry = attempt.Telemetry{JobCreatedAt: createdAt, PodHasMachineAt: machineAt, PodName: "job-1-x7k2p", MachineName: "machine-3", MemoryLimitBytes: 1 << 30,
 		MainContainerStartedAt: startedAt, CodeStartedAt: codeAt, RuntimeExitedAt: exitedAt}
 	rec.NodeTelemetry = pkgmodel.NodeTelemetry{CPUTime: new(4 * time.Second), MemoryPeakBytes: new(int64(900)),
 		RuntimeStart: new(1250 * time.Millisecond), WarehouseTime: new(6 * time.Second), RuntimeWork: new(1750 * time.Microsecond),
@@ -161,6 +161,7 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 		assert.Equal(t, createdAt, told.GetJobCreatedAt().AsTime())
 		assert.Equal(t, machineAt, told.GetPodHasMachineAt().AsTime())
 		assert.Equal(t, []string{"job-1-x7k2p", "machine-3"}, []string{told.GetPodName(), told.GetMachineName()})
+		assert.Equal(t, int64(1<<30), told.GetMemoryLimitBytes())
 		assert.Equal(t, []time.Time{startedAt, codeAt, exitedAt},
 			[]time.Time{told.GetMainContainerStartedAt().AsTime(), told.GetCodeStartedAt().AsTime(), told.GetRuntimeExitedAt().AsTime()})
 	}

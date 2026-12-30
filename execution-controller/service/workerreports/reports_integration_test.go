@@ -315,10 +315,12 @@ var (
 const (
 	podSeen     = "prod-fct-orders-x7k2m"
 	machineSeen = "machine-1"
+	limitSeen   = int64(1) << 30
 )
 
 // allSeen is all a worker tells of an attempt in Kubernetes.
-var allSeen = workerconn.Telemetry{JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen}
+var allSeen = workerconn.Telemetry{JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen,
+	MemoryLimitBytes: limitSeen}
 
 // told is what a report says of an attempt's node telemetry, its status and
 // its start.
@@ -333,7 +335,7 @@ func (f *fixture) told(t *testing.T) []told {
 	var out []told
 	for _, r := range f.reports(t) {
 		out = append(out, told{Status: r.Status, StartedAt: r.StartedAt, Telemetry: workerconn.Telemetry{JobCreatedAt: r.JobCreatedAt,
-			PodHasMachineAt: r.PodHasMachineAt, PodName: r.PodName, MachineName: r.MachineName,
+			PodHasMachineAt: r.PodHasMachineAt, PodName: r.PodName, MachineName: r.MachineName, MemoryLimitBytes: r.MemoryLimitBytes,
 			MainContainerStartedAt: r.MainContainerStartedAt, CodeStartedAt: r.CodeStartedAt, RuntimeExitedAt: r.RuntimeExitedAt}})
 	}
 	return out

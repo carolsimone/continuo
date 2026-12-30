@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/policy"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/carolsimone/continuo/worker/service/ports/jobstest"
 	"github.com/carolsimone/continuo/worker/service/ports/policytest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -162,7 +163,7 @@ func TestAMachineABrokenWatchShowsLateIsToldAsKubernetesNotedIt(t *testing.T) {
 
 	told := nextOut(t, owner).Progress
 	require.NotNil(t, told)
-	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: created.Add(time.Second),
+	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, MemoryLimitBytes: jobstest.MemoryLimitBytes, PodHasMachineAt: created.Add(time.Second),
 		PodName: "job-1-x", MachineName: "machine-1"}, told.Telemetry)
 }
 
@@ -206,6 +207,6 @@ func TestAWorkerThatRestartedTellsTheMomentsKubernetesNoted(t *testing.T) {
 	told := nextOut(t, owner).Progress
 
 	require.NotNil(t, told)
-	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: created.Add(2 * time.Second),
+	assert.Equal(t, attempt.Telemetry{JobCreatedAt: created, MemoryLimitBytes: jobstest.MemoryLimitBytes, PodHasMachineAt: created.Add(2 * time.Second),
 		PodName: "job-1-x", MachineName: "machine-1"}, told.Telemetry)
 }

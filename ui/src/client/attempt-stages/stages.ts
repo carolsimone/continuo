@@ -93,9 +93,19 @@ function formatShare(part: number, whole: number): string {
   return `${share.toFixed(1)}%`;
 }
 
+const MIB = 2 ** 20;
+const GIB = 2 ** 30;
+
 // formatMemory writes an amount of memory in MiB: 393.8 MiB.
 export function formatMemory(bytes: number): string {
-  return `${(bytes / 2 ** 20).toFixed(1)} MiB`;
+  return `${(bytes / MIB).toFixed(1)} MiB`;
+}
+
+// formatMemoryLimit writes a memory limit in the unit it was most likely written in: 2 GiB,
+// 512 MiB, and 953.7 MiB when it is a whole number of neither.
+export function formatMemoryLimit(bytes: number): string {
+  if (bytes % GIB === 0) return `${bytes / GIB} GiB`;
+  return bytes % MIB === 0 ? `${bytes / MIB} MiB` : formatMemory(bytes);
 }
 
 // SystemTime is what one system spent: its stages of known length added up, null

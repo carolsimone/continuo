@@ -46,7 +46,8 @@ so you can send the link to someone.
 - Click a node's row to see its attempts. The newest one is open: it lists each stage,
   the pod the attempt ran in and the machine the pod ran on. When the attempt has
   ended, it also shows the CPU time and the highest memory of the node's
-  container. Click another attempt to open it too.
+  container, with [its memory limit](#how-close-to-the-memory-limit) beside it.
+  Click another attempt to open it too.
 - Click the line **warehouse time** of an attempt to see its queries: see
   [the queries of an attempt](#the-queries-of-an-attempt).
 - Click a node's name, in the list or in the graph, to open the node page.
@@ -64,7 +65,8 @@ runs of the schedule and its nodes, the slowest first. See
 **The command line.** `continuo run attempts <run-id>` prints the attempts of a
 run with their stages. Add a task id to see one task. When an attempt has ended,
 the command also prints the CPU time and the highest memory of the node's
-container, and the node's queries added up per kind. `continuo run queries
+container, with [its memory limit](#how-close-to-the-memory-limit) beside it, and
+the node's queries added up per kind. `continuo run queries
 <task-id> <attempt>` lists the queries one by one: see
 [the queries of an attempt](#the-queries-of-an-attempt).
 
@@ -168,6 +170,34 @@ The **Nodes** tab of the home page shows a median too. That one is of the time t
 node's container ran, without the time the node waited for continuo and for
 Kubernetes. So it is shorter.
 
+## How close to the memory limit?
+
+Your admin sets how much memory a node's container may use: its **memory limit**. A
+container that needs more is killed, and the attempt fails with the reason
+`oom_killed`. So an attempt shows the highest memory its container used beside the
+limit it had:
+
+```text
+memory peak 217.0 MiB of 1 GiB
+```
+
+- **Each attempt has its own limit.** When your admin raised the limit between two
+  attempts, each shows the one it ran with.
+- **You see it while the node runs too:** `memory peak so far 217.0 MiB of 1 GiB`.
+- **When the limit is not known, the highest memory stands alone.** That is so for an
+  attempt that ran before continuo set or kept memory limits.
+- **The median has no limit beside it**, since the runs it is of can have had
+  different ones.
+- **The number can be a little low.** continuo reads the memory once a second, so it
+  misses a shorter peak.
+
+`continuo run attempts` prints the same with `--human`. Without it, the two numbers
+are `memory_peak_bytes` and `memory_limit_bytes`, in bytes.
+
+Is an attempt near its limit? Ask your admin to raise it:
+[Job sizes](../deploy/README.md#job-sizes) says how, for all projects or for yours
+alone.
+
 ## Which nodes take the most time?
 
 A schedule takes longer than you want. Which node should you work on, and is it the
@@ -218,7 +248,8 @@ it is in now. The page gets new numbers about once a second.
 
 A line above the stages shows the attempt's **live numbers**:
 
-- the memory the node's container uses now, and the highest so far
+- the memory the node's container uses now, and the highest so far, with
+  [its memory limit](#how-close-to-the-memory-limit) beside it
 - the CPU time the container used so far
 - when continuo got these numbers
 - the query the node waits for: its number, its kind, and how long it has run.

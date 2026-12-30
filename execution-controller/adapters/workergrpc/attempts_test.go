@@ -368,7 +368,7 @@ func TestTheWorkersMomentsReachTheAttemptsPublishedReports(t *testing.T) {
 		require.NoError(t, stream.Send(m))
 	}
 
-	tell(false, func() { told.JobCreatedAt = timestamppb.New(*at(380)) })
+	tell(false, func() { told.JobCreatedAt, told.MemoryLimitBytes = timestamppb.New(*at(380)), 1<<30 })
 	tell(false, func() {
 		told.PodHasMachineAt, told.PodName, told.MachineName = timestamppb.New(*at(904)), "prod-fct-orders-x7k2m", "machine-1"
 	})
@@ -382,14 +382,15 @@ func TestTheWorkersMomentsReachTheAttemptsPublishedReports(t *testing.T) {
 		Status                                                                                pkgmodel.AttemptStatus
 		JobCreatedAt, PodHasMachineAt, MainContainerStartedAt, CodeStartedAt, RuntimeExitedAt *time.Time
 		Pod, Machine                                                                          string
+		MemoryLimitBytes                                                                      int64
 	}
 	var got []report
 	for _, r := range publishedReports(t, h.db, d.Command().TaskID) {
 		got = append(got, report{Status: r.Status, JobCreatedAt: r.JobCreatedAt, PodHasMachineAt: r.PodHasMachineAt,
 			MainContainerStartedAt: r.MainContainerStartedAt, CodeStartedAt: r.CodeStartedAt, RuntimeExitedAt: r.RuntimeExitedAt,
-			Pod: r.PodName, Machine: r.MachineName})
+			Pod: r.PodName, Machine: r.MachineName, MemoryLimitBytes: r.MemoryLimitBytes})
 	}
-	want := report{Status: pkgmodel.AttemptStatusQueued, JobCreatedAt: at(380)}
+	want := report{Status: pkgmodel.AttemptStatusQueued, JobCreatedAt: at(380), MemoryLimitBytes: 1 << 30}
 	var all []report
 	then := func(change func(r *report)) {
 		change(&want)
@@ -474,7 +475,7 @@ func TestTheExitRecordTellsWhatALostProgressTold(t *testing.T) {
 
 	m := exit(d.ID().String(), "sha256:one", 0)
 	m.GetExit().Telemetry = &workerv1.AttemptTelemetry{JobCreatedAt: timestamppb.New(created), PodHasMachineAt: timestamppb.New(placed),
-		PodName: "prod-fct-orders-x7k2m", MachineName: "machine-1"}
+		PodName: "prod-fct-orders-x7k2m", MachineName: "machine-1", MemoryLimitBytes: 1 << 30}
 	require.NoError(t, stream.Send(m))
 	recvExitStored(t, stream)
 
@@ -485,6 +486,7 @@ func TestTheExitRecordTellsWhatALostProgressTold(t *testing.T) {
 	assert.Equal(t, &placed, reports[0].PodHasMachineAt)
 	assert.Equal(t, "prod-fct-orders-x7k2m", reports[0].PodName)
 	assert.Equal(t, "machine-1", reports[0].MachineName)
+	assert.Equal(t, int64(1<<30), reports[0].MemoryLimitBytes)
 }
 
 // Postgres stores no zero byte in a text, and a node may print one. The exit

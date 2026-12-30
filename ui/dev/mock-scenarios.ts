@@ -28,8 +28,9 @@ const MIB = 1024 * 1024;
 // The release every mock run executes on, which is the live release.
 export const MOCK_RELEASE_ID = 'rel-mock-0014';
 
-// Where an attempt's time went, as run-controller works it out, and what its main
-// container used: the length of an unknown stage is 0, and what was not measured is null.
+// Where an attempt's time went, as run-controller works it out, what its main container used
+// and how much memory it could use: the length of an unknown stage is 0, and what was not
+// measured or told is null.
 export interface MockTelemetry {
   stages: { stage: AttemptStage; state: AttemptStageState; milliseconds: number }[];
   whole_milliseconds: number;
@@ -38,6 +39,7 @@ export interface MockTelemetry {
   machine_name: string;
   cpu_time_milliseconds: number | null;
   memory_peak_bytes: number | null;
+  memory_limit_bytes: number | null;
 }
 
 export interface MockAttempt {
@@ -347,6 +349,8 @@ function buildAttempt(
       pod_name: hasMachine ? `${jobName(nodeId)}-${attempt + 1}-x7k2m` : '',
       machine_name: hasMachine ? `worker-${1 + (lengths.runtime % 3)}` : '',
       ...(measured ? usesOf(nodeId, nodeType, lengths, how) : { cpu_time_milliseconds: null, memory_peak_bytes: null }),
+      // The worker tells the limit once it has created the attempt's Job.
+      memory_limit_bytes: reached.includes('kubernetes_wait') && !unknown('continuo_wait') ? MEMORY_LIMIT_BYTES : null,
     },
     query_list: queryListOf(how, split, finishedAt, now),
     queries: split ? buildQueries(

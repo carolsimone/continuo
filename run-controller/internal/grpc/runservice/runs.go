@@ -240,7 +240,7 @@ func toProtoTelemetry(a runreads.Attempt) *runv1.AttemptTelemetry {
 	if t := a.Telemetry; t != nil {
 		out.TaskReadyAt, out.JobCreatedAt = timestampOrNil(t.TaskReadyAt), timestampOrNil(t.JobCreatedAt)
 		out.PodHasMachineAt = timestampOrNil(t.PodHasMachineAt)
-		out.PodName, out.MachineName = t.PodName, t.MachineName
+		out.PodName, out.MachineName, out.MemoryLimitBytes = t.PodName, t.MachineName, t.MemoryLimitBytes
 		out.MainContainerStartedAt, out.CodeStartedAt = timestampOrNil(t.MainContainerStartedAt), timestampOrNil(t.CodeStartedAt)
 		out.RuntimeExitedAt = timestampOrNil(t.RuntimeExitedAt)
 		if used := t.Measured.CPUTime; used != nil {

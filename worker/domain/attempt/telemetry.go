@@ -7,10 +7,10 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
 )
 
-// Telemetry is the moments of an attempt and where its pod runs: what the
-// worker sees in Kubernetes, and what the telemetry process tells from inside
-// the pod. The moments are on the worker's clock. A field is zero while the
-// worker does not know it.
+// Telemetry is the moments of an attempt, where its pod runs and how much memory
+// it may use: what the worker sees in Kubernetes, and what the telemetry process
+// tells from inside the pod. The moments are on the worker's clock. A field is
+// zero while the worker does not know it.
 type Telemetry struct {
 	// JobCreatedAt is when the call that created the attempt's Job returned
 	// to the worker. When the worker did not see it return, as after a
@@ -27,6 +27,10 @@ type Telemetry struct {
 	// the machine it runs on.
 	PodName     string
 	MachineName string
+	// MemoryLimitBytes is the memory limit of the main container of the
+	// attempt's recipe, as its Job in Kubernetes gives it: Kubernetes kills the
+	// container when it uses more. It is zero for a Job that sets none.
+	MemoryLimitBytes int64
 	// MainContainerStartedAt is when mask started in the attempt's main
 	// container, CodeStartedAt when the node's code started, and RuntimeExitedAt
 	// when the node's runtime exited. The telemetry process tells all three.

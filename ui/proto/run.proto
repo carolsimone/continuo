@@ -509,8 +509,8 @@ message TaskAttempt {
 
 // AttemptTelemetry is what the node telemetry of one attempt tells: its stages,
 // the moments they are worked out from that the attempt itself does not carry,
-// where its pod ran, what its main container used and its queries added up. The
-// stages are worked out each time they are read.
+// where its pod ran, what its main container used and might use, and its queries
+// added up. The stages are worked out each time they are read.
 message AttemptTelemetry {
   // stages are the parts of the attempt's time, in the order they happened, each
   // starting when the one before it ends. The last one is the stage the attempt
@@ -546,6 +546,10 @@ message AttemptTelemetry {
   // query_totals are the attempt's queries that ended, as its pod told them, added
   // up, one entry for each kind. ListAttemptQueries returns the queries.
   repeated QueryTotals query_totals = 14;
+  // memory_limit_bytes is the memory limit of the main container: Kubernetes kills
+  // it when it uses more. It is told while the attempt runs, and unset until it is
+  // reported and for an attempt whose worker told none.
+  optional int64 memory_limit_bytes = 15;
 }
 
 // QueryTotals are all the queries of one kind, added up.

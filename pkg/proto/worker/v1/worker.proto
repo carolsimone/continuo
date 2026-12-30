@@ -563,13 +563,14 @@ message Progress {
   AttemptTelemetry telemetry = 6;
 }
 
-// AttemptTelemetry is the moments of an attempt, and where its pod runs. A
-// moment is in continuo's server time, the database's clock, in milliseconds: the
-// worker takes its clock offset off its own clock. It is unset while the worker
-// does not know it or has measured no offset. A name is empty while the worker
-// does not know it. The worker sees the first two moments and the names in
-// Kubernetes. The pod's telemetry process tells it the other three, which the
-// worker turns from the clock of the pod's machine into its own first.
+// AttemptTelemetry is the moments of an attempt, where its pod runs and how much
+// memory it may use. A moment is in continuo's server time, the database's
+// clock, in milliseconds: the worker takes its clock offset off its own clock. It
+// is unset while the worker does not know it or has measured no offset. A name is
+// empty while the worker does not know it. The worker sees the first two moments,
+// the names and the memory limit in Kubernetes. The pod's telemetry process tells
+// it the other three moments, which the worker turns from the clock of the pod's
+// machine into its own first.
 message AttemptTelemetry {
   // When the worker's call that created the attempt's Job returned. When the
   // worker missed that, the Job's creation time in Kubernetes, which is cut to
@@ -591,6 +592,10 @@ message AttemptTelemetry {
   // When the node's runtime exited, which the last send of the telemetry process
   // tells.
   google.protobuf.Timestamp runtime_exited_at = 7;
+  // The memory limit, in bytes, of the main container of the attempt's recipe, as
+  // its Job in Kubernetes gives it; zero when the worker does not know it or the
+  // container has none. A worker of an earlier version sends none.
+  int64 memory_limit_bytes = 8;
 }
 
 // NodeTelemetry is what the node telemetry of an attempt adds up to: so far while

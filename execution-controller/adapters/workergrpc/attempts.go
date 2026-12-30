@@ -597,12 +597,13 @@ func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
 	return out, nil
 }
 
-// telemetryFromProto is the attempt's moments the worker told, and where its pod
-// runs.
+// telemetryFromProto is the attempt's moments the worker told, where its pod runs
+// and how much memory it may use.
 func telemetryFromProto(t *workerv1.AttemptTelemetry) domain.Telemetry {
 	return domain.Telemetry{JobCreatedAt: timeFromProto(t.GetJobCreatedAt()), PodHasMachineAt: timeFromProto(t.GetPodHasMachineAt()),
-		PodName: t.GetPodName(), MachineName: t.GetMachineName(), MainContainerStartedAt: timeFromProto(t.GetMainContainerStartedAt()),
-		CodeStartedAt: timeFromProto(t.GetCodeStartedAt()), RuntimeExitedAt: timeFromProto(t.GetRuntimeExitedAt())}
+		PodName: t.GetPodName(), MachineName: t.GetMachineName(), MemoryLimitBytes: t.GetMemoryLimitBytes(),
+		MainContainerStartedAt: timeFromProto(t.GetMainContainerStartedAt()),
+		CodeStartedAt:          timeFromProto(t.GetCodeStartedAt()), RuntimeExitedAt: timeFromProto(t.GetRuntimeExitedAt())}
 }
 
 // nodeTelemetryFromProto is what the worker says an attempt's node telemetry adds up

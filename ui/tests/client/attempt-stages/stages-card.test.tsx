@@ -57,7 +57,7 @@ describe('StagesCard', () => {
     ]);
     expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 1 · 48.300s');
     expect(container.querySelector('.stages-card__where')?.textContent)
-      .toBe('pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s · memory peak 393.8 MiB');
+      .toBe('pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s · memory peak 393.8 MiB of 1 GiB');
   });
 
   it('says that nobody measured what an attempt used, and never 0 for it', () => {
@@ -67,7 +67,15 @@ describe('StagesCard', () => {
     rerender(card({ telemetry: END_UNSEEN }));
     expect(used()).toEqual(['CPU time not measured', 'memory peak not measured']);
     rerender(card({ telemetry: { ...EVERY_STAGE_KNOWN, cpu_time_milliseconds: 0 } }));
-    expect(used()).toEqual(['CPU time 0ms', 'memory peak 393.8 MiB']);
+    expect(used()).toEqual(['CPU time 0ms', 'memory peak 393.8 MiB of 1 GiB']);
+  });
+
+  it('shows the memory peak alone when nobody told the memory limit, and no limit without a peak', () => {
+    const { container, rerender } = render(card({ telemetry: { ...EVERY_STAGE_KNOWN, memory_limit_bytes: null } }));
+    const peak = () => container.querySelector('.stages-card__where')!.textContent!.split(' · ').at(-1);
+    expect(peak()).toBe('memory peak 393.8 MiB');
+    rerender(card({ telemetry: { ...EVERY_STAGE_KNOWN, memory_peak_bytes: null } }));
+    expect(peak()).toBe('memory peak not measured');
   });
 
   it('says nothing of what an attempt used while it goes on, and when its main container never started', () => {
@@ -181,7 +189,7 @@ describe('StagesCard', () => {
         .toEqual(['10.051s so far']);
       expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 2 · 23.000s so far');
       expect(now(container)).toEqual([
-        'memory now 640.0 MiB', 'memory peak so far 671.0 MiB', 'CPU so far 2.310s', 'read at ', 'query 2 (CREATE) running 9.800s',
+        'memory now 640.0 MiB', 'memory peak so far 671.0 MiB of 2 GiB', 'CPU so far 2.310s', 'read at ', 'query 2 (CREATE) running 9.800s',
       ]);
       const readAt = container.querySelector('.stages-card__live time');
       expect(readAt).toHaveAttribute('datetime', '2026-12-26T06:09:10.000Z');
@@ -191,6 +199,12 @@ describe('StagesCard', () => {
       // The place of the query it waits for stays while none waits.
       rerender(card(live({ stage: 'runtime_work', waiting: null })));
       expect(now(container).slice(3)).toEqual(['read at ', '']);
+    });
+
+    it('shows the memory peak so far alone when nobody told the memory limit', () => {
+      const telemetry = { ...IN_RUNTIME, memory_limit_bytes: null };
+      const { container } = render(card(withLiveNumbers(anAttempt({ attempt: 1, status: 'running', telemetry }), LIVE_NUMBERS)));
+      expect(now(container)[1]).toBe('memory peak so far 671.0 MiB');
     });
 
     it('says that nobody measured what it uses, and never 0 for it', () => {
@@ -262,7 +276,7 @@ describe('StagesCard', () => {
       expect(container.querySelector('.stages-card__what')?.textContent).toBe('attempt 1 · 48.300s');
       expect(container.querySelector('.stages-card__median')?.textContent).toBe('median 41.500s (last 10 succeeded runs)');
       expect(where(container)).toBe(
-        'pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s (median 6.100s) · memory peak 393.8 MiB (median 384.0 MiB, 3 runs)',
+        'pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s (median 6.100s) · memory peak 393.8 MiB of 1 GiB (median 384.0 MiB, 3 runs)',
       );
     });
 

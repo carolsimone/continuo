@@ -17,7 +17,7 @@ import (
 // measured is a record with every part of its node telemetry.
 func measured() attempt.Record {
 	return attempt.Record{Attempt: "a-1", Intent: 7,
-		Telemetry: attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placed, PodName: "job-1-x", MachineName: "machine-1",
+		Telemetry: attempt.Telemetry{JobCreatedAt: created, PodHasMachineAt: placed, PodName: "job-1-x", MachineName: "machine-1", MemoryLimitBytes: 1 << 30,
 			MainContainerStartedAt: mainStarted, CodeStartedAt: mainStarted.Add(time.Second), RuntimeExitedAt: mainStarted.Add(2 * time.Second)},
 		NodeTelemetry: pkgmodel.NodeTelemetry{CPUTime: new(4 * time.Second), MemoryPeakBytes: new(int64(900)),
 			RuntimeStart: new(3 * time.Second), WarehouseTime: new(2 * time.Second), RuntimeWork: new(time.Second),
@@ -44,6 +44,7 @@ func TestTheDigestCoversTheNodeTelemetry(t *testing.T) {
 		"when the pod got its machine":    func(r *attempt.Record) { r.Telemetry.PodHasMachineAt = time.Time{} },
 		"the pod":                         func(r *attempt.Record) { r.Telemetry.PodName = "job-1-y" },
 		"the machine":                     func(r *attempt.Record) { r.Telemetry.MachineName = "machine-2" },
+		"the memory limit":                func(r *attempt.Record) { r.Telemetry.MemoryLimitBytes = 2 << 30 },
 		"when the main container started": func(r *attempt.Record) { r.Telemetry.MainContainerStartedAt = placed },
 		"when the code started":           func(r *attempt.Record) { r.Telemetry.CodeStartedAt = time.Time{} },
 		"when the runtime exited":         func(r *attempt.Record) { r.Telemetry.RuntimeExitedAt = placed },

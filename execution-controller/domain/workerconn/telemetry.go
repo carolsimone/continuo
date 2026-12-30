@@ -2,11 +2,12 @@ package workerconn
 
 import "time"
 
-// Telemetry is the moments of an attempt its worker told, and where its pod
-// runs. A time is nil, and a name empty, while the worker has not told it. The
-// moments are in server time, which the worker turned its own clock's into. They
-// are for showing people where an attempt's time went: nothing is decided by
-// comparing them with a time of another clock.
+// Telemetry is the moments of an attempt its worker told, where its pod runs and
+// how much memory it may use. A time is nil, a name empty and the memory limit
+// zero, while the worker has not told it. The moments are in server time, which
+// the worker turned its own clock's into. They are for showing people where an
+// attempt's time went: nothing is decided by comparing them with a time of
+// another clock.
 type Telemetry struct {
 	// JobCreatedAt is when the attempt's Job was created, and PodHasMachineAt
 	// when its pod got its machine.
@@ -16,6 +17,9 @@ type Telemetry struct {
 	// the machine it runs on.
 	PodName     string
 	MachineName string
+	// MemoryLimitBytes is the memory limit of the attempt's main container, as
+	// its Job in Kubernetes gives it. A worker of an earlier version tells none.
+	MemoryLimitBytes int64
 	// MainContainerStartedAt is when the attempt's main container started,
 	// CodeStartedAt when the node's code started, and RuntimeExitedAt when the
 	// node's runtime exited. The worker has all three from the pod itself.
@@ -39,6 +43,9 @@ func (t Telemetry) Merge(next Telemetry) (Telemetry, bool) {
 	}
 	if t.PodHasMachineAt == nil && t.PodName == next.PodName {
 		t.PodHasMachineAt = next.PodHasMachineAt
+	}
+	if t.MemoryLimitBytes == 0 {
+		t.MemoryLimitBytes = next.MemoryLimitBytes
 	}
 	if t.MainContainerStartedAt == nil {
 		t.MainContainerStartedAt = next.MainContainerStartedAt

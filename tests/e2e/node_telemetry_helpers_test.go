@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,8 +29,9 @@ import (
 // loaded rows rows into the node's table. The list names that table as table,
 // which is empty for a dbt node, because dbt's log names no table. run-controller
 // returns the same list for the attempt, and the ui's HTTP API the same numbers and
-// the same list. The worker sent the attempt's spans to the address of node telemetry
-// export (verifySpanExport).
+// the same list. The memory limit of the attempt's Job reached them too
+// (verifyMemoryLimit). The worker sent the attempt's spans to the address of node
+// telemetry export (verifySpanExport).
 func verifyNodeTelemetry(t *testing.T, ctx context.Context, clients *testClients, reports *streamTap, runID uuid.UUID, table string, rows int64) {
 	t.Helper()
 
@@ -107,13 +110,53 @@ func verifyNodeTelemetry(t *testing.T, ctx context.Context, clients *testClients
 	assert.Equal(t, &sent, used.QueryCount, "how many queries the ui counts")
 	verifyUIQueries(t, clients, stored, final.TaskID, final.Attempt)
 
-	runtime := model.NodeRuntimeDbt
+	runtime, mainContainer := model.NodeRuntimeDbt, "dbt-job"
 	if table != "" {
-		runtime = model.NodeRuntimePython
+		runtime, mainContainer = model.NodeRuntimePython, "python-job"
 	}
+	limit := verifyMemoryLimit(t, ctx, runID, mainContainer)
+	assert.Equal(t, &limit, used.MemoryLimitBytes, "the memory limit the ui tells")
+	assert.LessOrEqual(t, *node.MemoryPeakBytes, limit, "the main container's memory peak is within its limit")
 	verifySpanExport(t, ctx, clients, final, runtime)
 
 	t.Logf("✅ run %s's final report carries its pod's moments, its split of %.3f s and its %d queries", runID, split, sent)
+}
+
+// verifyMemoryLimit asserts that `continuo run attempts` prints for the one attempt of the
+// run the memory limit its main container, named mainContainer, has in the Job Kubernetes
+// holds, and returns that limit in bytes.
+func verifyMemoryLimit(t *testing.T, ctx context.Context, runID uuid.UUID, mainContainer string) int64 {
+	t.Helper()
+	quantity := jobContainersOf(t, ctx, "run-id="+runID.String())[mainContainer].MemoryLimit
+	limit := bytesOf(t, quantity)
+
+	var printed struct {
+		Attempts []struct {
+			Telemetry struct {
+				MemoryLimitBytes *int64 `json:"memory_limit_bytes"`
+			} `json:"telemetry"`
+		} `json:"attempts"`
+	}
+	env := []string{"CONTINUO_RUN_CONTROLLER_ADDR=" + getEnv("RUN_CONTROLLER_HOST", "run-controller") + ":50051"}
+	runCLI(t, ctx, buildCLI(t, ctx), env, &printed, "run", "attempts", runID.String())
+	require.Len(t, printed.Attempts, 1)
+	assert.Equal(t, &limit, printed.Attempts[0].Telemetry.MemoryLimitBytes, "the memory limit continuo run attempts prints for a Job of %s", quantity)
+	return limit
+}
+
+// bytesOf is the number of bytes of quantity, an amount of memory in the units the workers of
+// the suite have their Job sizes in, such as 2Gi and 512Mi.
+func bytesOf(t *testing.T, quantity string) int64 {
+	t.Helper()
+	for unit, bytes := range map[string]int64{"Mi": 1 << 20, "Gi": 1 << 30} {
+		if number, ok := strings.CutSuffix(quantity, unit); ok {
+			n, err := strconv.ParseInt(number, 10, 64)
+			require.NoError(t, err, "an amount of memory: %q", quantity)
+			return n * bytes
+		}
+	}
+	require.Failf(t, "no amount of memory in Mi or Gi", "%q", quantity)
+	return 0
 }
 
 // verifyUIQueries asserts that the ui's HTTP API tells of an attempt's queries what

@@ -277,7 +277,7 @@ It lists every pod Prometheus sees, so limit it to the namespace of the Jobs whe
 These numbers are samples, not a record of each Job:
 
 - **Short Jobs can be missed:** a Job that ends between two scrapes has no samples at all. On a kubelet scraped every 10 seconds, Jobs of a few seconds often have none or one.
-- **Peaks can be missed:** the real peak can fall between samples, so don't size memory limits from a short Job's numbers. The page of the node shows the highest memory of each attempt, which continuo reads in the pod once a second, so it misses only a peak shorter than that.
+- **Peaks can be missed:** the real peak can fall between samples, so don't size memory limits from a short Job's numbers. The page of the node shows the highest memory of each attempt beside the limit it had (`memory peak 217.0 MiB of 1 GiB`). continuo reads the memory in the pod once a second, so it misses only a peak shorter than that.
 - **`rate` reads low on short Jobs:** a Job shorter than the `[1m]` range shows fewer cores than it used. Use CPU-seconds for those.
 
 ## Example alert rules

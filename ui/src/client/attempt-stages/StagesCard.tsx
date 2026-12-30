@@ -8,7 +8,7 @@ import { medianBeside, medianText, wholeMedianText } from './medians';
 import QueryList, { formatQueryTime } from './QueryList';
 import SystemsLegend from './SystemsLegend';
 import {
-  axisTicks, formatMemory, formatMilliseconds, gotToRuntime, partClass, partKindOf, percent, splitTime, stageLabel,
+  axisTicks, formatMemory, formatMemoryLimit, formatMilliseconds, gotToRuntime, partClass, partKindOf, percent, splitTime, stageLabel,
   stageName, stagesOnAxis, stageText, stageTimeText, wholeTimeText, type RuntimeName, type Stretch,
 } from './stages';
 import type { OpenQueryLists } from './useOpenAttempts';
@@ -53,7 +53,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
         {medians && <span className="stages-card__median">{wholeMedianText(medians)}</span>}
         <SystemsLegend split={split} runtime={runtime} />
       </div>
-      {liveNumbers && <LiveLine numbers={liveNumbers} />}
+      {liveNumbers && <LiveLine numbers={liveNumbers} memoryLimit={telemetry.memory_limit_bytes} />}
       <div className="stages-grid">
         <div className="stages-axis" aria-hidden="true">
           <span>stage</span>
@@ -135,6 +135,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
             <Separator />CPU time <b>{measured(telemetry.cpu_time_milliseconds, formatMilliseconds)}</b>
             {medians && medianBeside(medians.cpu_time_milliseconds, medians, formatMilliseconds)}
             <Separator />memory peak <b>{measured(telemetry.memory_peak_bytes, formatMemory)}</b>
+            {ofLimit(telemetry.memory_peak_bytes, telemetry.memory_limit_bytes)}
             {medians && medianBeside(medians.memory_peak_bytes, medians, formatMemory)}
           </>
         )}
@@ -161,15 +162,17 @@ function MedianUse({ name, median, medians, format }: {
 }
 
 // LiveLine says what the main container of an attempt that runs uses, as its pod told last,
-// when that was, and the query that has waited longest for its answer. Each stands in a place
+// beside its memory peak how much memory it can use (memoryLimit), when that was, and the query that has waited longest for its answer. Each stands in a place
 // of its own, and the place of the query stays while no query waits, so that nothing moves
 // when a number gets longer or a query comes and goes.
-function LiveLine({ numbers }: { numbers: LiveTelemetry }) {
+function LiveLine({ numbers, memoryLimit }: { numbers: LiveTelemetry; memoryLimit: number | null }) {
   const { at, memory_bytes, memory_peak_bytes, cpu_time_milliseconds, waiting } = numbers;
   return (
     <div className="stages-card__live">
       <span>memory now <b>{measured(memory_bytes, formatMemory)}</b></span>
-      <span>memory peak so far <b>{measured(memory_peak_bytes, formatMemory)}</b></span>
+      <span className="stages-card__peak">
+        memory peak so far <b>{measured(memory_peak_bytes, formatMemory)}</b>{ofLimit(memory_peak_bytes, memoryLimit)}
+      </span>
       <span>CPU so far <b>{measured(cpu_time_milliseconds, formatMilliseconds)}</b></span>
       {at && <span>read at <time dateTime={at}>{new Date(at).toLocaleTimeString()}</time></span>}
       <span className="stages-card__waiting">
@@ -182,6 +185,12 @@ function LiveLine({ numbers }: { numbers: LiveTelemetry }) {
 // measured writes a number, and says so when nobody measured it.
 function measured(n: number | null, format: (n: number) => string): string {
   return n === null ? 'not measured' : format(n);
+}
+
+// ofLimit is what stands after the memory peak of an attempt: the memory limit of its main
+// container. It is nothing when nobody told the limit, or measured the peak to compare with it.
+function ofLimit(peak: number | null, limit: number | null): string {
+  return peak === null || limit === null ? '' : ` of ${formatMemoryLimit(limit)}`;
 }
 
 // StageLine is one line of the card: a stage's name, its time, the median of the node's runs

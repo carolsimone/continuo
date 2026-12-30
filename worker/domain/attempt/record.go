@@ -395,6 +395,7 @@ func (r Record) Sealed() Record {
 	}
 	field(r.Telemetry.PodName)
 	field(r.Telemetry.MachineName)
+	field(r.Telemetry.MemoryLimitBytes)
 	for _, at := range r.Telemetry.moments() {
 		timeField(h, at)
 	}

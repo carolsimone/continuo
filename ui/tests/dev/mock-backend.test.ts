@@ -364,6 +364,7 @@ describe('the mock of the ui API', () => {
       expect([sum('count'), telemetry.query_count]).toEqual([answer.total_count, answer.total_count]);
       expect(telemetry.cpu_time_milliseconds).toBeGreaterThan(0);
       expect(telemetry.memory_peak_bytes).toBeGreaterThan(100 * 1024 * 1024);
+      expect(telemetry.memory_limit_bytes).toBeGreaterThanOrEqual(telemetry.memory_peak_bytes);
       // Every query lies within the time the main container ran.
       const runtime = stage('runtime_start') + stage('warehouse_time') + stage('runtime_work');
       for (const q of answer.queries) expect(q.sent_after_milliseconds + q.milliseconds).toBeLessThanOrEqual(runtime);
@@ -427,7 +428,7 @@ describe('the mock of the ui API', () => {
   it('serves no numbers of an attempt of which nobody told any', async () => {
     const oldest = await queriesOfRun(await runOfDaily(12));
     expect(new Set(oldest.map((a) => a.answer.state))).toEqual(new Set(['no_breakdown']));
-    for (const attempt of oldest) expect(usedBy(attempt)).toEqual([null, null, null]);
+    for (const attempt of oldest) expect([...usedBy(attempt), attempt.attempt.telemetry.memory_limit_bytes]).toEqual([null, null, null, null]);
   });
 
   it('serves the queries of the live run: a lost list, one of which nothing is known and the attempts that go on', async () => {
@@ -437,10 +438,12 @@ describe('the mock of the ui API', () => {
     expect([lost.answer.state, lost.answer.queries, lost.answer.total_count]).toEqual(['lost', [], lost.attempt.telemetry.query_count]);
     expect(lost.answer.total_count).toBeGreaterThan(0);
     // The main container took all the memory it may use.
-    expect(lost.attempt.telemetry.memory_peak_bytes).toBe(2 * 1024 ** 3);
+    expect(lost.attempt.telemetry).toMatchObject({ memory_peak_bytes: 2 * 1024 ** 3, memory_limit_bytes: 2 * 1024 ** 3 });
     const [unseen] = by('node_lost');
     expect([unseen.answer.state, usedBy(unseen)]).toEqual(['no_breakdown', [null, null, null]]);
     const live = attempts.filter((a) => ['running', 'queued'].includes(a.attempt.status));
+    // The worker tells the limit once it has created the Job.
+    for (const { attempt } of live) expect(attempt.telemetry.memory_limit_bytes).toBe(2 * 1024 ** 3);
     expect(live.map((a) => [a.answer.state, a.answer.totals, usedBy(a)])).toEqual(
       Array.from({ length: 3 }, () => ['not_ended', [], [null, null, null]]),
     );

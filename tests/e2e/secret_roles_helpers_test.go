@@ -13,7 +13,7 @@ import (
 
 // jobContainer is what one container of a Job's pod receives from Secrets and
 // as plain values, as the worker built the Job from the recipe's secret roles
-// (WORKER_SECRET_ROLES, warehouse-logins.sh).
+// (WORKER_SECRET_ROLES, warehouse-logins.sh), and how much memory it may use.
 type jobContainer struct {
 	// EnvFrom names the Secrets the container receives whole.
 	EnvFrom []string
@@ -21,6 +21,9 @@ type jobContainer struct {
 	Keys map[string]string
 	// Values maps an environment name to its plain value.
 	Values map[string]string
+	// MemoryLimit is the container's memory limit as Kubernetes writes it, such as
+	// 2Gi; empty when it has none.
+	MemoryLimit string
 }
 
 // jobContainersOf reads the containers, init containers included, of every Job
@@ -44,6 +47,11 @@ func jobContainersOf(t *testing.T, ctx context.Context, selector string) map[str
 				} `json:"secretKeyRef"`
 			} `json:"valueFrom"`
 		} `json:"env"`
+		Resources struct {
+			Limits struct {
+				Memory string `json:"memory"`
+			} `json:"limits"`
+		} `json:"resources"`
 	}
 	var jobs struct {
 		Items []struct {
@@ -61,7 +69,7 @@ func jobContainersOf(t *testing.T, ctx context.Context, selector string) map[str
 	out := map[string]jobContainer{}
 	for _, job := range jobs.Items {
 		for _, c := range append(job.Spec.Template.Spec.InitContainers, job.Spec.Template.Spec.Containers...) {
-			got := jobContainer{Keys: map[string]string{}, Values: map[string]string{}}
+			got := jobContainer{Keys: map[string]string{}, Values: map[string]string{}, MemoryLimit: c.Resources.Limits.Memory}
 			for _, from := range c.EnvFrom {
 				if from.SecretRef != nil {
 					got.EnvFrom = append(got.EnvFrom, from.SecretRef.Name)

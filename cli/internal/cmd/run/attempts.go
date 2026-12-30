@@ -56,9 +56,9 @@ func NewAttemptsCommand(factory RunClientFactory, cfg *config.Config, stdout, st
 Use when the user asks why a task failed, how often it was retried, how long an
 attempt took and where that time went (waiting for continuo, waiting for
 Kubernetes, starting dbt or Python, waiting for the warehouse, or working), how much
-CPU time and memory it used, or where its logs and results are. "run show" gives each
-task's latest failure; this lists every attempt with its timings and error, and
-"run queries" lists the queries of one attempt.
+CPU time and memory it used, how close it came to its memory limit, or where its logs
+and results are. "run show" gives each task's latest failure; this lists every attempt
+with its timings and error, and "run queries" lists the queries of one attempt.
 
 Arguments:
   <run-id>   The UUID of the run.
@@ -77,6 +77,7 @@ Output (stdout, JSON):
                              "runtime_exited_at":string,"end_recorded_at":string,
                              "pod_name":string,"machine_name":string,
                              "cpu_time_milliseconds":number,"memory_peak_bytes":number,
+                             "memory_limit_bytes":number,
                              "query_totals":[{"kind":string,"count":number,
                                               "milliseconds":number,"rows":number}]},
                 "error_message":string,"log_s3_key":string,"run_results_uri":string}],
@@ -121,6 +122,9 @@ Output (stdout, JSON):
   ended, as its pod told them, added up per kind, the first SQL keyword of a query; rows
   is omitted when the warehouse reported none. query_totals is omitted when the pod told
   of no query and when there is no breakdown. All three come with the attempt's end.
+  memory_limit_bytes is the memory limit the main container of this attempt had: Kubernetes
+  ends a container that needs more. It is known once the attempt's Job was created, also
+  while the attempt goes on, and is omitted when continuo was not told it.
   telemetry is omitted for an attempt that was refused before its dispatch.
   The output is ONE page of at most 200 attempts, in that order. total_count counts every
   attempt the filter matches: when it exceeds the length of "attempts", the list is
@@ -133,7 +137,7 @@ Errors:
   internal   (exit 6)  unexpected server error`,
 		Example: "  continuo run attempts 0b6f4a52-3c1d-4d7e-9a0b-1f2e3d4c5b6a\n  continuo run attempts 0b6f4a52-3c1d-4d7e-9a0b-1f2e3d4c5b6a 7c9e6679-7425-40de-944b-e07fc1f90ae7",
 		Annotations: map[string]string{
-			"output_schema": `{"attempts":[{"task_id":"string","attempt":"number","job_name":"string","status":"string","failure_class":"string","failure_reason":"string","exit_code":"number","dispatched_at":"string","queued_at":"string","started_at":"string","finished_at":"string","execution_seconds":"number","telemetry":{"stages":[{"stage":"string","state":"string","milliseconds":"number"}],"whole_milliseconds":"number","task_ready_at":"string","job_created_at":"string","pod_has_machine_at":"string","main_container_started_at":"string","code_started_at":"string","runtime_exited_at":"string","end_recorded_at":"string","pod_name":"string","machine_name":"string","cpu_time_milliseconds":"number","memory_peak_bytes":"number","query_totals":[{"kind":"string","count":"number","milliseconds":"number","rows":"number"}]},"error_message":"string","log_s3_key":"string","run_results_uri":"string"}],"total_count":"number"}`,
+			"output_schema": `{"attempts":[{"task_id":"string","attempt":"number","job_name":"string","status":"string","failure_class":"string","failure_reason":"string","exit_code":"number","dispatched_at":"string","queued_at":"string","started_at":"string","finished_at":"string","execution_seconds":"number","telemetry":{"stages":[{"stage":"string","state":"string","milliseconds":"number"}],"whole_milliseconds":"number","task_ready_at":"string","job_created_at":"string","pod_has_machine_at":"string","main_container_started_at":"string","code_started_at":"string","runtime_exited_at":"string","end_recorded_at":"string","pod_name":"string","machine_name":"string","cpu_time_milliseconds":"number","memory_peak_bytes":"number","memory_limit_bytes":"number","query_totals":[{"kind":"string","count":"number","milliseconds":"number","rows":"number"}]},"error_message":"string","log_s3_key":"string","run_results_uri":"string"}],"total_count":"number"}`,
 			"exit_codes":    `[0,2,5,6]`,
 		},
 		Args: func(cmd *cobra.Command, args []string) error {

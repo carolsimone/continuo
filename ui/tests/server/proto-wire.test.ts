@@ -356,7 +356,7 @@ describe('proto wire: run.proto', () => {
           ],
           whole_milliseconds: 3_000_003_500, end_recorded_at: { seconds: 1798178414, nanos: 500_000_000 },
           pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
-          cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800,
+          cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800, memory_limit_bytes: 8_589_934_592,
         },
       },
       {
@@ -395,7 +395,7 @@ describe('proto wire: run.proto', () => {
           whole_milliseconds: 3_000_003_500, end_recorded_at: '2026-12-25T06:00:14.500Z',
           pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
           // Nobody told how the runtime splits, so nothing is known of its queries.
-          cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800, query_count: null,
+          cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800, memory_limit_bytes: 8_589_934_592, query_count: null,
         },
       },
       {
@@ -405,7 +405,7 @@ describe('proto wire: run.proto', () => {
         telemetry: {
           stages: [{ stage: 'continuo_wait', state: 'current', milliseconds: 90 }],
           whole_milliseconds: 90, end_recorded_at: null, pod_name: null, machine_name: null,
-          cpu_time_milliseconds: null, memory_peak_bytes: null, query_count: null,
+          cpu_time_milliseconds: null, memory_peak_bytes: null, memory_limit_bytes: null, query_count: null,
         },
       },
       {
@@ -425,7 +425,7 @@ describe('proto wire: run.proto', () => {
             { stage: 'runtime_work', state: 'ended', milliseconds: 3300 },
           ],
           whole_milliseconds: 42000, end_recorded_at: null, pod_name: null, machine_name: null,
-          cpu_time_milliseconds: 0, memory_peak_bytes: null, query_count: 312,
+          cpu_time_milliseconds: 0, memory_peak_bytes: null, memory_limit_bytes: null, query_count: 312,
         },
       },
     ];

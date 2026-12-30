@@ -552,8 +552,8 @@ func (x *TaskAttempt) GetTelemetry() *AttemptTelemetry {
 
 // AttemptTelemetry is what the node telemetry of one attempt tells: its stages,
 // the moments they are worked out from that the attempt itself does not carry,
-// where its pod ran, what its main container used and its queries added up. The
-// stages are worked out each time they are read.
+// where its pod ran, what its main container used and might use, and its queries
+// added up. The stages are worked out each time they are read.
 type AttemptTelemetry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// stages are the parts of the attempt's time, in the order they happened, each
@@ -589,9 +589,13 @@ type AttemptTelemetry struct {
 	MemoryPeakBytes *int64 `protobuf:"varint,13,opt,name=memory_peak_bytes,json=memoryPeakBytes,proto3,oneof" json:"memory_peak_bytes,omitempty"`
 	// query_totals are the attempt's queries that ended, as its pod told them, added
 	// up, one entry for each kind. ListAttemptQueries returns the queries.
-	QueryTotals   []*QueryTotals `protobuf:"bytes,14,rep,name=query_totals,json=queryTotals,proto3" json:"query_totals,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	QueryTotals []*QueryTotals `protobuf:"bytes,14,rep,name=query_totals,json=queryTotals,proto3" json:"query_totals,omitempty"`
+	// memory_limit_bytes is the memory limit of the main container: Kubernetes kills
+	// it when it uses more. It is told while the attempt runs, and unset until it is
+	// reported and for an attempt whose worker told none.
+	MemoryLimitBytes *int64 `protobuf:"varint,15,opt,name=memory_limit_bytes,json=memoryLimitBytes,proto3,oneof" json:"memory_limit_bytes,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AttemptTelemetry) Reset() {
@@ -720,6 +724,13 @@ func (x *AttemptTelemetry) GetQueryTotals() []*QueryTotals {
 		return x.QueryTotals
 	}
 	return nil
+}
+
+func (x *AttemptTelemetry) GetMemoryLimitBytes() int64 {
+	if x != nil && x.MemoryLimitBytes != nil {
+		return *x.MemoryLimitBytes
+	}
+	return 0
 }
 
 // QueryTotals are all the queries of one kind, added up.
@@ -6614,7 +6625,7 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"log_s3_key\x18\x0e \x01(\tR\blogS3Key\x12&\n" +
 	"\x0frun_results_uri\x18\x0f \x01(\tR\rrunResultsUri\x12J\n" +
 	"\x10dependents_check\x18\x10 \x01(\v2\x1f.run.v1.DependentsCheckFindingsR\x0fdependentsCheck\x126\n" +
-	"\ttelemetry\x18\x11 \x01(\v2\x18.run.v1.AttemptTelemetryR\ttelemetry\"\xf1\x06\n" +
+	"\ttelemetry\x18\x11 \x01(\v2\x18.run.v1.AttemptTelemetryR\ttelemetry\"\xbb\a\n" +
 	"\x10AttemptTelemetry\x12,\n" +
 	"\x06stages\x18\x01 \x03(\v2\x14.run.v1.AttemptStageR\x06stages\x12-\n" +
 	"\x12whole_milliseconds\x18\x02 \x01(\x03R\x11wholeMilliseconds\x12>\n" +
@@ -6630,9 +6641,11 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x11runtime_exited_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\x0fruntimeExitedAt\x127\n" +
 	"\x15cpu_time_milliseconds\x18\f \x01(\x03H\x00R\x13cpuTimeMilliseconds\x88\x01\x01\x12/\n" +
 	"\x11memory_peak_bytes\x18\r \x01(\x03H\x01R\x0fmemoryPeakBytes\x88\x01\x01\x126\n" +
-	"\fquery_totals\x18\x0e \x03(\v2\x13.run.v1.QueryTotalsR\vqueryTotalsB\x18\n" +
+	"\fquery_totals\x18\x0e \x03(\v2\x13.run.v1.QueryTotalsR\vqueryTotals\x121\n" +
+	"\x12memory_limit_bytes\x18\x0f \x01(\x03H\x02R\x10memoryLimitBytes\x88\x01\x01B\x18\n" +
 	"\x16_cpu_time_millisecondsB\x14\n" +
-	"\x12_memory_peak_bytes\"}\n" +
+	"\x12_memory_peak_bytesB\x15\n" +
+	"\x13_memory_limit_bytes\"}\n" +
 	"\vQueryTotals\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x03R\x05count\x12\"\n" +

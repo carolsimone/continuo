@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import {
-  formatMilliseconds, runtimeName, sharedRuntimeName, splitTime, stageLabel, stageParts, systemOf, SYSTEMS, systemTimeText,
+  formatMemoryLimit, formatMilliseconds, runtimeName, sharedRuntimeName, splitTime, stageLabel, stageParts, systemOf, SYSTEMS, systemTimeText,
 } from '../../../src/client/attempt-stages/stages';
 import { ATTEMPT_STAGES, NODE_TYPES } from '../../../src/server/generated/vocabulary.gen';
 import type { AttemptTelemetry, StageTime, TaskAttempt } from '../../../src/client/types';
@@ -33,6 +33,18 @@ describe('formatMilliseconds', () => {
     [180_000_001, '50h 0m 0.001s'],
   ])('writes %i ms as %s, to the millisecond', (ms, text) => {
     expect(formatMilliseconds(ms)).toBe(text);
+  });
+});
+
+describe('formatMemoryLimit', () => {
+  it.each([
+    [1_073_741_824, '1 GiB'],
+    [68_719_476_736, '64 GiB'],
+    [536_870_912, '512 MiB'],
+    [1_610_612_736, '1536 MiB'],
+    [1_000_000_000, '953.7 MiB'],
+  ])('writes %d bytes as %s', (bytes, text) => {
+    expect(formatMemoryLimit(bytes)).toBe(text);
   });
 });
 
