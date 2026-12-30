@@ -252,10 +252,32 @@ max by (label_schema_name, label_table_name) (
 
 For the CPU used by a finished Job, replace the memory metric in that query with `container_cpu_usage_seconds_total`. The result is CPU-seconds.
 
+How close each table came to its memory limit over the last day, from 0 to 1. A table near 1 needs a higher limit soon ([Job sizes](README.md#job-sizes)):
+
+```promql
+max by (label_schema_name, label_table_name) (
+  max by (namespace, pod) (max_over_time(container_memory_working_set_bytes{container="dbt-job"}[1d]))
+    / on (namespace, pod)
+    max by (namespace, pod) (max_over_time(kube_pod_container_resource_limits{container="dbt-job", resource="memory"}[1d]))
+    * on (namespace, pod) group_left (label_schema_name, label_table_name)
+    max by (namespace, pod, label_schema_name, label_table_name) (max_over_time(kube_pod_labels{label_table_name!=""}[1d]))
+)
+```
+
+The Jobs a container of which was killed at its memory limit in the last hour. This query needs only kube-state-metrics. The second half is for Jobs that hand files on, such as a compile, whose work runs in an init container:
+
+```promql
+max by (namespace, pod, container) (max_over_time(kube_pod_container_status_terminated_reason{reason="OOMKilled"}[1h])) > 0
+  or
+max by (namespace, pod, container) (max_over_time(kube_pod_init_container_status_terminated_reason{reason="OOMKilled"}[1h])) > 0
+```
+
+It lists every pod Prometheus sees, so limit it to the namespace of the Jobs when others share it.
+
 These numbers are samples, not a record of each Job:
 
 - **Short Jobs can be missed:** a Job that ends between two scrapes has no samples at all. On a kubelet scraped every 10 seconds, Jobs of a few seconds often have none or one.
-- **Peaks can be missed:** the real peak can fall between samples, so don't size memory limits from a short Job's numbers.
+- **Peaks can be missed:** the real peak can fall between samples, so don't size memory limits from a short Job's numbers. The page of the node shows the highest memory of each attempt, which continuo reads in the pod once a second, so it misses only a peak shorter than that.
 - **`rate` reads low on short Jobs:** a Job shorter than the `[1m]` range shows fewer cores than it used. Use CPU-seconds for those.
 
 ## Example alert rules

@@ -751,6 +751,10 @@ services:
       # secret role, a JSON list of Go regular expressions: the marker the e2e
       # model ftable_print_secret prints.
       - WORKER_MASK_PATTERNS=["e2e-mask-marker-[0-9]+"]
+      # Every Job takes this one size. Its CPU request is far below the
+      # chart's, so the Jobs in kind do not wait for each other on a machine
+      # with few cores.
+      - WORKER_JOB_SIZES={"default":{"requests":{"cpu":"10m","memory":"128Mi"},"limits":{"memory":"2Gi"}}}
       # The ConfigMap of the customer's policy file, in kind's default
       # namespace, which scripts/setup.sh applies from
       # tests/e2e/k8s/worker-policy.yaml and the worker watches by name.

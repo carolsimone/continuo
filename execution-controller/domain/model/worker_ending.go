@@ -195,8 +195,9 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 // read by Classify against a stop as Kubernetes' words are), and the message:
 // the record's platform text for an ending the worker decided outright and for
 // a container killed at its memory limit, else what the deciding container said
-// (endMessage), else the record's platform text. An ending execution-controller does not know leaves the reason to the
-// exit code. The parse cache's state is read from the record's files
+// (endMessage), else the record's platform text. An ending
+// execution-controller does not know leaves the reason to the exit code. The
+// parse cache's state is read from the record's files
 // (parseCacheFacts), and so are a required input the worker's stage-in step
 // did not stage and an output the worker did not store (fileFacts). A main
 // container that failed naming one of fullRefreshReasons, seedLoadMacroReasons

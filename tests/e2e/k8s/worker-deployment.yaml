@@ -210,6 +210,15 @@ spec:
             # from warehouse-logins.sh.
             - name: WORKER_SECRET_ROLES
               value: '${WORKER_SECRET_ROLES}'
+            # Every Job takes the one size named here. Its CPU request is far
+            # below the chart's, so the suite's Jobs do not wait for each other
+            # on a machine with few cores.
+            - name: WORKER_JOB_SIZES
+              value: '{"default":{"requests":{"cpu":"10m","memory":"128Mi"},"limits":{"memory":"2Gi"}}}'
+            # The python-api Jobs of one project have a small memory limit, which
+            # TestE2E_PythonNodeRun_MaterializesAndReportsFailures passes.
+            - name: WORKER_PROJECT_JOB_SIZES
+              value: '{"svc-py-e2e":{"python-api":{"limits":{"memory":"512Mi"}}}}'
             # The extra patterns mask masks in the output of each container
             # with a secret role: the marker the e2e model ftable_print_secret
             # prints (mask_test.go).

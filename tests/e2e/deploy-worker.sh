@@ -267,12 +267,14 @@ pinned_worker_chart() {
 # and the worker certificate authority from the worker PKI above, each
 # project's secret roles, the policy file of k8s/worker-policy.yaml, the
 # compose MinIO's bucket, the compose receiver stub-otlp as the address its
-# spans go to, and the Job network's destinations. Helm refuses to
+# spans go to, the Job network's destinations, and a CPU request of 10m for
+# every size group, so its Jobs do not wait for a core. Helm refuses to
 # take over an object no release of it owns, such as a worker a deploy of
 # k8s/worker-deployment.yaml left in that namespace: the install then stops,
 # naming cleanup-worker.sh, which deletes the namespace.
 install_worker_chart() {
-    local tenant=$1 ns=$2 roles chart
+    local tenant=$1 ns=$2 roles chart group
+    local -a job_cpu=()
     log_info "Installing the worker of tenant ${tenant} into namespace ${ns} with the chart continuo-worker..."
     roles="$(prepare_namespace "${ns}")" || exit 1
 
@@ -289,6 +291,10 @@ install_worker_chart() {
     # it, as the chart's worker.policy.
     awk 'f { print } /^  policy\.yaml: \|$/ { f = 1; print "worker:"; print "  policy:" }' worker-policy.yaml \
         > "${work_dir}/worker-policy-values.yaml"
+    # A group's own CPU request stands before the default's, so each is set.
+    for group in default dbt compile python-node python-csv python-api validation; do
+        job_cpu+=(--set "worker.jobSizes.${group}.requests.cpu=10m")
+    done
     helm upgrade --install continuo "${chart}" --namespace "${ns}" \
         -f "${work_dir}/worker-policy-values.yaml" \
         --set global.imageRegistry="${REGISTRY_HOST}" \
@@ -308,6 +314,7 @@ install_worker_chart() {
         --set worker.logBucket.existingSecret=continuo-worker-log-bucket \
         --set worker.nodeTelemetryExport.endpoint="http://${DOCKER_BRIDGE_IP}:9300" \
         --set worker.nodeTelemetryExport.headersSecret=worker-telemetry-headers \
+        "${job_cpu[@]}" \
         --set-json "networkPolicy.jobs.destinations=[{\"cidr\":\"${DOCKER_BRIDGE_IP}/32\",\"ports\":[5432,9000]}]" || {
         log_error "Failed to install the chart continuo-worker in ${ns}; when Helm names an object it may not take over, run tests/e2e/cleanup-worker.sh, which deletes the namespace ${ns}, and deploy again"
         exit 1
