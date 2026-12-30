@@ -6,6 +6,9 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${HERE}/common.sh"
+# The answers below are the ones of a Postgres stack, whatever engine the
+# caller or .env names.
+export WAREHOUSE_ENGINE=postgres
 source "${HERE}/registry.sh"
 
 fail=0
@@ -290,6 +293,14 @@ assert "the failure names the architecture" "[[ \"\$out\" == *sparc64* ]]"
 uname(){ echo "aarch64"; }
 
 # --- push_job_images ------------------------------------------------------
+
+# validation_image_of ENGINE: the validation image push_job_images pushes on a
+# stack of ENGINE.
+validation_image_of(){ WAREHOUSE_ENGINE="$1" bash -c 'source "$1/common.sh" && source "$1/registry.sh" && echo "$VALIDATION_IMAGE_REF"' _ "$HERE"; }
+for engine in postgres trino duckdb; do
+  assert "the validation image of a ${engine} stack is that engine's" \
+    "[[ '$(validation_image_of "$engine")' == ghcr.io/carolsimone/continuo-python-runtime-${engine}:v* ]]"
+done
 
 runtime=ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.25.0
 reset_stubs

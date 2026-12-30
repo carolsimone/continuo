@@ -1,0 +1,49 @@
+# One target per warehouse engine, named after it. The image sets ENGINE
+# (tests/empty-table-identity/Dockerfile). Every other variable is a key of the
+# warehouse Secret, which holds the ones the engine's runtime reads.
+schema_check:
+  target: "{{ env_var('ENGINE') }}"
+  outputs:
+    postgres:
+      type: postgres
+      host: "{{ env_var('POSTGRES_HOST', '') }}"
+      port: "{{ env_var('POSTGRES_PORT', '5432') | int }}"
+      dbname: "{{ env_var('POSTGRES_DB', '') }}"
+      user: "{{ env_var('POSTGRES_USER', '') }}"
+      password: "{{ env_var('POSTGRES_PASSWORD', '') }}"
+      schema: e2e_schema
+      threads: 1
+    trino:
+      type: trino
+      method: none
+      host: "{{ env_var('TRINO_HOST', '') }}"
+      port: "{{ env_var('TRINO_PORT', '8080') | int }}"
+      user: "{{ env_var('TRINO_USER', '') }}"
+      catalog: "{{ env_var('TRINO_CATALOG', '') }}"
+      schema: e2e_schema
+      threads: 1
+    duckdb:
+      type: duckdb
+      path: ":memory:"
+      # A Job has no way to the internet: DuckDB finds each extension in the
+      # image, where it looks only when it starts with this folder.
+      config_options:
+        extension_directory: "{{ env_var('DUCKDB_EXTENSION_DIRECTORY', '') }}"
+      extensions: [ducklake, postgres_scanner, httpfs]
+      secrets:
+        - type: s3
+          provider: config
+          key_id: "{{ env_var('DUCKDB_S3_ACCESS_KEY_ID', '') }}"
+          secret: "{{ env_var('DUCKDB_S3_SECRET_ACCESS_KEY', '') }}"
+          region: "{{ env_var('DUCKDB_S3_REGION', '') }}"
+          endpoint: "{{ env_var('DUCKDB_S3_ENDPOINT', '') }}"
+          url_style: "{{ env_var('DUCKDB_S3_URL_STYLE', 'path') }}"
+          use_ssl: "{{ env_var('DUCKDB_S3_USE_SSL', 'false') }}"
+      attach:
+        - path: "ducklake:postgres:dbname={{ env_var('DUCKDB_CATALOG_DB', '') }} host={{ env_var('DUCKDB_CATALOG_HOST', '') }} port={{ env_var('DUCKDB_CATALOG_PORT', '5432') }} user={{ env_var('DUCKDB_CATALOG_USER', '') }} password={{ env_var('DUCKDB_CATALOG_PASSWORD', '') }}"
+          alias: lake
+          options:
+            data_path: "{{ env_var('DUCKDB_DATA_PATH', '') }}"
+      database: lake
+      schema: e2e_schema
+      threads: 1

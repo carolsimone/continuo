@@ -10,6 +10,9 @@
 # projects below it: a service-1 release rebuilds service-3's and service-2's
 # nodes below its change, and the tables those nodes read are copied by their
 # own projects' logins.
+# A fourth field, every-engine, marks a project whose nodes run on each
+# warehouse engine; every other project's SQL is Postgres's, and a stack on
+# Trino or DuckDB gives it no Secret.
 # tests/e2e/warehouse-logins.sh gives each its own warehouse login, which owns
 # the tables its Jobs build and reads only these, and a verify login, which
 # reads the same and creates only in the candidate schemas; their
@@ -26,3 +29,5 @@ svc-py-e2e-loop python schema:public
 svc-py-e2e-parse python schema:public
 svc-py-mismatch-e2e python -
 svc-py-named-user-e2e python -
+schema-check-dbt dbt schema:e2e_raw every-engine
+schema-check-python python schema:e2e_raw every-engine

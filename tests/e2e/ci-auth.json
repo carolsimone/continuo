@@ -11,6 +11,8 @@
     "svc-py-mismatch-e2e": [{ "repositoryId": "100000002", "allowBootstrap": true }],
     "e2e-dup-collider": [{ "repositoryId": "100000002", "allowBootstrap": true }],
     "ontology-e2e": [{ "repositoryId": "100000002", "allowBootstrap": true }],
+    "schema-check-dbt": [{ "repositoryId": "100000001" }],
+    "schema-check-python": [{ "repositoryId": "100000002" }],
     "e2e-ci-no-bootstrap": [{ "repositoryId": "100000003" }]
   }
 }

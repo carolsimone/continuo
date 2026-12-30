@@ -1,0 +1,7 @@
+# The tables no project builds: the test loads them, as an ingestion tool would.
+sources:
+  - name: raw
+    schema: e2e_raw
+    tables:
+      - name: schema_check_orders
+      - name: schema_check_prices

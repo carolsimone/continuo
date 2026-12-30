@@ -1,0 +1,21 @@
+name: schema_check_dbt
+version: '1.0.0'
+config-version: 2
+profile: schema_check
+
+on-run-start: "{{ note_hook('on-run-start') }}"
+on-run-end: "{{ note_hook('on-run-end') }}"
+
+flags:
+  # A Job has no way to the internet.
+  send_anonymous_usage_stats: false
+
+models:
+  schema_check_dbt:
+    +materialized: table
+    +tags: ["schema-check"]
+    +meta: {owner: "test", criticality: "CORE"}
+snapshots:
+  schema_check_dbt:
+    +tags: ["schema-check"]
+    +meta: {owner: "test", criticality: "CORE"}

@@ -4,7 +4,9 @@
 # and adds what a team's image and a dbt Job hold: the team's dbt, in an
 # environment of its own (/opt/team), and continuo-dbt, copied from the image a
 # dbt Job's setup step copies it from (execution-controller/Dockerfile.continuo-dbt,
-# built as continuo-dbt:latest before this one).
+# built as continuo-dbt:latest before this one). The two projects of
+# tests/e2e/schema_check_test.go build on this image too, since it is what a
+# team's image holds on each engine.
 ARG ENGINE=postgres
 FROM continuo-dbt:latest AS program
 

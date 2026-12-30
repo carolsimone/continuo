@@ -166,13 +166,16 @@ services:
       - TASK_TIMEOUT_SECONDS=86400
       # The chart's nodeTelemetry.queryListDays default.
       - NODE_TELEMETRY_QUERY_LIST_DAYS=90
-      # The chart's validation.engine: the local stack's warehouse is Postgres.
-      - WAREHOUSE_ENGINE=postgres
+      # The chart's validation.engine: the engine scripts/setup.sh wrote into .env
+      # (scripts/lib/warehouse-engine.sh), Postgres when it wrote none.
+      - WAREHOUSE_ENGINE=${WAREHOUSE_ENGINE:-postgres}
     ports:
       - "8082:8082"   # Health check HTTP
       # Every host port this file publishes is below Linux's ephemeral range
       # (32768-60999), so an outgoing connection never holds it when compose
-      # publishes it: the gRPC ports 5005N are published on 2005N.
+      # publishes it: the gRPC ports 5005N are published on 2005N. The one
+      # exception is Trino's on a stack no script named a port for, which
+      # Docker picks (seed-load-trino).
       - "20051:50051" # gRPC
     networks:
       - default
@@ -241,7 +244,7 @@ services:
       - TASK_TIMEOUT_SECONDS=86400
       # The chart's validation.engine: on trino every seed task's pod gets the
       # seed load macro, which loads the seed without dropping its table.
-      - WAREHOUSE_ENGINE=postgres
+      - WAREHOUSE_ENGINE=${WAREHOUSE_ENGINE:-postgres}
       - ERROR_MESSAGE_MAX_LENGTH=4096
       # Every image a Job runs comes from the local registry kind pulls from
       # (scripts/lib/registry.sh), which scripts/setup.sh fills. A recipe
@@ -373,9 +376,8 @@ services:
       # Contracts — the chart's contracts.publish.server.* and
       # catalog.contractHistory.* values (deploy/continuo/values.yaml). An empty
       # host publishes no servers entry. The server's type comes from
-      # WAREHOUSE_ENGINE, the chart's validation.engine: the local stack's
-      # warehouse is Postgres.
-      - WAREHOUSE_ENGINE=postgres
+      # WAREHOUSE_ENGINE, the chart's validation.engine.
+      - WAREHOUSE_ENGINE=${WAREHOUSE_ENGINE:-postgres}
       - CONTRACTS_SERVER_HOST=
       - CONTRACTS_SERVER_PORT=0
       - CONTRACTS_SERVER_DATABASE=continuo_dbt
@@ -435,7 +437,7 @@ services:
       - MAINTENANCE_ENABLED=false
       # The warehouse engine each release's seed reload notices predict for;
       # mirrors the chart's validation.engine.
-      - WAREHOUSE_ENGINE=postgres
+      - WAREHOUSE_ENGINE=${WAREHOUSE_ENGINE:-postgres}
       # The install's ontology switch: the chart's contracts.ontology.enabled.
       # While it is false, a release of kind ontology is refused.
       - ONTOLOGY_ENABLED=false
@@ -556,9 +558,9 @@ services:
       - GITHUB_BASE_URL=${GITHUB_BASE_URL:-http://stub-github:9200}
       - PROJECT_REPO_MAP_PATH=/etc/continuo/project_repos.yaml
       # sqlglot dialect continuo-runtime packages python-node fixes
-      # with. Mirrors the chart's validation.engine; the local stack runs
-      # Postgres, same as topology-controller's WAREHOUSE_ENGINE.
-      - WAREHOUSE_ENGINE=postgres
+      # with. Mirrors the chart's validation.engine, same as
+      # topology-controller's WAREHOUSE_ENGINE.
+      - WAREHOUSE_ENGINE=${WAREHOUSE_ENGINE:-postgres}
       - RELEASE_CONTROLLER_URL=http://release-controller:8088
       - RELEASE_CHECK_TIMEOUT=${RELEASE_CHECK_TIMEOUT:-20m}
       # As execution-controller's: a release check may take this much longer.
@@ -744,10 +746,9 @@ services:
       - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.25.0}
       # The validation runtime the start-up checks run (the images check
       # pulls it, the warehouse check signs in with it), and the warehouse
-      # engine they check: the local stack's Postgres, as
-      # execution-controller's WAREHOUSE_ENGINE says.
+      # engine they check, as execution-controller's WAREHOUSE_ENGINE says.
       - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.25.0}
-      - WAREHOUSE_ENGINE=postgres
+      - WAREHOUSE_ENGINE=${WAREHOUSE_ENGINE:-postgres}
       # Every image a Job runs here lies in the local registry.
       - WORKER_ALLOWED_IMAGES=localhost:5001
       # Each local project's secret roles, which scripts/setup.sh writes into
@@ -991,9 +992,14 @@ services:
       - AWS_SECRET_ACCESS_KEY=minioadmin
       - AWS_DEFAULT_REGION=us-east-1
       - KUBECONFIG=/app/kubeconfig/kubeconfig.yaml
+      # The stack's warehouse engine, whose dialect the schema check test's
+      # SQL and its two projects' images take (tests/e2e/schema_check_test.go).
+      - WAREHOUSE_ENGINE=${WAREHOUSE_ENGINE:-postgres}
     volumes:
       - ./go.work:/app/go.work
       - ./tests/e2e:/app/tests/e2e
+      # The image the schema check test's two projects build on.
+      - ./tests/empty-table-identity:/app/tests/empty-table-identity:ro
       - ./pkg:/app/pkg
       - ./agent-remediation:/app/agent-remediation
       - ./catalog:/app/catalog
@@ -1183,9 +1189,8 @@ services:
       # SQL dialect for dependency resolution and the candidate-schema rewrite,
       # and the engine's system relations (information_schema and the pg_*
       # schemas on Postgres), which never become nodes, resolve to a node or
-      # move to the candidate schema. Mirrors the chart's validation.engine; the
-      # local stack runs Postgres.
-      WAREHOUSE_ENGINE: postgres
+      # move to the candidate schema. Mirrors the chart's validation.engine.
+      WAREHOUSE_ENGINE: ${WAREHOUSE_ENGINE:-postgres}
       # The install's ontology switch: the chart's contracts.ontology.enabled.
       # While it is false, a contract is stored without its ontology part and
       # an ontology a release carries is ignored.
@@ -1315,6 +1320,13 @@ services:
     mem_limit: 2g
     depends_on:
       - seed-load-iceberg-rest
+    # This Trino has no login, so it is published on one address only. The e2e
+    # stack on Trino names the docker bridge's gateway and a port, where the
+    # Jobs in kind reach it (scripts/lib/warehouse-engine.sh). Any other stack
+    # takes a free port of the loopback address, so the stacks of two worktrees
+    # never want the same.
+    ports:
+      - "${TRINO_HOST_ADDRESS:-127.0.0.1}:${TRINO_HOST_PORT:-0}:8080"
     volumes:
       - ./tests/trino-seed-load/trino/jvm.config:/etc/trino/jvm.config:ro
       - ./tests/trino-seed-load/trino/config.properties:/etc/trino/config.properties:ro

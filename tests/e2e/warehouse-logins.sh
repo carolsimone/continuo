@@ -1,12 +1,22 @@
 #!/usr/bin/env bash
-# Gives every project of tests/e2e/k8s/warehouse-projects its own warehouse
-# logins on the compose Postgres, the grants of the design (each project reads
-# only the tables it refers to, and creates only in its own place), their
+# Gives every project of tests/e2e/k8s/warehouse-projects its warehouse logins
+# on the stack's warehouse engine (scripts/lib/warehouse-engine.sh), their
 # Secrets in the kind cluster, and prints the worker's WORKER_SECRET_ROLES for
 # them on stdout, as a company does for an install (deploy/WAREHOUSE-LOGINS.md).
 # Safe to run again: it creates what is missing and sets the rest again.
 #
-# For each project P (continuo_wh_<P with - as _>):
+# On Trino and DuckDB only the projects whose fourth field is every-engine get
+# Secrets, since the others' SQL is Postgres's. Neither warehouse of the stack
+# keeps logins apart: a project's Trino user is its login's name, with no
+# password, and every project opens the DuckLake as continuo_warehouse, which
+# owns its catalog, the database e2e_lake of the compose Postgres. A project's
+# two Secrets hold the same settings there. The script makes the schemas
+# e2e_schema and e2e_raw with fixtures/schema-check/warehouse.py in the
+# validation image, as a Job reaches the warehouse.
+#
+# On Postgres each project gets logins of its own on the compose Postgres and
+# the grants of the design: it reads only the tables it refers to, and creates
+# only in its own place. For each project P (continuo_wh_<P with - as _>):
 #   - its own login, which creates in e2e_schema, owns the tables its Jobs
 #     build there, may create schemas (its release checks' candidate schemas),
 #     and reads its own tables and what P reads; the Secret
@@ -29,11 +39,13 @@
 # plays the ingestion tool; the tests sign in as continuo_svc.
 # A python project also maps csv_source to the MinIO keys of continuo-job-s3
 # (k8s/job-s3-secret.yaml) with MinIO's address and region, and api_secret to
-# continuo-api-probe. Every Secret holds the same keys (POSTGRES_HOST, _PORT,
-# _DB, _USER, _PASSWORD), so one dbt profile serves every project.
+# continuo-api-probe. Every Secret holds the keys the engine's runtime reads
+# (POSTGRES_HOST, _PORT, _DB, _USER, _PASSWORD on Postgres), so one dbt profile
+# serves every project.
 #
 # Needs: the compose Postgres running (the docker-compose.yml of the repository
-# root), kubectl pointed at the kind cluster, and DOCKER_BRIDGE_IP, the address
+# root), on Trino seed-load-trino too and on DuckDB MinIO, kubectl pointed at
+# the kind cluster, and DOCKER_BRIDGE_IP, the address
 # a pod in kind reaches the host's Postgres and MinIO at. PROJECTS_FILE names
 # another projects file (warehouse-logins_test.sh sets it).
 set -euo pipefail
@@ -43,16 +55,21 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 PROJECTS_FILE="${PROJECTS_FILE:-${SCRIPT_DIR}/k8s/warehouse-projects}"
 NAMESPACE="${NAMESPACE:-default}"
 : "${DOCKER_BRIDGE_IP:?set DOCKER_BRIDGE_IP, the docker bridge gateway a pod in kind reaches the host at}"
+# WAREHOUSE_ENGINE, WAREHOUSE_PORT and VALIDATION_IMAGE_REF.
+source "${REPO_ROOT}/scripts/lib/common.sh"
+source "${REPO_ROOT}/scripts/lib/registry.sh"
 
 login_of() { printf 'continuo_wh_%s' "${1//-/_}"; }
 
 projects=()
 kinds=()
 reads=()
-while read -r project kind read _; do
+while read -r project kind read engines _; do
   case "$project" in "" | \#*) continue ;; esac
   [[ $project =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || { echo "warehouse-logins.sh: project '$project' is no lowercase name" >&2; exit 1; }
   [[ $kind == dbt || $kind == python ]] || { echo "warehouse-logins.sh: project $project has kind '$kind', not dbt or python" >&2; exit 1; }
+  [[ -z $engines || $engines == every-engine ]] || { echo "warehouse-logins.sh: project $project has the fourth field '$engines', not every-engine or nothing" >&2; exit 1; }
+  if [ "$WAREHOUSE_ENGINE" != postgres ] && [ -z "$engines" ]; then continue; fi
   projects+=("$project")
   kinds+=("$kind")
   reads+=("${read:--}")
@@ -71,8 +88,12 @@ grant_reads() {
   printf '  END LOOP;\nEND $do$;\n'
 }
 
-sql="$(
-  cat <<'SQL'
+# postgres_logins makes every project's logins and grants on the compose
+# Postgres.
+postgres_logins() {
+  local sql project login l i readers entries entry schema
+  sql="$(
+    cat <<'SQL'
 CREATE SCHEMA IF NOT EXISTS e2e_schema AUTHORIZATION continuo_warehouse;
 CREATE SCHEMA IF NOT EXISTS e2e_raw AUTHORIZATION continuo_warehouse;
 DO $do$ BEGIN
@@ -81,18 +102,18 @@ DO $do$ BEGIN
   END IF;
 END $do$;
 SQL
-  for project in "${projects[@]}"; do
-    login="$(login_of "$project")"
-    for l in "$login" "${login}_verify"; do
-      cat <<SQL
+    for project in "${projects[@]}"; do
+      login="$(login_of "$project")"
+      for l in "$login" "${login}_verify"; do
+        cat <<SQL
 DO \$do\$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${l}') THEN
     CREATE ROLE ${l} LOGIN PASSWORD 'local-${l}';
   END IF;
 END \$do\$;
 SQL
-    done
-    cat <<SQL
+      done
+      cat <<SQL
 DO \$do\$ BEGIN
   IF pg_has_role('${login}', 'continuo_warehouse', 'MEMBER') THEN
     REVOKE continuo_warehouse FROM ${login};
@@ -105,29 +126,29 @@ GRANT USAGE, CREATE ON SCHEMA e2e_schema TO ${login};
 GRANT USAGE ON SCHEMA e2e_schema TO ${login}_verify;
 GRANT continuo_candidate TO ${login}, ${login}_verify;
 SQL
-  done
-  for i in "${!projects[@]}"; do
-    login="$(login_of "${projects[$i]}")"
-    readers="${login}, ${login}_verify"
-    grant_reads "$login" e2e_schema "${login}_verify"
-    [ "${reads[$i]}" = - ] && continue
-    IFS=, read -r -a entries <<<"${reads[$i]}"
-    for entry in "${entries[@]}"; do
-      case "$entry" in
-        (schema:*)
-          schema="${entry#schema:}"
-          [[ $schema =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "warehouse-logins.sh: ${projects[$i]} reads '$entry', no schema name" >&2; exit 1; }
-          printf 'GRANT USAGE ON SCHEMA %s TO %s;\n' "$schema" "$readers"
-          grant_reads continuo_warehouse "$schema" "$readers"
-          ;;
-        (*)
-          [[ " ${projects[*]} " == *" ${entry} "* ]] || { echo "warehouse-logins.sh: ${projects[$i]} reads '$entry', which is no project of $PROJECTS_FILE" >&2; exit 1; }
-          grant_reads "$(login_of "$entry")" e2e_schema "$readers"
-          ;;
-      esac
     done
-  done
-  cat <<'SQL'
+    for i in "${!projects[@]}"; do
+      login="$(login_of "${projects[$i]}")"
+      readers="${login}, ${login}_verify"
+      grant_reads "$login" e2e_schema "${login}_verify"
+      [ "${reads[$i]}" = - ] && continue
+      IFS=, read -r -a entries <<<"${reads[$i]}"
+      for entry in "${entries[@]}"; do
+        case "$entry" in
+          (schema:*)
+            schema="${entry#schema:}"
+            [[ $schema =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "warehouse-logins.sh: ${projects[$i]} reads '$entry', no schema name" >&2; exit 1; }
+            printf 'GRANT USAGE ON SCHEMA %s TO %s;\n' "$schema" "$readers"
+            grant_reads continuo_warehouse "$schema" "$readers"
+            ;;
+          (*)
+            [[ " ${projects[*]} " == *" ${entry} "* ]] || { echo "warehouse-logins.sh: ${projects[$i]} reads '$entry', which is no project of $PROJECTS_FILE" >&2; exit 1; }
+            grant_reads "$(login_of "$entry")" e2e_schema "$readers"
+            ;;
+        esac
+      done
+    done
+    cat <<'SQL'
 DO $do$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname = 'e2e_schema' AND pg_get_userbyid(c.relowner) = 'continuo_warehouse') THEN
@@ -160,19 +181,67 @@ CREATE EVENT TRIGGER continuo_grant_candidate_schema ON ddl_command_end
   WHEN TAG IN ('CREATE SCHEMA')
   EXECUTE FUNCTION public.continuo_grant_candidate_schema();
 SQL
-)"
-(cd "$REPO_ROOT" && docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U continuo_svc -d continuo_dbt) <<<"$sql" >&2 || {
-  echo "warehouse-logins.sh: could not create the warehouse logins on the compose Postgres" >&2
-  exit 1
+  )"
+  (cd "$REPO_ROOT" && docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U continuo_svc -d continuo_dbt) <<<"$sql" >&2 || {
+    echo "warehouse-logins.sh: could not create the warehouse logins on the compose Postgres" >&2
+    return 1
+  }
 }
 
+# lake_catalog makes the database that holds the DuckLake's catalog.
+lake_catalog() {
+  (cd "$REPO_ROOT" && docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U continuo_svc -d postgres) >&2 <<'SQL' || {
+SELECT 'CREATE DATABASE e2e_lake OWNER continuo_warehouse' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'e2e_lake') \gexec
+SQL
+    echo "warehouse-logins.sh: could not create the database e2e_lake on the compose Postgres" >&2
+    return 1
+  }
+}
+
+# settings_of <login> prints the settings that open the warehouse as login, one
+# KEY=value a line: the variables the engine's runtime reads.
+settings_of() {
+  case "$WAREHOUSE_ENGINE" in
+    postgres)
+      printf '%s\n' "POSTGRES_HOST=$DOCKER_BRIDGE_IP" "POSTGRES_PORT=$WAREHOUSE_PORT" POSTGRES_DB=continuo_dbt \
+        "POSTGRES_USER=$1" "POSTGRES_PASSWORD=local-$1"
+      ;;
+    trino)
+      printf '%s\n' "TRINO_HOST=$DOCKER_BRIDGE_IP" "TRINO_PORT=$WAREHOUSE_PORT" TRINO_CATALOG=iceberg "TRINO_USER=$1" \
+        TRINO_HTTP_SCHEME=http
+      ;;
+    duckdb)
+      printf '%s\n' "DUCKDB_CATALOG_HOST=$DOCKER_BRIDGE_IP" "DUCKDB_CATALOG_PORT=$WAREHOUSE_PORT" DUCKDB_CATALOG_DB=e2e_lake \
+        DUCKDB_CATALOG_USER=continuo_warehouse DUCKDB_CATALOG_PASSWORD=local-continuo_warehouse \
+        DUCKDB_DATA_PATH=s3://continuo/e2e-lake/ "DUCKDB_S3_ENDPOINT=$DOCKER_BRIDGE_IP:9000" DUCKDB_S3_REGION=us-east-1 \
+        DUCKDB_S3_ACCESS_KEY_ID=minioadmin DUCKDB_S3_SECRET_ACCESS_KEY=minioadmin DUCKDB_S3_URL_STYLE=path DUCKDB_S3_USE_SSL=false
+      ;;
+  esac
+}
+
+# make_schemas makes e2e_schema and e2e_raw on Trino and DuckDB. It runs SQL in
+# the validation image, which holds the engine's client, from a container that
+# reaches the warehouse at the docker bridge's gateway, as a Job does.
+make_schemas() {
+  echo '["CREATE SCHEMA IF NOT EXISTS e2e_schema", "CREATE SCHEMA IF NOT EXISTS e2e_raw"]' |
+    docker run --rm -i --env-file <(settings_of continuo_warehouse) -e ENGINE="$WAREHOUSE_ENGINE" --entrypoint python \
+      "$VALIDATION_IMAGE_REF" -c "$(<"${SCRIPT_DIR}/fixtures/schema-check/warehouse.py")" >&2 || {
+    echo "warehouse-logins.sh: could not create the schemas e2e_schema and e2e_raw on the stack's $WAREHOUSE_ENGINE warehouse" >&2
+    return 1
+  }
+}
+
+case "$WAREHOUSE_ENGINE" in
+  postgres) postgres_logins ;;
+  trino) make_schemas ;;
+  duckdb)
+    lake_catalog
+    make_schemas
+    ;;
+esac
+
 secret_of() { # secret_of <name> <login>
-  kubectl create secret generic "$1" -n "$NAMESPACE" \
-    --from-literal=POSTGRES_HOST="$DOCKER_BRIDGE_IP" \
-    --from-literal=POSTGRES_PORT=5432 \
-    --from-literal=POSTGRES_DB=continuo_dbt \
-    --from-literal=POSTGRES_USER="$2" \
-    --from-literal=POSTGRES_PASSWORD="local-$2" \
+  settings_of "$2" | kubectl create secret generic "$1" -n "$NAMESPACE" --from-env-file=/dev/stdin \
     --dry-run=client -o yaml | kubectl apply -f - >&2
 }
 
