@@ -17,8 +17,8 @@ class Production:
     def __init__(self, engine: str, warehouse: Warehouse, folder: Path) -> None:
         self._engine = engine
         self._warehouse = warehouse
-        self._runs = 0
         self._folder = folder
+        self._runs = 0
         self._python = python_project.write(folder / "app")
         self.drop()
         for schema in (PRODUCTION_SCHEMA, RAW_SCHEMA):
@@ -52,7 +52,9 @@ class Production:
     def _load_seeds(self) -> None:
         """Load the seeds as a seed's task does: on Trino through continuo-dbt's
         seed load macro (execution-controller/adapters/recipes/seed_macros.go),
-        elsewhere with the team's dbt alone."""
+        elsewhere with the team's dbt alone. continuo-dbt copies the project into
+        its workdir and refuses one that holds its macro already, so each run has
+        its own."""
         command = ["dbt", "seed"]
         if self._engine == "trino":
             command = ["continuo-dbt", f"--workdir={self._folder / f'seeds-{self._runs}'}", "--seed-load=trino", "--", *command]

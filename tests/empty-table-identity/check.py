@@ -34,9 +34,10 @@ class ReleaseCheck:
         for python_node in python_project.NODES:
             self._attempt(python_node.table, self.build_python_node, python_node)
 
-    def copy_from_production(self, tables: Iterable[str]) -> None:
-        """Build tables as a release check builds a node the release does not
-        change: empty, in the shape of production's table."""
+    def build_from_production_shape(self, tables: Iterable[str]) -> None:
+        """Build tables as a release check builds a table that one of its nodes
+        reads and that it does not build from its code: empty, with the columns
+        of production's table."""
         with ThreadPoolExecutor(max_workers=4) as workers:
             list(workers.map(lambda table: self._validation("build_from_prod", table, {"PROD_SCHEMA": python_project.SCHEMA}, []), tables))
 

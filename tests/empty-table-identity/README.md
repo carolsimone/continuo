@@ -1,10 +1,12 @@
 # The identity test
 
-A release check builds each changed node's table empty, in the candidate schema,
-and copies there, empty, the production tables that the changed nodes read.
-This test holds the rule those tables must keep: their columns, types, sizes and
-required columns are the ones a production run creates, for every kind of node
-and on every warehouse engine.
+A release check builds, empty and in the candidate schema, the table of each
+changed node and of each node below one from the node's own code. The other
+tables those nodes read it builds there from their production shape. This test
+compares the columns, types, sizes and required columns of both kinds of table
+with the ones a production run creates, for every kind of node and on every
+warehouse engine, and holds that they are the same but for the known differences
+below.
 
 ## Run it
 
@@ -32,8 +34,8 @@ the three engines at the same time, in the `empty-table-identity` job of
 2. `check.py` builds both projects empty with the commands of a release check's
    Jobs: `continuo-dbt` with `dbt compile`, `continuo-dbt --empty-seed` with
    `dbt seed`, and `continuo-runtime validation-op` for each model, snapshot and
-   Python node. It also copies every production table, as a check does for a node
-   the release does not change.
+   Python node. It then builds every table from its production shape too, as a check
+   does for the other tables its nodes read.
 3. `comparison.py` compares every column's name, type, size and whether it is
    required, and words each difference:
 
@@ -61,9 +63,9 @@ the two together). It adds the team's dbt and `continuo-dbt`.
 fails on a difference that is not in the list, and on a line of the list that it
 no longer finds. A change that removes a difference also removes its line.
 
-The list is about the tables built from the nodes' own code. A table copied from
-production has one difference, the same on every engine: a required column is no
-longer required. `test_identity.py` holds it.
+The list is about the tables built from the nodes' own code. A table built from
+its production shape has one difference, the same on every engine: a column that
+production requires is not required there. `test_identity.py` holds it.
 
 ## Add a warehouse engine
 
@@ -74,6 +76,7 @@ engine of `pkg/warehouse` has all of these:
 2. Its place in the matrix of the `empty-table-identity` job of `ci-sharded.yml`.
 3. A list in `known_differences.yaml`, empty when the engine has no difference.
 
-It also needs a class in `warehouse.py`, a target in `dbt-project/profiles.yml`,
+It also needs a class in `warehouse.py`, the command of its seed load in
+`production.py` (`_load_seeds`), a target in `dbt-project/profiles.yml`,
 a dependency group with its dbt adapter in `pyproject.toml`, and its name in the
 `test-empty-table-identity` target of the `Makefile`.

@@ -1,4 +1,5 @@
-"""Runs the commands a Job's containers run, each with the environment of its pod."""
+"""Runs commands of the team's dbt and of the runtime image, each with the
+environment a Job's pod gives it."""
 import json
 import logging
 import os

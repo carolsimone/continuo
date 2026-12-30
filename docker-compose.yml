@@ -36,8 +36,8 @@ x-private-files: &private-files
       chown -R 65532:65532 /to
       chmod -R u=rX,go= /to
 
-# The bucket tests/empty-table-identity reads a python-csv node's file from.
-x-identity-bucket: &identity-bucket
+# The object store tests/empty-table-identity keeps a python-csv node's file in.
+x-identity-object-store: &identity-object-store
   S3_ENDPOINT_URL: http://minio:9000
   AWS_ACCESS_KEY_ID: minioadmin
   AWS_SECRET_ACCESS_KEY: minioadmin
@@ -1367,7 +1367,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
-      <<: *identity-bucket
+      <<: *identity-object-store
       TRINO_HOST: seed-load-trino
       TRINO_PORT: "8080"
       TRINO_CATALOG: iceberg
@@ -1434,7 +1434,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
-      <<: *identity-bucket
+      <<: *identity-object-store
       DUCKDB_CATALOG_HOST: seed-load-ducklake-catalog
       DUCKDB_CATALOG_PORT: "5432"
       DUCKDB_CATALOG_DB: identity
@@ -1459,7 +1459,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
-      <<: *identity-bucket
+      <<: *identity-object-store
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_DB: continuo_dbt

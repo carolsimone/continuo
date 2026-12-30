@@ -59,7 +59,7 @@ own(){ printf '%s\n' "$@" > "$tmp/own"; }
 busy; own
 run(){
   : > "$tmp/log"
-  env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT -u MINIO_HOST_PORT -u MINIO_CONSOLE_HOST_PORT -u CGO_ENABLED -u TESTCONTAINERS_RYUK_DISABLED \
+  env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT -u MINIO_HOST_PORT -u MINIO_CONSOLE_HOST_PORT -u CGO_ENABLED -u TESTCONTAINERS_RYUK_DISABLED -u ENGINE \
     PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_BUSY="$tmp/busy" STUB_OWN="$tmp/own" TEST_PORTS_PROBE="$tmp/bin/probe" \
     make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" "$@" >"$tmp/out" 2>&1
   rc=$?

@@ -827,8 +827,8 @@ e2e:
 	docker exec e2e-runner go test -v -count=1 -timeout 172m /app/tests/e2e/...
 	bash tests/e2e/cleanup-worker.sh
 
-# The identity test: the empty tables a release check builds are the tables a
-# production run creates (tests/empty-table-identity/README.md), on the
+# The identity test: compares the empty tables a release check builds with the
+# tables a production run creates (tests/empty-table-identity/README.md), on the
 # warehouse engine ENGINE names: postgres, trino or duckdb. It starts what the
 # engine needs of docker-compose.yml and leaves it running; make test-deps-down
 # stops it.

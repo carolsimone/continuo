@@ -1,11 +1,14 @@
-"""The empty tables a release check builds are the tables a production run
-creates: the same columns, types, sizes and required columns, for every kind of
+"""The empty tables a release check builds, compared with the tables a production
+run creates: the columns, types, sizes and required columns, for every kind of
 node, on the warehouse engine ENGINE names.
 
 production.py builds both projects twice with rows, as runs do. check.py builds
-them empty with the images and commands a release check uses. known_differences.yaml
-lists where the two differ today."""
+them empty with the images and commands a release check uses.
+known_differences.yaml lists where the tables built from the nodes' own code
+differ today, and a test below where the ones built from their production shape
+do."""
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -77,23 +80,30 @@ def test_the_empty_tables_are_productions_but_for_the_known_differences(warehous
 
 
 def test_only_a_model_that_reads_a_snapshots_own_columns_cannot_be_built(check):
-    assert {table: "dbt_valid_from" in why for table, why in check.failed.items()} in ({}, {"r_snap": True}), check.failed
+    """The one table known_differences.yaml says the check has not is missing for
+    that reason. The message names the column itself: a warehouse also quotes the
+    SQL, which holds the column's name whatever the error is."""
+    known = {line.split(":")[0] for line in KNOWN if line.endswith("the check has none")}
+    missing = {table: bool(re.search("""column ["']dbt_valid_from["']""", why, re.IGNORECASE)) for table, why in check.failed.items()}
+    assert missing == dict.fromkeys(known, True), check.failed
+    assert known <= {"r_snap"}
 
 
-def test_a_table_copied_from_production_differs_only_in_its_required_columns(warehouse, production, tmp_path):
-    """The check copies the tables of the nodes a release does not change, with a
-    CREATE TABLE AS SELECT, which keeps no required column on any engine."""
+def test_a_table_built_from_its_production_shape_differs_only_in_its_required_columns(warehouse, production, tmp_path):
+    """The check builds each table that a node of the check reads, and that it does
+    not build from its code, with a CREATE TABLE AS SELECT, which keeps no
+    required column on any engine."""
     required = sorted({"t_contract", "i_contract"} | PYTHON_TABLES)
-    copies = ReleaseCheck(ENGINE, tmp_path, schema="_candidate_identity_copies")
+    shapes = ReleaseCheck(ENGINE, tmp_path, schema="_candidate_identity_shapes")
     try:
-        copies.copy_from_production(sorted(DBT_TABLES | PYTHON_TABLES))
-        tables = warehouse.tables(copies.schema)
-        assert {table: warehouse.rows(copies.schema, table) for table in tables} == dict.fromkeys(DBT_TABLES | PYTHON_TABLES, 0)
+        shapes.build_from_production_shape(sorted(DBT_TABLES | PYTHON_TABLES))
+        tables = warehouse.tables(shapes.schema)
+        assert {table: warehouse.rows(shapes.schema, table) for table in tables} == dict.fromkeys(DBT_TABLES | PYTHON_TABLES, 0)
         found = differences(warehouse.tables(PRODUCTION_SCHEMA), tables)
         wrong = judge(found, [f"{table}.id: production integer required, check integer" for table in required])
-        assert not wrong, "\n".join([f"{ENGINE}: the copies are not production's tables without their required columns:", *wrong])
+        assert not wrong, "\n".join([f"{ENGINE}: a table built from its production shape is not production's with no required column:", *wrong])
     finally:
-        copies.drop_schema()
+        shapes.drop_schema()
 
 
 def test_the_python_tables_and_the_seed_are_identical(warehouse, production, check):

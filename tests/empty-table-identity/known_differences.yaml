@@ -1,8 +1,8 @@
 # Where the empty tables a release check builds from the nodes' own code differ
 # from production's tables today, per warehouse engine, as comparison.py words a
 # difference. The test fails on a difference that is not here, and on a line here
-# that it no longer finds. The tables the check copies from production lose the
-# same columns' NOT NULL on every engine; test_identity.py holds that.
+# that it no longer finds. The tables a check builds from their production shape
+# are not in this list: test_identity.py holds how they differ.
 #
 # The check builds a dbt node from its compiled SQL alone. So it does not see the
 # types and the required columns of an enforced contract, and a model that reads
