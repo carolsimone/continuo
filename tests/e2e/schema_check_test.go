@@ -278,7 +278,7 @@ func TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand(t *testing.T) {
 				t.Skipf("the case is about %s, and the stack runs on %s", c.only, s.engine)
 			}
 			if c.waitsFor != 0 {
-				t.Skipf("waits for https://github.com/carolsimone/continuo/issues/%d", c.waitsFor)
+				t.Logf("TRIAL: runs although it waits for https://github.com/carolsimone/continuo/issues/%d", c.waitsFor)
 			}
 			s.runCase(t, ctx, c)
 		})
