@@ -94,7 +94,7 @@ func readTable(t *testing.T) endingsTable {
 // once it deleted the Job and the pod shows its container unknown.
 func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 	table := readTable(t)
-	by := jobsize.Key{Project: table.Project, Group: pkgmodel.SizeGroup(table.SizeGroup)}
+	key := jobsize.Key{Project: table.Project, Group: pkgmodel.SizeGroup(table.SizeGroup)}
 	limits := attempt.LimitsOf(recipe.Job{MachineTimeoutSeconds: table.MachineTimeoutSeconds, StartTimeoutSeconds: table.StartTimeoutSeconds,
 		DeadlineSeconds: table.DeadlineSeconds})
 	created := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
@@ -128,7 +128,7 @@ func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 				ending, text, judgedByWorker = judged.Ending, judged.Text, true
 			} else {
 				require.True(t, o.Ended(), "the attempt ended")
-				ending, text = o.Ending(nil, by)
+				ending, text = o.Ending(nil, key)
 			}
 			assert.Equal(t, pkgmodel.WorkerEnding(c.Ending), ending)
 			assert.Equal(t, c.PlatformText, text)
@@ -143,7 +143,7 @@ func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 					p.Main.Name = name
 					deleted.Pods = append(deleted.Pods, p)
 				}
-				stands, standsText := deleted.Ending(&attempt.Judged{Ending: ending, Text: text}, by)
+				stands, standsText := deleted.Ending(&attempt.Judged{Ending: ending, Text: text}, key)
 				assert.Equal(t, ending, stands, "the worker's judgement stands over what the deleted pod shows")
 				assert.Equal(t, text, standsText)
 			}

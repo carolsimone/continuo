@@ -452,6 +452,12 @@ The size goes by the kind of work, the size group:
 | `validation` | every other Job of a release check, and the worker's own checks | `250m` | `128Mi` | `1Gi` |
 | `default` | every value a group leaves out | `250m` | `256Mi` | `1Gi` |
 
+continuo's own steps in a Job, which copy its files in and out, have a fixed
+size: they request `10m` and `32Mi` and use at most `256Mi`. Two kinds of Job
+request nothing, so they start on a full cluster too: the drop of the tables that
+depend on a seed, which must start within 20 seconds, and the worker's own
+checks, without which the worker takes no work.
+
 ### How many Jobs fit in your cluster
 
 Multiply the Jobs you want to run at once by the request of one Job. That much
@@ -529,12 +535,6 @@ fixed, so the message of such a step names no setting.
 - **A ResourceQuota with the scope `NotBestEffort`** counts the pods of the Jobs,
   and one with the scope `BestEffort` does not: every pod has requests or a
   memory limit.
-
-continuo's own steps in a Job, which copy its files in and out, have a fixed
-size: they request `10m` and `32Mi` and use at most `256Mi`. Two kinds of Job
-request nothing, so they start on a full cluster too: the drop of the tables that
-depend on a seed, which must start within 20 seconds, and the worker's own
-checks, without which the worker takes no work.
 
 ## Outbound traffic
 

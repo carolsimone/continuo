@@ -292,7 +292,7 @@ const (
 // killed_by_signal for a signal's exit code, none otherwise); the Job's success;
 // a Job gone that the worker did not delete (vanished, with the pod's text, else
 // jobGoneText); and a node lost with the pod.
-func (o Observation) Ending(judged *Judged, by jobsize.Key) (pkgmodel.WorkerEnding, string) {
+func (o Observation) Ending(judged *Judged, key jobsize.Key) (pkgmodel.WorkerEnding, string) {
 	if judged != nil {
 		return judged.Ending, judged.Text
 	}
@@ -310,7 +310,7 @@ func (o Observation) Ending(judged *Judged, by jobsize.Key) (pkgmodel.WorkerEndi
 	}
 	deciding := o.decidingContainer()
 	if killed := o.killedForMemory(deciding); killed != nil {
-		return pkgmodel.WorkerEndingOutOfMemory, cmp.Or(by.KilledText(killed.Name, killed.MemoryLimit), podText)
+		return pkgmodel.WorkerEndingOutOfMemory, cmp.Or(key.KilledText(killed.Name, killed.MemoryLimit), podText)
 	}
 	for _, p := range o.Pods {
 		if p.Reason == reasonEvicted {

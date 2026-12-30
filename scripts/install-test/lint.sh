@@ -1709,7 +1709,7 @@ done
 
 # worker.jobSizes and worker.projectJobSizes reach the worker's own environment
 # as the JSON of WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES. A name that is
-# no size group, a quantity Kubernetes cannot read, a limit of zero, a default
+# no size group, a value in any other form, a limit of zero, a default
 # without a value every Job needs and a request over the limit it is looked up
 # with fail the render. Values without worker.jobSizes, as an upgrade with
 # --reuse-values from an older chart gives, render, and the worker then uses its

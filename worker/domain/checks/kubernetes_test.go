@@ -78,8 +78,8 @@ func TestTheImagesJobRunsEachImageAtOnceWithNoSecret(t *testing.T) {
 		checks.ImagesProblem(checks.JobOutcome{Problem: "did not start a container within 2m0s"}))
 }
 
-// Every check Job runs with the validation size, so an admin sizes them with
-// one setting.
+// Every check Job names the size group validation, so an admin sets the limits of
+// all of them with one setting.
 func TestEveryCheckJobNamesTheValidationSizeGroup(t *testing.T) {
 	images := checks.Images{Worker: "w@sha256:1", ContinuoDbt: "d@sha256:2", Validation: "v@sha256:3"}
 	plan := checks.PlanWarehouse(checks.Warehouse{Tenant: "acme", WorkerID: "worker", Engine: "postgres", Images: images}, []checks.Login{

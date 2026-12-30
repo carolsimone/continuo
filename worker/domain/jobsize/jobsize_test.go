@@ -142,7 +142,7 @@ func TestSettingsWithNoWholeDefaultOrARequestOverItsLimitAreRefused(t *testing.T
 func TestTheTextOfAMemoryKillNamesTheJobItsLimitAndTheSetting(t *testing.T) {
 	compile := jobsize.Key{Project: "sales", Group: model.SizeGroupCompile}
 	for name, c := range map[string]struct {
-		by               jobsize.Key
+		key              jobsize.Key
 		container, limit string
 		want             string
 	}{
@@ -158,6 +158,6 @@ func TestTheTextOfAMemoryKillNamesTheJobItsLimitAndTheSetting(t *testing.T) {
 			"the stage-in step of the compile Job of project sales was killed at its memory limit of 256Mi, which is fixed"},
 		"a container with no limit": {compile, "compile", "", ""},
 	} {
-		assert.Equal(t, c.want, c.by.KilledText(c.container, c.limit), name)
+		assert.Equal(t, c.want, c.key.KilledText(c.container, c.limit), name)
 	}
 }

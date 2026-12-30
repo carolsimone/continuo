@@ -213,8 +213,9 @@ func (s *Service) failBeforeHandOver(ctx context.Context, st Store, d *model.Dep
 // or its Run went unanswered) and decides what follows: a created schema
 // opens its leg's gate; a failed try is followed by the next one, and a
 // create whose tries are spent, or whose failure is final (finalReasons), fails
-// its leg with the try's message; such a drop is logged, and the schema stays
-// behind. message is the try's failure message.
+// its leg with the try's message, or with the worker's sentence alone when the
+// Job was killed at its memory limit; such a drop is logged, and the schema
+// stays behind. message is the try's failure message.
 func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, message string) error {
 	v := model.Classify(d.Facts())
 	if err := d.EndTry(v, message, s.now()); err != nil {
@@ -245,7 +246,8 @@ var finalReasons = []pkgmodel.FailureReason{pkgmodel.FailureReasonRecipeRefused,
 
 // afterFailedTry writes the schema Job's next try when it has one left and
 // the failure is not final, by final or by its reason (finalReasons), else
-// fails the create's leg with message, or logs that the drop gave up.
+// fails the create's leg with message, or with the worker's sentence alone for a
+// Job killed at its memory limit, or logs that the drop gave up.
 func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deployment, message string, final bool) error {
 	job := d.WorkerJob()
 	reason := model.Classify(d.Facts()).Reason
