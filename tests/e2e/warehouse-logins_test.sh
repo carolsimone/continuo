@@ -2,8 +2,8 @@
 # shellcheck disable=SC2016,SC2034 # assert evals each check, written in single quotes, and the checks read rc, out, err, sql and secrets
 # Tests tests/e2e/warehouse-logins.sh with docker and kubectl replaced by stubs
 # on PATH, so it needs neither the compose Postgres nor a kind cluster. The
-# docker stub keeps the SQL the script sends to psql, and the schema and the
-# settings of each validation container; the kubectl stub keeps each Secret's
+# docker stub keeps the SQL the script sends to psql, and the SQL and the
+# settings of the validation container; the kubectl stub keeps each Secret's
 # name and settings. Each case writes its own projects file.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,7 +18,7 @@ mkdir -p "${WORK}/bin"
 cat >"${WORK}/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = run ]; then
-  { printf '%s ' "$@"; tr '\n' ' '; echo; } >>"${STUB_RUNS}"
+  { printf '%s ' "$@"; cat; while [ "$1" != --env-file ]; do shift; done; tr '\n' ' ' <"$2"; echo; } >>"${STUB_RUNS}"
 else
   cat >"${STUB_SQL}"
 fi
@@ -105,8 +105,8 @@ assert "a project whose SQL is Postgres's gets no Secret and no role" '[[ $secre
 assert "a project's Secrets open Trino at its published port" \
   '[[ $secrets == *"continuo-warehouse-both TRINO_HOST=10.0.0.1 TRINO_PORT=28080 TRINO_CATALOG=iceberg TRINO_USER=continuo_wh_both TRINO_HTTP_SCHEME=http "* ]] && [[ $secrets == *"continuo-warehouse-verify-both TRINO_HOST=10.0.0.1 "* ]]'
 assert "WORKER_SECRET_ROLES maps both projects" '[[ $out == *"\"both\":{\"warehouse\":"* ]] && [[ $out == *"\"py-both\":{"*"\"csv_source\""* ]]'
-assert "the validation image of the engine makes both schemas" \
-  '[[ $runs == *"DBT_TARGET_SCHEMA=e2e_schema ghcr.io/carolsimone/continuo-python-runtime-trino:"* ]] && [[ $runs == *"DBT_TARGET_SCHEMA=e2e_raw ghcr.io/carolsimone/continuo-python-runtime-trino:"*"TRINO_HOST=10.0.0.1"* ]]'
+assert "the validation image of the engine makes both schemas in the warehouse" \
+  '[[ $runs == *"ENGINE=trino --entrypoint python ghcr.io/carolsimone/continuo-python-runtime-trino:"*"CREATE SCHEMA IF NOT EXISTS e2e_schema"*"CREATE SCHEMA IF NOT EXISTS e2e_raw"*"TRINO_HOST=10.0.0.1 TRINO_PORT=28080 "* ]]'
 run_with "$projects" duckdb
 sql="$(cat "${WORK}/sql")"
 secrets="$(cat "${WORK}/secrets")"

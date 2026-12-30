@@ -11,8 +11,8 @@
 # password, and every project opens the DuckLake as continuo_warehouse, which
 # owns its catalog, the database e2e_lake of the compose Postgres. A project's
 # two Secrets hold the same settings there. The script makes the schemas
-# e2e_schema and e2e_raw with the validation image, as a Job reaches the
-# warehouse.
+# e2e_schema and e2e_raw with fixtures/schema-check/warehouse.py in the
+# validation image, as a Job reaches the warehouse.
 #
 # On Postgres each project gets logins of its own on the compose Postgres and
 # the grants of the design: it reads only the tables it refers to, and creates
@@ -219,13 +219,14 @@ settings_of() {
   esac
 }
 
-# make_schema <schema> makes the schema with the validation image, which opens
-# the warehouse with the settings of the Secrets, from a container that reaches
-# it at the docker bridge's gateway, as a Job does.
-make_schema() {
-  settings_of continuo_warehouse | docker run --rm -i --env-file /dev/stdin -e VALIDATION_OP=ensure_schema -e DBT_TARGET_SCHEMA="$1" \
-    "$VALIDATION_IMAGE_REF" validation-op >&2 || {
-    echo "warehouse-logins.sh: could not create the schema $1 on the stack's $WAREHOUSE_ENGINE warehouse" >&2
+# make_schemas makes e2e_schema and e2e_raw on Trino and DuckDB. It runs SQL in
+# the validation image, which holds the engine's client, from a container that
+# reaches the warehouse at the docker bridge's gateway, as a Job does.
+make_schemas() {
+  echo '["CREATE SCHEMA IF NOT EXISTS e2e_schema", "CREATE SCHEMA IF NOT EXISTS e2e_raw"]' |
+    docker run --rm -i --env-file <(settings_of continuo_warehouse) -e ENGINE="$WAREHOUSE_ENGINE" --entrypoint python \
+      "$VALIDATION_IMAGE_REF" -c "$(<"${SCRIPT_DIR}/fixtures/schema-check/warehouse.py")" >&2 || {
+    echo "warehouse-logins.sh: could not create the schemas e2e_schema and e2e_raw on the stack's $WAREHOUSE_ENGINE warehouse" >&2
     return 1
   }
 }
@@ -235,8 +236,7 @@ case "$WAREHOUSE_ENGINE" in
   duckdb) lake_catalog ;;
 esac
 if [ "$WAREHOUSE_ENGINE" != postgres ]; then
-  make_schema e2e_schema
-  make_schema e2e_raw
+  make_schemas
 fi
 
 secret_of() { # secret_of <name> <login>
