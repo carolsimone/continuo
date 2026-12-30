@@ -70,6 +70,7 @@
   "TestE2E_RunService_ARetriedStartRunReturnsTheSameRun": 8.56,
   "TestE2E_ScheduleTopologies": 0.04,
   "TestE2E_Schedules_UpsertPreviewAndDeleteOnAPausedSchedule": 1.22,
+  "TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand": 151.0,
   "TestE2E_SeedCheck_AProjectWithItsOwnLoadCsvRowsIsRefusedAtTheSeedBuild": 35.42,
   "TestE2E_SeedCheck_RefusesAValueTooLongAndATableThatHoldsRows": 47.47,
   "TestE2E_StartFailure_AMissingImageIsRetriedWithoutOverlap": 62.49,

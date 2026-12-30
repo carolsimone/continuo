@@ -54,11 +54,12 @@ cat "$work/odcs-bundle.json"`
 
 	// hashContractsScript prints the relation and content_hash of every node
 	// of a domain repository read on stdin as a tar archive, one node per
-	// line, as `continuo-runtime hash` computes them.
+	// line, as `continuo-runtime hash` computes them. $1 is the e2e stack's
+	// warehouse engine.
 	hashContractsScript = `set -eu
 work="$(mktemp -d)"
 tar -x -C "$work"
-continuo-runtime hash "$work/contracts" --repo-root "$work" --dialect postgres`
+continuo-runtime hash "$work/contracts" --repo-root "$work" --dialect "$1"`
 )
 
 // pyTimeoutFixture is the ODCS contracts and scripts of the timeout fixture.
@@ -121,7 +122,7 @@ func TestE2E_PythonNodeTimeout_ReachesRunControllerThroughTheRuntimeCLI(t *testi
 // package list of image.
 func packBundleWithRuntime(t *testing.T, ctx context.Context, image, project string, fixture fs.FS, root string) []byte {
 	t.Helper()
-	bundle := runRuntimeOverFixture(t, ctx, image, fixture, root, packBundleScript, project, getEnv("WAREHOUSE_ENGINE", "postgres"))
+	bundle := runRuntimeOverFixture(t, ctx, image, fixture, root, packBundleScript, project, warehouseEngine())
 	require.NotEmpty(t, bundle, "continuo-runtime pack in %s wrote no bundle", image)
 	return bundle
 }
@@ -130,7 +131,7 @@ func packBundleWithRuntime(t *testing.T, ctx context.Context, image, project str
 // tree under root in fixture and returns each node's content_hash by relation.
 func hashContractsWithRuntime(t *testing.T, ctx context.Context, image string, fixture fs.FS, root string) map[string]string {
 	t.Helper()
-	return parseRuntimeHashes(string(runRuntimeOverFixture(t, ctx, image, fixture, root, hashContractsScript)))
+	return parseRuntimeHashes(string(runRuntimeOverFixture(t, ctx, image, fixture, root, hashContractsScript, warehouseEngine())))
 }
 
 // parseRuntimeHashes reads the output of `continuo-runtime hash`, one
@@ -162,7 +163,7 @@ func runRuntimeOverFixture(t *testing.T, ctx context.Context, image string, fixt
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	require.NoError(t, cmd.Run(),
-		"continuo-runtime in %s failed (an image built on a runtime older than 0.13.0 reads no .odcs.yaml file; rebuild it with scripts/setup.sh): %s",
+		"continuo-runtime in %s failed (an image built on a runtime older than 0.13.0 reads no .odcs.yaml file; rebuild it, a fixture image with scripts/setup.sh): %s",
 		image, stderr.String())
 	return stdout.Bytes()
 }

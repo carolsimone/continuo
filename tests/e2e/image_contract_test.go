@@ -167,7 +167,7 @@ func requireImageReproducesAnotherHash(t *testing.T, ctx context.Context, image 
 	require.NotEmpty(t, released, "the released contract declares %s", pyMismatchUniqueID)
 
 	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--entrypoint", "continuo-runtime", //nolint:gosec // fixed arguments; the image is the one setup recorded
-		image, "hash", "/app/contracts", "--repo-root", "/app", "--dialect", "postgres")
+		image, "hash", "/app/contracts", "--repo-root", "/app", "--dialect", warehouseEngine())
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	require.NoError(t, cmd.Run(), "continuo-runtime hash in %s (rebuild it with scripts/setup.sh): %s", image, stderr.String())

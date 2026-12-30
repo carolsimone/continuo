@@ -37,11 +37,13 @@ const (
 	schemaCheckBaseContext = "/app/tests/empty-table-identity"
 
 	// schemaCheckPauseSeconds is how long the run of the old code stays in
-	// progress, longer than a release of one Python node takes to go live.
+	// progress. A release of the Python project goes live in about a third of
+	// that.
 	schemaCheckPauseSeconds = 60
 
-	// A release ends after about a minute, and the whole schedule runs in half
-	// a minute, longer by the pause for the run of the old code.
+	// A release of the dbt project ends after about a minute, and the whole
+	// schedule runs in half a minute, longer by the pause for the run of the old
+	// code.
 	schemaCheckReleaseWait  = 5 * time.Minute
 	schemaCheckScheduleWait = 5 * time.Minute
 )
@@ -223,8 +225,8 @@ func schemaCheckCases() []schemaCheckCase {
 			waitsFor: 1439,
 			outcome:  goesLive(),
 			before: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
-				// The person signs in with a login that is none of continuo's.
-				s.sql(t, ctx, "",
+				// The project's login owns the view, so it may drop it.
+				s.sql(t, ctx, warehouseLoginOf(schemaCheckPythonProject),
 					`CREATE VIEW e2e_schema.sc_fees_by_hand AS SELECT id, fee FROM e2e_schema.sc_fees`)
 				s.load(t, ctx, `INSERT INTO e2e_raw.schema_check_fees VALUES (2, 1234567.89)`)
 			},
@@ -285,18 +287,18 @@ func TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand(t *testing.T) {
 	}
 	s.runSchedule(t, ctx)
 
-	for _, c := range trialCases() {
+	for _, c := range schemaCheckCases() {
 		passed := t.Run(c.name, func(t *testing.T) {
 			if c.only != "" && c.only != s.engine {
 				t.Skipf("the case is about %s, and the stack runs on %s", c.only, s.engine)
 			}
 			if c.waitsFor != 0 {
-				t.Logf("TRIAL: runs although it waits for https://github.com/carolsimone/continuo/issues/%d", c.waitsFor)
+				t.Skipf("waits for https://github.com/carolsimone/continuo/issues/%d", c.waitsFor)
 			}
 			s.runCase(t, ctx, c)
 		})
 		if !passed {
-			t.Logf("TRIAL: goes on after %s failed", c.name)
+			t.Fatalf("the cases after %s did not run: each release builds on the ones before it", c.name)
 		}
 	}
 }
@@ -348,9 +350,10 @@ type schemaCheckStack struct {
 	base string
 	env  []string
 	// live holds the files of the two live projects, under dbt/ and python/,
-	// and releaseID names the last release that went live.
-	live      fstest.MapFS
-	releaseID string
+	// releaseID names the last release that went live, and releaseBefore the
+	// one before it, whose run can still be in progress.
+	live                     fstest.MapFS
+	releaseID, releaseBefore string
 	// oldRun is a run started before a release, and oldRows how many rows a
 	// table had before it.
 	oldRun  uuid.UUID
@@ -362,7 +365,7 @@ type schemaCheckStack struct {
 // builds, which the projects read.
 func newSchemaCheckStack(t *testing.T, ctx context.Context, clients *testClients) *schemaCheckStack {
 	t.Helper()
-	engine := getEnv("WAREHOUSE_ENGINE", "postgres")
+	engine := warehouseEngine()
 	s := &schemaCheckStack{clients: clients, engine: engine, base: "continuo-e2e-schema-check-base:" + engine, live: fstest.MapFS{}}
 	s.overlay(t, s.live, "dbt", "dbt")
 	s.overlay(t, s.live, "python", "python")
@@ -404,8 +407,10 @@ func (s *schemaCheckStack) restore(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if s.releaseID != "" {
-		waitForReleaseRunsToEnd(t, ctx, s.clients, s.releaseID, 3*time.Minute)
+	for _, releaseID := range []string{s.releaseBefore, s.releaseID} {
+		if releaseID != "" {
+			waitForReleaseRunsToEnd(t, ctx, s.clients, releaseID, 2*time.Minute)
+		}
 	}
 	if _, err := s.clients.releaseDB.ExecContext(ctx, `DELETE FROM production_pointers WHERE project_name IN ($1, $2)`,
 		schemaCheckDbtProject, schemaCheckPythonProject); err != nil {
@@ -503,7 +508,7 @@ func (s *schemaCheckStack) release(t *testing.T, ctx context.Context, name, part
 	t.Logf("release %s of %s ended %s after %s; message: %q; warnings: %q",
 		releaseID, project.name, ended.status, time.Since(started).Round(time.Second), ended.message, ended.warnings)
 	if ended.status == "promoted" {
-		s.live, s.releaseID = files, releaseID
+		s.live, s.releaseID, s.releaseBefore = files, releaseID, s.releaseID
 	}
 	return ended
 }
@@ -725,11 +730,4 @@ func pushToLocalRegistry(t *testing.T, ctx context.Context, repository, tag stri
 	out, err = dockerOut(ctx, "exec", "continuo-control-plane", "crictl", "pull", "localhost:5001/"+repository+"@"+digest)
 	require.NoError(t, err, "pull %s on the kind node: %s", image, out)
 	return digest
-}
-
-// trialCases are the cases of the trial.
-func trialCases() []schemaCheckCase {
-	return slices.DeleteFunc(schemaCheckCases(), func(c schemaCheckCase) bool {
-		return !slices.Contains([]string{"hooks", "longer-text-during-a-run", "view-made-by-hand"}, c.name)
-	})
 }

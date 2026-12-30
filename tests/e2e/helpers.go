@@ -542,6 +542,10 @@ type ownedRelation struct {
 	Project  string
 }
 
+// warehouseEngine is the warehouse engine the stack was set up for
+// (scripts/lib/warehouse-engine.sh).
+func warehouseEngine() string { return getEnv("WAREHOUSE_ENGINE", "postgres") }
+
 // warehouseLoginOf is the warehouse login of project, as
 // tests/e2e/warehouse-logins.sh names it.
 func warehouseLoginOf(project string) string {
