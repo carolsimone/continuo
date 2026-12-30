@@ -4,8 +4,10 @@ package workergrpc_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,4 +75,58 @@ func TestAWorkerTellsItsMaximumJobSizeInHelloAndWhenItChanges(t *testing.T) {
 	got, events := stored("older-worker")
 	assert.Nil(t, got)
 	assert.Equal(t, 2, events)
+}
+
+// briefOutage is a unit of work on Postgres whose first Begin fails, as when
+// the database is briefly down: down holds whether it still is.
+type briefOutage struct {
+	uow.UnitOfWork
+	down *atomic.Bool
+}
+
+func (u briefOutage) Begin(ctx context.Context) error {
+	if u.down.CompareAndSwap(true, false) {
+		return errors.New("database down")
+	}
+	return u.UnitOfWork.Begin(ctx)
+}
+
+// A maximum Job size the database did not take is stored at the next heartbeat
+// interval, since the worker tells it only once, and is not stored again after
+// that.
+func TestAMaximumJobSizeThatFailedToStoreIsStoredAgain(t *testing.T) {
+	db, cleanup := ectest.SetupPostgres(t)
+	t.Cleanup(cleanup)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var down atomic.Bool
+	down.Store(true)
+	sizes := workerconn.NewMaxJobSizes(func() uow.UnitOfWork {
+		return briefOutage{UnitOfWork: postgres.NewPostgresUnitOfWork(db, logger), down: &down}
+	}, "ec-test")
+	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0", nil, []workergrpc.Option{workergrpc.WithMaxJobSizes(sizes)},
+		func(p *workergrpc.Pacing) { p.Heartbeat = 20 * time.Millisecond })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	stream, err := h.dial(t, h.register(t, "worker")).Attempts(ctx)
+	require.NoError(t, err)
+	msg := hello("worker", 1)
+	msg.GetHello().MaxJobSizes = &workerv1.MaxJobSizes{Default: &workerv1.JobAmounts{MemoryBytes: 8 << 30, CpuMillicores: 4000}}
+	require.NoError(t, stream.Send(msg))
+	stored := func(t require.TestingT) (sizes *string, events int) {
+		require.NoError(t, db.Get(&sizes, `SELECT max_job_sizes::text FROM worker_connections WHERE worker_id = 'worker'`))
+		require.NoError(t, db.Get(&events, `SELECT count(*) FROM execution_outbox WHERE stream_name = $1`, streams.WorkerMaxJobSizeToldV1))
+		return sizes, events
+	}
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		got, events := stored(c)
+		if assert.NotNil(c, got) {
+			assert.JSONEq(c, `{"default": {"memory_bytes": 8589934592, "cpu_millicores": 4000}}`, *got)
+		}
+		assert.Equal(c, 1, events)
+	}, 5*time.Second, 5*time.Millisecond)
+	assert.False(t, down.Load(), "the first try met the outage")
+	time.Sleep(100 * time.Millisecond)
+	_, events := stored(t)
+	assert.Equal(t, 1, events, "stored again once, then no more")
 }

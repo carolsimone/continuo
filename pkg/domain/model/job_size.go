@@ -12,7 +12,7 @@ type JobAmounts struct {
 	CPUMillicores int64
 }
 
-// BelowZero reports whether a holds an amount below 0, which no reader takes.
+// BelowZero reports whether a holds an amount below 0, which is no Job size.
 func (a JobAmounts) BelowZero() bool { return a.MemoryBytes < 0 || a.CPUMillicores < 0 }
 
 // MaxJobSizes is the maximum Job size: the most memory and CPU a team may ask

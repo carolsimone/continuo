@@ -5,13 +5,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
-	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -175,63 +173,4 @@ func TestAnOffCheckIsReadAsOffAndIsNoFailedCheck(t *testing.T) {
 		{Check: model.WorkerCheckNetworkPolicy, Off: true, Problem: reason},
 	}, r.Checks)
 	assert.Equal(t, []string{"quota"}, failedChecks(r))
-}
-
-// flakySizes is a repository.MaxJobSizeRepository whose first Store fails, as
-// when the database is briefly down, which the real one cannot be made to do for
-// one call; it keeps what it stored. It judges no lease, so no contract test
-// holds it to the real repository, whose own rules the tests of
-// max_job_size_test.go check on Postgres.
-type flakySizes struct {
-	mu     sync.Mutex
-	failed bool
-	stored []model.MaxJobSizes
-}
-
-func (f *flakySizes) Store(_ context.Context, _ string, _ domain.Lease, most model.MaxJobSizes) (time.Time, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !f.failed {
-		f.failed = true
-		return time.Time{}, false, errors.New("database down")
-	}
-	f.stored = append(f.stored, most)
-	return time.Now(), true, nil
-}
-
-func (f *flakySizes) kept() []model.MaxJobSizes {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.stored)
-}
-
-// A maximum Job size the database refused is stored at the next heartbeat
-// interval, since the worker tells it only once, and only once after it
-// succeeds.
-func TestAMaximumJobSizeThatFailedToStoreIsStoredAgain(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	sessions := workerconn.NewSessions(takeAll{}, fakes.NewFakeDatabaseClock(time.Now()), domain.NewJudge("", 1), "ec-test", logger)
-	repo, outbox := &flakySizes{}, &fakes.FakeOutboxRepository{}
-	pacing := DefaultPacing()
-	pacing.Heartbeat, pacing.Silence = 20*time.Millisecond, 5*time.Second
-	s := &Server{logger: logger, pacing: pacing, stopping: make(chan struct{}), sessions: sessions,
-		maxJobSizes: workerconn.NewMaxJobSizes(func() uow.UnitOfWork { return &fakes.FakeUnitOfWork{MaxJobSizes: repo, Outbox: outbox} }, "ec-test")}
-	id := domain.Identity{TenantID: "default", WorkerID: "worker"}
-	told := model.MaxJobSizes{Default: model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 4000}}
-	hello := domain.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}, MaxJobSizes: &told}
-	conn, _, err := sessions.Open(context.Background(), id, hello, "")
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		_ = s.converse(ctx, &openStream{ctx: ctx}, logger, conn, &leaver{leave: make(chan struct{})},
-			make(chan *workerv1.FromWorker), make(chan error), time.NewTimer(pacing.Silence), hello)
-		close(done)
-	}()
-	defer func() { cancel(); <-done }()
-
-	require.Eventually(t, func() bool { return len(repo.kept()) == 1 }, 5*time.Second, 5*time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
-	assert.Equal(t, []model.MaxJobSizes{told}, repo.kept(), "stored again once, then no more")
-	assert.Len(t, outbox.Entries(), 1)
 }
