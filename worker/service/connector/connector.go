@@ -934,7 +934,7 @@ func (c *Connector) checks(r clock.Reading) protocol.CheckResults {
 	if r.Off() {
 		clockCheck = checks.Fail(pkgmodel.WorkerCheckClock, "the clock is "+r.String()+", more than "+workerprotocol.ClockOffsetLimit.String()+" off", time.Time{})
 	}
-	report := checks.Judge(c.startUp.Board(), checks.Pause(settings.Pause), c.bucket.Result(), c.folder.Result(), checks.PolicyFile(policyProblem),
+	report := checks.Judge(c.startUp.Board(), checks.Pause(settings.PauseProblem), c.bucket.Result(), c.folder.Result(), checks.PolicyFile(policyProblem),
 		checks.MaxJobSize(settings.MaxJobSizeProblem), clockCheck,
 		c.telemetry.Result())
 	return protocol.CheckResults{Ready: report.Ready, FailedCheck: string(report.Blocker.Check),

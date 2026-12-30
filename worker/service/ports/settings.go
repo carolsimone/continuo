@@ -21,10 +21,10 @@ type Settings interface {
 
 // CurrentSettings is what one version of the settings ConfigMap holds.
 type CurrentSettings struct {
-	// Pause is nil while the customer has not paused the worker (the key
+	// PauseProblem is nil while the customer has not paused the worker (the key
 	// paused), and a *PauseError otherwise: the customer paused it, or the worker
 	// cannot tell whether they did.
-	Pause error
+	PauseProblem error
 	// MaxJobSizes is the maximum Job size, the most memory and CPU a team may
 	// ask for one of its nodes (the key maxJobSize). It is empty while
 	// MaxJobSizeProblem, a *MaxJobSizeError, says why the worker cannot tell it.

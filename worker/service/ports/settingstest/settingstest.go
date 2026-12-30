@@ -35,15 +35,15 @@ func NewFake() *Fake { return &Fake{changed: make(chan struct{}, 1)} }
 
 // Pause makes the customer's switch paused.
 func (f *Fake) Pause() {
-	f.change(func(s *ports.CurrentSettings) { s.Pause = &ports.PauseError{Source: pauseSource} })
+	f.change(func(s *ports.CurrentSettings) { s.PauseProblem = &ports.PauseError{Source: pauseSource} })
 }
 
 // Unpause makes the customer's switch not paused.
-func (f *Fake) Unpause() { f.change(func(s *ports.CurrentSettings) { s.Pause = nil }) }
+func (f *Fake) Unpause() { f.change(func(s *ports.CurrentSettings) { s.PauseProblem = nil }) }
 
 // UnreadablePause makes the switch one that cannot be read, for the reason err.
 func (f *Fake) UnreadablePause(err error) {
-	f.change(func(s *ports.CurrentSettings) { s.Pause = &ports.PauseError{Source: pauseSource, Err: err} })
+	f.change(func(s *ports.CurrentSettings) { s.PauseProblem = &ports.PauseError{Source: pauseSource, Err: err} })
 }
 
 // Hold makes most the maximum Job size.
@@ -61,7 +61,7 @@ func (f *Fake) UnreadableMax(err error) {
 
 // Missing makes the ConfigMap missing.
 func (f *Fake) Missing() {
-	f.Set(ports.CurrentSettings{Pause: &ports.PauseError{Source: pauseSource, Err: errMissing},
+	f.Set(ports.CurrentSettings{PauseProblem: &ports.PauseError{Source: pauseSource, Err: errMissing},
 		MaxJobSizeProblem: &ports.MaxJobSizeError{Source: maxSource, Err: errMissing}})
 }
 

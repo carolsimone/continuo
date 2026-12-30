@@ -789,7 +789,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// that the worker takes no new Run. The settings are read once, so the pause
 	// and the maximum Job size below are of the same version of them.
 	settings := o.settings.Current()
-	pause := checks.Pause(settings.Pause)
+	pause := checks.Pause(settings.PauseProblem)
 	if !pause.Passed {
 		o.refuseNotReady(recordLog, number, run, pause)
 		return

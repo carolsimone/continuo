@@ -152,7 +152,7 @@ func TestAWorkerThatStartsReadsItsSettingsBeforeWatchReturns(t *testing.T) {
 	require.NoError(t, w.Watch(ctx))
 
 	got := w.Current()
-	require.EqualError(t, got.Pause, "paused by the customer (the key paused of ConfigMap worker-settings is true)")
+	require.EqualError(t, got.PauseProblem, "paused by the customer (the key paused of ConfigMap worker-settings is true)")
 	require.NoError(t, got.MaxJobSizeProblem)
 	assert.Equal(t, pkgmodel.MaxJobSizes{Default: pkgmodel.JobAmounts{CPUMillicores: 2000, MemoryBytes: 2 << 30},
 		Projects: map[string]pkgmodel.JobAmounts{"ml": {MemoryBytes: 64 << 30}}}, got.MaxJobSizes)
@@ -167,7 +167,7 @@ func TestAPauseUnderBinaryDataPausesTheWorker(t *testing.T) {
 		BinaryData: map[string][]byte{k8ssettings.PausedKey: []byte("true")}}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
-		err := s.Current().Pause
+		err := s.Current().PauseProblem
 		return err != nil && err.Error() == "paused by the customer (the key paused of ConfigMap worker-settings is true)"
 	}, 10*time.Second, 20*time.Millisecond, "the pause under binaryData never paused the worker")
 }
@@ -177,7 +177,7 @@ func TestAPauseUnderBinaryDataPausesTheWorker(t *testing.T) {
 func TestAnUnreadableMaximumIsNoPause(t *testing.T) {
 	s := newSource(t)
 	s.Write(t, settingstest.Keys{Paused: "false", MaxJobSize: `{"default":{"cpu":"4","memory":"lots"},"projects":{}}`})
-	require.Eventually(t, func() bool { return s.Current().Pause == nil }, 10*time.Second, 20*time.Millisecond, "the ConfigMap never arrived")
+	require.Eventually(t, func() bool { return s.Current().PauseProblem == nil }, 10*time.Second, 20*time.Millisecond, "the ConfigMap never arrived")
 	require.EqualError(t, s.Current().MaxJobSizeProblem, `the worker cannot tell the maximum Job size (the key maxJobSize of ConfigMap worker-settings): `+
 		`default.memory "lots" is no whole number of Ki, Mi, Gi, Ti, k, M, G or T up to 64Ti, such as 512Mi`)
 }

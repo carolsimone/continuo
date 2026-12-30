@@ -76,7 +76,7 @@ func (w *Watcher) Watch(ctx context.Context) error {
 	w.mu.Lock()
 	missing := !w.seen
 	w.seen = true
-	pause := w.now.Pause
+	pause := w.now.PauseProblem
 	w.mu.Unlock()
 	if missing {
 		w.logger.Warn(noRunMessage, "problem", pause.Error())
@@ -92,7 +92,7 @@ func (w *Watcher) read(cm *corev1.ConfigMap) {
 	was, first := w.now, !w.seen
 	w.now, w.seen = now, true
 	w.mu.Unlock()
-	w.logPause(was.Pause, now.Pause, first)
+	w.logPause(was.PauseProblem, now.PauseProblem, first)
 	w.logMaxJobSize(was, now)
 	select {
 	case w.changed <- struct{}{}:
@@ -104,7 +104,7 @@ func (w *Watcher) read(cm *corev1.ConfigMap) {
 // ConfigMap.
 func settingsOf(cm *corev1.ConfigMap, name string) ports.CurrentSettings {
 	most, problem := maxJobSizesOf(cm, name)
-	return ports.CurrentSettings{Pause: pauseOf(cm, name), MaxJobSizes: most, MaxJobSizeProblem: problem}
+	return ports.CurrentSettings{PauseProblem: pauseOf(cm, name), MaxJobSizes: most, MaxJobSizeProblem: problem}
 }
 
 // logPause writes a change of the pause switch from was to now; first tells

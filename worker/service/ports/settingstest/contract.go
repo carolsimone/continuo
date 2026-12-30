@@ -68,14 +68,14 @@ func RunContract(t *testing.T, newSource func(t *testing.T) Source) {
 			paused string
 			want   func(error) bool
 		}{
-			{"true", says("paused by the customer (")},
+			{"true", pausedByTheCustomer},
 			{"false", none},
-			{"maybe", says("the worker cannot tell whether its customer paused it", "no boolean")},
+			{"maybe", pauseUnknown("no boolean")},
 			{"", none},
 		} {
 			s.Write(t, Keys{Paused: step.paused, MaxJobSize: max16})
 			becomes(t, s, func(got ports.CurrentSettings) bool {
-				return step.want(got.Pause) && got.MaxJobSizeProblem == nil && got.MaxJobSizes.Equal(maxOf(16))
+				return step.want(got.PauseProblem) && got.MaxJobSizeProblem == nil && got.MaxJobSizes.Equal(maxOf(16))
 			})
 			changed(t, s)
 		}
@@ -100,9 +100,9 @@ func RunContract(t *testing.T, newSource func(t *testing.T) Source) {
 			becomes(t, s, func(got ports.CurrentSettings) bool {
 				problem := none
 				if step.most == notAMaximum {
-					problem = says("the worker cannot tell the maximum Job size", "lots")
+					problem = maxUnknown("lots")
 				}
-				return got.Pause == nil && problem(got.MaxJobSizeProblem) && got.MaxJobSizes.Equal(step.want)
+				return got.PauseProblem == nil && problem(got.MaxJobSizeProblem) && got.MaxJobSizes.Equal(step.want)
 			})
 			changed(t, s)
 		}
@@ -111,27 +111,35 @@ func RunContract(t *testing.T, newSource func(t *testing.T) Source) {
 
 // missing tells whether got is of a missing ConfigMap.
 func missing(got ports.CurrentSettings) bool {
-	var p *ports.PauseError
-	var m *ports.MaxJobSizeError
-	return errors.As(got.Pause, &p) && says("the worker cannot tell whether its customer paused it", "is missing")(got.Pause) &&
-		errors.As(got.MaxJobSizeProblem, &m) && says("the worker cannot tell the maximum Job size", "is missing")(got.MaxJobSizeProblem) && got.MaxJobSizes.Equal(pkgmodel.MaxJobSizes{})
+	return pauseUnknown("is missing")(got.PauseProblem) && maxUnknown("is missing")(got.MaxJobSizeProblem) && got.MaxJobSizes.Equal(pkgmodel.MaxJobSizes{})
 }
 
 // none is whether there is no problem.
 func none(err error) bool { return err == nil }
 
-// says is whether the problem has every one of texts.
-func says(texts ...string) func(error) bool {
+// pausedByTheCustomer is whether the problem is a pause the customer asked for.
+func pausedByTheCustomer(err error) bool {
+	var e *ports.PauseError
+	return errors.As(err, &e) && e.Err == nil && strings.Contains(e.Error(), "paused by the customer (")
+}
+
+// pauseUnknown is whether the problem is that the worker cannot tell whether it
+// is paused, for a reason that says why.
+func pauseUnknown(why string) func(error) bool {
 	return func(err error) bool {
-		if err == nil {
-			return false
-		}
-		for _, text := range texts {
-			if !strings.Contains(err.Error(), text) {
-				return false
-			}
-		}
-		return true
+		var e *ports.PauseError
+		return errors.As(err, &e) && e.Err != nil && strings.Contains(e.Err.Error(), why) &&
+			strings.Contains(e.Error(), "the worker cannot tell whether its customer paused it")
+	}
+}
+
+// maxUnknown is whether the problem is that the worker cannot tell the maximum
+// Job size, for a reason that says why.
+func maxUnknown(why string) func(error) bool {
+	return func(err error) bool {
+		var e *ports.MaxJobSizeError
+		return errors.As(err, &e) && e.Err != nil && strings.Contains(e.Err.Error(), why) &&
+			strings.Contains(e.Error(), "the worker cannot tell the maximum Job size")
 	}
 }
 

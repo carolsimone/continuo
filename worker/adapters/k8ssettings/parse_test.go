@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
@@ -93,13 +94,16 @@ func TestCurrentReturnsTheSettingsOfOneVersion(t *testing.T) {
 			w.read(running)
 		}
 	}()
+	deadline := time.After(30 * time.Second)
 	for {
 		got := w.Current()
 		require.NoError(t, got.MaxJobSizeProblem)
-		require.Equal(t, got.Pause != nil, got.MaxJobSizes.Default.MemoryBytes == 64<<30, "the pause and the maximum are of two versions: %+v", got)
+		require.Equal(t, got.PauseProblem != nil, got.MaxJobSizes.Default.MemoryBytes == 64<<30, "the pause and the maximum are of two versions: %+v", got)
 		select {
 		case <-done:
 			return
+		case <-deadline:
+			t.Fatal("the changes of the ConfigMap never ended")
 		default:
 		}
 	}
