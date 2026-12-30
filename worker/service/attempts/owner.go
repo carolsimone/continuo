@@ -5,13 +5,14 @@
 // what the worker holds of an attempt and starts nothing), follows each Job
 // from the watch's copy, reading it live before a step that cannot be
 // undone, tells what it knows of each attempt as it happens (when its Job was
-// created, its pod, the machine the pod runs on and since when, when its main
-// container started, and what the telemetry process in that container tells:
-// when the node's code started and its runtime exited), ends an attempt that
-// cannot start or one of whose time limits passed (its wait for a machine, its
-// start, its deadline), and once an attempt ended delivers its
-// log, seals its exit record on the Job, with what its node telemetry adds up
-// to, and sends it until execution-controller answers that it stored it. A
+// created and the memory limit of its main container, its pod, the machine the
+// pod runs on and since when, when its main container started, and what the
+// telemetry process in that container tells: when the node's code started and
+// its runtime exited), ends an attempt that cannot start or one of whose time
+// limits passed (its wait for a machine, its start, its deadline), and once an
+// attempt ended delivers its log, seals its exit record on the Job, with what
+// its node telemetry adds up to, and sends it until execution-controller answers
+// that it stored it. A
 // stored record's Job is deleted after the debugging window. It lists every
 // attempt it holds in a snapshot (Snapshot) and keeps the worker's "done up to"
 // (attempt.Ledger). What it must remember lives on the Jobs, so a restarted

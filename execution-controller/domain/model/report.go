@@ -14,10 +14,10 @@ import (
 // accepted and waits for Job capacity or its Job, running once its main container
 // started, succeeded, failed or stopped once it ended and no pod of it can run
 // again; stopped is an attempt that was asked to stop and did not succeed
-// first, and carries no failure. Telemetry is the attempt's moments and where its
-// pod runs, and NodeTelemetry what the rest of its node telemetry adds up to, nil
-// until the attempt ended.
-// A report is cumulative, so the last one stands for all before it.
+// first, and carries no failure. Telemetry is the attempt's moments, where its pod
+// runs and how much memory it may use, and NodeTelemetry what the rest of its node
+// telemetry adds up to, nil until the attempt ended. A report is cumulative, so the
+// last one stands for all before it.
 type Report struct {
 	Status           pkgmodel.AttemptStatus
 	QueuedAt         *time.Time

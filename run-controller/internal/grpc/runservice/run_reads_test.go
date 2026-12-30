@@ -184,9 +184,9 @@ func TestListRunAttempts_MapsEveryField(t *testing.T) {
 }
 
 // Every attempt comes with its stages, worked out at the time it is read, the
-// moments they come from, where its pod ran, what its main container used and its
-// queries added up. A number that was not measured is unset, never 0. An attempt
-// that was refused has none of it.
+// moments they come from, where its pod ran, what its main container used and might
+// use, and its queries added up. A number that was not measured is unset, never 0.
+// An attempt that was refused has none of it.
 func TestListRunAttempts_CarriesWhereTheTimeOfEachAttemptWent(t *testing.T) {
 	after := func(ms int) *time.Time { return ptr(base.Add(time.Duration(ms) * time.Millisecond)) }
 	stamp := func(ms int) *timestamppb.Timestamp { return timestamppb.New(*after(ms)) }

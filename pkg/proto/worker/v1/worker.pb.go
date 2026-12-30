@@ -2545,8 +2545,8 @@ type Progress struct {
 	// True for the progress of an attempt in the worker's snapshot: the worker
 	// holds the attempt's Job, or its sealed exit record.
 	Snapshot bool `protobuf:"varint,5,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
-	// The attempt's moments and where its pod runs, as far as the worker knows
-	// them.
+	// The attempt's moments, where its pod runs and how much memory it may use, as
+	// far as the worker knows them.
 	Telemetry     *AttemptTelemetry `protobuf:"bytes,6,opt,name=telemetry,proto3" json:"telemetry,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3195,9 +3195,10 @@ type Exit struct {
 	// True once that copy is complete in the bucket; false while the worker
 	// still holds some of it in a log backup, or lost some of it.
 	CustomerLogComplete bool `protobuf:"varint,17,opt,name=customer_log_complete,json=customerLogComplete,proto3" json:"customer_log_complete,omitempty"`
-	// The attempt's moments and where its pod ran, once more: a Progress that told
-	// it may be lost, while the record is sent until it is stored. code_started_at
-	// is unset when node_telemetry does not say how the runtime's time splits up.
+	// The attempt's moments, where its pod ran and how much memory it might use,
+	// once more: a Progress that told it may be lost, while the record is sent until
+	// it is stored. code_started_at is unset when node_telemetry does not say how
+	// the runtime's time splits up.
 	// The sealed record holds the moments on the worker's own clock, with that
 	// clock's offset, and its digest is of those: each time the record is sent they
 	// are turned into server time by that offset, or by the one of now when none

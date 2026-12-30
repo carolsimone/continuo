@@ -35,11 +35,12 @@ import (
 // and runs them again when execution-controller asks (RunChecks); and every
 // Progress of an attempt the worker follows, and its Exit once more, carries
 // what the worker saw of the attempt in Kubernetes (AttemptTelemetry: when its
-// Job was created and when its pod had a machine, and the names of the pod and
-// the machine), its moments in continuo's server time, which the worker works
-// out with a clock offset that leaves the network's delay out: each heartbeat
-// of execution-controller answers the worker's last Hello or Heartbeat with
-// the times that takes, the first of them in Welcome; and the main container of
+// Job was created and when its pod had a machine, the names of the pod and the
+// machine, and the memory limit of its main container, which a worker of an
+// earlier build leaves out), its moments in continuo's server time, which the
+// worker works out with a clock offset that leaves the network's delay out: each
+// heartbeat of execution-controller answers the worker's last Hello or Heartbeat
+// with the times that takes, the first of them in Welcome; and the main container of
 // each Job of kind task runs mask's telemetry process, which sends to the
 // worker's telemetry port: the moments it tells (when the main container and
 // the node's code started, and when the runtime exited) go with the ones the

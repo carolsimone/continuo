@@ -211,7 +211,8 @@ func toAttemptsPayload(resp *runv1.ListRunAttemptsResponse) attemptsPayload {
 }
 
 // humanAttempts writes one line per attempt to w, and under it where its time
-// went, what its main container used, its queries added up and where its pod ran.
+// went, what its main container used and might use, its queries added up and where
+// its pod ran.
 func humanAttempts(w io.Writer, p attemptsPayload) error {
 	if _, err := fmt.Fprintf(w, "%d of %d attempts\n", len(p.Attempts), p.TotalCount); err != nil {
 		return err

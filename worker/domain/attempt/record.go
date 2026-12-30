@@ -62,10 +62,11 @@ type Record struct {
 	// stage-in step reported on, then each output but an optional one the
 	// containers did not write.
 	Files []FileEnd
-	// Telemetry is the attempt's moments, on the worker's clock, and where its
-	// pod ran, and NodeTelemetry what the rest of its node telemetry adds up to.
-	// ClockOffset is how far that clock was off when the worker sealed the record:
-	// a worker that restarts on another machine has another clock.
+	// Telemetry is the attempt's moments, on the worker's clock, where its pod
+	// ran and how much memory it might use, and NodeTelemetry what the rest of
+	// its node telemetry adds up to. ClockOffset is how far that clock was off
+	// when the worker sealed the record: a worker that restarts on another
+	// machine has another clock.
 	Telemetry     Telemetry
 	NodeTelemetry pkgmodel.NodeTelemetry
 	ClockOffset   clock.Reading
