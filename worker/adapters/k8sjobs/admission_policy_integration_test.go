@@ -251,6 +251,14 @@ func TestTheAdmissionPolicyAdmitsEveryJobTheWorkerBuilds(t *testing.T) {
 		job := k8sjobs.JobOf(settings, readGoldenRecipe(t, name), goldenAttempt, goldenIntent, goldenNow)
 		assert.NoError(t, dryRun(f.worker, job), "the Job of the golden recipe %s", name)
 	}
+	for name, job := range goldenCheckJobs(settings) {
+		assert.NoError(t, dryRun(f.worker, job), "the check Job %s", name)
+	}
+}
+
+// goldenCheckJobs are the check Jobs of the worker's start-up checks, by name: the
+// images check's and every one of the warehouse check of the golden logins.
+func goldenCheckJobs(settings k8sjobs.Settings) map[string]*batchv1.Job {
 	plan := checks.PlanWarehouse(checks.Warehouse{Engine: "postgres", WorkerID: "worker", Images: goldenImages},
 		checks.Logins(goldenSecretRoles))
 	checkJobs := map[string]*batchv1.Job{
@@ -264,31 +272,33 @@ func TestTheAdmissionPolicyAdmitsEveryJobTheWorkerBuilds(t *testing.T) {
 				fmt.Sprintf("worker-check-login-%d-%t", i, read), goldenNow)
 		}
 	}
-	for name, job := range checkJobs {
-		assert.NoError(t, dryRun(f.worker, job), "the check Job %s", name)
-	}
+	return checkJobs
 }
 
 // Kubernetes gives a container that names a limit and no request a request equal
 // to the limit, so the pod of each Job is read back as the API server keeps it:
-// a dependents drop asks for no CPU and no memory in any container, so it never
-// waits for room, and every container of every other Job asks for some. Every pod
-// has a memory limit in each container and is of the class Burstable, which a
-// quota's NotBestEffort scope counts.
-func TestADependentsDropAsksKubernetesForNoRoomAndEveryOtherJobForSome(t *testing.T) {
+// a dependents drop and the worker's check Jobs ask for no CPU and no memory in
+// any container, so they never wait for room, and every container of every other
+// Job asks for some. Every pod has a memory limit in each container and is of the
+// class Burstable, which a quota's NotBestEffort scope counts.
+func TestADependentsDropAndACheckJobAskKubernetesForNoRoomAndEveryOtherJobForSome(t *testing.T) {
 	f := newPolicyFixture(t)
 	settings := goldenSettingsIn(t, f.ns)
+	jobs := goldenCheckJobs(settings)
+	asksForRoom := map[string]bool{}
 	for _, name := range goldenCases(t) {
-		job := k8sjobs.JobOf(settings, readGoldenRecipe(t, name), goldenAttempt, goldenIntent, goldenNow)
+		jobs[name] = k8sjobs.JobOf(settings, readGoldenRecipe(t, name), goldenAttempt, goldenIntent, goldenNow)
+		asksForRoom[name] = name != "dependents-drop"
+	}
+	for name, job := range jobs {
 		pod, err := f.admin.CoreV1().Pods(f.ns).Create(context.Background(),
 			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: job.Spec.Template.Labels}, Spec: job.Spec.Template.Spec},
 			metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
 		require.NoError(t, err, name)
 		assert.Equal(t, corev1.PodQOSBurstable, pod.Status.QOSClass, name)
 		for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
-			asksForRoom := name != "dependents-drop"
-			assert.Equal(t, asksForRoom, !c.Resources.Requests.Cpu().IsZero(), "%s: %s requests %s of CPU", name, c.Name, c.Resources.Requests.Cpu())
-			assert.Equal(t, asksForRoom, !c.Resources.Requests.Memory().IsZero(), "%s: %s requests %s of memory", name, c.Name, c.Resources.Requests.Memory())
+			assert.Equal(t, asksForRoom[name], !c.Resources.Requests.Cpu().IsZero(), "%s: %s requests %s of CPU", name, c.Name, c.Resources.Requests.Cpu())
+			assert.Equal(t, asksForRoom[name], !c.Resources.Requests.Memory().IsZero(), "%s: %s requests %s of memory", name, c.Name, c.Resources.Requests.Memory())
 			assert.False(t, c.Resources.Limits.Memory().IsZero(), "%s: %s has a memory limit", name, c.Name)
 		}
 	}

@@ -390,7 +390,7 @@ The Job itself has a deadline too, the machine timeout plus the pod's deadline (
 No attempt outlives it, also while the worker is offline.
 The 60 seconds are the 30 seconds Kubernetes gives a pod to stop and 30 more (`Config.DeadlineGrace`).
 A pod whose machine cannot mount one of its volumes, such as a Secret that does not exist, passes its own deadline unnoticed while the kubelet waits for the volume; the start timeout, which is shorter, ends that attempt.
-Kubernetes' reason is the message of the pod's `PodScheduled` condition, or its reason when it holds no message; a Job with no pod says that a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one.
+Kubernetes' reason is the message of the pod's `PodScheduled` condition, or its reason when it holds no message; a Job with no pod says that a missing Job ServiceAccount, a ResourceQuota, a LimitRange or an admission policy keeps Kubernetes from creating one.
 What an earlier read showed stands (`attempt.Reached`): once a read showed the pod's machine, or a container started, a later read with no pod left does not count as no machine or no start.
 A worker restarted after Kubernetes deleted the pod at the Job's own deadline has not seen either.
 A pod that has a machine while nothing says since when is judged by the Job's deadline alone, until a read says so.
@@ -859,7 +859,7 @@ Five checks are start-up checks, each a word of the `worker_check` vocabulary:
 A check Job (`checks.ImagesJob`, `checks.WarehousePlan`, `checks.NetworkJob`) is the worker's own, built from its settings, never from a recipe continuo's side sent, so the worker's rules and the policy file, which judge what continuo's side asks, do not judge it.
 It runs the pod every Job of the worker runs, without the pod token (`podSpec`: the Job ServiceAccount with no token for the Kubernetes API, the Restricted settings, each container with a secret role under the `mask` its `mask-setup` step copies, with its Secret mounted where `mask` reads it), carries `continuo.dev/worker-check=<WORKER_ID>`, `continuo.dev/job-network=<WORKER_ID>` (the label the Job network policy selects, as it selects the pod of every Job of the worker, and the bundled Postgres's network policy and the worker's file and telemetry ports admit, so the check runs under the very policy every Job runs under) and `app=dbt-job`, and never the worker's own label, so the attempt owner and the watch of the worker's Jobs never see it.
 Each container leaves the end of what it printed, masked, as its termination message when it fails, which the worker reads from the pod, so it reads no log.
-A check Job whose pod has started no container within 2 minutes (`checks.JobStartTimeout`, naming the pod's scheduling condition, or that Kubernetes created no pod, which a ResourceQuota or an admission policy may refuse), or has not ended within 3 (`checks.JobDeadline`), fails its check, naming why.
+A check Job whose pod has started no container within 2 minutes (`checks.JobStartTimeout`, naming the pod's scheduling condition, or that Kubernetes created no pod, which a ResourceQuota, a LimitRange or an admission policy may refuse), or has not ended within 3 (`checks.JobDeadline`), fails its check, naming why.
 At most 8 check Jobs run at once; the worker reads each one's pods every 3 seconds, with one request, and deletes the Job in the foreground once read.
 At start-up the worker deletes every check Job a worker that stopped left.
 

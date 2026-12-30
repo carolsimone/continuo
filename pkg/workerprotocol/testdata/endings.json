@@ -168,8 +168,8 @@
       "job": {"present": true},
       "pods": [],
       "waited_seconds": 3600,
-      "ending": "machine_timeout", "platform_text": "no machine for 60 minutes: the Job has no pod: a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one", "failure_reason": "machine_timeout",
-      "message": "no machine for 60 minutes: the Job has no pod: a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one"
+      "ending": "machine_timeout", "platform_text": "no machine for 60 minutes: the Job has no pod: a missing Job ServiceAccount, a ResourceQuota, a LimitRange or an admission policy keeps Kubernetes from creating one", "failure_reason": "machine_timeout",
+      "message": "no machine for 60 minutes: the Job has no pod: a missing Job ServiceAccount, a ResourceQuota, a LimitRange or an admission policy keeps Kubernetes from creating one"
     },
     {
       "name": "a pod that waited for its machine starts no container within the start timeout",

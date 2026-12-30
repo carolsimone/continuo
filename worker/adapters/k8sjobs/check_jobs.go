@@ -223,10 +223,10 @@ func anyStarted(pod *corev1.Pod) bool {
 
 // podReason is why pod has not started, as its condition PodScheduled says
 // (": Unschedulable: 0/3 nodes are available ..."), or that Kubernetes
-// created no pod: a ResourceQuota or an admission policy may refuse it.
+// created no pod: a ResourceQuota, a LimitRange or an admission policy may refuse it.
 func podReason(pod *corev1.Pod) string {
 	if pod == nil {
-		return ": Kubernetes created no pod for it (a ResourceQuota or an admission policy may refuse it)"
+		return ": Kubernetes created no pod for it (a ResourceQuota, a LimitRange or an admission policy may refuse it)"
 	}
 	if c, scheduled := podScheduled(pod); !scheduled && c.Reason != "" {
 		return ": " + c.Reason + ": " + c.Message

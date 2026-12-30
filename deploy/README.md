@@ -523,7 +523,7 @@ compile Job of project sales was killed at its memory limit of 2Gi; an admin can
 raise it (worker.projectJobSizes)`. The limit of continuo's own steps in a Job is
 fixed, so the message of such a step names no setting.
 
-### Quotas in the namespace of the Jobs
+### Quotas and limit ranges in the namespace of the Jobs
 
 - **A ResourceQuota that limits `limits.cpu`** makes Kubernetes refuse every pod
   with a container that has no CPU limit, so no Job starts. Give every Job one
@@ -535,6 +535,10 @@ fixed, so the message of such a step names no setting.
 - **A ResourceQuota with the scope `NotBestEffort`** counts the pods of the Jobs,
   and one with the scope `BestEffort` does not: every pod has requests or a
   memory limit.
+- **A LimitRange with a `min` or a `maxLimitRequestRatio`** makes Kubernetes
+  refuse a container that requests zero, so the worker's own checks fail, naming
+  the LimitRange as a possible cause, and the worker takes no work. Remove both
+  from the namespace of the Jobs.
 
 ## Outbound traffic
 

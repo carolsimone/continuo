@@ -97,7 +97,7 @@ func ranPastDeadline(what string, deadline time.Duration) Judged {
 }
 
 // noPodReason says what keeps Kubernetes from creating the pod of a Job.
-const noPodReason = "a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one"
+const noPodReason = "a missing Job ServiceAccount, a ResourceQuota, a LimitRange or an admission policy keeps Kubernetes from creating one"
 
 // noMachineReason says why the attempt's pod has no machine: Kubernetes' own
 // reason, when it gave one.
