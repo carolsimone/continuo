@@ -60,6 +60,9 @@ type JobSpec struct {
 	// Asked is the memory and the CPU the node's contract asks for its Jobs; a
 	// field it does not ask for is 0.
 	Asked pkgmodel.JobAmounts
+	// MemoryKills is how many earlier attempts of the task, in the run, were
+	// killed at their memory limit.
+	MemoryKills int32
 	// ContentHash is the node's content hash; a python node's pod receives it
 	// as CONTENT_HASH. Empty when the dispatch carries none.
 	ContentHash string

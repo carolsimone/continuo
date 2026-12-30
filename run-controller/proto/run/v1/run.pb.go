@@ -397,6 +397,7 @@ type TaskAttempt struct {
 	// telemetry is what the attempt's node telemetry tells; unset on an attempt
 	// run-controller refused, which was never dispatched.
 	Telemetry     *AttemptTelemetry `protobuf:"bytes,17,opt,name=telemetry,proto3" json:"telemetry,omitempty"`
+	ProjectName   string            `protobuf:"bytes,18,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"` // the project of the attempt's task
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -548,6 +549,13 @@ func (x *TaskAttempt) GetTelemetry() *AttemptTelemetry {
 		return x.Telemetry
 	}
 	return nil
+}
+
+func (x *TaskAttempt) GetProjectName() string {
+	if x != nil {
+		return x.ProjectName
+	}
+	return ""
 }
 
 // AttemptTelemetry is what the node telemetry of one attempt tells: its stages,
@@ -6603,7 +6611,7 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\rwaiting_since\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\fwaitingSince\x12\x1c\n" +
 	"\toperation\x18\x10 \x01(\tR\toperation\x12\x1f\n" +
 	"\vplan_reason\x18\x11 \x01(\tR\n" +
-	"planReason\"\xea\x05\n" +
+	"planReason\"\x8d\x06\n" +
 	"\vTaskAttempt\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x18\n" +
 	"\aattempt\x18\x02 \x01(\x05R\aattempt\x12\x19\n" +
@@ -6625,7 +6633,8 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"log_s3_key\x18\x0e \x01(\tR\blogS3Key\x12&\n" +
 	"\x0frun_results_uri\x18\x0f \x01(\tR\rrunResultsUri\x12J\n" +
 	"\x10dependents_check\x18\x10 \x01(\v2\x1f.run.v1.DependentsCheckFindingsR\x0fdependentsCheck\x126\n" +
-	"\ttelemetry\x18\x11 \x01(\v2\x18.run.v1.AttemptTelemetryR\ttelemetry\"\xbb\a\n" +
+	"\ttelemetry\x18\x11 \x01(\v2\x18.run.v1.AttemptTelemetryR\ttelemetry\x12!\n" +
+	"\fproject_name\x18\x12 \x01(\tR\vprojectName\"\xbb\a\n" +
 	"\x10AttemptTelemetry\x12,\n" +
 	"\x06stages\x18\x01 \x03(\v2\x14.run.v1.AttemptStageR\x06stages\x12-\n" +
 	"\x12whole_milliseconds\x18\x02 \x01(\x03R\x11wholeMilliseconds\x12>\n" +

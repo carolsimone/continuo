@@ -36,6 +36,9 @@ type TaskDispatch struct {
 	// Asked is the memory and the CPU the node's contract asks for its Jobs; a
 	// field it does not ask for is 0.
 	Asked pkgmodel.JobAmounts
+	// MemoryKills is how many earlier attempts of the task, in the run, were
+	// killed at their memory limit.
+	MemoryKills int32
 	// DependentsCheck is the check a seed's pod runs against the warehouse
 	// before the load that creates its table again; nil for every other task.
 	DependentsCheck *seedreload.DependentsCheck
@@ -59,7 +62,7 @@ func (d TaskDispatch) Command() command.DeployTask {
 		TenantID: d.TenantID, TaskID: d.TaskID.String(), RunID: d.RunID.String(), ScheduleName: d.ScheduleName,
 		ProjectName: d.ProjectName, SchemaName: d.SchemaName, TableName: d.TableName, JobName: d.JobName,
 		NodeType: d.NodeType, ImageTag: d.ImageTag, ImageDigest: d.ImageDigest, SecretRef: d.SecretRef, Attempt: d.Attempt,
-		Operation: d.Operation, TimeoutSeconds: d.TimeoutSeconds, Asked: d.Asked, ContentHash: d.ContentHash,
+		Operation: d.Operation, TimeoutSeconds: d.TimeoutSeconds, Asked: d.Asked, MemoryKills: d.MemoryKills, ContentHash: d.ContentHash,
 		DependentsCheck: d.DependentsCheck, OverridesFullRefreshSetting: d.OverridesFullRefreshSetting,
 		ReleaseID: d.ReleaseID, TaskReadyAt: d.TaskReadyAt, DispatchedAt: d.DispatchedAt,
 	}

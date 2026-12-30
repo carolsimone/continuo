@@ -117,6 +117,13 @@ const (
 	// annotationMemoryAsked is "true" on a Job whose node asks for its memory
 	// itself (recipe.Job.Asked), so a restarted worker still says who can raise it.
 	annotationMemoryAsked = "continuo-worker/memory-asked"
+	// annotationMemoryRaised is "true" on a Job whose memory the worker raised for
+	// the memory kills before its attempt, and annotationAtMaximum on a task's Job
+	// whose memory limit is its project's maximum Job size or above it. The Job
+	// keeps both as they were when it was created, so a worker that restarted, or
+	// whose maximum an admin changed since, still names the right cause.
+	annotationMemoryRaised = "continuo-worker/memory-raised"
+	annotationAtMaximum    = "continuo-worker/at-max-job-size"
 )
 
 // withProject adds the note of the project r names to annotations, and
@@ -163,7 +170,7 @@ const podTokenLifetime = time.Hour
 // token and the address of the worker's telemetry port in the main container of
 // a task's Job (withPodToken, withTelemetryProcess), and each
 // container with the security context of its profile and the CPU and memory of
-// its size (withSizes). A recipe with inputs gets
+// its size, raised for the memory kills before the attempt (withSizes). A recipe with inputs gets
 // the stage-in step right after its mask-setup step or first (stageInPlace);
 // one with outputs, which no task's recipe has, runs every container of its own
 // as an init container and gets the stage-out step as the pod's main container,
@@ -194,8 +201,11 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.
 	if r.Job.SizeGroup != "" {
 		annotations[annotationSizeGroup] = string(r.Job.SizeGroup)
 	}
-	if jobsize.KeyOf(r.Job).MemoryAsked {
-		annotations[annotationMemoryAsked] = "true"
+	key := s.Sizes.KeyOf(r.Job)
+	for note, holds := range map[string]bool{annotationMemoryAsked: key.MemoryAsked, annotationMemoryRaised: key.MemoryRaised, annotationAtMaximum: key.AtMaximum} {
+		if holds {
+			annotations[note] = "true"
+		}
 	}
 	if len(r.Inputs) > 0 {
 		annotations[annotationInputs] = encodeInputs(r.Inputs)

@@ -142,7 +142,7 @@ func (r *nodeRunRepository) List(
 			"error", err)
 		return nil, fmt.Errorf("failed to list node runs: %w", err)
 	}
-	out, err := toNodeRuns(rows)
+	out, err := toNodeRuns(rows, projectName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list node runs: %w", err)
 	}
@@ -173,9 +173,9 @@ type nodeRunRow struct {
 	attemptReadRow
 }
 
-// toNodeRuns maps the scanned rows, in which the rows of one task follow each
-// other in attempt order, to one NodeRun per task.
-func toNodeRuns(rows []nodeRunRow) ([]*projection.NodeRun, error) {
+// toNodeRuns maps the scanned rows of a node of the project projectName, in which the
+// rows of one task follow each other in attempt order, to one NodeRun per task.
+func toNodeRuns(rows []nodeRunRow, projectName string) ([]*projection.NodeRun, error) {
 	out := []*projection.NodeRun{}
 	for _, row := range rows {
 		if len(out) == 0 || out[len(out)-1].TaskID != row.TaskID {
@@ -184,7 +184,7 @@ func toNodeRuns(rows []nodeRunRow) ([]*projection.NodeRun, error) {
 		if row.Attempt == nil {
 			continue
 		}
-		attempt, err := row.taskAttempt(row.TaskID, row.Refused)
+		attempt, err := row.taskAttempt(row.TaskID, projectName, row.Refused)
 		if err != nil {
 			return nil, err
 		}

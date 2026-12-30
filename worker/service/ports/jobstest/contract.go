@@ -23,6 +23,9 @@ import (
 // every Job a test creates or holds in it: 1 GiB.
 const MemoryLimitBytes = int64(1) << 30
 
+// NoMaximum is the maximum Job size of a project that has none.
+var NoMaximum model.JobAmounts
+
 // Cluster is a ports.Jobs whose watch runs, with the ways a test changes what
 // Kubernetes holds of a Job, as the Job controller and the kubelet would. The
 // main container of each of its Jobs may use MemoryLimitBytes of memory.
@@ -73,9 +76,9 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		ready := time.Date(2026, 12, 26, 9, 0, 0, 123_000_000, time.UTC)
 		task := protocol.TaskAttempt{Tenant: "acme", Project: "sales", Schema: "analytics", Table: "fct_orders", Schedule: "daily", Run: "r-1", Task: "t-1",
 			Number: 2, Release: "rel-7", TaskReadyAt: ready, DispatchedAt: ready.Add(1500 * time.Millisecond)}
-		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"), &task)
+		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"), &task, NoMaximum)
 		require.NoError(t, err)
-		_, _, err = c.Create(ctx, "a-2", 2, recipeOf("job-2"), nil)
+		_, _, err = c.Create(ctx, "a-2", 2, recipeOf("job-2"), nil, NoMaximum)
 		require.NoError(t, err)
 
 		listed, err := c.List(ctx)
@@ -95,7 +98,7 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		none.Job.Project, none.Job.SizeGroup = "", ""
 		asked.Job.Project, asked.Job.SizeGroup, asked.Job.Asked = "sales", model.SizeGroupDbt, model.JobAmounts{MemoryBytes: 2 << 30}
 		for i, r := range []recipe.Recipe{compile, none, asked} {
-			_, _, err := c.Create(ctx, fmt.Sprintf("a-%d", i), uint64(i+1), r, nil)
+			_, _, err := c.Create(ctx, fmt.Sprintf("a-%d", i), uint64(i+1), r, nil, NoMaximum)
 			require.NoError(t, err)
 		}
 
@@ -119,7 +122,7 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		for i, r := range []recipe.Recipe{recipeOf("job-1"), stagesOut} {
 			att := fmt.Sprintf("a-%d", i)
 			for _, sentAgain := range []bool{false, true} {
-				held, adopted, err := c.Create(ctx, att, uint64(i+1), r, nil)
+				held, adopted, err := c.Create(ctx, att, uint64(i+1), r, nil, NoMaximum)
 				require.NoError(t, err)
 				assert.Equal(t, sentAgain, adopted)
 				assert.Equal(t, MemoryLimitBytes, held.MemoryLimitBytes, "%s, adopted %t", r.Job.Name, adopted)
@@ -137,6 +140,49 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		assert.Equal(t, map[string]int64{"job-1": MemoryLimitBytes, "job-2": MemoryLimitBytes}, limits, "a worker that restarted knows the limit of a Job it finds")
 	})
 
+	t.Run("a Job that follows a memory kill has twice the memory, up to the maximum, and lists so", func(t *testing.T) {
+		c := newCluster(t)
+		want := map[string]int64{}
+		wantKey := map[string]jobsize.Key{}
+		for i, k := range []struct {
+			name      string
+			kills     int32
+			most      int64
+			limit     int64
+			raised    bool
+			atMaximum bool
+		}{
+			{"job-1", 0, 8 * MemoryLimitBytes, MemoryLimitBytes, false, false},
+			{"job-2", 1, 8 * MemoryLimitBytes, 2 * MemoryLimitBytes, true, false},
+			{"job-3", 2, 2 * MemoryLimitBytes, 2 * MemoryLimitBytes, true, true},
+		} {
+			r := recipeOf(k.name)
+			r.Job.MemoryKills = k.kills
+			want[k.name] = k.limit
+			wantKey[k.name] = jobsize.Key{Project: r.Job.Project, Group: r.Job.SizeGroup, MemoryRaised: k.raised, AtMaximum: k.atMaximum}
+			held, _, err := c.Create(ctx, fmt.Sprintf("a-%d", i), uint64(i+1), r, nil, model.JobAmounts{MemoryBytes: k.most})
+			require.NoError(t, err)
+			assert.Equal(t, k.limit, held.MemoryLimitBytes, k.name)
+			assert.Equal(t, wantKey[k.name], held.SizeKey, k.name)
+			// The Job keeps what it was created with, whatever the maximum is by the
+			// time the Run is sent again.
+			held, adopted, err := c.Create(ctx, fmt.Sprintf("a-%d", i), uint64(i+1), r, nil, model.JobAmounts{MemoryBytes: 64 * MemoryLimitBytes})
+			require.NoError(t, err)
+			assert.True(t, adopted, k.name)
+			assert.Equal(t, wantKey[k.name], held.SizeKey, k.name)
+		}
+
+		listed, err := c.List(ctx)
+
+		require.NoError(t, err)
+		limits, keys := map[string]int64{}, map[string]jobsize.Key{}
+		for _, j := range listed {
+			limits[j.Name], keys[j.Name] = j.MemoryLimitBytes, j.SizeKey
+		}
+		assert.Equal(t, want, limits)
+		assert.Equal(t, wantKey, keys, "a worker that restarted knows whether the Job is at its project's maximum")
+	})
+
 	t.Run("a Job the watch's copy does not hold reads live", func(t *testing.T) {
 		c := newCluster(t)
 		c.HoldUnwatched(t, "job-x")
@@ -151,7 +197,7 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 
 	t.Run("a deleted Job reads deleting or gone live at once and from the watch's copy once it arrived", func(t *testing.T) {
 		c := newCluster(t)
-		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"), nil)
+		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"), nil, NoMaximum)
 		require.NoError(t, err)
 		ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return o.JobPresent })
 		require.NoError(t, c.Delete(ctx, "job-1"))
@@ -164,7 +210,7 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 
 	t.Run("a pod has its machine since the watch showed it", func(t *testing.T) {
 		c := newCluster(t)
-		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"), nil)
+		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"), nil, NoMaximum)
 		require.NoError(t, err)
 		c.AddPod(t, "job-1")
 		waiting := ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return len(o.Pods) == 1 })
@@ -196,7 +242,7 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 	t.Run("a change shows live at once and from the watch's copy once it arrived", func(t *testing.T) {
 		c := newCluster(t)
 		r := recipeOf("job-1")
-		_, adopted, err := c.Create(ctx, "a-1", 1, r, nil)
+		_, adopted, err := c.Create(ctx, "a-1", 1, r, nil, NoMaximum)
 		require.NoError(t, err)
 		require.False(t, adopted)
 		live, err := c.ObserveLive(ctx, "job-1")

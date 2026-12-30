@@ -51,6 +51,10 @@ type DeployTask struct {
 	// each of which the worker puts in the place of the one of the Job's size
 	// group; a field it does not ask for is 0.
 	Asked pkgmodel.JobAmounts
+	// MemoryKills is how many earlier attempts of the task, in the run, were
+	// killed at their memory limit; the worker gives this one twice the memory
+	// for each.
+	MemoryKills int32
 	// ContentHash is the node's content hash as the release recorded it; a
 	// python node's pod receives it as CONTENT_HASH to check its image
 	// against. Empty when the dispatch carries none.
@@ -222,6 +226,7 @@ func (c DeployTask) ToJobSpec() deploy.JobSpec {
 		Attempt:         c.Attempt,
 		TimeoutSeconds:  c.TimeoutSeconds,
 		Asked:           c.Asked,
+		MemoryKills:     c.MemoryKills,
 		ContentHash:     c.ContentHash,
 		DependentsCheck: c.DependentsCheck,
 

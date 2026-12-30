@@ -286,8 +286,9 @@ const (
 // may have marked the Job's deadline a moment after); a deadline, the pod's own
 // or the Job's; a container killed for its memory (killedForMemory), whose text
 // names the Job by what its size was looked up by and the limit
-// (jobsize.Key.KilledText), or is the pod's for a container with no limit; the
-// pod evicted; the exit of the container that decides the attempt (the main
+// (jobsize.Key.KilledText), or is the pod's for a container with no limit, and
+// whose word says whether it was one of continuo's own steps or a task's Job that
+// can get no more memory (jobsize.Key.KilledEnding); the pod evicted; the exit of the container that decides the attempt (the main
 // container once it terminated, else the first init container that failed:
 // killed_by_signal for a signal's exit code, none otherwise); the Job's success;
 // a Job gone that the worker did not delete (vanished, with the pod's text, else
@@ -310,7 +311,7 @@ func (o Observation) Ending(judged *Judged, key jobsize.Key) (pkgmodel.WorkerEnd
 	}
 	deciding := o.decidingContainer()
 	if killed := o.killedForMemory(deciding); killed != nil {
-		return pkgmodel.WorkerEndingOutOfMemory, cmp.Or(key.KilledText(killed.Name, killed.MemoryLimit), podText)
+		return key.KilledEnding(killed.Name), cmp.Or(key.KilledText(killed.Name, killed.MemoryLimit), podText)
 	}
 	for _, p := range o.Pods {
 		if p.Reason == reasonEvicted {

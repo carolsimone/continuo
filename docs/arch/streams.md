@@ -327,12 +327,12 @@ The vocabularies that carry a failure or the status of an attempt are:
 - **`failure_reason`** (`model.FailureReason`) and **`failure_class`**
   (`model.FailureClass`) — how an attempt of a task ended.
   A `failure_reason`
-  says why an attempt failed — `exit_code` (`task`); `oom_killed`, `evicted`
+  says why an attempt failed — `exit_code` (`task`); `oom_killed`, `step_oom_killed`, `evicted`
   (`resource`); `node_lost`, `job_missing`, `worker_offline`, `worker_not_ready`,
   `control_plane_unavailable`, `attempt_lost`, `create_failed`,
   `warehouse_unreachable`, `compiled_code_unwritten` (`infra`); `image_pull`, `invalid_image`,
   `missing_config`, `create_container` (`start`); `machine_timeout`, `start_timeout`,
-  `deadline_exceeded` (`timeout`); `dbt_nothing_to_do`, `invalid_node_type`,
+  `deadline_exceeded` (`timeout`); `dbt_nothing_to_do`, `oom_killed_at_maximum`, `invalid_node_type`,
   `malformed_dispatch`, `job_name_collision`, `recipe_refused`, `image_contract_mismatch`,
   `seed_full_refresh_disabled`, `seed_full_refresh_macro_conflict`,
   `seed_full_refresh_kept_table`, `seed_load_macro_conflict`,
@@ -574,7 +574,7 @@ stream:
   It travels as `reason` on the `Leave` message.
 - **`worker_ending`** (`model.WorkerEnding`) — how an attempt the worker ran
   ended, in the plain word its Kubernetes adapter turns Kubernetes' words into:
-  `none`, `killed_by_signal`, `out_of_memory`, `evicted`, `node_lost`,
+  `none`, `killed_by_signal`, `out_of_memory`, `out_of_memory_at_maximum`, `step_out_of_memory`, `evicted`, `node_lost`,
   `vanished`, `launch_failed`, `image_pull_failed`, `invalid_image`,
   `missing_config`, `image_user`, `create_failed`, `machine_timeout`, `start_timeout`,
   `deadline_exceeded`, `name_taken`, `refused` (the worker refused the Run
@@ -1485,7 +1485,7 @@ travels as separate stream fields (`event_id`, `tenant_id`, `occurred_at`,
 `producer` `run-controller`, `schema_version` 1) beside a JSON `payload` of `{run_id,
 task_id, attempt, known_status, schedule_name, node_key, project_name,
 schema_name, table_name, node_type, operation, image_tag, image_digest, secret_ref,
-job_name, timeout_seconds, memory_bytes, cpu_millicores, content_hash, plan_reason, dependents_check,
+job_name, timeout_seconds, memory_bytes, cpu_millicores, memory_kills, content_hash, plan_reason, dependents_check,
 overrides_full_refresh_setting, release_id, task_ready_at, dispatched_at}`
 (`pkg/events.TaskDispatch`, pinned by
 `pkg/events/testdata/task_dispatch_v1.json`, for a seed's load with its
@@ -1535,7 +1535,8 @@ the `attempt_status` vocabulary — `dispatched` until execution-controller
 acknowledged it, then `queued` or `running`; `timeout_seconds` is how long the attempt's container may run once
 its Job has started its pod; `memory_bytes` and `cpu_millicores` are the memory, in
 bytes, and the CPU, in thousandths of a core, the node asks for its Jobs in the
-run's release, each omitted when it asks for none; `content_hash` is the node's content hash in the
+run's release, each omitted when it asks for none; `memory_kills` is how many attempts of the
+task before this one ended `oom_killed`, omitted when none did; `content_hash` is the node's content hash in the
 run's release, omitted when run-controller holds none.
 A python node's pod
 receives it as `CONTENT_HASH`, and a harness that finds its image does not hash

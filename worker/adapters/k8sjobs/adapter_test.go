@@ -2,15 +2,18 @@ package k8sjobs_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"slices"
 	"testing"
 	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
+	"github.com/carolsimone/continuo/worker/domain/jobsize"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
@@ -203,6 +206,29 @@ func TestTheStageInStepRunsRightAfterMaskSetupAndElseFirst(t *testing.T) {
 	r = readGoldenRecipe(t, "seed-build")
 	r.Inputs = nil
 	assert.Equal(t, []string{"mask-setup", "dependents-check", "dbt-job"}, names(r), "no input")
+}
+
+// The pod of an attempt that follows a memory kill requests and may use twice
+// the memory in the recipe's own containers, with the same CPU; continuo's own
+// steps are as in every pod.
+func TestAMemoryKillDoublesTheMemoryOfTheNextJobsOwnContainers(t *testing.T) {
+	settings := goldenSettings(t)
+	settings.Sizes = jobsize.Defaults().UpTo(pkgmodel.JobAmounts{MemoryBytes: 8 << 30})
+	sizes := func(kills int32) map[string]string {
+		r := readGoldenRecipe(t, "seed-dependents-check")
+		r.Job.MemoryKills = kills
+		spec := k8sjobs.JobOf(settings, r, "a-1", 7, goldenNow).Spec.Template.Spec
+		out := map[string]string{}
+		for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
+			out[c.Name] = fmt.Sprintf("cpu %s memory %s of %s", c.Resources.Requests.Cpu(), c.Resources.Requests.Memory(), c.Resources.Limits.Memory())
+		}
+		return out
+	}
+	const step = "cpu 10m memory 32Mi of 256Mi"
+	assert.Equal(t, map[string]string{"mask-setup": step, "stage-in": step,
+		"dependents-check": "cpu 250m memory 256Mi of 1Gi", "dbt-job": "cpu 250m memory 256Mi of 1Gi"}, sizes(0))
+	assert.Equal(t, map[string]string{"mask-setup": step, "stage-in": step,
+		"dependents-check": "cpu 250m memory 512Mi of 2Gi", "dbt-job": "cpu 250m memory 512Mi of 2Gi"}, sizes(1))
 }
 
 // The link of an input a container with a Secret reads names the stamp the

@@ -248,10 +248,13 @@ func (j *Jobs) Changes() <-chan string { return j.changes }
 
 // Create creates the Job r describes, or adopts the Job of its name when that
 // Job carries the worker's label and every label of the recipe and was made
-// for the same attempt; one that does not is ports.ErrNameTaken. The Job it
-// returns has the local time as its creation time when the API answers none.
-func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (ports.HeldJob, bool, error) {
-	job := JobOf(j.settings, r, att, intent, time.Now())
+// for the same attempt; one that does not is ports.ErrNameTaken. most is as far
+// as memory kills raise the Job's memory. The Job it returns has the local time as
+// its creation time when the API answers none.
+func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt, most pkgmodel.JobAmounts) (ports.HeldJob, bool, error) {
+	settings := j.settings
+	settings.Sizes = settings.Sizes.UpTo(most)
+	job := JobOf(settings, r, att, intent, time.Now())
 	if task != nil {
 		job.Annotations[annotationTaskAttempt] = encodeTaskAttempt(*task)
 	}
@@ -545,7 +548,8 @@ func heldJobOf(job *batchv1.Job) ports.HeldJob {
 	h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], Run: job.Labels[recipe.RunLabel], CreatedAt: job.CreationTimestamp.Time,
 		StopOnStartError: a[annotationStopOnStartError] == "true",
 		SizeKey: jobsize.Key{Project: a[annotationProject], Group: pkgmodel.SizeGroup(a[annotationSizeGroup]),
-			MemoryAsked: a[annotationMemoryAsked] == "true"}}
+			MemoryAsked: a[annotationMemoryAsked] == "true", MemoryRaised: a[annotationMemoryRaised] == "true",
+			AtMaximum: a[annotationAtMaximum] == "true"}}
 	if _, main, _ := containersOf(&job.Spec.Template.Spec); main != nil {
 		h.MemoryLimitBytes = main.Resources.Limits.Memory().Value()
 	}

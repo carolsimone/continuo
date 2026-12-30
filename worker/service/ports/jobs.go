@@ -29,8 +29,11 @@ type Jobs interface {
 	// by an earlier Run of the attempt and is adopted (adopted is true, and held
 	// is that Job); one that carries other labels, or was made for another
 	// attempt, is ErrNameTaken. task names the attempt of a task the
-	// Job runs, which Create notes on the Job, nil when it runs none.
-	Create(ctx context.Context, attempt string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (held HeldJob, adopted bool, err error)
+	// Job runs, which Create notes on the Job, nil when it runs none. most is the
+	// maximum Job size of the recipe's project, which memory kills raise the
+	// Job's memory to at most (recipe.Job.MemoryKills); an adopted Job keeps the
+	// size it was created with.
+	Create(ctx context.Context, attempt string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt, most pkgmodel.JobAmounts) (held HeldJob, adopted bool, err error)
 	// Adopt adopts for attempt the Job job describes, which the worker did not
 	// create: a Job of job's name that carries no worker label, every label
 	// job names and an active deadline. It notes on the Job the worker's
@@ -101,8 +104,8 @@ type HeldJob struct {
 	// adopted and one a worker that knew no machine timeout created.
 	Limits           attempt.Limits
 	StopOnStartError bool
-	// SizeKey is what the sizes of the Job's containers were looked up by; empty
-	// for a Job the worker adopted.
+	// SizeKey is where the sizes of the Job's containers came from when it was
+	// created; empty for a Job the worker adopted.
 	SizeKey jobsize.Key
 	// MemoryLimitBytes is the memory limit of the main container of the Job's
 	// recipe, as Kubernetes holds it; zero when that container has none.

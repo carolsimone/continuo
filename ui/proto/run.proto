@@ -505,6 +505,7 @@ message TaskAttempt {
   // telemetry is what the attempt's node telemetry tells; unset on an attempt
   // run-controller refused, which was never dispatched.
   AttemptTelemetry telemetry = 17;
+  string project_name = 18;                       // the project of the attempt's task
 }
 
 // AttemptTelemetry is what the node telemetry of one attempt tells: its stages,

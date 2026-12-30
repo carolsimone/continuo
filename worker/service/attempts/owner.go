@@ -848,7 +848,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	if holds {
 		err = fmt.Errorf("%w: the worker holds Job %s for attempt %s", ports.ErrNameTaken, run.Recipe.Job.Name, h.attempt)
 	} else {
-		created, adopted, err = o.create(ctx, run, number)
+		created, adopted, err = o.create(ctx, run, number, settings.MaxJobSizes.Of(run.Recipe.Job.Project))
 	}
 	jobCreatedAt := o.now()
 	if adopted {
@@ -890,7 +890,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	h, ok := o.held[j.Name]
 	if !ok {
 		h = &held{name: j.Name, attempt: run.Attempt, run: runID, task: run.TaskAttempt, intent: number, createdAt: created.CreatedAt,
-			limits: attempt.LimitsOf(j), stopOnStartError: j.StopOnStartError, sizeKey: jobsize.KeyOf(j), inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
+			limits: attempt.LimitsOf(j), stopOnStartError: j.StopOnStartError, sizeKey: created.SizeKey, inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
 			facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt, MemoryLimitBytes: created.MemoryLimitBytes}}}
 		o.held[j.Name] = h
 	}
@@ -913,7 +913,7 @@ var errStartByPassed = errors.New("the Run's start-by time passed before its Job
 // create creates the Run's Job, trying again with a growing wait while
 // Kubernetes refuses it, CreateTries times in all, and returns the Job as
 // Kubernetes holds it: an adopted Job's wait for a machine counts from its own
-// creation.
+// creation. most is the maximum Job size of the recipe's project.
 // It runs only for an attempt the worker does not follow yet: no try starts
 // after the Run's start-by time (errStartByPassed); a Job an earlier failed
 // try left in Kubernetes is adopted instead (savedByAFailedTry). The start-by
@@ -924,7 +924,7 @@ var errStartByPassed = errors.New("the Run's start-by time passed before its Job
 // accepted, or, when execution-controller already failed
 // the attempt unanswered, deleted by the Stop it wrote, which reaches the
 // worker before the retry's Run.
-func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (ports.HeldJob, bool, error) {
+func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64, most pkgmodel.JobAmounts) (ports.HeldJob, bool, error) {
 	wait := o.cfg.CreateBackoff
 	bounded := !run.StartBy.IsZero()
 	var err error
@@ -935,7 +935,7 @@ func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (p
 			}
 			return ports.HeldJob{}, false, errStartByPassed
 		}
-		created, adopted, createErr := o.jobs.Create(ctx, run.Attempt, number, run.Recipe, run.TaskAttempt)
+		created, adopted, createErr := o.jobs.Create(ctx, run.Attempt, number, run.Recipe, run.TaskAttempt, most)
 		err = createErr
 		if err == nil || errors.Is(err, ports.ErrNameTaken) {
 			return created, adopted, err

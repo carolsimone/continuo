@@ -3,12 +3,15 @@
 // (recipe.Job.SizeGroup), and the worker looks the numbers up in its settings
 // (WORKER_JOB_SIZES and WORKER_PROJECT_JOB_SIZES) by the group and the recipe's
 // project. The only numbers a recipe holds are those the team's node asks for
-// itself (recipe.Job.Asked), which replace the settings' field by field.
+// itself (recipe.Job.Asked), which replace the settings' field by field. A task's
+// attempt that follows memory kills gets twice the memory for each, up to its
+// project's maximum Job size (Settings.UpTo).
 package jobsize
 
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -46,6 +49,34 @@ func (s Size) asking(a model.JobAmounts) Size {
 	return s
 }
 
+// raised is s for an attempt that follows kills memory kills: its memory request
+// and its memory limit doubled once for each, up to most, 0 for no maximum. The
+// CPU stays, because Kubernetes kills no container for it.
+func (s Size) raised(kills int32, most int64) Size {
+	s.MemoryRequest, s.MemoryLimit = doubled(s.MemoryRequest, kills, most), doubled(s.MemoryLimit, kills, most)
+	return s
+}
+
+// doubled is bytes doubled times times, up to most, 0 for no maximum; bytes at or
+// above most stay as they are, so it is never less than bytes.
+func doubled(bytes *int64, times int32, most int64) *int64 {
+	if bytes == nil {
+		return nil
+	}
+	if most == 0 {
+		most = math.MaxInt64
+	}
+	out := *bytes
+	for ; times > 0 && out > 0 && out < most; times-- {
+		if out > most/2 {
+			out = most
+		} else {
+			out *= 2
+		}
+	}
+	return &out
+}
+
 func first(a, b *int64) *int64 {
 	if a != nil {
 		return a
@@ -59,6 +90,9 @@ type Settings struct {
 	Default  Size
 	Groups   map[model.SizeGroup]Size
 	Projects map[string]map[model.SizeGroup]Size
+	// mostMemory is how far memory kills may raise a Job's memory (UpTo); 0 sets
+	// no maximum.
+	mostMemory int64
 	// unreserved makes every request zero (Unreserved).
 	unreserved bool
 }
@@ -97,14 +131,15 @@ const (
 )
 
 // Of is the size of the container of the name in the Job j: the one its key
-// looks up, with what j's node asks for in place of it (asking). One of
+// looks up, with what j's node asks for in place of it (asking), raised for the
+// memory kills before it (raised). One of
 // continuo's own steps has a fixed size and the CPU limit of its Job, because a
 // namespace whose ResourceQuota names limits.cpu admits no pod with a container
 // that has none. A dependents drop, whose pod must start within 20 seconds of
 // its Job's creation, and every Job of Unreserved settings request nothing, so
 // they never wait for room on a full cluster.
 func (s Settings) Of(j recipe.Job, container string) Size {
-	out := s.lookup(KeyOf(j)).asking(j.Asked)
+	out := s.own(j).raised(j.MemoryKills, s.mostMemory)
 	if slices.Contains(steps, container) {
 		cpu, request, limit := stepCPURequest, stepMemoryRequest, stepMemoryLimit
 		if out.CPULimit != nil {
@@ -117,6 +152,17 @@ func (s Settings) Of(j recipe.Job, container string) Size {
 		out.CPURequest, out.MemoryRequest = &cpu, &memory
 	}
 	return out
+}
+
+// own is the size of the containers of the Job j that are not continuo's steps
+// before any memory kill: the one its key looks up, with what its node asks for.
+func (s Settings) own(j recipe.Job) Size { return s.lookup(recipeKey(j)).asking(j.Asked) }
+
+// UpTo is s for the Jobs of a project whose maximum Job size is most: memory
+// kills raise a Job's memory no further.
+func (s Settings) UpTo(most model.JobAmounts) Settings {
+	s.mostMemory = most.MemoryBytes
+	return s
 }
 
 // Unreserved is s for Jobs that ask for no room: every request is zero, and
@@ -183,19 +229,53 @@ type Key struct {
 	Project     string
 	Group       model.SizeGroup
 	MemoryAsked bool
+	// MemoryRaised is true when the memory limit was raised for the memory kills
+	// before the attempt.
+	MemoryRaised bool
+	// AtMaximum is true for a task's Job whose memory limit is its project's
+	// maximum Job size or above it, so no attempt of the task gets more. No other
+	// Job is: none is run again with more memory.
+	AtMaximum bool
+}
+
+// recipeKey is the part of the Job j's key its recipe alone gives.
+func recipeKey(j recipe.Job) Key {
+	return Key{Project: j.Project, Group: j.SizeGroup, MemoryAsked: j.Asked.MemoryBytes > 0}
 }
 
 // KeyOf is where the sizes of the Job j come from.
-func KeyOf(j recipe.Job) Key {
-	return Key{Project: j.Project, Group: j.SizeGroup, MemoryAsked: j.Asked.MemoryBytes > 0}
+func (s Settings) KeyOf(j recipe.Job) Key {
+	k := recipeKey(j)
+	own := s.own(j)
+	if limit := own.raised(j.MemoryKills, s.mostMemory).MemoryLimit; limit != nil {
+		k.MemoryRaised = *limit > *own.MemoryLimit
+		k.AtMaximum = j.Kind == recipe.KindTask && s.mostMemory > 0 && *limit >= s.mostMemory
+	}
+	return k
+}
+
+// KilledEnding is how an attempt ended whose container of the name was killed at
+// its memory limit: a word of its own for one of continuo's own steps, whose limit
+// is fixed and says nothing of the Job's size, and for a Job that is AtMaximum, so
+// that no later attempt of its task gets more memory.
+func (k Key) KilledEnding(container string) model.WorkerEnding {
+	switch {
+	case slices.Contains(steps, container):
+		return model.WorkerEndingStepOutOfMemory
+	case k.AtMaximum:
+		return model.WorkerEndingOutOfMemoryAtMaximum
+	}
+	return model.WorkerEndingOutOfMemory
 }
 
 // KilledText says that the container of the name was killed at its memory
 // limit, limit as Kubernetes writes it, in one sentence for people: the Job by
-// its size group and its project, the limit, and what raises it: the node's own
-// memory when the node asks for it, otherwise the chart setting an admin raises
-// it with, a group of a project in worker.projectJobSizes, any other size in
-// worker.jobSizes. Nothing raises the limit of one of continuo's own steps, so
+// its size group and its project, the limit, and what raises it: the maximum Job
+// size, worker.maxJobSize, which an admin sets, for a Job that can get no more
+// under it (AtMaximum); the node's own memory when continuo raised the
+// limit after an earlier memory kill or the node asks for its memory; otherwise
+// the chart setting an admin raises it with, a group of a project in
+// worker.projectJobSizes, any other size in worker.jobSizes. Nothing raises the limit of one of continuo's own steps, so
 // its sentence names the step alone. It is empty for a container with no limit.
 func (k Key) KilledText(container, limit string) string {
 	if limit == "" {
@@ -213,6 +293,12 @@ func (k Key) KilledText(container, limit string) string {
 	}
 	if slices.Contains(steps, container) {
 		return fmt.Sprintf("the %s step of the %s was killed at its memory limit of %s, which is fixed", container, job, limit)
+	}
+	if k.AtMaximum {
+		return fmt.Sprintf("the %s was killed at its memory limit of %s, the most it can get; an admin can raise the maximum for the project (worker.maxJobSize)", job, limit)
+	}
+	if k.MemoryRaised {
+		return fmt.Sprintf("the %s was killed at its memory limit of %s, which continuo raised after an earlier memory kill; the team can ask for more (the node's memory)", job, limit)
 	}
 	if k.MemoryAsked {
 		return fmt.Sprintf("the %s was killed at its memory limit of %s, which its node asks for; the team can ask for more (the node's memory)", job, limit)

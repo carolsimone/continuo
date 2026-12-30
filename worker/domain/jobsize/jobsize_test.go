@@ -1,6 +1,7 @@
 package jobsize_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -84,6 +85,89 @@ func TestWhatANodeAsksForReplacesItsGroupsSizeFieldByField(t *testing.T) {
 	}
 }
 
+// upTo gives a project the maximum Job size of the memory, in MiB.
+func upTo(mebibytes int64) model.JobAmounts {
+	return model.JobAmounts{MemoryBytes: mebibytes * mebibyte}
+}
+
+// An attempt that follows memory kills gets twice the memory for each, both
+// what it requests and the most it may use, up to its project's maximum and
+// never less than its own size. Its CPU stays.
+func TestEachMemoryKillBeforeAnAttemptDoublesItsMemory(t *testing.T) {
+	for name, c := range map[string]struct {
+		kills          int32
+		asked          int64
+		most           model.JobAmounts
+		request, limit int64
+	}{
+		"none":                                {0, 0, upTo(8192), 256, 1024},
+		"one":                                 {1, 0, upTo(8192), 512, 2048},
+		"two":                                 {2, 0, upTo(8192), 1024, 4096},
+		"up to the maximum":                   {2, 0, upTo(3072), 1024, 3072},
+		"a size at the maximum":               {1, 0, upTo(1024), 512, 1024},
+		"a size above the maximum":            {1, 0, upTo(512), 512, 1024},
+		"a request above the maximum":         {1, 0, upTo(128), 256, 1024},
+		"a node that asks for its memory":     {1, 3072, upTo(8192), 6144, 6144},
+		"what a node asks for, twice doubled": {2, 3072, upTo(8192), 8192, 8192},
+		"a project with no maximum":           {3, 0, model.JobAmounts{CPUMillicores: 4000}, 2048, 8192},
+		"a number no task reaches":            {1000, 0, upTo(8192), 8192, 8192},
+		"a number below 0":                    {-1, 0, upTo(8192), 256, 1024},
+	} {
+		j := job(recipe.KindTask, "sales", model.SizeGroupDbt)
+		j.MemoryKills, j.Asked.MemoryBytes = c.kills, c.asked*mebibyte
+		assert.Equal(t, jobsize.Size{CPURequest: n(250), MemoryRequest: n(c.request * mebibyte), MemoryLimit: n(c.limit * mebibyte)},
+			settings().UpTo(c.most).Of(j, "dbt-job"), name)
+	}
+}
+
+// However often a size is doubled with no maximum over it, it stays a number of
+// bytes.
+func TestDoublingASizeNeverOverflows(t *testing.T) {
+	j := job(recipe.KindTask, "sales", model.SizeGroupDbt)
+	j.MemoryKills = 1000
+	got := settings().Of(j, "dbt-job")
+	assert.Equal(t, n(math.MaxInt64), got.MemoryLimit)
+	assert.Equal(t, n(math.MaxInt64), got.MemoryRequest)
+}
+
+// A memory kill doubles the task's own containers alone: continuo's steps keep
+// their fixed size.
+func TestAMemoryKillLeavesContinuosOwnStepsAlone(t *testing.T) {
+	want := jobsize.Size{CPURequest: n(10), MemoryRequest: n(32 * mebibyte), MemoryLimit: n(256 * mebibyte)}
+	j := job(recipe.KindTask, "sales", model.SizeGroupDbt)
+	j.MemoryKills = 1
+	for _, step := range []string{recipe.MaskSetupContainer, recipe.StageInContainer, recipe.StageOutContainer} {
+		assert.Equal(t, want, settings().UpTo(upTo(8192)).Of(j, step), step)
+	}
+}
+
+// The key of a task's Job says whether its memory was raised after a memory
+// kill, and whether no attempt of the task can get more: its limit is its
+// project's maximum, or above it. No other Job is ever at the maximum, because
+// it is not run again with more memory.
+func TestTheKeyOfAJobSaysWhetherItsMemoryWasRaisedAndCanBeRaisedAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		kind       string
+		kills      int32
+		most       model.JobAmounts
+		raised, at bool
+	}{
+		"a first attempt":                       {recipe.KindTask, 0, upTo(8192), false, false},
+		"after a memory kill":                   {recipe.KindTask, 1, upTo(8192), true, false},
+		"raised to the maximum":                 {recipe.KindTask, 1, upTo(2048), true, true},
+		"raised less than twice":                {recipe.KindTask, 1, upTo(1536), true, true},
+		"a first attempt at the maximum":        {recipe.KindTask, 0, upTo(1024), false, true},
+		"a size above the maximum":              {recipe.KindTask, 1, upTo(512), false, true},
+		"a project with no maximum":             {recipe.KindTask, 1, model.JobAmounts{}, true, false},
+		"a release check's Job, at the maximum": {recipe.KindValidation, 0, upTo(1024), false, false},
+	} {
+		j := job(c.kind, "sales", model.SizeGroupDbt)
+		j.MemoryKills = c.kills
+		assert.Equal(t, jobsize.Key{Project: "sales", Group: model.SizeGroupDbt, MemoryRaised: c.raised, AtMaximum: c.at},
+			settings().UpTo(c.most).KeyOf(j), name)
+	}
+}
+
 // Kubernetes refuses a container that requests more CPU than its limit, so a
 // CPU limit an admin gave the group rises to what the node asks for, and a
 // limit above it stays.
@@ -115,11 +199,11 @@ func TestWhatANodeAsksForLeavesContinuosOwnStepsAlone(t *testing.T) {
 // for.
 func TestTheKeyOfAJobSaysWhetherItsNodeAsksForMemory(t *testing.T) {
 	j := job(recipe.KindTask, "sales", model.SizeGroupDbt)
-	assert.Equal(t, jobsize.Key{Project: "sales", Group: model.SizeGroupDbt}, jobsize.KeyOf(j))
+	assert.Equal(t, jobsize.Key{Project: "sales", Group: model.SizeGroupDbt}, settings().KeyOf(j))
 	j.Asked = model.JobAmounts{CPUMillicores: 2000}
-	assert.Equal(t, jobsize.Key{Project: "sales", Group: model.SizeGroupDbt}, jobsize.KeyOf(j))
+	assert.Equal(t, jobsize.Key{Project: "sales", Group: model.SizeGroupDbt}, settings().KeyOf(j))
 	j.Asked = model.JobAmounts{MemoryBytes: 8192 * mebibyte}
-	assert.Equal(t, jobsize.Key{Project: "sales", Group: model.SizeGroupDbt, MemoryAsked: true}, jobsize.KeyOf(j))
+	assert.Equal(t, jobsize.Key{Project: "sales", Group: model.SizeGroupDbt, MemoryAsked: true}, settings().KeyOf(j))
 }
 
 // continuo's own steps have a fixed size, whatever the group's, so a large
@@ -220,6 +304,12 @@ func TestTheTextOfAMemoryKillNamesTheJobItsLimitAndTheSetting(t *testing.T) {
 			"the validation Job was killed at its memory limit of 1Gi; an admin can raise it (worker.jobSizes)"},
 		"a node that asks for its memory": {jobsize.Key{Project: "ml", Group: model.SizeGroupPythonNode, MemoryAsked: true}, "python-job", "8Gi",
 			"the python-node Job of project ml was killed at its memory limit of 8Gi, which its node asks for; the team can ask for more (the node's memory)"},
+		"memory raised after a kill": {jobsize.Key{Project: "ml", Group: model.SizeGroupPythonNode, MemoryAsked: true, MemoryRaised: true}, "python-job", "4Gi",
+			"the python-node Job of project ml was killed at its memory limit of 4Gi, which continuo raised after an earlier memory kill; the team can ask for more (the node's memory)"},
+		"at the project's maximum": {jobsize.Key{Project: "ml", Group: model.SizeGroupPythonNode, MemoryRaised: true, AtMaximum: true}, "python-job", "8Gi",
+			"the python-node Job of project ml was killed at its memory limit of 8Gi, the most it can get; an admin can raise the maximum for the project (worker.maxJobSize)"},
+		"one of continuo's own steps, at the project's maximum": {jobsize.Key{Project: "sales", Group: model.SizeGroupCompile, AtMaximum: true}, recipe.StageInContainer, "256Mi",
+			"the stage-in step of the compile Job of project sales was killed at its memory limit of 256Mi, which is fixed"},
 		"one of continuo's own steps": {compile, recipe.StageInContainer, "256Mi",
 			"the stage-in step of the compile Job of project sales was killed at its memory limit of 256Mi, which is fixed"},
 		"a container with no limit": {compile, "compile", "", ""},

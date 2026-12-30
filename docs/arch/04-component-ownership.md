@@ -299,6 +299,7 @@ With an address of the tenant set, the worker sends each attempt of a task there
 It works out the stages of those spans itself.
 While every moment is known the two tell the same times, which the attempts of `pkg/nodetelemetry/testdata/attempt_stages.json` hold them to: a test of each side reads them.
 The `continuo` CLI prints them with the attempt's CPU time, memory peak, memory limit and queries, the chat reads them through the CLI, and the ui shows the same on the run page and the node page ("Where an attempt's time went" in `components/ui.md`).
+Both work out the note on a task killed for its memory from the attempts run-controller returns, and one list of cases, `cli/internal/cmd/run/testdata/memory_notes.json`, holds their two implementations to the same words.
 While an attempt runs, run-controller knows no split, and both pages take it from the live numbers.
 In the main container of every task's Job, and in no other container or Job, `mask`, the program the node's command runs under, starts a telemetry process, which sends the moments the node's runtime starts and exits and the main container's CPU time and memory to the telemetry port ("The telemetry process" in `components/execution-controller.md`).
 From the log of dbt v1 or the spans of the Python runtime it also sends the moment the node's code starts and each query's kind, time, rows and table, as far as the runtime tells them ("What the telemetry process reads from the node's runtime" in `components/execution-controller.md`).

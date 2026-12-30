@@ -174,3 +174,25 @@ func TestParseTaskDispatch_ReadsTheSizeTheNodeAsksFor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, plain.Command().Asked)
 }
+
+// How many of the task's attempts were killed for their memory before this one
+// reaches the attempt's command and its Job spec; a dispatch that names none,
+// as every first attempt's, reads as none.
+func TestParseTaskDispatch_ReadsTheMemoryKillsBeforeTheAttempt(t *testing.T) {
+	msg := fixtureDispatch(t)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(msg.Values["payload"].(string)), &payload))
+	payload["memory_kills"] = 2
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	msg.Values["payload"] = string(raw)
+
+	evt, err := ParseTaskDispatch(msg)
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), evt.Command().MemoryKills)
+	assert.Equal(t, int32(2), evt.Command().ToJobSpec().MemoryKills)
+
+	plain, err := ParseTaskDispatch(fixtureDispatch(t))
+	require.NoError(t, err)
+	assert.Zero(t, plain.Command().MemoryKills)
+}

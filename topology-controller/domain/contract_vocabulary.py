@@ -124,6 +124,8 @@ class WorkerEnding(StrEnum):
     NONE = "none"
     KILLED_BY_SIGNAL = "killed_by_signal"
     OUT_OF_MEMORY = "out_of_memory"
+    OUT_OF_MEMORY_AT_MAXIMUM = "out_of_memory_at_maximum"
+    STEP_OUT_OF_MEMORY = "step_out_of_memory"
     EVICTED = "evicted"
     NODE_LOST = "node_lost"
     VANISHED = "vanished"
@@ -336,6 +338,7 @@ class FailureReason(StrEnum):
     """Why an attempt of a task failed. Each reason is filed under one failure_class (its class attribute)."""
     EXIT_CODE = "exit_code"
     OOM_KILLED = "oom_killed"
+    STEP_OOM_KILLED = "step_oom_killed"
     EVICTED = "evicted"
     NODE_LOST = "node_lost"
     JOB_MISSING = "job_missing"
@@ -353,6 +356,7 @@ class FailureReason(StrEnum):
     START_TIMEOUT = "start_timeout"
     DEADLINE_EXCEEDED = "deadline_exceeded"
     DBT_NOTHING_TO_DO = "dbt_nothing_to_do"
+    OOM_KILLED_AT_MAXIMUM = "oom_killed_at_maximum"
     INVALID_NODE_TYPE = "invalid_node_type"
     MALFORMED_DISPATCH = "malformed_dispatch"
     JOB_NAME_COLLISION = "job_name_collision"
@@ -373,5 +377,5 @@ class FailureReason(StrEnum):
     COMPILED_CODE_UNWRITTEN = "compiled_code_unwritten"
 
 
-FAILURE_REASON_CLASS: dict[FailureReason, FailureClass] = {FailureReason.EXIT_CODE: FailureClass.TASK, FailureReason.OOM_KILLED: FailureClass.RESOURCE, FailureReason.EVICTED: FailureClass.RESOURCE, FailureReason.NODE_LOST: FailureClass.INFRA, FailureReason.JOB_MISSING: FailureClass.INFRA, FailureReason.WORKER_OFFLINE: FailureClass.INFRA, FailureReason.WORKER_NOT_READY: FailureClass.INFRA, FailureReason.CONTROL_PLANE_UNAVAILABLE: FailureClass.INFRA, FailureReason.ATTEMPT_LOST: FailureClass.INFRA, FailureReason.CREATE_FAILED: FailureClass.INFRA, FailureReason.IMAGE_PULL: FailureClass.START, FailureReason.INVALID_IMAGE: FailureClass.START, FailureReason.MISSING_CONFIG: FailureClass.START, FailureReason.CREATE_CONTAINER: FailureClass.START, FailureReason.IMAGE_USER: FailureClass.START, FailureReason.MACHINE_TIMEOUT: FailureClass.TIMEOUT, FailureReason.START_TIMEOUT: FailureClass.TIMEOUT, FailureReason.DEADLINE_EXCEEDED: FailureClass.TIMEOUT, FailureReason.DBT_NOTHING_TO_DO: FailureClass.INVALID, FailureReason.INVALID_NODE_TYPE: FailureClass.INVALID, FailureReason.MALFORMED_DISPATCH: FailureClass.INVALID, FailureReason.JOB_NAME_COLLISION: FailureClass.INVALID, FailureReason.RECIPE_REFUSED: FailureClass.INVALID, FailureReason.IMAGE_CONTRACT_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_DISABLED: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_KEPT_TABLE: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_TABLE_REPLACE_UNSUPPORTED: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_UNUSED: FailureClass.INVALID, FailureReason.SEED_LOAD_REFUSED: FailureClass.INVALID, FailureReason.UNOWNED_DEPENDENTS: FailureClass.INVALID, FailureReason.ENGINE_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.WAREHOUSE_UNREACHABLE: FailureClass.INFRA, FailureReason.COMPILED_CODE_UNWRITTEN: FailureClass.INFRA}
+FAILURE_REASON_CLASS: dict[FailureReason, FailureClass] = {FailureReason.EXIT_CODE: FailureClass.TASK, FailureReason.OOM_KILLED: FailureClass.RESOURCE, FailureReason.STEP_OOM_KILLED: FailureClass.RESOURCE, FailureReason.EVICTED: FailureClass.RESOURCE, FailureReason.NODE_LOST: FailureClass.INFRA, FailureReason.JOB_MISSING: FailureClass.INFRA, FailureReason.WORKER_OFFLINE: FailureClass.INFRA, FailureReason.WORKER_NOT_READY: FailureClass.INFRA, FailureReason.CONTROL_PLANE_UNAVAILABLE: FailureClass.INFRA, FailureReason.ATTEMPT_LOST: FailureClass.INFRA, FailureReason.CREATE_FAILED: FailureClass.INFRA, FailureReason.IMAGE_PULL: FailureClass.START, FailureReason.INVALID_IMAGE: FailureClass.START, FailureReason.MISSING_CONFIG: FailureClass.START, FailureReason.CREATE_CONTAINER: FailureClass.START, FailureReason.IMAGE_USER: FailureClass.START, FailureReason.MACHINE_TIMEOUT: FailureClass.TIMEOUT, FailureReason.START_TIMEOUT: FailureClass.TIMEOUT, FailureReason.DEADLINE_EXCEEDED: FailureClass.TIMEOUT, FailureReason.DBT_NOTHING_TO_DO: FailureClass.INVALID, FailureReason.OOM_KILLED_AT_MAXIMUM: FailureClass.INVALID, FailureReason.INVALID_NODE_TYPE: FailureClass.INVALID, FailureReason.MALFORMED_DISPATCH: FailureClass.INVALID, FailureReason.JOB_NAME_COLLISION: FailureClass.INVALID, FailureReason.RECIPE_REFUSED: FailureClass.INVALID, FailureReason.IMAGE_CONTRACT_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_DISABLED: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_KEPT_TABLE: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_TABLE_REPLACE_UNSUPPORTED: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_UNUSED: FailureClass.INVALID, FailureReason.SEED_LOAD_REFUSED: FailureClass.INVALID, FailureReason.UNOWNED_DEPENDENTS: FailureClass.INVALID, FailureReason.ENGINE_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.WAREHOUSE_UNREACHABLE: FailureClass.INFRA, FailureReason.COMPILED_CODE_UNWRITTEN: FailureClass.INFRA}
 """The FailureClass each FailureReason is filed under."""

@@ -163,7 +163,7 @@ Handing one attempt of a task to the component that runs it.
 _Avoid_: send, enqueue, schedule
 
 **Failure class**:
-Why an attempt failed, in the words that decide whether it is tried again: the task's own code, resources, infrastructure, a pod that never started, a timeout, or an invalid request.
+Why an attempt failed, in the words that decide whether it is tried again: the task's own code, resources, infrastructure, a pod that never started, a timeout, or a failure that no retry can pass.
 _Avoid_: error type, failure kind
 
 **Seed reload**:
@@ -347,7 +347,7 @@ The kind of work a Job does, which decides its Job size: a dbt task, a compile, 
 _Avoid_: resource class, Job type, Job class
 
 **Maximum Job size**:
-The most CPU and memory a team may ask for one of its nodes, set by an admin for each project. A release that asks for more is rejected.
+The most CPU and memory a team may ask for one of its nodes, set by an admin for each project. A release that asks for more is rejected, and a task killed for its memory gets no more than that on its next attempt.
 _Avoid_: quota, cap, resource limit, memory limit (the most memory one Job may use)
 
 ### Where a task's time goes

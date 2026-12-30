@@ -318,3 +318,16 @@ func TestEmitValidationAggregate_ANodeKilledForMemoryGivesItsSentence(t *testing
 
 	require.NotContains(t, resultOf(t, a), "job_out_of_memory")
 }
+
+// A leg one of whose nodes failed because one of continuo's own steps was killed at
+// its memory limit says so the same way, with the sentence that names the step.
+func TestEmitValidationAggregate_AStepKilledForMemoryGivesItsSentence(t *testing.T) {
+	const sentence = "the stage-in step of the validation Job of project sales was killed at its memory limit of 256Mi, which is fixed"
+	payload := resultOf(t, failedNode(t, "model.a", pkgmodel.FailureReasonStepOOMKilled, sentence))
+	require.Equal(t, true, payload["job_out_of_memory"])
+	require.Equal(t, sentence, payload["error_detail"])
+
+	b := failedNode(t, "model.b", pkgmodel.FailureReasonOOMKilled, "the validation Job of project sales was killed")
+	payload = resultOf(t, b, failedNode(t, "model.a", pkgmodel.FailureReasonStepOOMKilled, sentence))
+	require.Equal(t, sentence, payload["error_detail"], "the node with the lowest id tells, whichever container was killed")
+}

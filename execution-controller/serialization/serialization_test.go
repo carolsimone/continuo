@@ -364,3 +364,19 @@ func TestDeployTaskDTOs_RoundTripTheSizeTheNodeAsksFor(t *testing.T) {
 		assert.NotContains(t, string(raw), "cpu_millicores")
 	}
 }
+
+// The memory kills before the attempt are stored in job_params, so an attempt
+// that waited for Job capacity, or a restart, still gets twice the memory; a
+// command with none stores nothing.
+func TestDeployTaskDTO_RoundTripsTheMemoryKillsBeforeTheAttempt(t *testing.T) {
+	raw, err := json.Marshal(DeployTaskFromDomain(command.DeployTask{JobName: "j", MemoryKills: 2}))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"memory_kills":2`)
+	var task DeployTaskDTO
+	require.NoError(t, json.Unmarshal(raw, &task))
+	assert.Equal(t, int32(2), task.ToDomain().MemoryKills)
+
+	raw, err = json.Marshal(DeployTaskFromDomain(command.DeployTask{JobName: "j"}))
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "memory_kills")
+}

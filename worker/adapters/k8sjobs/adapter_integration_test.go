@@ -17,6 +17,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/telemetry"
 	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/jobstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
@@ -41,7 +42,7 @@ func TestTheAPIServerAcceptsTheJobOfEachGoldenRecipe(t *testing.T) {
 			f := newWorkerFixture(t)
 			jobs, admin, s := f.jobs, f.admin, f.settings
 			r := readGoldenRecipe(t, name)
-			_, adopted, err := jobs.Create(context.Background(), "a-1", 1041, r, nil)
+			_, adopted, err := jobs.Create(context.Background(), "a-1", 1041, r, nil, jobstest.NoMaximum)
 			require.NoError(t, err)
 			assert.False(t, adopted)
 			got, err := admin.BatchV1().Jobs(s.Namespace).Get(context.Background(), r.Job.Name, metav1.GetOptions{})
@@ -146,7 +147,7 @@ func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
 	ctx := context.Background()
 	r := readGoldenRecipe(t, "dbt-run")
 
-	held, adopted, err := jobs.Create(ctx, "a-1", 1041, r, nil)
+	held, adopted, err := jobs.Create(ctx, "a-1", 1041, r, nil, jobstest.NoMaximum)
 	require.NoError(t, err)
 	assert.False(t, adopted)
 	created, err := admin.BatchV1().Jobs(s.Namespace).Get(ctx, r.Job.Name, metav1.GetOptions{})
@@ -169,7 +170,7 @@ func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
 	// The API server counts creation times in whole seconds: once a second has
 	// passed, an adoption that answered the time of the call would show.
 	time.Sleep(1100 * time.Millisecond)
-	again, adopted, err := jobs.Create(ctx, "a-1", 1042, r, nil)
+	again, adopted, err := jobs.Create(ctx, "a-1", 1042, r, nil, jobstest.NoMaximum)
 	require.NoError(t, err)
 	assert.True(t, adopted, "a Run sent again adopts its attempt's Job")
 	assert.True(t, again.CreatedAt.Equal(created.CreationTimestamp.Time),
@@ -179,7 +180,7 @@ func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
 	other.Job.Labels = maps.Clone(r.Job.Labels)
 	other.Job.Labels["task-id"] = "3f9c2a7e-0000-4000-8000-0000000000ff"
 	other.Job.Labels["attempt"] = "1"
-	_, _, err = jobs.Create(ctx, "a-2", 1043, other, nil)
+	_, _, err = jobs.Create(ctx, "a-2", 1043, other, nil, jobstest.NoMaximum)
 	require.ErrorIs(t, err, ports.ErrNameTaken)
 	kept, err := admin.BatchV1().Jobs(s.Namespace).Get(ctx, r.Job.Name, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -187,7 +188,7 @@ func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
 	assert.Equal(t, created.Labels, kept.Labels)
 	assert.Equal(t, created.Annotations, kept.Annotations)
 
-	_, _, err = jobs.Create(ctx, "a-3", 1044, r, nil)
+	_, _, err = jobs.Create(ctx, "a-3", 1044, r, nil, jobstest.NoMaximum)
 	require.ErrorIs(t, err, ports.ErrNameTaken, "a Job is adopted only by its own attempt")
 	kept, err = admin.BatchV1().Jobs(s.Namespace).Get(ctx, r.Job.Name, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -201,7 +202,7 @@ func TestTheSealedRecordAndTheNotesSurviveAReadFromTheAPIServer(t *testing.T) {
 	jobs := newWorkerFixture(t).jobs
 	ctx := context.Background()
 	r := readGoldenRecipe(t, "dbt-run")
-	_, _, err := jobs.Create(ctx, "a-1", 1041, r, nil)
+	_, _, err := jobs.Create(ctx, "a-1", 1041, r, nil, jobstest.NoMaximum)
 	require.NoError(t, err)
 
 	largest := largestRecord()
@@ -270,7 +271,7 @@ func TestListListsOnlyTheWorkersJobsWithTheirNotes(t *testing.T) {
 	jobs, admin, s := f.jobs, f.admin, f.settings
 	ctx := context.Background()
 	r := readGoldenRecipe(t, "dbt-run")
-	_, _, err := jobs.Create(ctx, "a-1", 1041, r, nil)
+	_, _, err := jobs.Create(ctx, "a-1", 1041, r, nil, jobstest.NoMaximum)
 	require.NoError(t, err)
 	createJob(t, admin, s.Namespace, "another-workers-job", map[string]string{recipe.WorkerLabel: "another-worker"})
 	createJob(t, admin, s.Namespace, "no-workers-job", map[string]string{"app": "dbt-job"})
@@ -311,7 +312,7 @@ func TestDeleteDeletesInTheForegroundAndAGoneJobIsNoError(t *testing.T) {
 	jobs, admin, s := f.jobs, f.admin, f.settings
 	ctx := context.Background()
 	r := readGoldenRecipe(t, "dbt-run")
-	_, _, err := jobs.Create(ctx, "a-1", 1041, r, nil)
+	_, _, err := jobs.Create(ctx, "a-1", 1041, r, nil, jobstest.NoMaximum)
 	require.NoError(t, err)
 
 	require.NoError(t, jobs.Delete(ctx, r.Job.Name))
@@ -347,7 +348,7 @@ func TestWatchSendsTheNameOfEachJobWhoseJobOrPodsChanged(t *testing.T) {
 	require.NoError(t, jobs.Watch(ctx), "the watch's first list of the worker's Jobs and pods")
 	r := readGoldenRecipe(t, "dbt-run")
 
-	_, _, err := jobs.Create(ctx, "a-1", 1041, r, nil)
+	_, _, err := jobs.Create(ctx, "a-1", 1041, r, nil, jobstest.NoMaximum)
 	require.NoError(t, err)
 	waitForChange(t, jobs, r.Job.Name)
 
@@ -419,7 +420,7 @@ func TestAJobWithOutputsAndARecordWithFilesSurviveTheAPIServer(t *testing.T) {
 	r.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", StampName: recipe.StampName{Release: "rel-1", Path: "sales/manifest.json"}},
 		{ID: "extras", Scratch: "out", Name: "extras.json", Optional: true, StampName: recipe.StampName{Release: "rel-1", Path: "sales/extras.json"}}}
 	require.NoError(t, r.Check())
-	_, _, err := jobs.Create(ctx, "a-1", 1041, r, nil)
+	_, _, err := jobs.Create(ctx, "a-1", 1041, r, nil, jobstest.NoMaximum)
 	require.NoError(t, err)
 
 	rec := attempt.Record{Attempt: "a-1", Intent: 1041, Ending: pkgmodel.WorkerEndingNone,

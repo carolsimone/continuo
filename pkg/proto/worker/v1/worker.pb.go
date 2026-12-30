@@ -2285,8 +2285,15 @@ type RecipeJob struct {
 	// the two fields runs the Job with its size.
 	AskedMemoryBytes   int64 `protobuf:"varint,11,opt,name=asked_memory_bytes,json=askedMemoryBytes,proto3" json:"asked_memory_bytes,omitempty"`
 	AskedCpuMillicores int64 `protobuf:"varint,12,opt,name=asked_cpu_millicores,json=askedCpuMillicores,proto3" json:"asked_cpu_millicores,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// How many earlier attempts of the task, in the same run, were killed at
+	// their memory limit. The worker doubles the memory request and the memory
+	// limit of the size once for each, the asked memory included, up to the
+	// maximum Job size of its settings and never below the size itself; the CPU
+	// does not change. 0 for a task's first attempt and for every other Job. A
+	// worker that does not know this field runs the Job with its size.
+	MemoryKills   int32 `protobuf:"varint,13,opt,name=memory_kills,json=memoryKills,proto3" json:"memory_kills,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RecipeJob) Reset() {
@@ -2399,6 +2406,13 @@ func (x *RecipeJob) GetAskedMemoryBytes() int64 {
 func (x *RecipeJob) GetAskedCpuMillicores() int64 {
 	if x != nil {
 		return x.AskedCpuMillicores
+	}
+	return 0
+}
+
+func (x *RecipeJob) GetMemoryKills() int32 {
+	if x != nil {
+		return x.MemoryKills
 	}
 	return 0
 }
@@ -5098,7 +5112,7 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\rstamp_release\x18\x06 \x01(\tR\fstampRelease\x12\x1d\n" +
 	"\n" +
 	"stamp_path\x18\a \x01(\tR\tstampPath\x12\x18\n" +
-	"\aarchive\x18\b \x01(\bR\aarchive\"\x99\x04\n" +
+	"\aarchive\x18\b \x01(\bR\aarchive\"\xbc\x04\n" +
 	"\tRecipeJob\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x128\n" +
@@ -5113,7 +5127,8 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"size_group\x18\n" +
 	" \x01(\tR\tsizeGroup\x12,\n" +
 	"\x12asked_memory_bytes\x18\v \x01(\x03R\x10askedMemoryBytes\x120\n" +
-	"\x14asked_cpu_millicores\x18\f \x01(\x03R\x12askedCpuMillicores\x1a9\n" +
+	"\x14asked_cpu_millicores\x18\f \x01(\x03R\x12askedCpuMillicores\x12!\n" +
+	"\fmemory_kills\x18\r \x01(\x05R\vmemoryKills\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa1\x02\n" +

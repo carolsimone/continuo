@@ -239,17 +239,17 @@ sequenceDiagram
   participant ST as run-controller
   participant PG as run-controller Postgres
 
-  Note over EC: the worker's exit record, once no pod of the attempt can run again (Flow 17) → model.ExitRecord.Facts → model.Classify → failed, with a failure_reason and its class<br/>(exit_code, oom_killed, evicted, node_lost, job_missing, deadline_exceeded, or a start error / machine_timeout / start_timeout —<br/>for those three the worker deleted the Job and waited until its pods were gone)
+  Note over EC: the worker's exit record, once no pod of the attempt can run again (Flow 17) → model.ExitRecord.Facts → model.Classify → failed, with a failure_reason and its class<br/>(exit_code, oom_killed, oom_killed_at_maximum, evicted, node_lost, job_missing, deadline_exceeded, or a start error / machine_timeout / start_timeout —<br/>for those three the worker deleted the Job and waited until its pods were gone)
   EC->>S3: the pod log, when the pod ran: the worker delivers it before its exit record
   Note over EC: one transaction: deployment row facts + outcome=failed (done), capacity freed<br/>+ execution_outbox: the failed report (failure_class, failure_reason, error_message, every fact), kept as last_report<br/>no next attempt: execution-controller never retries
   EC->>R: publish task.status.updated:v1 (failed)
   R->>ST: consume task.status.updated:v1 (run-controller-task-status-updated)
   Note over ST,PG: AttemptReportHandler (1 tx) — Run.RecordAttemptReport: run row, task row, attempt row locked<br/>attempt n running → failed with its class, reason and facts, next check cleared
   alt class task / resource / infra / start, and n < max_retries
-    Note over ST,PG: TaskGraph.Node — the task's node in the run's release<br/>AddAttempts — attempt n+1 dispatched, Job ComputeJobName(…, n+1) = "<prefix>-<run id[:8]>-r<n+1>", first check in 5 min<br/>tasks: status dispatched, attempt n+1 (never failed, never counted terminal), progress clock<br/>the task keeps its node's write lease<br/>run_controller_outbox: one task.dispatch:v1 (attempt n+1, known_status dispatched, the node's timeout)
+    Note over ST,PG: TaskGraph.Node — the task's node in the run's release<br/>AddAttempts — attempt n+1 dispatched, Job ComputeJobName(…, n+1) = "<prefix>-<run id[:8]>-r<n+1>", first check in 5 min<br/>tasks: status dispatched, attempt n+1 (never failed, never counted terminal), progress clock<br/>the task keeps its node's write lease<br/>run_controller_outbox: one task.dispatch:v1 (attempt n+1, known_status dispatched, the node's timeout, memory_kills: the task's attempts so far that ended oom_killed)
     ST->>R: publish task.dispatch:v1 (attempt n+1)
     R->>EC: consume task.dispatch:v1
-    Note over EC: CreateAttempt — a new deployments row for (task_id, n+1) (pending) + its queued report<br/>claim, launch: handed to the tenant's worker under the new Job name, reserved → starting<br/>the worker reports running when the new attempt's main container starts
+    Note over EC: CreateAttempt — a new deployments row for (task_id, n+1) (pending) + its queued report<br/>claim, launch: handed to the tenant's worker under the new Job name, reserved → starting<br/>the worker reports running when the new attempt's main container starts<br/>its Job has twice the memory for each memory kill, up to the project's maximum Job size
   else class timeout / invalid, or n = max_retries
     Note over ST,PG: tasks: status failed, terminal_task_count+1, progress clock<br/>TaskGraph.PendingDescendants: recursive walk down the run's release edges through the run's pending, undispatched tasks<br/>TaskCollection.MarkSkipped (status='pending' AND dispatched_at IS NULL) → terminal_task_count += tasks skipped<br/>TaskCollection.ReleaseLease — the failed task's node lease is deleted<br/>every task ended → status=failed, completed_at
   end
@@ -257,12 +257,12 @@ sequenceDiagram
 
 Step by step:
 
-1. The worker's exit record of attempt `n` arrives once no pod of the attempt can run again (Flow 17), and `model.Classify` decides a failure reason from it; the reason's class is fixed by the contract's vocabulary (`exit_code` → `task`, `oom_killed` → `resource`, `deadline_exceeded` → `timeout`, …).
+1. The worker's exit record of attempt `n` arrives once no pod of the attempt can run again (Flow 17), and `model.Classify` decides a failure reason from it; the reason's class is fixed by the contract's vocabulary (`exit_code` → `task`, `oom_killed` → `resource`, `oom_killed_at_maximum` → `invalid`, `deadline_exceeded` → `timeout`, …).
 2. The worker delivers the pod log before its exit record; then one transaction records the facts and `outcome=failed`, moves the row to `done` (freeing its capacity) and writes the `failed` report with `failure_class`, `failure_reason`, `error_message` and every fact seen of the attempt.
    Because the report is written only once no pod of the attempt can run again, the next attempt never runs beside the pod it replaces.
 3. The relay publishes the report on `task.status.updated:v1`.
 4. `run-controller` consumes it, locks the run, the task and the attempt, and moves attempt `n` to `failed` with the report's class, reason and facts.
-5. **Retried** — the class is `task`, `resource`, `infra` or `start` and `n` is below the task's `max_retries`: in the same transaction `run-controller` reads the task's node from the run's release, adds attempt `n+1` (`dispatched`, its own `-r<n+1>` Job name, first check in 5 minutes), makes the task `dispatched` at attempt `n+1` and writes one `task.dispatch:v1` with the node's timeout.
+5. **Retried** — the class is `task`, `resource`, `infra` or `start` and `n` is below the task's `max_retries`: in the same transaction `run-controller` reads the task's node from the run's release, adds attempt `n+1` (`dispatched`, its own `-r<n+1>` Job name, first check in 5 minutes), makes the task `dispatched` at attempt `n+1` and writes one `task.dispatch:v1` with the node's timeout and the number of the task's attempts that ended `oom_killed`, for each of which the worker doubles the memory of the new Job ("After a memory kill" in `components/worker.md`).
    The failure and its retry commit together, so a crash between them cannot lose the retry or run it twice.
    Nothing is skipped, the task is never counted terminal and it keeps its node's write lease.
 6. The relay publishes the dispatch; execution-controller accepts `(task_id, n+1)` once, creates its row with a `queued` report, and the dispatcher hands it to the tenant's worker, whose Job carries `attempt=n+1` and `TASK_ATTEMPT=n+1`.

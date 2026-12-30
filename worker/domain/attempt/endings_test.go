@@ -28,7 +28,10 @@ type endingsTable struct {
 	SizeGroup string `json:"size_group"`
 	Cases     []struct {
 		Name string `json:"name"`
-		Job  struct {
+		// AtMaximum is true for a Job whose memory limit is its project's maximum
+		// Job size.
+		AtMaximum bool `json:"at_maximum"`
+		Job       struct {
 			Present      bool   `json:"present"`
 			Succeeded    bool   `json:"succeeded"`
 			FailedReason string `json:"failed_reason"`
@@ -100,6 +103,8 @@ func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 	created := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	for _, c := range table.Cases {
 		t.Run(c.Name, func(t *testing.T) {
+			key := key
+			key.AtMaximum = c.AtMaximum
 			o := attempt.Observation{JobPresent: c.Job.Present, JobSucceeded: c.Job.Succeeded,
 				JobFailed: c.Job.FailedReason != "", JobFailureReason: c.Job.FailedReason}
 			var reached attempt.Reached
@@ -180,13 +185,13 @@ func TestAJudgedTextStaysWithinThePlatformTextBudget(t *testing.T) {
 }
 
 // A pod whose recipe's containers all succeeded and whose stage-out step, one of
-// continuo's own, was killed at its memory limit ran out of memory too, with the
-// step's own sentence.
-func TestAStageOutStepKilledAtItsMemoryLimitRanOutOfMemory(t *testing.T) {
+// continuo's own, was killed at its memory limit ended with the step's own word and
+// sentence.
+func TestAStageOutStepKilledAtItsMemoryLimitEndsWithTheStepsWord(t *testing.T) {
 	o := attempt.Observation{JobPresent: true, JobFailed: true, Pods: []attempt.Pod{{Phase: attempt.PhaseFailed,
 		Main:     attempt.Container{Name: "compile", Terminated: true},
 		StageOut: &attempt.Container{Name: "stage-out", Terminated: true, ExitCode: 137, Reason: "OOMKilled", MemoryLimit: "256Mi"}}}}
 	ending, text := o.Ending(nil, jobsize.Key{Project: "sales", Group: pkgmodel.SizeGroupCompile})
-	assert.Equal(t, pkgmodel.WorkerEndingOutOfMemory, ending)
+	assert.Equal(t, pkgmodel.WorkerEndingStepOutOfMemory, ending)
 	assert.Equal(t, "the stage-out step of the compile Job of project sales was killed at its memory limit of 256Mi, which is fixed", text)
 }

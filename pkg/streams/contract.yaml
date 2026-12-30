@@ -593,7 +593,13 @@ vocabularies:
         description: that container exited with the code of a signal kill (137 or 143); its exit code decides the attempt.
       - value: out_of_memory
         const: OutOfMemory
-        description: a container of the pod, init or main, was killed at its memory limit (OOMKilled).
+        description: a container of the pod, init or main, was killed at its memory limit (OOMKilled), none of continuo's own steps.
+      - value: out_of_memory_at_maximum
+        const: OutOfMemoryAtMaximum
+        description: a container of a task's pod was killed at its memory limit (OOMKilled), and that limit is the project's maximum Job size (worker.maxJobSize) or above it, so no later attempt gets more memory. A kill in any other Job is out_of_memory.
+      - value: step_out_of_memory
+        const: StepOutOfMemory
+        description: one of continuo's own steps in the pod (mask-setup, stage-in, stage-out) was killed at its memory limit (OOMKilled), which is fixed, so the Job's size has nothing to do with it.
       - value: evicted
         const: Evicted
         description: the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
@@ -1141,7 +1147,11 @@ vocabularies:
       - value: oom_killed
         const: OOMKilled
         class: resource
-        description: a container of the pod, init or main, was killed at its memory limit.
+        description: a container of the pod, init or main, none of continuo's own steps, was killed at its memory limit. run-controller retries a task's attempt with twice the memory, up to the project's maximum Job size.
+      - value: step_oom_killed
+        const: StepOOMKilled
+        class: resource
+        description: one of continuo's own steps in the pod (mask-setup, stage-in, stage-out) was killed at its memory limit, which is fixed; a retry of the task gets as much memory as the attempt had.
       - value: evicted
         const: Evicted
         class: resource
@@ -1210,6 +1220,10 @@ vocabularies:
         const: DbtNothingToDo
         class: invalid
         description: dbt exited 0 having matched no node ("Nothing to do"), so nothing was built.
+      - value: oom_killed_at_maximum
+        const: OOMKilledAtMaximum
+        class: invalid
+        description: a container of a task's pod was killed at its memory limit, which is the project's maximum Job size (worker.maxJobSize) or above it, so no retry gets more memory; an admin can raise the maximum.
       - value: invalid_node_type
         const: InvalidNodeType
         class: invalid

@@ -222,6 +222,25 @@ func TestAStoredRecipeKeepsTheSizeItsTeamAsksFor(t *testing.T) {
 	assert.NotContains(t, string(raw), "asked_")
 }
 
+// How many attempts of the task were killed for their memory before this one is
+// stored with the recipe; a recipe with none names nothing, so a worker that
+// does not know the field reads the recipe it always read.
+func TestAStoredRecipeKeepsTheMemoryKillsBeforeIt(t *testing.T) {
+	r := dbtRun()
+	r.Job.MemoryKills = 2
+	raw, err := recipe.Encode(r)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"memory_kills": 2`)
+	back, err := recipe.Decode(raw)
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), back.Job.MemoryKills)
+
+	r.Job.MemoryKills = 0
+	raw, err = recipe.Encode(r)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "memory_kills")
+}
+
 // A stored recipe that names no size group, as one an execution-controller
 // that does not know the field wrote, reads as one with none, which the worker
 // runs with its default Job size.

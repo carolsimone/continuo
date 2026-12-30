@@ -42,6 +42,11 @@ type TaskDispatch struct {
 	// release. Absent for one it does not ask for.
 	MemoryBytes   int64 `json:"memory_bytes,omitempty"`
 	CPUMillicores int64 `json:"cpu_millicores,omitempty"`
+	// MemoryKills is how many earlier attempts of the task, in this run, were
+	// killed at their memory limit (oom_killed), the same on every send of the
+	// attempt. The worker gives the attempt twice the memory for each. Absent
+	// when none was.
+	MemoryKills int32 `json:"memory_kills,omitempty"`
 	// ContentHash is the node's content_hash in the run's release. A python node's
 	// harness recomputes it from what its image holds and refuses to run on a
 	// mismatch. Empty when run-controller holds none.
