@@ -286,6 +286,7 @@ func TestListListsOnlyTheWorkersJobsWithTheirNotes(t *testing.T) {
 	assert.Equal(t, uint64(1041), h.Intent)
 	assert.Equal(t, r.Job.Labels[recipe.RunLabel], h.Run, "the attempt's run, from the Job's run-id label")
 	assert.True(t, created.CreationTimestamp.Equal(&metav1.Time{Time: h.CreatedAt}))
+	assert.Equal(t, time.Hour, h.MachineTimeout)
 	assert.Equal(t, 15*time.Minute, h.StartTimeout)
 	assert.Equal(t, 75*time.Minute, h.Deadline)
 	assert.True(t, h.StopOnStartError)

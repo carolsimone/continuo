@@ -71,7 +71,7 @@ var workerRules = rules.Rules{
 	ContinuoDbt:        strings.Replace(continuoDbt, "@", ":v0.30.0@", 1),
 	ContinuoImages:     []string{strings.Replace(runtime, "@", ":v0.18.0@", 1)},
 	AllowedImages:      []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"},
-	MaxDeadlineSeconds: 612000,
+	MaxDeadlineSeconds: 698400,
 	SecretRoles:        everyRole("sales", "crm"),
 }
 
@@ -118,6 +118,23 @@ func withPrep(r recipe.Recipe) recipe.Recipe {
 		Mounts: []recipe.Mount{{Scratch: "work", Path: "/work"}}, Profile: recipe.ProfileNonroot}
 	r.Containers = append([]recipe.Container{prep}, r.Containers...)
 	return r
+}
+
+// The worker's longest deadline holds for the whole time a Job may exist, its
+// wait for a machine included: that is the deadline the Job gets. A recipe
+// whose machine timeout and deadline together pass it is refused with
+// deadline_over_cap, though its deadline alone does not.
+func TestTheLongestDeadlineCountsTheWaitForAMachine(t *testing.T) {
+	r := dbtTask()
+	r.Job.MachineTimeoutSeconds, r.Job.DeadlineSeconds = 86400, 612000
+	refusal, _ := workerRules.Check(r)
+	assert.NotEqual(t, pkgmodel.WorkerRefusalDeadlineOverCap, refusal.Rule, "exactly the longest")
+
+	r.Job.MachineTimeoutSeconds++
+	refusal, refused := workerRules.Check(r)
+	require.True(t, refused)
+	assert.Equal(t, pkgmodel.WorkerRefusalDeadlineOverCap, refusal.Rule)
+	assert.Equal(t, "the Job's deadline of 698401 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)", refusal.Text)
 }
 
 // A container without a role that writes the folder the dbt container reads

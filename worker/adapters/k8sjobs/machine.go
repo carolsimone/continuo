@@ -1,6 +1,7 @@
 package k8sjobs
 
 import (
+	"cmp"
 	"sync"
 	"time"
 
@@ -59,6 +60,22 @@ func (m *machines) of(pod *corev1.Pod) time.Time {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.since[pod.UID]
+}
+
+// noMachineReason is why pod has no machine, as its PodScheduled condition
+// says: its message, such as "0/3 nodes are available: 3 Insufficient memory.",
+// or its one-word reason when it has none; empty while Kubernetes has said
+// nothing and once the pod has its machine.
+func noMachineReason(pod *corev1.Pod) string {
+	if pod.Spec.NodeName != "" {
+		return ""
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status != corev1.ConditionTrue {
+			return cmp.Or(c.Message, c.Reason)
+		}
+	}
+	return ""
 }
 
 // scheduledAt is when Kubernetes gave pod its machine, the time of its

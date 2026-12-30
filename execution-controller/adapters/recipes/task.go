@@ -44,18 +44,11 @@ func (b *Builder) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error) {
 	if err != nil {
 		return workerconn.RunPlan{}, fmt.Errorf("failed to build the recipe: %w", err)
 	}
-	startTimeout, err := recipeSeconds(int64(b.startTimeout.Seconds()))
-	if err != nil {
-		return workerconn.RunPlan{}, fmt.Errorf("job %s: start timeout: %w", spec.JobName, err)
-	}
-	deadline, err := recipeSeconds(int64(b.jobDeadline(model.ModeProduction, time.Duration(spec.TimeoutSeconds)*time.Second).Seconds()))
-	if err != nil {
-		return workerconn.RunPlan{}, fmt.Errorf("job %s: deadline: %w", spec.JobName, err)
-	}
 	r := p.recipe()
-	r.Job = recipe.Job{
-		Name: params.JobName, Kind: recipe.KindTask, Project: params.ProjectName, Labels: taskLabels(params),
-		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true,
+	r.Job, err = b.withLimits(recipe.Job{Name: params.JobName, Kind: recipe.KindTask, Project: params.ProjectName, Labels: taskLabels(params),
+		StopOnStartError: true}, model.ModeProduction, time.Duration(spec.TimeoutSeconds)*time.Second)
+	if err != nil {
+		return workerconn.RunPlan{}, err
 	}
 	plan := workerconn.RunPlan{Recipe: r}
 	if bucket := os.Getenv("S3_BUCKET"); bucket != "" && !params.NodeType.IsPython() {

@@ -368,8 +368,8 @@
             "maxDeadlineSeconds": {
               "type": "integer",
               "minimum": 60,
-              "maximum": 612000,
-              "description": "The longest deadline a recipe may give its Job, in seconds (WORKER_MAX_DEADLINE_SECONDS)."
+              "maximum": 698400,
+              "description": "The longest deadline a recipe may give its Job, its wait for a machine included, in seconds (WORKER_MAX_DEADLINE_SECONDS)."
             },
             "scratchSizeLimit": {
               "type": "string",

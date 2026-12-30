@@ -52,6 +52,18 @@ func addPod(t testing.TB, f workerFixture, job *batchv1.Job) *corev1.Pod {
 	return pod
 }
 
+// findNoMachine writes on pod why no machine can take it, as the scheduler
+// would, and returns pod as Kubernetes then holds it.
+func findNoMachine(t testing.TB, f workerFixture, pod *corev1.Pod, why string) *corev1.Pod {
+	t.Helper()
+	pod = pod.DeepCopy()
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse,
+		Reason: corev1.PodReasonUnschedulable, Message: why, LastTransitionTime: metav1.Now()}}
+	pod, err := f.admin.CoreV1().Pods(f.settings.Namespace).UpdateStatus(context.Background(), pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	return pod
+}
+
 // giveMachine gives pod the machine of the name, as the scheduler would, and
 // returns pod as Kubernetes then holds it.
 func giveMachine(t testing.TB, f workerFixture, pod *corev1.Pod, machine string) *corev1.Pod {

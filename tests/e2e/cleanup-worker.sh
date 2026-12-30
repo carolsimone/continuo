@@ -35,11 +35,17 @@ kubectl delete secret worker-telemetry-headers -n default --ignore-not-found=tru
 log_info "Deleting test jobs..."
 kubectl delete jobs -n default -l schedule=e2e-schedule --ignore-not-found=true || true
 
-# The start-timeout and dormant-node e2e tests apply this ResourceQuota, which
-# forbids every new pod in the namespace, and delete it when they end; a killed
-# test run leaves it behind.
+# The dormant-node e2e test applies this ResourceQuota, which forbids every new
+# pod in the namespace, and deletes it when it ends; a killed test run leaves it
+# behind.
 log_info "Deleting the e2e-no-pods ResourceQuota..."
 kubectl delete resourcequota e2e-no-pods -n default --ignore-not-found=true || true
+
+# The machine-timeout and node-deadline e2e tests cordon every machine, so it
+# takes no new pod, and uncordon it when they are done with it; a killed test
+# run leaves it cordoned.
+log_info "Uncordoning the machines..."
+kubectl uncordon --selector=kubernetes.io/hostname || true
 
 # The worker's admission policy of each worker's namespace, and its binding,
 # which deploy-worker.sh applies for the tenant default and the chart

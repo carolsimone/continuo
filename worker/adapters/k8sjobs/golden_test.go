@@ -14,6 +14,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
+	"github.com/carolsimone/continuo/worker/adapters/stage"
 	"github.com/carolsimone/continuo/worker/domain/checks"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/domain/rules"
@@ -77,7 +78,7 @@ func goldenSettings(t testing.TB) k8sjobs.Settings {
 		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}, TelemetryURL: goldenTelemetryURL,
 		ScratchSizeLimitBytes: 10 << 30,
 		Rules: rules.Rules{ContinuoDbt: goldenContinuoDbt, ContinuoImages: []string{goldenRuntime},
-			AllowedImages: []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"}, MaxDeadlineSeconds: 612000,
+			AllowedImages: []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"}, MaxDeadlineSeconds: 698400,
 			SecretRoles: goldenSecretRoles}}
 }
 
@@ -151,6 +152,57 @@ func TestTheJobOfEachGoldenRecipeIsItsGoldenJob(t *testing.T) {
 			assert.Equal(t, string(want), string(got), "%s differs; run the test with -update and review the change", path)
 		})
 	}
+}
+
+// A Job and its pod each have a deadline. The pod's, which counts from the
+// moment its machine took it, is the recipe's deadline: the start timeout and
+// the container's own timeout. The Job's, which counts from its creation, is
+// longer by the machine timeout, so the wait for a machine takes nothing from
+// the pod's time. A dependents drop has no machine timeout: its Job ends as
+// long after its creation as its recipe says, the wait included.
+func TestAJobMayWaitForAMachineBesideTheTimeOfItsPod(t *testing.T) {
+	const minute = int64(60)
+	for name, want := range map[string]struct{ job, pod int64 }{
+		"dbt-run":         {job: (60 + 15 + 60) * minute, pod: (15 + 60) * minute},
+		"compile":         {job: (60 + 15 + 30) * minute, pod: (15 + 30) * minute},
+		"schema-create":   {job: (60 + 15 + 5) * minute, pod: (15 + 5) * minute},
+		"dependents-drop": {job: 30, pod: 30},
+	} {
+		r := readGoldenRecipe(t, name)
+		job := k8sjobs.JobOf(goldenSettings(t), r, goldenAttempt, goldenIntent, goldenNow)
+		require.NotNil(t, job.Spec.ActiveDeadlineSeconds, name)
+		assert.Equal(t, want.job, *job.Spec.ActiveDeadlineSeconds, "%s: the Job's deadline", name)
+		require.NotNil(t, job.Spec.Template.Spec.ActiveDeadlineSeconds, name)
+		assert.Equal(t, want.pod, *job.Spec.Template.Spec.ActiveDeadlineSeconds, "%s: the pod's deadline", name)
+	}
+}
+
+// The links of a Job's stage steps work until the Job's own deadline, the
+// machine timeout included: a pod that waited its whole hour for a machine
+// still stages its files in and out.
+func TestTheLinksOfAJobsStageStepsWorkUntilTheJobsDeadline(t *testing.T) {
+	settings := goldenSettings(t)
+	job := k8sjobs.JobOf(settings, readGoldenRecipe(t, "compile-fix"), goldenAttempt, goldenIntent, goldenNow)
+	deadline := goldenNow.Add(time.Duration(*job.Spec.ActiveDeadlineSeconds) * time.Second)
+	links := 0
+	for _, c := range slices.Concat(job.Spec.Template.Spec.InitContainers, job.Spec.Template.Spec.Containers) {
+		if c.Name != recipe.StageInContainer && c.Name != recipe.StageOutContainer {
+			continue
+		}
+		require.Equal(t, stage.Env, c.Env[0].Name)
+		var files []stage.File
+		require.NoError(t, json.Unmarshal([]byte(c.Env[0].Value), &files))
+		for _, f := range files {
+			links++
+			_, token, found := strings.Cut(f.URL, filelink.Path)
+			require.True(t, found, f.URL)
+			_, err := settings.Steps.Links.Check(token, deadline.Add(-time.Second))
+			require.NoError(t, err, "%s: %s", c.Name, f.ID)
+			_, err = settings.Steps.Links.Check(token, deadline.Add(time.Second))
+			require.ErrorIs(t, err, filelink.ErrExpired, "%s: %s", c.Name, f.ID)
+		}
+	}
+	assert.NotZero(t, links, "the recipe names files")
 }
 
 // Every Job the worker builds, and its pod, carries the worker's label and the

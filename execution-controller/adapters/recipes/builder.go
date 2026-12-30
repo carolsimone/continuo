@@ -17,6 +17,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
 // Builder writes the recipes of the Jobs the worker runs. It holds the dbt
@@ -24,12 +25,7 @@ import (
 // out of the domain and application layers.
 type Builder struct {
 	commands ports.CommandResolver
-	// startTimeout is how long a Job's pod may take to start any container,
-	// which every deadline includes, since the worker counts a Job's deadline
-	// from its creation; legTimeout is how long a release check leg's
-	// container may run.
-	startTimeout time.Duration
-	legTimeout   time.Duration
+	timeouts Timeouts
 	// engine is the install's warehouse engine, whose empty seed load
 	// continuo-dbt runs in a release check's seed build (--empty-seed).
 	engine string
@@ -41,58 +37,94 @@ var (
 	_ ports.JobDeadlineBounds = (*Builder)(nil)
 )
 
+// Timeouts are the install's settings the time limits of a Job come from:
+// Machine is how long a Job may wait for a machine
+// (JOB_MACHINE_TIMEOUT_SECONDS), Start how long its pod may then take to start
+// a container (JOB_START_TIMEOUT_SECONDS), and Leg how long the container of a
+// release check leg may run (TASK_TIMEOUT_SECONDS).
+type Timeouts struct {
+	Machine, Start, Leg time.Duration
+}
+
 // New returns a Builder whose recipes run each project's dbt commands as
-// commands resolves them. A task's Job runs up to startTimeout plus the task's
-// own timeout, a release check leg's up to startTimeout plus legTimeout. A
-// release check's seed build loads its seed with no rows the way of engine,
-// the install's warehouse engine.
-func New(commands ports.CommandResolver, startTimeout, legTimeout time.Duration, engine string) *Builder {
-	return &Builder{commands: commands, startTimeout: startTimeout, legTimeout: legTimeout, engine: engine}
+// commands resolves them and give their Jobs the time limits timeouts sets
+// (limitsOf). A release check's seed build loads its seed with no rows the way
+// of engine, the install's warehouse engine.
+func New(commands ports.CommandResolver, timeouts Timeouts, engine string) *Builder {
+	return &Builder{commands: commands, timeouts: timeouts, engine: engine}
 }
 
-// jobDeadline is the deadline the recipe of a Job of mode carries, counted
-// from the Job's creation, so the start timeout is in it: a task's attempt's
-// the start timeout plus taskTimeout, a release check leg's the start timeout
-// plus the leg timeout, a schema Job's the start timeout plus
-// schemaJobRunTime, and a dependents drop's dropDeadline. It is zero for any
+// JobDeadlineBound is the longest a Job of mode can exist under any setting
+// execution-controller accepts: the wait for a machine and the deadline of a
+// recipe written under the longest machine timeout
+// (pkgconfig.MaxJobMachineTimeout), start timeout
+// (pkgconfig.MaxJobStartTimeout) and leg timeout (pkgconfig.MaxTaskTimeout),
+// and taskTimeout, a task's attempt's own timeout as its dispatch carried it.
+// It is zero, no known bound, for a task's attempt with no timeout and for any
 // other mode.
-func (b *Builder) jobDeadline(mode model.Mode, taskTimeout time.Duration) time.Duration {
-	return deadlineOf(mode, b.startTimeout, b.legTimeout, taskTimeout)
-}
-
-// JobDeadlineBound is the longest deadline the recipe of a Job of mode can
-// have carried under any setting execution-controller accepts: jobDeadline
-// with the longest start timeout (pkgconfig.MaxJobStartTimeout) and the
-// longest leg timeout (pkgconfig.MaxTaskTimeout), and taskTimeout, a task's
-// attempt's own timeout as its dispatch carried it. It is zero, no known
-// bound, for a task's attempt with no timeout and for any other mode.
 func (b *Builder) JobDeadlineBound(mode model.Mode, taskTimeout time.Duration) time.Duration {
-	return deadlineOf(mode, pkgconfig.MaxJobStartTimeout, pkgconfig.MaxTaskTimeout, taskTimeout)
-}
-
-// deadlineOf is the deadline of a Job of mode whose pod may take startTimeout
-// to start, a leg's container legTimeout and a task's container taskTimeout to
-// run.
-func deadlineOf(mode model.Mode, startTimeout, legTimeout, taskTimeout time.Duration) time.Duration {
-	switch {
-	case mode == model.ModeProduction:
-		if taskTimeout <= 0 {
-			return 0
-		}
-		return startTimeout + taskTimeout
-	case mode.IsLeg():
-		return startTimeout + legTimeout
-	case mode == model.ModeSchemaCreate, mode == model.ModeSchemaDrop:
-		return startTimeout + schemaJobRunTime
-	case mode == model.ModeDependentsDrop:
-		return dropDeadline
+	l := limitsOf(mode, Timeouts{Machine: pkgconfig.MaxJobMachineTimeout, Start: pkgconfig.MaxJobStartTimeout, Leg: pkgconfig.MaxTaskTimeout}, taskTimeout)
+	if l.deadline <= 0 {
+		return 0
 	}
-	return 0
+	return l.machine + l.deadline
 }
 
-// recipeSeconds is seconds as a recipe holds it; a value that is not
-// positive or does not fit is permanent.
-func recipeSeconds(seconds int64) (uint32, error) {
+// jobLimits are the time limits of one Job as its recipe carries them
+// (recipe.Job): how long it may wait for a machine, how long its pod may then
+// take to start, and how long the pod may exist, its start included.
+type jobLimits struct {
+	machine, start, deadline time.Duration
+}
+
+// limitsOf are the time limits of a Job of mode under the settings t: the
+// machine timeout, the start timeout and, as the deadline, the start timeout
+// plus how long the Job's container may run, which is taskTimeout for a task's
+// attempt, the leg timeout for a release check leg and schemaJobRunTime for a
+// schema Job. A dependents drop has dropStartTimeout and dropDeadline instead,
+// with no machine timeout, so both include its wait for a machine. A task's
+// attempt with no timeout, and any other mode, has no deadline.
+func limitsOf(mode model.Mode, t Timeouts, taskTimeout time.Duration) jobLimits {
+	runs := time.Duration(0)
+	switch {
+	case mode == model.ModeDependentsDrop:
+		return jobLimits{start: dropStartTimeout, deadline: dropDeadline}
+	case mode == model.ModeProduction:
+		runs = taskTimeout
+	case mode.IsLeg():
+		runs = t.Leg
+	case mode == model.ModeSchemaCreate, mode == model.ModeSchemaDrop:
+		runs = schemaJobRunTime
+	}
+	if runs <= 0 {
+		return jobLimits{machine: t.Machine, start: t.Start}
+	}
+	return jobLimits{machine: t.Machine, start: t.Start, deadline: t.Start + runs}
+}
+
+// withLimits is j with the time limits of a Job of mode, taskTimeout being a
+// task's attempt's own timeout. A limit a recipe cannot hold is permanent.
+func (b *Builder) withLimits(j recipe.Job, mode model.Mode, taskTimeout time.Duration) (recipe.Job, error) {
+	l := limitsOf(mode, b.timeouts, taskTimeout)
+	var err error
+	if l.machine != 0 {
+		if j.MachineTimeoutSeconds, err = recipeSeconds(l.machine); err != nil {
+			return recipe.Job{}, fmt.Errorf("job %s: machine timeout: %w", j.Name, err)
+		}
+	}
+	if j.StartTimeoutSeconds, err = recipeSeconds(l.start); err != nil {
+		return recipe.Job{}, fmt.Errorf("job %s: start timeout: %w", j.Name, err)
+	}
+	if j.DeadlineSeconds, err = recipeSeconds(l.deadline); err != nil {
+		return recipe.Job{}, fmt.Errorf("job %s: deadline: %w", j.Name, err)
+	}
+	return j, nil
+}
+
+// recipeSeconds is limit in the whole seconds a recipe holds; a value that is
+// not positive or does not fit is permanent.
+func recipeSeconds(limit time.Duration) (uint32, error) {
+	seconds := int64(limit.Seconds())
 	if seconds <= 0 || seconds > math.MaxUint32 {
 		return 0, fmt.Errorf("%w: %d seconds is not a recipe's time limit", pkgevents.ErrPermanent, seconds)
 	}

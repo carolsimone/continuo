@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -222,11 +223,17 @@ type Job struct {
 	Project string
 	// Labels go on the Job and on its pod.
 	Labels map[string]string
-	// StartTimeoutSeconds is how long the pod may take, from the Job's
-	// creation, to start any container; DeadlineSeconds how long the Job may
-	// run, from its creation.
-	StartTimeoutSeconds uint32
-	DeadlineSeconds     uint32
+	// MachineTimeoutSeconds is how long the Job may wait, from its creation,
+	// until its pod has a machine; StartTimeoutSeconds how long the pod may
+	// then take to start any container; DeadlineSeconds how long the pod may
+	// exist on its machine, its start included. With MachineTimeoutSeconds 0
+	// the Job has no wait of its own: the start timeout and the deadline count
+	// from the Job's creation. That is how a dependents drop runs, whose limits
+	// include the wait, and how a worker that does not know the field runs
+	// every recipe.
+	MachineTimeoutSeconds uint32
+	StartTimeoutSeconds   uint32
+	DeadlineSeconds       uint32
 	// StopOnStartError ends the attempt at once on a start error that never
 	// resolves by itself, such as an image that cannot be pulled.
 	StopOnStartError bool
@@ -236,6 +243,12 @@ type Job struct {
 	// shared folders) do not apply to it, and its rule on the outputs it
 	// stamps (stamp_refused) does.
 	Fix bool
+}
+
+// Lifetime is how long the Job may exist, from its creation: the longest wait
+// for a machine, then its deadline.
+func (j Job) Lifetime() time.Duration {
+	return (time.Duration(j.MachineTimeoutSeconds) + time.Duration(j.DeadlineSeconds)) * time.Second
 }
 
 // Container is one container of the pod.

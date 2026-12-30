@@ -20,7 +20,8 @@ type Telemetry struct {
 	// PodHasMachineAt is when the worker saw that the attempt's pod has a
 	// machine. When it did not see that happen, or saw it late, it is the time
 	// of the pod's PodScheduled condition, which Kubernetes gives in whole
-	// seconds.
+	// seconds. The attempt's start timeout and its pod's deadline count from it
+	// (Limits.Passed).
 	PodHasMachineAt time.Time
 	// PodName is the name of the attempt's pod, and MachineName the name of
 	// the machine it runs on.

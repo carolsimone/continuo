@@ -113,18 +113,12 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	if err != nil {
 		return workerconn.RunPlan{}, fmt.Errorf("failed to build the %s recipe: %w", mode, err)
 	}
-	startTimeout, err := recipeSeconds(int64(b.startTimeout.Seconds()))
-	if err != nil {
-		return workerconn.RunPlan{}, fmt.Errorf("job %s: start timeout: %w", params.JobName, err)
-	}
-	deadline, err := recipeSeconds(int64(b.jobDeadline(mode, 0).Seconds()))
-	if err != nil {
-		return workerconn.RunPlan{}, fmt.Errorf("job %s: deadline: %w", params.JobName, err)
-	}
 	r := plan.pod.recipe()
-	r.Job = recipe.Job{Name: params.JobName, Kind: kind, Project: params.Project, Labels: legLabels(mode, params),
-		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true,
-		Fix: params.laysFixCode()}
+	r.Job, err = b.withLimits(recipe.Job{Name: params.JobName, Kind: kind, Project: params.Project, Labels: legLabels(mode, params),
+		StopOnStartError: true, Fix: params.laysFixCode()}, mode, 0)
+	if err != nil {
+		return workerconn.RunPlan{}, err
+	}
 	r.Inputs, r.Outputs = plan.inputs, plan.outputs
 	return workerconn.RunPlan{Recipe: r, Files: plan.files}, nil
 }

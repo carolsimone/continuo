@@ -46,7 +46,7 @@ func legCommand(mode model.Mode) command.ValidationDeployTask {
 
 // handedLeg stores acme's node of mode in a new release, handed to acme's
 // worker with startBy as its start-by time, and its Run intent, whose recipe
-// gives its Job a deadline of three minutes.
+// gives its Job a minute to wait for a machine and its pod a deadline of three.
 func (f *fixture) handedLeg(t *testing.T, mode model.Mode, startBy time.Time) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
@@ -69,7 +69,7 @@ func (f *fixture) handedLeg(t *testing.T, mode model.Mode, startBy time.Time) *m
 	require.NoError(t, repo.Save(ctx, d))
 	require.NoError(t, postgres.NewWorkerIntentRepository(f.db).AddRun(ctx, workerconn.RunIntent{Identity: acme, Attempt: d.ID(),
 		StartBy: startBy, Recipe: recipe.Recipe{Version: recipe.Version,
-			Job: recipe.Job{Name: d.JobName(), Kind: string(mode), StartTimeoutSeconds: 120, DeadlineSeconds: 180}}}))
+			Job: recipe.Job{Name: d.JobName(), Kind: string(mode), MachineTimeoutSeconds: 60, StartTimeoutSeconds: 120, DeadlineSeconds: 180}}}))
 	return d
 }
 
@@ -330,13 +330,14 @@ func TestFailUnansweredRuns_AnUnansweredLegFailsItsNode(t *testing.T) {
 }
 
 // A leg's node the worker accepted, whose worker then stays offline, fails
-// once no pod of it can run any more (its start-by time, its Job's deadline
-// and the pods' grace period have passed): nobody else would end it.
+// once no pod of it can run any more (its start-by time, its Job's deadline,
+// the wait for a machine included, and the pods' grace period have passed):
+// nobody else would end it.
 func TestSettleStopsOfOfflineWorkers_AnAcceptedLegOfAnOfflineWorkerFails(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	due := f.handedLeg(t, model.ModeCompile, time.Now().Add(-4*time.Minute))
-	early := f.handedLeg(t, model.ModeCompile, time.Now().Add(-3*time.Minute))
+	due := f.handedLeg(t, model.ModeCompile, time.Now().Add(-5*time.Minute))
+	early := f.handedLeg(t, model.ModeCompile, time.Now().Add(-4*time.Minute))
 	f.accepted(t, due)
 	f.accepted(t, early)
 	f.goOffline(t)

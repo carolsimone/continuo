@@ -585,9 +585,11 @@ const (
 	WorkerEndingImageUser WorkerEnding = "image_user"
 	// WorkerEndingCreateFailed — the container runtime could not create a container (CreateContainerError); the worker deleted the Job.
 	WorkerEndingCreateFailed WorkerEnding = "create_failed"
-	// WorkerEndingStartTimeout — no container of the pod, init or main, had started when the recipe's start timeout expired; the worker deleted the Job.
+	// WorkerEndingMachineTimeout — the attempt's pod had no machine, or Kubernetes had created no pod for its Job, when the recipe's machine timeout expired, counted from the Job's creation; the worker deleted the Job, and the text holds Kubernetes' own reason.
+	WorkerEndingMachineTimeout WorkerEnding = "machine_timeout"
+	// WorkerEndingStartTimeout — no container of the pod, init or main, had started when the recipe's start timeout expired, counted from the moment the pod got its machine (from the Job's creation in a recipe with no machine timeout); the worker deleted the Job.
 	WorkerEndingStartTimeout WorkerEnding = "start_timeout"
-	// WorkerEndingDeadlineExceeded — the Job ran past the recipe's deadline and was stopped.
+	// WorkerEndingDeadlineExceeded — the pod ran past its own deadline, or the Job past its outer one, and was stopped.
 	WorkerEndingDeadlineExceeded WorkerEnding = "deadline_exceeded"
 	// WorkerEndingNameTaken — the recipe's Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt), so the worker created none.
 	WorkerEndingNameTaken WorkerEnding = "name_taken"
@@ -614,6 +616,7 @@ func WorkerEndings() []WorkerEnding {
 		WorkerEndingMissingConfig,
 		WorkerEndingImageUser,
 		WorkerEndingCreateFailed,
+		WorkerEndingMachineTimeout,
 		WorkerEndingStartTimeout,
 		WorkerEndingDeadlineExceeded,
 		WorkerEndingNameTaken,
@@ -649,6 +652,8 @@ func (v WorkerEnding) IsValid() bool {
 	case WorkerEndingImageUser:
 		return true
 	case WorkerEndingCreateFailed:
+		return true
+	case WorkerEndingMachineTimeout:
 		return true
 	case WorkerEndingStartTimeout:
 		return true
@@ -686,7 +691,7 @@ const (
 	WorkerRefusalImageWithoutDigest WorkerRefusal = "image_without_digest"
 	// WorkerRefusalImageNotAllowed — an image of the recipe lies under none of the repositories the worker's settings allow (WORKER_ALLOWED_IMAGES), so the worker creates no Job.
 	WorkerRefusalImageNotAllowed WorkerRefusal = "image_not_allowed"
-	// WorkerRefusalDeadlineOverCap — the recipe gives its Job a deadline longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
+	// WorkerRefusalDeadlineOverCap — the recipe gives its Job a deadline, its machine timeout included, longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
 	WorkerRefusalDeadlineOverCap WorkerRefusal = "deadline_over_cap"
 	// WorkerRefusalFolderRefused — a container that does not carry every secret role of a container with a role writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
 	WorkerRefusalFolderRefused WorkerRefusal = "folder_refused"
@@ -1548,7 +1553,7 @@ const (
 	FailureClassInfra FailureClass = "infra"
 	// FailureClassStart — the pod could not start its containers (an image pull, a missing Secret or ConfigMap, a container the runtime could not create).
 	FailureClassStart FailureClass = "start"
-	// FailureClassTimeout — the attempt ran out of time, before any container of its pod started or before it finished.
+	// FailureClassTimeout — the attempt ran out of time, before its pod got a machine, before any container of its pod started or before it finished.
 	FailureClassTimeout FailureClass = "timeout"
 	// FailureClassInvalid — the task as dispatched cannot produce its result; dbt found nothing to build, or the dispatch cannot run.
 	FailureClassInvalid FailureClass = "invalid"
@@ -1621,9 +1626,11 @@ const (
 	FailureReasonCreateContainer FailureReason = "create_container"
 	// FailureReasonImageUser — an image of the pod names its user by name, or runs as root (user 0, or no user), so Kubernetes cannot run it as a user other than root (CreateContainerConfigError under runAsNonRoot); the image must name a user by number other than 0.
 	FailureReasonImageUser FailureReason = "image_user"
-	// FailureReasonStartTimeout — no container of the pod, init or main, had started when the start timeout expired.
+	// FailureReasonMachineTimeout — no machine had room for the attempt's Job, or Kubernetes created no pod for it, within the machine timeout (JOB_MACHINE_TIMEOUT_SECONDS), counted from the Job's creation; the message holds Kubernetes' own reason.
+	FailureReasonMachineTimeout FailureReason = "machine_timeout"
+	// FailureReasonStartTimeout — no container of the pod, init or main, had started when the start timeout (JOB_START_TIMEOUT_SECONDS) expired, counted from the moment the pod got its machine.
 	FailureReasonStartTimeout FailureReason = "start_timeout"
-	// FailureReasonDeadlineExceeded — the Job ran past its active deadline and Kubernetes stopped it.
+	// FailureReasonDeadlineExceeded — the attempt ran past its deadline and Kubernetes stopped it.
 	FailureReasonDeadlineExceeded FailureReason = "deadline_exceeded"
 	// FailureReasonDbtNothingToDo — dbt exited 0 having matched no node ("Nothing to do"), so nothing was built.
 	FailureReasonDbtNothingToDo FailureReason = "dbt_nothing_to_do"
@@ -1683,6 +1690,7 @@ func FailureReasons() []FailureReason {
 		FailureReasonMissingConfig,
 		FailureReasonCreateContainer,
 		FailureReasonImageUser,
+		FailureReasonMachineTimeout,
 		FailureReasonStartTimeout,
 		FailureReasonDeadlineExceeded,
 		FailureReasonDbtNothingToDo,
@@ -1739,6 +1747,8 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonCreateContainer:
 		return true
 	case FailureReasonImageUser:
+		return true
+	case FailureReasonMachineTimeout:
 		return true
 	case FailureReasonStartTimeout:
 		return true
@@ -1819,6 +1829,8 @@ func (v FailureReason) Class() FailureClass {
 		return FailureClassStart
 	case FailureReasonImageUser:
 		return FailureClassStart
+	case FailureReasonMachineTimeout:
+		return FailureClassTimeout
 	case FailureReasonStartTimeout:
 		return FailureClassTimeout
 	case FailureReasonDeadlineExceeded:

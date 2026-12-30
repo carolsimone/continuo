@@ -8,8 +8,8 @@
 //   - Images: every image is named by a sha256 digest, so no one can move it to
 //     other content (image_without_digest), and lies under a repository the
 //     worker's settings allow (image_not_allowed).
-//   - Time: the Job's deadline is at most the worker's maximum
-//     (deadline_over_cap).
+//   - Time: the Job's deadline, its wait for a machine included, is at most
+//     the worker's maximum (deadline_over_cap).
 //   - Secret roles: every role a container names maps to a Secret for the
 //     recipe's project in the worker's settings (unknown_secret_role). There
 //     is no default login: a project with no mapping runs no container that
@@ -47,6 +47,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -70,8 +71,9 @@ type Rules struct {
 	// when its repository lies in one of them or below it. None allows no
 	// image.
 	AllowedImages []string
-	// MaxDeadlineSeconds is the longest deadline a recipe may give its Job
-	// (WORKER_MAX_DEADLINE_SECONDS); 0 allows none.
+	// MaxDeadlineSeconds is the longest deadline a recipe may give its Job, its
+	// wait for a machine included (recipe.Job.Lifetime,
+	// WORKER_MAX_DEADLINE_SECONDS); 0 allows none.
 	MaxDeadlineSeconds uint32
 	// SecretRoles maps each project's secret roles to Secrets
 	// (WORKER_SECRET_ROLES); none maps no role.
@@ -101,11 +103,11 @@ func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 				c.Name, c.Image)}, true
 		}
 	}
-	if r.Job.DeadlineSeconds > rs.MaxDeadlineSeconds {
+	if deadline := r.Job.Lifetime(); deadline > time.Duration(rs.MaxDeadlineSeconds)*time.Second {
 		// The text names the setting, not its value, as image_not_allowed does:
 		// it reaches continuo's side, which keeps none of the worker's settings.
 		return Refusal{Rule: pkgmodel.WorkerRefusalDeadlineOverCap, Text: fmt.Sprintf(
-			"the Job's deadline of %d seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)", r.Job.DeadlineSeconds)}, true
+			"the Job's deadline of %d seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)", deadline/time.Second)}, true
 	}
 	for _, c := range r.Containers {
 		for _, role := range c.Roles {

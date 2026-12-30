@@ -31,8 +31,8 @@ var workerRuleBreaks = []struct {
 			`4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1'::text))`,
 		"refused (image_not_allowed): container "},
 	{model.WorkerRefusalDeadlineOverCap,
-		`jsonb_set(recipe, '{job,deadline_seconds}', '612001')`,
-		"refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)"},
+		`jsonb_set(jsonb_set(recipe, '{job,machine_timeout_seconds}', '86400'), '{job,deadline_seconds}', '612001')`,
+		"refused (deadline_over_cap): the Job's deadline of 698401 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)"},
 	// The dbt container's command without its first two words, the mask
 	// wrapper and its separator: it would print a secret unmasked.
 	{model.WorkerRefusalMaskMissing,

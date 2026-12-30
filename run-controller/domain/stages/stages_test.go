@@ -394,7 +394,7 @@ func TestOf_TheStageAnAttemptEndedInLastsUntilItsEndIsRecorded(t *testing.T) {
 	neverGotAMachine := ended()
 	neverGotAMachine.Telemetry = &run.AttemptTelemetry{TaskReadyAt: at(0), JobCreatedAt: at(1620)}
 	neverGotAMachine.StartedAt, neverGotAMachine.FinishedAt = nil, nil
-	neverGotAMachine.Status, neverGotAMachine.FailureReason = run.AttemptFailed, model.FailureReasonStartTimeout
+	neverGotAMachine.Status, neverGotAMachine.FailureReason = run.AttemptFailed, model.FailureReasonMachineTimeout
 
 	assert.Equal(t, []string{
 		"continuo_lease_wait 1.5s", "continuo_wait 120ms", "kubernetes_wait 7.73s", "whole 9.35s",

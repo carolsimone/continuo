@@ -262,15 +262,17 @@ worker:
     # adds. With global.teamImagePrefix empty, every official Docker Hub image
     # (docker.io/library) passes this rule; set the prefix to narrow it.
     allowedImages: []
-    # The longest deadline a recipe may give its Job, in seconds, up to
-    # 612000: a node's longest timeout, one week, plus the longest start
-    # timeout, two hours, the longest deadline continuo writes
+    # The longest deadline a recipe may give its Job, its wait for a machine
+    # included, in seconds, up to 698400: the longest machine timeout, one day,
+    # plus the longest start timeout, two hours, plus a node's longest timeout,
+    # one week, the longest deadline continuo writes
     # (WORKER_MAX_DEADLINE_SECONDS). Keep it at least the deadline the control
-    # plane gives every release check Job, its start timeout plus its task
-    # timeout (the chart continuo's execution.startTimeoutMinutes plus
+    # plane gives every release check Job, its machine timeout plus its start
+    # timeout plus its task timeout (the chart continuo's
+    # execution.machineTimeoutMinutes plus execution.startTimeoutMinutes plus
     # runs.taskTimeoutHours), or the worker refuses those Jobs
     # deadline_over_cap.
-    maxDeadlineSeconds: 612000
+    maxDeadlineSeconds: 698400
     # The size limit of each scratch folder of a Job, an emptyDir, from 64Mi to
     # 1Ti; Kubernetes evicts a pod whose folder outgrows it, and the attempt
     # fails evicted, which run-controller retries (WORKER_SCRATCH_SIZE_LIMIT).

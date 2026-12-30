@@ -144,16 +144,16 @@ func limitsWorkerPods(spec corev1.ResourceQuotaSpec) bool {
 }
 
 // workerPodsMatch reports whether the pods of the worker's Jobs match the
-// quota scope r, judged as Kubernetes judges a pod: they carry no pod-level
-// deadline (the deadline is the Job's), so they are not Terminating; no
-// resource requests or limits, so they are BestEffort; no priority class
-// name, so a PriorityClass scope matches them only through NotIn; and no
+// quota scope r, judged as Kubernetes judges a pod: each carries a deadline of
+// its own beside its Job's, so they are Terminating; they carry no resource
+// requests or limits, so they are BestEffort; no priority class name, so a
+// PriorityClass scope matches them only through NotIn; and no
 // cross-namespace affinity. A scope Kubernetes does not know matches no pod.
 // A LimitRange that gives containers default requests, or a default
 // PriorityClass that admission names on the pod, is not seen.
 func workerPodsMatch(r corev1.ScopedResourceSelectorRequirement) bool {
 	switch r.ScopeName {
-	case corev1.ResourceQuotaScopeNotTerminating, corev1.ResourceQuotaScopeBestEffort:
+	case corev1.ResourceQuotaScopeTerminating, corev1.ResourceQuotaScopeBestEffort:
 		return true
 	case corev1.ResourceQuotaScopePriorityClass:
 		switch r.Operator {

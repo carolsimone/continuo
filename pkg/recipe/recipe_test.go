@@ -3,6 +3,7 @@ package recipe_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -35,8 +36,8 @@ func plainDbtRun() recipe.Recipe {
 		Version: recipe.Version,
 		Job: recipe.Job{
 			Name: "prod-svc-analytics-orders-abc456", Kind: recipe.KindTask, Project: "svc",
-			Labels:              map[string]string{"app": "dbt-job", "task-id": "t-1", "attempt": "2"},
-			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true,
+			Labels:                map[string]string{"app": "dbt-job", "task-id": "t-1", "attempt": "2"},
+			MachineTimeoutSeconds: 3600, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true,
 		},
 		Scratch: []string{"parse-cache", "dbt-logs", "tmp-dbt-job"},
 		Containers: []recipe.Container{{
@@ -187,6 +188,27 @@ func TestARecipeSurvivesItsJSONForm(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, r, back)
 	}
+}
+
+// A recipe whose Job has no wait for a machine of its own is written without
+// one, as a recipe of an execution-controller that does not know the field is:
+// both read as no machine timeout.
+func TestARecipeWithNoMachineTimeoutLeavesItOut(t *testing.T) {
+	r := dbtRun()
+	r.Job.MachineTimeoutSeconds = 0
+	raw, err := recipe.Encode(r)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "machine_timeout_seconds")
+	back, err := recipe.Decode(raw)
+	require.NoError(t, err)
+	assert.Zero(t, back.Job.MachineTimeoutSeconds)
+}
+
+// A Job may exist for its longest wait for a machine and its deadline
+// together.
+func TestAJobMayExistForItsMachineTimeoutAndItsDeadline(t *testing.T) {
+	assert.Equal(t, 90*time.Second, recipe.Job{MachineTimeoutSeconds: 60, StartTimeoutSeconds: 20, DeadlineSeconds: 30}.Lifetime())
+	assert.Equal(t, 30*time.Second, recipe.Job{StartTimeoutSeconds: 20, DeadlineSeconds: 30}.Lifetime())
 }
 
 func TestDecodeRefusesTextThatIsNoRecipe(t *testing.T) {

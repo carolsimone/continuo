@@ -46,6 +46,7 @@ data:
   TENANT_FILE_BYTES_PER_SECOND: {{ $quotas.fileBytesPerSecond | int64 | quote }}
   TENANT_OUTPUT_BYTES_PER_SECOND: {{ $quotas.outputBytesPerSecond | int64 | quote }}
   TENANT_QUOTAS: {{ $quotas.tenants | toJson | quote }}
+  JOB_MACHINE_TIMEOUT_SECONDS: {{ include "continuo.execution.machineTimeoutSeconds" . | quote }}
   JOB_START_TIMEOUT_SECONDS: {{ include "continuo.execution.startTimeoutSeconds" . | quote }}
   JOB_TTL_SECONDS: {{ include "continuo.execution.jobTTLSeconds" . | quote }}
   {{- /* The image the setup step of execution-controller's dbt Jobs copies

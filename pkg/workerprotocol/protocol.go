@@ -86,6 +86,8 @@ import (
 // numbers, so a running attempt's page would show none) or version 19 (which
 // reads no TaskAttempt from a Run, so an attempt's node telemetry could name
 // neither its release nor when its task was ready and when it was dispatched).
+// It accepts a worker that does not know a recipe's machine timeout: such a
+// worker counts the start timeout and the deadline from the Job's creation.
 // A change to the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of

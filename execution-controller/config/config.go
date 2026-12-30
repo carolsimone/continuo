@@ -95,9 +95,14 @@ type Config struct {
 	// whole quota, taken from TENANT_FILE_STREAMS, TENANT_FILE_BYTES_PER_SECOND
 	// and TENANT_OUTPUT_BYTES_PER_SECOND.
 	TenantQuotas model.TenantQuotas
+	// JobMachineTimeout is how long an attempt's Job may wait, from its
+	// creation, until its pod has a machine (JOB_MACHINE_TIMEOUT_SECONDS); the
+	// recipe carries it as the Job's machine timeout.
+	JobMachineTimeout time.Duration
 	// JobStartTimeout is how long the worker has, from a launch, to create
-	// the attempt's Job, and how long its pod may then take to start any
-	// container; the recipe carries it as the Job's start timeout.
+	// the attempt's Job, and how long its pod may take, once it has a machine,
+	// to start any container (JOB_START_TIMEOUT_SECONDS); the recipe carries
+	// it as the Job's start timeout.
 	JobStartTimeout time.Duration
 	// ErrorMessageMaxLength truncates the error message recorded for a failed Job.
 	ErrorMessageMaxLength int
@@ -175,6 +180,7 @@ func Load(v *pkgconfig.Validator) Config {
 		MaxConcurrentJobs:     maxConcurrentJobs(v),
 		TenantJobShares:       tenantJobShares(v),
 		TenantQuotas:          tenantQuotas(v),
+		JobMachineTimeout:     wholeSecondsInRange(v, "JOB_MACHINE_TIMEOUT_SECONDS", pkgconfig.DefaultJobMachineTimeout, pkgconfig.MinJobMachineTimeout, pkgconfig.MaxJobMachineTimeout),
 		JobStartTimeout:       wholeSecondsInRange(v, "JOB_START_TIMEOUT_SECONDS", pkgconfig.DefaultJobStartTimeout, pkgconfig.MinJobStartTimeout, pkgconfig.MaxJobStartTimeout),
 		ErrorMessageMaxLength: envInt("ERROR_MESSAGE_MAX_LENGTH", 4096),
 
@@ -208,7 +214,7 @@ func maxConcurrentJobs(v *pkgconfig.Validator) int {
 // unset selects fallback. Any other value is a validation failure naming the
 // key. The seconds are compared with the range before they become a duration,
 // so a value too large for one is refused rather than wrapped into the range.
-// It reads JOB_START_TIMEOUT_SECONDS.
+// It reads JOB_MACHINE_TIMEOUT_SECONDS and JOB_START_TIMEOUT_SECONDS.
 func wholeSecondsInRange(v *pkgconfig.Validator, key string, fallback, lo, hi time.Duration) time.Duration {
 	raw := os.Getenv(key)
 	if raw == "" {

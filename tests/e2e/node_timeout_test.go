@@ -242,15 +242,24 @@ const (
 	clockTolerance = 5 * time.Second
 )
 
+// deadlineMachineWait is how long the deadline test keeps the Job waiting for a
+// machine: well under the machine timeout, and longer than clockTolerance, so
+// a deadline counted from the Job's creation would show.
+const deadlineMachineWait = 20 * time.Second
+
 // TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry proves that a
-// task's timeout stops it and that a timeout is not retried:
+// task's timeout stops it, that its wait for a machine takes nothing of that
+// time, and that a timeout is not retried:
 //
 //	ftable_deadline declares a one-minute task timeout and sleeps for ten
-//	→ StartRun(e2e-deadline) → run-controller dispatches attempt 0 with the
-//	  node's timeout
-//	→ execution-controller gives its Job an activeDeadlineSeconds of the start
-//	  timeout plus that minute
-//	→ Kubernetes stops the Job at that deadline (DeadlineExceeded)
+//	→ every machine of the cluster is cordoned → StartRun(e2e-deadline) →
+//	  run-controller dispatches attempt 0 with the node's timeout
+//	→ its Job's pod carries an activeDeadlineSeconds of the start timeout plus
+//	  that minute, and the Job one of the machine timeout on top
+//	→ the pod waits for a machine for deadlineMachineWait → the machines are
+//	  uncordoned → the pod runs
+//	→ Kubernetes stops the pod at its deadline (DeadlineExceeded), counted from
+//	  the moment it got a machine
 //	→ execution-controller reports attempt 0 failed (timeout,
 //	  deadline_exceeded), with a message that names the node's timeout
 //	→ run-controller fails the task without a retry, skips ftable_deadline_down and
@@ -259,15 +268,18 @@ const (
 // The attempt runs for about a minute, so its reports also show what the
 // telemetry process in its pod tells: while the attempt runs, when its main
 // container and the node's code started; once it has ended, what the main container
-// used, and when and how it ended, though Kubernetes deletes the pod before it marks
-// the Job failed.
+// used, and when and how it ended.
+//
+// No new pod of any namespace starts while the machines are cordoned, so this
+// test must never run in parallel with another.
 func TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
 	}
 
-	// Topology (2m) + the Job's deadline (start timeout + 1m) + the pod's stop
-	// and the report (6m) + the run's finalization, with headroom.
+	// Topology (2m) + the wait for a machine + the pod's deadline (start
+	// timeout + 1m) + the pod's stop and the report (6m) + the run's
+	// finalization, with headroom.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 
@@ -280,11 +292,13 @@ func TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry(t *testing.T) {
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
 	cleanupTestData(t, ctx, clients, deadlineScheduleName)
-	startTimeout := jobStartTimeout(t, ctx)
+	machineTimeout, startTimeout := jobMachineTimeout(t, ctx), jobStartTimeout(t, ctx)
+	require.Greater(t, machineTimeout, deadlineMachineWait+clockTolerance, "the attempt must not reach its machine timeout")
 
 	waitForRunControllerLiveRelease(t, ctx, clients, seedTopology(t, ctx, clients))
 
 	reports := startStreamTap(t, ctx, clients.redisClient, streams.TaskStatusUpdatedV1)
+	cordonMachines(t, ctx)
 	resp, err := clients.runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: uuid.NewString(), ScheduleName: deadlineScheduleName})
 	require.NoError(t, err, "StartRun(%s)", deadlineScheduleName)
 	runID, err := uuid.Parse(resp.RunId)
@@ -292,13 +306,40 @@ func TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry(t *testing.T) {
 	t.Logf("run %s of %s started", runID, deadlineScheduleName)
 	taskID := taskOfRun(t, ctx, clients, runID, deadlineTable)
 
-	// The Job's deadline is the start timeout plus the node's own timeout.
+	// The pod's deadline is the start timeout plus the node's own timeout; the
+	// Job may wait for a machine besides.
 	deadline := startTimeout + deadlineTimeoutMinutes*time.Minute
 	job := waitForAttemptJob(t, ctx, taskID, 0, 3*time.Minute)
-	require.NotNil(t, job.Spec.ActiveDeadlineSeconds, "Job %s must carry an active deadline", job.Metadata.Name)
-	require.Equal(t, int64(deadline.Seconds()), *job.Spec.ActiveDeadlineSeconds,
-		"Job %s runs up to the start timeout (%s) plus the node's task timeout (%d min)",
+	podDeadline := job.Spec.Template.Spec.ActiveDeadlineSeconds
+	require.NotNil(t, podDeadline, "the pod of Job %s must carry an active deadline", job.Metadata.Name)
+	require.Equal(t, int64(deadline.Seconds()), *podDeadline,
+		"the pod of Job %s runs up to the start timeout (%s) plus the node's task timeout (%d min)",
 		job.Metadata.Name, startTimeout, deadlineTimeoutMinutes)
+	require.NotNil(t, job.Spec.ActiveDeadlineSeconds, "Job %s must carry an active deadline", job.Metadata.Name)
+	require.Equal(t, int64((machineTimeout + deadline).Seconds()), *job.Spec.ActiveDeadlineSeconds,
+		"Job %s may wait for a machine (%s) besides the time of its pod (%s)", job.Metadata.Name, machineTimeout, deadline)
+
+	// The pod waits for a machine, and gets one.
+	selector := "task-id=" + taskID.String()
+	pollUntil(t, ctx, deadlineMachineWait, time.Second, func() (bool, error) {
+		pods, err := getK8sPods(ctx, selector)
+		return err == nil && len(pods.Items) == 1, err
+	}, "the Job got no pod")
+	time.Sleep(time.Until(job.Metadata.CreationTimestamp.Add(deadlineMachineWait)))
+	uncordonMachines(t)
+	var onMachineSince time.Time
+	pollUntil(t, ctx, time.Minute, time.Second, func() (bool, error) {
+		pods, err := getK8sPods(ctx, selector)
+		if err != nil || len(pods.Items) != 1 {
+			return false, err
+		}
+		at, ok := pods.Items[0].onMachineSince()
+		onMachineSince = at
+		return ok, nil
+	}, "the pod got no machine once the machines took new pods")
+	waited := onMachineSince.Sub(job.Metadata.CreationTimestamp)
+	require.GreaterOrEqual(t, waited, deadlineMachineWait-time.Second, "the pod got its machine only once the machines were uncordoned")
+	t.Logf("the pod got a machine %s after its Job was created", waited)
 
 	ended := waitForTaskEnded(t, ctx, clients, taskID, deadlineTable, deadline+6*time.Minute)
 	require.Equal(t, []string{
@@ -307,14 +348,22 @@ func TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry(t *testing.T) {
 	require.Equal(t, "failed", ended.status)
 	require.Equal(t, 0, ended.attempt)
 
-	// It failed at the Job's deadline, counted from the Job's creation: not
-	// sooner, and not much later than the pod takes to stop.
-	elapsed := attemptReportedAt(t, ctx, clients, taskID, 0).Sub(job.Metadata.CreationTimestamp)
-	t.Logf("attempt 0 reported failed %s after its Job was created (deadline %s)", elapsed.Round(time.Second), deadline)
+	// It failed at the pod's deadline, counted from the moment the pod got its
+	// machine: not sooner, and not much later than the pod takes to stop.
+	elapsed := attemptReportedAt(t, ctx, clients, taskID, 0).Sub(onMachineSince)
+	t.Logf("attempt 0 reported failed %s after its pod got a machine (deadline %s)", elapsed.Round(time.Second), deadline)
 	require.GreaterOrEqual(t, elapsed, deadline-clockTolerance,
-		"the attempt must not fail before its Job's deadline")
+		"the attempt must not fail before its pod's deadline")
 	require.Less(t, elapsed, deadline+3*time.Minute,
 		"the attempt fails once its pod has stopped after the deadline")
+	// Kubernetes ended the pod itself: neither the worker, which deletes the Job
+	// and with it the pod, nor the Job's own deadline, at which Kubernetes
+	// deletes the pod.
+	pods, err := getK8sPods(ctx, selector)
+	require.NoError(t, err)
+	require.Len(t, pods.Items, 1, "a pod that ended at its own deadline stays until its Job is deleted")
+	require.Equal(t, "Failed", pods.Items[0].Status.Phase)
+	require.Equal(t, "DeadlineExceeded", pods.Items[0].Status.Reason, "Kubernetes ended the pod at the pod's own deadline")
 
 	failed := waitForReport(t, ctx, reports, runID, model.AttemptStatusFailed)
 	assert.True(t, strings.HasPrefix(failed.ErrorMessage, "stopped at its deadline: its timeout of 1 minute, plus the time its pod was given to start"),

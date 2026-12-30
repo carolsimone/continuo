@@ -145,6 +145,21 @@ func TestAPodWhoseMachineHasNoTimeYetShowsNoTime(t *testing.T) {
 	assert.True(t, at.Equal(seen.Pods[0].HasMachineAt), "got %s, want %s", seen.Pods[0].HasMachineAt, at)
 }
 
+// A pod the scheduler keeps waiting without a sentence of its own, as one with
+// a scheduling gate, shows the word Kubernetes gives.
+func TestAPodThatWaitsWithNoSentenceShowsKubernetesWord(t *testing.T) {
+	job := goldenJob(t)
+	pod := jobPod(job, "job-1-x")
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonSchedulingGated}}
+	jobs, _ := newJobs(t, job, pod)
+
+	seen, err := jobs.ObserveLive(context.Background(), job.Name)
+
+	require.NoError(t, err)
+	require.Len(t, seen.Pods, 1)
+	assert.Equal(t, "SchedulingGated", seen.Pods[0].NoMachineReason)
+}
+
 // A live read that runs ahead of the watch shows the machine with the time
 // Kubernetes gives alone: the watch has not said since when the pod has it.
 func TestALiveReadAheadOfTheWatchShowsTheMachineWithKubernetesTimeAlone(t *testing.T) {

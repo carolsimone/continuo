@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,7 @@ func TestLoad_Defaults(t *testing.T) {
 	require.Empty(t, v.Missing())
 	require.Equal(t, 8084, cfg.HTTPPort)
 	require.Equal(t, 50, cfg.MaxConcurrentJobs)
+	require.Equal(t, 60*time.Minute, cfg.JobMachineTimeout)
 	require.Equal(t, 15*time.Minute, cfg.JobStartTimeout)
 	require.Equal(t, 4096, cfg.ErrorMessageMaxLength)
 	require.Equal(t, "b", cfg.S3.Bucket)
@@ -147,62 +149,84 @@ func TestLoad_TaskTimeout(t *testing.T) {
 	assert.Contains(t, strings.Join(v.Missing(), " "), "TASK_TIMEOUT_SECONDS")
 }
 
-func TestLoad_JobStartTimeout(t *testing.T) {
-	cases := []struct {
+// The machine timeout and the start timeout are whole seconds within their
+// range; any other value stops the component at boot, and unset selects the
+// chart's default.
+func TestLoad_JobTimeouts(t *testing.T) {
+	type timeoutCase struct {
 		raw     string
 		want    time.Duration
 		invalid bool
-	}{
-		{"", 15 * time.Minute, false},
-		{"180", 3 * time.Minute, false},
-		{"60", time.Minute, false},
-		{"7200", 2 * time.Hour, false},
-		{"59", 0, true},
-		{"7201", 0, true},
-		{"3m", 0, true},
-		// 18446744674 s is 2^64 ns plus about ten minutes: refused, though its
-		// nanoseconds would wrap into the range.
-		{"18446744674", 0, true},
 	}
-	for _, c := range cases {
-		t.Run(c.raw, func(t *testing.T) {
-			setRequiredEnv(t)
-			t.Setenv("JOB_START_TIMEOUT_SECONDS", c.raw)
-			v := &pkgconfig.Validator{}
-			cfg := Load(v)
-			if c.invalid {
-				require.NotEmpty(t, v.Missing(), "a start timeout the component cannot honour stops it at boot")
-				assert.Contains(t, strings.Join(v.Missing(), ","), "JOB_START_TIMEOUT_SECONDS")
-				return
-			}
-			require.Empty(t, v.Missing())
-			assert.Equal(t, c.want, cfg.JobStartTimeout)
-		})
+	for key, c := range map[string]struct {
+		read  func(Config) time.Duration
+		cases []timeoutCase
+	}{
+		"JOB_MACHINE_TIMEOUT_SECONDS": {func(c Config) time.Duration { return c.JobMachineTimeout }, []timeoutCase{
+			{"", time.Hour, false}, {"60", time.Minute, false}, {"1800", 30 * time.Minute, false}, {"86400", 24 * time.Hour, false},
+			{"59", 0, true}, {"0", 0, true}, {"86401", 0, true}, {"1h", 0, true}, {"18446744674", 0, true},
+		}},
+		"JOB_START_TIMEOUT_SECONDS": {func(c Config) time.Duration { return c.JobStartTimeout }, []timeoutCase{
+			{"", 15 * time.Minute, false}, {"180", 3 * time.Minute, false}, {"60", time.Minute, false}, {"7200", 2 * time.Hour, false},
+			{"59", 0, true}, {"7201", 0, true}, {"3m", 0, true},
+			// 18446744674 s is 2^64 ns plus about ten minutes: refused, though its
+			// nanoseconds would wrap into the range.
+			{"18446744674", 0, true},
+		}},
+	} {
+		for _, tc := range c.cases {
+			t.Run(key+"="+tc.raw, func(t *testing.T) {
+				setRequiredEnv(t)
+				t.Setenv(key, tc.raw)
+				v := &pkgconfig.Validator{}
+				cfg := Load(v)
+				if tc.invalid {
+					require.NotEmpty(t, v.Missing(), "a timeout the component cannot honour stops it at boot")
+					assert.Contains(t, strings.Join(v.Missing(), ","), key)
+					return
+				}
+				require.Empty(t, v.Missing())
+				assert.Equal(t, tc.want, c.read(cfg))
+			})
+		}
 	}
 }
 
-// The chart's execution.startTimeoutMinutes is the value the component accepts,
-// in minutes: a value the chart allows but the component refused would render
-// and then stop execution-controller at startup.
-func TestJobStartTimeoutRangeMatchesTheChart(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json"))
+// The chart's execution.machineTimeoutMinutes and execution.startTimeoutMinutes
+// allow the values the component accepts, in minutes, and default to its
+// defaults: a value the chart allows but the component refused would render and
+// then stop execution-controller at startup.
+func TestJobTimeoutRangesMatchTheChart(t *testing.T) {
+	chart := filepath.Join("..", "..", "deploy", "continuo")
+	raw, err := os.ReadFile(filepath.Join(chart, "values.schema.json"))
 	require.NoError(t, err)
 	var schema struct {
 		Properties struct {
 			Execution struct {
-				Properties struct {
-					StartTimeoutMinutes struct {
-						Minimum int `json:"minimum"`
-						Maximum int `json:"maximum"`
-					} `json:"startTimeoutMinutes"`
+				Properties map[string]struct {
+					Minimum int `json:"minimum"`
+					Maximum int `json:"maximum"`
 				} `json:"properties"`
 			} `json:"execution"`
 		} `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &schema))
-	got := schema.Properties.Execution.Properties.StartTimeoutMinutes
-	assert.Equal(t, pkgconfig.MinJobStartTimeout, time.Duration(got.Minimum)*time.Minute)
-	assert.Equal(t, pkgconfig.MaxJobStartTimeout, time.Duration(got.Maximum)*time.Minute)
+	values, err := os.ReadFile(filepath.Join(chart, "values.yaml"))
+	require.NoError(t, err)
+
+	for key, want := range map[string]struct{ lo, hi, def time.Duration }{
+		"machineTimeoutMinutes": {pkgconfig.MinJobMachineTimeout, pkgconfig.MaxJobMachineTimeout, pkgconfig.DefaultJobMachineTimeout},
+		"startTimeoutMinutes":   {pkgconfig.MinJobStartTimeout, pkgconfig.MaxJobStartTimeout, pkgconfig.DefaultJobStartTimeout},
+	} {
+		got, ok := schema.Properties.Execution.Properties[key]
+		require.True(t, ok, "the chart's schema has execution.%s", key)
+		assert.Equal(t, want.lo, time.Duration(got.Minimum)*time.Minute, key)
+		assert.Equal(t, want.hi, time.Duration(got.Maximum)*time.Minute, key)
+
+		def := regexp.MustCompile(`(?m)^  ` + key + `: (\d+)$`).FindSubmatch(values)
+		require.NotNil(t, def, "values.yaml sets execution.%s", key)
+		assert.Equal(t, strconv.Itoa(int(want.def.Minutes())), string(def[1]), key)
+	}
 }
 
 // Every environment variable the compose service sets for

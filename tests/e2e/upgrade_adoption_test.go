@@ -94,7 +94,7 @@ func TestE2E_Upgrade_AJobAnEarlierExecutionControllerCreatedIsAdoptedAndSettles(
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
 	}
-	// The Job's deadline (start timeout + 1m), the worker's stop and return,
+	// The pod's deadline (start timeout + 1m), the worker's stop and return,
 	// a claimer pass, the report and the topology, with headroom.
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
@@ -113,7 +113,7 @@ func TestE2E_Upgrade_AJobAnEarlierExecutionControllerCreatedIsAdoptedAndSettles(
 	takeWorkerOffline(t, ctx, clients)
 	job, pods := readEarlierAttemptObjects(t, ctx, a.job.Metadata.Name, a.taskID, 0)
 	require.Equal(t, "worker", job.Metadata.Labels[recipe.WorkerLabel], "the worker created Job %s", job.Metadata.Name)
-	// A pod Kubernetes already deleted at the Job's deadline is not listed.
+	// A pod that is gone already is not listed.
 	takeOffTheWorkersMarks(t, ctx, "job", job)
 	for _, pod := range pods {
 		takeOffTheWorkersMarks(t, ctx, "pod", pod)

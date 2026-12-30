@@ -8,7 +8,8 @@
 // created, its pod, the machine the pod runs on and since when, when its main
 // container started, and what the telemetry process in that container tells:
 // when the node's code started and its runtime exited), ends an attempt that
-// cannot start or ran past its deadline, and once an attempt ended delivers its
+// cannot start or one of whose time limits passed (its wait for a machine, its
+// start, its deadline), and once an attempt ended delivers its
 // log, seals its exit record on the Job, with what its node telemetry adds up
 // to, and sends it until execution-controller answers that it stored it. A
 // stored record's Job is deleted after the debugging window. It lists every
@@ -72,11 +73,11 @@ type Config struct {
 	// outputs to be stored before it goes without the ones still missing.
 	// Default 2 minutes.
 	StoreWait time.Duration
-	// DeadlineGrace is how long past a Job's deadline the worker waits for
-	// Kubernetes to stop it before it deletes the Job itself. Default 60
-	// seconds: Kubernetes gives the pod workerprotocol.PodStopGrace (30
-	// seconds) to exit after the deadline, and the worker waits 30 seconds
-	// more.
+	// DeadlineGrace is how long past the deadline of a Job's pod, or of the Job,
+	// the worker waits for Kubernetes to stop it before it deletes the Job
+	// itself. Default 60 seconds: Kubernetes gives the pod
+	// workerprotocol.PodStopGrace (30 seconds) to exit after the deadline, and
+	// the worker waits 30 seconds more.
 	DeadlineGrace time.Duration
 	// StopPoll is how often acting on a Stop reads the pods of the stopped
 	// attempt while it waits for them to finish, and StopWarn how often it
@@ -209,8 +210,7 @@ type held struct {
 	task             *protocol.TaskAttempt
 	intent           uint64
 	createdAt        time.Time
-	startTimeout     time.Duration
-	deadline         time.Duration
+	limits           attempt.Limits
 	stopOnStartError bool
 	// inputs are the recipe's inputs, with whether each is optional: a
 	// required one the worker refused for its stamp refuses the attempt.
@@ -234,19 +234,19 @@ type held struct {
 	facts, told facts
 	// mainEnd is how the attempt's main container ended, nil until a read showed
 	// it. The exit record tells it when the read that shows the attempt ended
-	// shows no pod: Kubernetes deletes the pod of a Job at its deadline before it
-	// marks the Job failed. It lives in memory only: a restarted worker knows
-	// what Kubernetes still shows.
+	// shows no pod: Kubernetes deletes the pod of a Job at the Job's deadline
+	// before it marks the Job failed. It lives in memory only: a restarted worker
+	// knows what Kubernetes still shows.
 	mainEnd *attempt.ContainerEnd
 	// taken is what the attempt's pod sent to the telemetry port. It lives in
 	// memory only: after a restart the worker has what the pod sends from then
 	// on.
 	taken telemetry.Taken
 	// seenStarted is true once a read showed a container of the attempt
-	// started. The start timeout no longer applies then, even to a read that
-	// shows no pod: Kubernetes deletes the pods of a Job at its deadline
-	// before it marks the Job failed. It lives in memory only: a restarted
-	// worker starts with it false.
+	// started. The machine timeout and the start timeout no longer apply then,
+	// even to a read that shows no pod: Kubernetes deletes the pods of a Job at
+	// the Job's deadline before it marks the Job failed. It lives in memory only:
+	// a restarted worker starts with it false.
 	seenStarted bool
 	// finishing is true while the attempt's log is delivered and its record
 	// sealed.
@@ -261,7 +261,8 @@ type held struct {
 // found.
 func heldOf(j ports.HeldJob) *held {
 	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, task: j.Task, intent: j.Intent, createdAt: j.CreatedAt,
-		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, inputs: j.Inputs, outputs: j.Outputs,
+		limits:           attempt.Limits{Machine: j.MachineTimeout, Start: j.StartTimeout, Deadline: j.Deadline},
+		stopOnStartError: j.StopOnStartError, inputs: j.Inputs, outputs: j.Outputs,
 		judged: j.Judged, facts: facts{telemetry: telemetryOf(j)}, taken: telemetry.Resumed()}
 }
 
@@ -876,8 +877,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	h, ok := o.held[j.Name]
 	if !ok {
 		h = &held{name: j.Name, attempt: run.Attempt, run: runID, task: run.TaskAttempt, intent: number, createdAt: createdAt,
-			startTimeout: time.Duration(j.StartTimeoutSeconds) * time.Second, deadline: time.Duration(j.DeadlineSeconds) * time.Second,
-			stopOnStartError: j.StopOnStartError, inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
+			limits: attempt.LimitsOf(j), stopOnStartError: j.StopOnStartError, inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs,
 			facts: facts{telemetry: attempt.Telemetry{JobCreatedAt: jobCreatedAt}}}
 		o.held[j.Name] = h
 	}
@@ -899,7 +899,7 @@ var errStartByPassed = errors.New("the Run's start-by time passed before its Job
 
 // create creates the Run's Job, trying again with a growing wait while
 // Kubernetes refuses it, CreateTries times in all, and returns when the Job
-// was created: an adopted Job's start timeout counts from its own creation.
+// was created: an adopted Job's wait for a machine counts from its own creation.
 // It runs only for an attempt the worker does not follow yet: no try starts
 // after the Run's start-by time (errStartByPassed); a Job an earlier failed
 // try left in Kubernetes is adopted instead (savedByAFailedTry). The start-by
@@ -1083,9 +1083,9 @@ func (o *Owner) heldNames() []string {
 }
 
 // check reads a held attempt's Job and pods from the watch's copy: it tells
-// what is new of the attempt (tellNews), ends an attempt that cannot start,
-// did not start within its start timeout or ran past its deadline by deleting
-// its Job, deletes the Job of an attempt it judged until its Delete went
+// what is new of the attempt (tellNews), ends an attempt that cannot start or
+// one of whose time limits passed (attempt.Limits.Passed) by deleting its Job,
+// deletes the Job of an attempt it judged until its Delete went
 // through (ensureDeleted, on a live read), and finishes one that ended. When
 // the copy shows an attempt to end, one that ended or a judged Job to delete,
 // it reads the Job live first and acts on what that read shows, since deleting
@@ -1104,7 +1104,7 @@ func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 		o.mu.Unlock()
 		return
 	}
-	judged, seenStarted := h.judged, h.seenStarted
+	judged := h.judged
 	o.mu.Unlock()
 	// One time for both judgements, so the attempt is judged to end only on
 	// what the live read shows, never on a later look at the copy.
@@ -1114,14 +1114,11 @@ func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 		o.logger.Warn("Reading the Job failed; read again at the next check", "job_name", name, "error", err)
 		return
 	}
-	// A start the copy shows counts for the live read too, which may come
-	// after Kubernetes deleted the pod.
-	seenStarted = seenStarted || obs.Started()
 	wouldEnd := func(obs attempt.Observation) (attempt.Judged, bool) {
 		if judged != nil {
 			return attempt.Judged{}, false
 		}
-		return h.judgement(obs, now, o.cfg.DeadlineGrace, seenStarted)
+		return o.judgement(h, obs, now)
 	}
 	j, ends := wouldEnd(obs)
 	live := false
@@ -1132,11 +1129,6 @@ func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 		}
 		live = true
 		j, ends = wouldEnd(obs)
-	}
-	if seenStarted = seenStarted || obs.Started(); seenStarted {
-		o.mu.Lock()
-		h.seenStarted = true
-		o.mu.Unlock()
 	}
 	o.live.Seen(ctx, h.attempt, obs)
 	o.copies.Seen(ctx, h.attempt, h.name, obs)
@@ -1165,25 +1157,20 @@ func (o *Owner) check(ctx context.Context, name string, periodic bool) {
 	}
 }
 
-// judgement returns how the worker judges the attempt h at now when obs
-// shows that it cannot start (a start error, when its recipe stops on one),
-// that no container started within its start timeout, or that it ran grace
-// past its deadline; ends is false when none holds. seenStarted is whether an
-// earlier read showed a container started, which a read with no pod left
-// does not undo. It reads only what does not change while the worker follows
-// h.
-func (h *held) judgement(obs attempt.Observation, now time.Time, grace time.Duration, seenStarted bool) (j attempt.Judged, ends bool) {
-	age := now.Sub(h.createdAt)
-	switch ending, text, stuck := obs.StartError(); {
-	case stuck && h.stopOnStartError:
+// judgement returns how the worker judges the attempt h at now when obs, its
+// last read, shows that it cannot start (a start error, when its recipe stops
+// on one), or when one of its time limits passed (attempt.Limits.Passed); ends
+// is false when none holds. What an earlier read showed the attempt to have
+// reached counts too: a read that comes after Kubernetes deleted the pod does
+// not undo it.
+func (o *Owner) judgement(h *held, obs attempt.Observation, now time.Time) (j attempt.Judged, ends bool) {
+	if ending, text, stuck := obs.StartError(); stuck && h.stopOnStartError {
 		return attempt.Judged{Ending: ending, Text: text}, true
-	case !seenStarted && !obs.Started() && age >= h.startTimeout:
-		return attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: obs.StartTimeoutText(h.startTimeout)}, true
-	case age >= h.deadline+grace:
-		return attempt.Judged{Ending: pkgmodel.WorkerEndingDeadlineExceeded,
-			Text: fmt.Sprintf("the Job ran past its deadline of %s and Kubernetes had not stopped it", h.deadline)}, true
 	}
-	return attempt.Judged{}, false
+	o.mu.Lock()
+	reached := attempt.Reached{HasMachine: h.facts.telemetry.MachineName != "", MachineAt: h.facts.telemetry.PodHasMachineAt, Started: h.seenStarted}
+	o.mu.Unlock()
+	return h.limits.Passed(obs, reached, h.createdAt, now, o.cfg.DeadlineGrace)
 }
 
 // judge records how the worker judged the attempt h, unless it judged it

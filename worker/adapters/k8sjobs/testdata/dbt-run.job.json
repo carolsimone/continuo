@@ -19,13 +19,14 @@
       "continuo-worker/deadline-seconds": "4500",
       "continuo-worker/inputs": "[{\"id\":\"parse-cache\",\"optional\":true}]",
       "continuo-worker/intent": "1041",
+      "continuo-worker/machine-timeout-seconds": "3600",
       "continuo-worker/project": "sales",
       "continuo-worker/start-timeout-seconds": "900",
       "continuo-worker/stop-on-start-error": "true"
     }
   },
   "spec": {
-    "activeDeadlineSeconds": 4500,
+    "activeDeadlineSeconds": 8100,
     "backoffLimit": 0,
     "template": {
       "metadata": {
@@ -143,7 +144,7 @@
             "env": [
               {
                 "name": "CONTINUO_STAGE_FILES",
-                "value": "[{\"file\":\"parse-cache\",\"url\":\"http://worker-files.continuo:8098/files/NDE6cHJvZC1zYWxlcy1hbmFseXRpY3MtZmN0LW9yZGVycy0zZjljMmEtYTIxNjozZjljMmE3ZS1hdHRlbXB0MTE6cGFyc2UtY2FjaGU1OmZhbHNlODk6cGFyc2UtY2FjaGUvc2FsZXMvc2hhMjU2LTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTExMDoxNzk2ODE0OTAwNDp0cnVlMDoxMTE6c2FsZXMvcGFyc2UtY2FjaGUvc2hhMjU2LTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTEvcGFydGlhbF9wYXJzZS5tc2dwYWNr.j02V8NSRp_YjEw22blH6hKUWLAesEHNzxv7uQ4s8BC0\",\"path\":\"/stage/parse-cache/partial_parse.msgpack\",\"optional\":true}]"
+                "value": "[{\"file\":\"parse-cache\",\"url\":\"http://worker-files.continuo:8098/files/NDE6cHJvZC1zYWxlcy1hbmFseXRpY3MtZmN0LW9yZGVycy0zZjljMmEtYTIxNjozZjljMmE3ZS1hdHRlbXB0MTE6cGFyc2UtY2FjaGU1OmZhbHNlODk6cGFyc2UtY2FjaGUvc2FsZXMvc2hhMjU2LTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTExMDoxNzk2ODE4NTAwNDp0cnVlMDoxMTE6c2FsZXMvcGFyc2UtY2FjaGUvc2hhMjU2LTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTFjMGZmZWU0YmUxYzBmZmVlNGJlMWMwZmZlZTRiZTEvcGFydGlhbF9wYXJzZS5tc2dwYWNr.p0IR9DBeSNiwNQSoCDliokA9TaGuhE9a-6s1m-p9kPk\",\"path\":\"/stage/parse-cache/partial_parse.msgpack\",\"optional\":true}]"
               }
             ],
             "resources": {},
@@ -323,6 +324,7 @@
         ],
         "restartPolicy": "Never",
         "terminationGracePeriodSeconds": 30,
+        "activeDeadlineSeconds": 4500,
         "serviceAccountName": "continuo-job",
         "automountServiceAccountToken": false,
         "securityContext": {

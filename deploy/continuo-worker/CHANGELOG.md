@@ -10,8 +10,17 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Added
+
+- A Job that waits for a machine has its own time limit, which the control plane sets (`execution.machineTimeoutMinutes` of the chart `continuo`, default 60 minutes). Until now the wait counted in the start timeout, so a node failed when the cluster was full for longer than that. Past the new limit the worker deletes the Job and tells its control plane `machine_timeout`, with Kubernetes' reason, for example `no machine for 60 minutes: 0/3 nodes are available: 3 Insufficient memory`. The start timeout and the node's own timeout then count from the moment the pod has its machine. No value changes. PATCH.
+
+### Breaking
+
+- If you set `worker.recipes.maxDeadlineSeconds` yourself, check it before the upgrade: the deadline of a Job now includes its wait for a machine, so keep it at least the machine timeout plus the start timeout plus the task timeout of your control plane, `90900` seconds with its defaults. With a lower value the worker refuses the release check Jobs `deadline_over_cap`. The setting's default and maximum are now `698400` seconds, were `612000`. An install that leaves the setting alone needs no change. MAJOR.
+
 ### Changed
 
+- If a ResourceQuota covers the namespace of the worker's Jobs: each pod of the worker now carries its own deadline, so a quota with the scope `Terminating` counts them, and one with the scope `NotTerminating` no longer does. The worker's start-up check judges your quotas the same way. No value changes. PATCH.
 - The default validation image is `v0.23.0` (`validation.imageTag`, was `v0.22.0`). The floor stays `v0.20.0`, so a tag you set keeps working. MINOR.
 - One attempt sends the cluster's API server about 15 requests instead of about 12: the worker reads each log again after its container ended, most often once. With short Jobs, keep `worker.kubeClientQPS` at least 2 times `worker.jobCapacity`, as the defaults do (100 and 50); it was 1.5 times. No value changes. PATCH.
 

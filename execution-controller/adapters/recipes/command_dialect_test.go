@@ -29,7 +29,7 @@ func newDialectTestBuilder(t *testing.T, yaml string) *Builder {
 	}
 	resolver, err := commandcfg.Load(path, logger)
 	require.NoError(t, err)
-	return New(resolver, 15*time.Minute, 30*time.Minute, "postgres")
+	return New(resolver, Timeouts{Machine: time.Hour, Start: 15 * time.Minute, Leg: 30 * time.Minute}, "postgres")
 }
 
 // dialectTask is the dispatch of a run of the node table of project, with op.

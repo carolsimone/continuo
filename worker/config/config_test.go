@@ -83,7 +83,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, []int{100, 200}, []int{cfg.KubeClientQPS, cfg.KubeClientBurst},
 		"the Kubernetes client sends at most 100 requests a second, 200 at once, not client-go's 5 and 10")
 	assert.Equal(t, []string{"ghcr.io/carolsimone", "acme"}, cfg.Rules.AllowedImages)
-	assert.Equal(t, uint32(612000), cfg.Rules.MaxDeadlineSeconds, "the longest deadline continuo writes: a week and two hours")
+	assert.Equal(t, uint32(698400), cfg.Rules.MaxDeadlineSeconds, "the longest deadline continuo writes: a week, a day and two hours")
 	assert.Equal(t, int64(10<<30), cfg.ScratchSizeLimitBytes, "each scratch folder may hold 10 GiB")
 	assert.Equal(t, objectstore.Config{Bucket: "acme-continuo-logs", Region: "us-east-1"}, cfg.LogStore,
 		"AWS S3, signed by the default credential chain")
@@ -188,7 +188,7 @@ func TestLoad_ReadsTheRecipeRules(t *testing.T) {
 
 // A recipe rule the worker cannot apply stops it at startup, naming the
 // variable: no allowed repository, an entry that is no repository, a
-// deadline outside 60 to 612000 seconds, or a size that is no Kubernetes
+// deadline outside 60 to 698400 seconds, or a size that is no Kubernetes
 // quantity or lies outside 64Mi to 1Ti.
 func TestLoad_RefusesRecipeRulesTheWorkerCannotApply(t *testing.T) {
 	for name, tc := range map[string]struct{ key, value string }{
@@ -197,7 +197,7 @@ func TestLoad_RefusesRecipeRulesTheWorkerCannotApply(t *testing.T) {
 		"a digest":               {"WORKER_ALLOWED_IMAGES", "ghcr.io/acme/sales@sha256:9d07"},
 		"a scheme":               {"WORKER_ALLOWED_IMAGES", "https://ghcr.io/acme"},
 		"a deadline too short":   {"WORKER_MAX_DEADLINE_SECONDS", "59"},
-		"a deadline too long":    {"WORKER_MAX_DEADLINE_SECONDS", "612001"},
+		"a deadline too long":    {"WORKER_MAX_DEADLINE_SECONDS", "698401"},
 		"no quantity":            {"WORKER_SCRATCH_SIZE_LIMIT", "ten gigs"},
 		"a folder too small":     {"WORKER_SCRATCH_SIZE_LIMIT", "63Mi"},
 		"a folder too large":     {"WORKER_SCRATCH_SIZE_LIMIT", "2Ti"},
@@ -814,9 +814,10 @@ func chartRecipes(t *testing.T) recipesSchema {
 // The largest deadline cap the worker accepts is the chart's: its default and
 // the maximum of worker.recipes.maxDeadlineSeconds, so the chart neither
 // renders a cap the worker refuses nor stops short of the longest deadline
-// execution-controller writes, a week and two hours.
+// execution-controller writes, a week, a day and two hours: the longest a node
+// may run, wait for a machine and take to start.
 func TestTheLargestDeadlineCapIsTheCharts(t *testing.T) {
-	assert.Equal(t, uint32(612000), config.LargestDeadlineCap)
+	assert.Equal(t, uint32(698400), config.LargestDeadlineCap)
 	assert.Equal(t, config.LargestDeadlineCap, chartRecipes(t).MaxDeadlineSeconds.Maximum)
 	values, err := os.ReadFile("../../deploy/continuo/values.yaml")
 	require.NoError(t, err)

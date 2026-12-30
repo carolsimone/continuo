@@ -21,8 +21,8 @@ type RecipeBuilder interface {
 }
 
 // JobDeadlineBounds gives the longest deadline the recipe of a Job of a mode
-// can have carried under any setting execution-controller accepts, counted
-// from the Job's creation: the deadline of an attempt whose Run intent is not
+// can have given it under any setting execution-controller accepts, counted
+// from the Job's creation and its wait for a machine included: the deadline of an attempt whose Run intent is not
 // held (one rebuilt for a lost record or claimed from an earlier
 // execution-controller), whose Job was given a deadline no record keeps, so
 // that no setting changed since can make it look shorter. taskTimeout is a

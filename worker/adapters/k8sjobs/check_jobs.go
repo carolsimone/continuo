@@ -37,7 +37,8 @@ var _ ports.CheckJobs = (*Jobs)(nil)
 // pod under the Job network policy every Job of the worker runs under, and the
 // Job's name on the Job and its pod, beside app=dbt-job, the label of a
 // task's Job; the note of the project r names, when it names one; no retry
-// inside Kubernetes; r's deadline as the Job's active deadline; a time-to-live
+// inside Kubernetes; r's deadline, which names no machine timeout and so counts
+// from the Job's creation, as the Job's active deadline; a time-to-live
 // of 10 minutes once finished; and the pod every Job of the worker runs
 // (podSpec), without the pod token, which only a task's Job has, each container
 // leaving the end of its log as its termination message when it fails, which

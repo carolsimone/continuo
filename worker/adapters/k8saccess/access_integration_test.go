@@ -128,9 +128,10 @@ func TestTheAdapterKeepsTheContract(t *testing.T) {
 }
 
 // A quota counts only the pods its scopes match, as Kubernetes judges them:
-// the worker's pods carry no pod-level deadline (the deadline is the Job's),
-// no resource requests or limits, no priority class and no cross-namespace
-// affinity, so only the quotas whose scopes match such a pod limit them.
+// the worker's pods carry a deadline of their own beside their Job's, so they
+// are Terminating, and no resource requests or limits, no priority class and no
+// cross-namespace affinity, so only the quotas whose scopes match such a pod
+// limit them.
 func TestAQuotaWhoseScopesTheWorkersPodsDoNotMatchLeavesThemOut(t *testing.T) {
 	n := newNamespace(t).(*namespace)
 	pods := map[string]int64{"pods": 1}
@@ -142,15 +143,15 @@ func TestAQuotaWhoseScopesTheWorkersPodsDoNotMatchLeavesThemOut(t *testing.T) {
 			{ScopeName: corev1.ResourceQuotaScopePriorityClass, Operator: op, Values: values}}}}
 	}
 	for name, spec := range map[string]corev1.ResourceQuotaSpec{
-		"terminating":         scopes(corev1.ResourceQuotaScopeTerminating),
-		"not-best-effort":     scopes(corev1.ResourceQuotaScopeNotBestEffort),
-		"not-terminating-nbe": scopes(corev1.ResourceQuotaScopeNotTerminating, corev1.ResourceQuotaScopeNotBestEffort),
-		"high-priority":       priority(corev1.ScopeSelectorOpIn, "high"),
-		"any-priority":        priority(corev1.ScopeSelectorOpExists),
-		"not-terminating":     scopes(corev1.ResourceQuotaScopeNotTerminating),
-		"best-effort":         scopes(corev1.ResourceQuotaScopeBestEffort),
-		"not-high-priority":   priority(corev1.ScopeSelectorOpNotIn, "high"),
-		"unscoped":            {},
+		"not-terminating":   scopes(corev1.ResourceQuotaScopeNotTerminating),
+		"not-best-effort":   scopes(corev1.ResourceQuotaScopeNotBestEffort),
+		"terminating-nbe":   scopes(corev1.ResourceQuotaScopeTerminating, corev1.ResourceQuotaScopeNotBestEffort),
+		"high-priority":     priority(corev1.ScopeSelectorOpIn, "high"),
+		"any-priority":      priority(corev1.ScopeSelectorOpExists),
+		"terminating":       scopes(corev1.ResourceQuotaScopeTerminating),
+		"best-effort":       scopes(corev1.ResourceQuotaScopeBestEffort),
+		"not-high-priority": priority(corev1.ScopeSelectorOpNotIn, "high"),
+		"unscoped":          {},
 	} {
 		n.scopedQuota(t, name, spec, pods, pods)
 	}
@@ -160,5 +161,5 @@ func TestAQuotaWhoseScopesTheWorkersPodsDoNotMatchLeavesThemOut(t *testing.T) {
 	for _, q := range quotas {
 		names = append(names, q.Name)
 	}
-	assert.Equal(t, []string{"best-effort", "not-high-priority", "not-terminating", "unscoped"}, names)
+	assert.Equal(t, []string{"best-effort", "not-high-priority", "terminating", "unscoped"}, names)
 }

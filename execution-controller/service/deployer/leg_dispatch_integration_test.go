@@ -43,7 +43,7 @@ func legRecipeBuilder(t *testing.T) *recipes.Builder {
 	t.Helper()
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.23.0")
 	t.Setenv("S3_BUCKET", "continuo")
-	return recipes.New(commandcfg.Defaults(), 15*time.Minute, 30*time.Minute, "postgres")
+	return recipes.New(commandcfg.Defaults(), recipes.Timeouts{Machine: time.Hour, Start: 15 * time.Minute, Leg: 30 * time.Minute}, "postgres")
 }
 
 // legDispatcher hands legs to the worker with the real recipe builder and
