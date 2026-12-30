@@ -24,13 +24,13 @@ var ErrNameTaken = errors.New("the Job name is another task's or attempt's")
 // what the watch delivered, which Observe reads.
 type Jobs interface {
 	// Create creates the Job r describes for attempt, noting the Run intent
-	// it acted on, and returns when the Job was created. A Job of the name
+	// it acted on, and returns the Job as List describes it. A Job of the name
 	// that carries the recipe's labels and was made for attempt was created
-	// by an earlier Run of the attempt and is adopted (adopted is true,
-	// createdAt its own creation); one that carries other labels, or was made
-	// for another attempt, is ErrNameTaken. task names the attempt of a task the
+	// by an earlier Run of the attempt and is adopted (adopted is true, and held
+	// is that Job); one that carries other labels, or was made for another
+	// attempt, is ErrNameTaken. task names the attempt of a task the
 	// Job runs, which Create notes on the Job, nil when it runs none.
-	Create(ctx context.Context, attempt string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (createdAt time.Time, adopted bool, err error)
+	Create(ctx context.Context, attempt string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (held HeldJob, adopted bool, err error)
 	// Adopt adopts for attempt the Job job describes, which the worker did not
 	// create: a Job of job's name that carries no worker label, every label
 	// job names and an active deadline. It notes on the Job the worker's
@@ -81,7 +81,8 @@ type JobLister interface {
 	List(ctx context.Context) ([]HeldJob, error)
 }
 
-// HeldJob is one Job the worker created or adopted, as its notes describe it.
+// HeldJob is one Job the worker created or adopted, as its notes and its pod
+// template describe it.
 type HeldJob struct {
 	Name    string
 	Attempt string
@@ -103,6 +104,9 @@ type HeldJob struct {
 	// SizeKey is what the sizes of the Job's containers were looked up by; empty
 	// for a Job the worker adopted.
 	SizeKey jobsize.Key
+	// MemoryLimitBytes is the memory limit of the main container of the Job's
+	// recipe, as Kubernetes holds it; zero when that container has none.
+	MemoryLimitBytes int64
 	// Judged is how the worker judged the attempt before it deleted the Job
 	// to end it, nil when it did not.
 	Judged *attempt.Judged

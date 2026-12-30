@@ -54,7 +54,10 @@ var contractDigests = map[uint32]string{
 	// Hello's max_job_sizes and the message of its own need none: an
 	// execution-controller that is told no maximum Job size stores and
 	// publishes none, so a release check judges no node by it.
-	20: "sha256:5bb09866b607acb7f23e1a1cba196df968dac5d99069e5bd86a25928ab50c9f9",
+	// AttemptTelemetry's memory_limit_bytes needs none: an execution-controller
+	// that hears of no limit reports none, and one that does not know the field
+	// drops it.
+	20: "sha256:7fd243a633de78beb52d30073859fd510cf35e4a04e6b32a52d6c7573e09ef78",
 }
 
 // A change to the worker protocol's messages or service comes with a new

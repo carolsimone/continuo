@@ -132,6 +132,24 @@ func TestAttempt_ApplyAddsToTheNodeTelemetryItKeeps(t *testing.T) {
 			AttemptTelemetry{JobCreatedAt: after(1), PodHasMachineAt: after(2), PodName: first, MachineName: machine},
 		},
 		{
+			"the memory limit, which a report without one does not take away",
+			AttemptTelemetry{JobCreatedAt: after(1), MemoryLimitBytes: new(int64(1 << 30))},
+			AttemptReport{JobCreatedAt: after(1)},
+			AttemptTelemetry{JobCreatedAt: after(1), MemoryLimitBytes: new(int64(1 << 30))},
+		},
+		{
+			"the memory limit told first",
+			AttemptTelemetry{MemoryLimitBytes: new(int64(1 << 30))},
+			AttemptReport{MemoryLimitBytes: new(int64(2 << 30))},
+			AttemptTelemetry{MemoryLimitBytes: new(int64(1 << 30))},
+		},
+		{
+			"a memory limit told after the rest",
+			AttemptTelemetry{JobCreatedAt: after(1)},
+			AttemptReport{MemoryLimitBytes: new(int64(1 << 30))},
+			AttemptTelemetry{JobCreatedAt: after(1), MemoryLimitBytes: new(int64(1 << 30))},
+		},
+		{
 			"nothing of another pod once one has a machine",
 			AttemptTelemetry{PodName: first, MachineName: machine},
 			AttemptReport{PodHasMachineAt: after(6), PodName: &second, MachineName: &machine},

@@ -160,11 +160,12 @@ type AdoptableJob struct {
 // the Run it acted on, or the Claim it adopted the attempt's Job for (zero in
 // the snapshot's progress of an attempt that has no Job), Running the attempt's
 // main container once that started, and Telemetry the attempt's moments, in
-// continuo's server time (clock.Reading.ServerTime), and where its pod runs. Of
-// an attempt whose exit record the worker sealed it names the intent alone: the
-// Exit after it tells the rest. DoneUpTo is the worker's "done up to". Snapshot
-// is true for the progress of an attempt in the worker's snapshot: the worker
-// holds the attempt's Job, or its sealed exit record.
+// continuo's server time (clock.Reading.ServerTime), where its pod runs and how
+// much memory it may use. Of an attempt whose exit record the worker sealed it
+// names the intent alone: the Exit after it tells the rest. DoneUpTo is the
+// worker's "done up to". Snapshot is true for the progress of an attempt in the
+// worker's snapshot: the worker holds the attempt's Job, or its sealed exit
+// record.
 type Progress struct {
 	Attempt        string
 	AcceptedIntent uint64

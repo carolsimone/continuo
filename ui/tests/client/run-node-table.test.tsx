@@ -267,7 +267,7 @@ describe('RunNodeTable', () => {
     fireEvent.click(first);
     expect(cards()).toEqual(['attempt 1 · 48.300s', 'attempt 2 · 9.000s so far']);
     expect(Array.from(container.querySelectorAll('.stages-card__where'), (where) => where.textContent)).toEqual([
-      'pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s · memory peak 393.8 MiB',
+      'pod orders-t1-x7k2m · machine machine-1 · CPU time 6.412s · memory peak 393.8 MiB of 1 GiB',
       'pod orders-t1-r1-b9q4z · machine machine-2',
     ]);
     // The continuo lease wait is a stage of the first attempt, and only of it.

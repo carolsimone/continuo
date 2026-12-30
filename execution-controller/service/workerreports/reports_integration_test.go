@@ -315,10 +315,12 @@ var (
 const (
 	podSeen     = "prod-fct-orders-x7k2m"
 	machineSeen = "machine-1"
+	limitSeen   = int64(1) << 30
 )
 
 // allSeen is all a worker tells of an attempt in Kubernetes.
-var allSeen = workerconn.Telemetry{JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen}
+var allSeen = workerconn.Telemetry{JobCreatedAt: &jobCreated, PodHasMachineAt: &podPlaced, PodName: podSeen, MachineName: machineSeen,
+	MemoryLimitBytes: limitSeen}
 
 // told is what a report says of an attempt's node telemetry, its status and
 // its start.
@@ -333,7 +335,7 @@ func (f *fixture) told(t *testing.T) []told {
 	var out []told
 	for _, r := range f.reports(t) {
 		out = append(out, told{Status: r.Status, StartedAt: r.StartedAt, Telemetry: workerconn.Telemetry{JobCreatedAt: r.JobCreatedAt,
-			PodHasMachineAt: r.PodHasMachineAt, PodName: r.PodName, MachineName: r.MachineName,
+			PodHasMachineAt: r.PodHasMachineAt, PodName: r.PodName, MachineName: r.MachineName, MemoryLimitBytes: r.MemoryLimitBytes,
 			MainContainerStartedAt: r.MainContainerStartedAt, CodeStartedAt: r.CodeStartedAt, RuntimeExitedAt: r.RuntimeExitedAt}})
 	}
 	return out
@@ -365,6 +367,42 @@ func TestProgress_EachNewFactIsReportedOnce(t *testing.T) {
 		{Status: pkgmodel.AttemptStatusRunning, Telemetry: allSeen, StartedAt: &mainBegan},
 		{Status: pkgmodel.AttemptStatusRunning, Telemetry: coding.Telemetry, StartedAt: &mainBegan},
 	}, f.told(t))
+}
+
+// The memory limit the worker tells of an attempt is in every report written
+// from then on, the final one included, whatever later messages leave out. The
+// reports of an attempt whose worker tells none have none.
+func TestExit_TheMemoryLimitTheWorkerToldIsInEveryReport(t *testing.T) {
+	for name, c := range map[string]struct {
+		first, record int64
+		want          []int64
+	}{
+		"told with the first message":           {limitSeen, limitSeen, []int64{limitSeen, limitSeen, limitSeen}},
+		"the exit record names none":            {limitSeen, 0, []int64{limitSeen, limitSeen, limitSeen}},
+		"told with the exit record alone":       {0, limitSeen, []int64{0, 0, limitSeen}},
+		"a worker that does not know the limit": {0, 0, []int64{0, 0, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			d := f.handed(t)
+			ctx := context.Background()
+			created := workerconn.Telemetry{JobCreatedAt: &jobCreated, MemoryLimitBytes: c.first}
+			placed := allSeen
+			placed.MemoryLimitBytes = 0
+			rec := ended(0, "Completed successfully")
+			rec.Telemetry.MemoryLimitBytes = c.record
+
+			require.NoError(t, f.svc.Progress(ctx, acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, Telemetry: created}))
+			require.NoError(t, f.svc.Progress(ctx, acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, Telemetry: placed}))
+			require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+			var got []int64
+			for _, r := range f.reports(t) {
+				got = append(got, r.MemoryLimitBytes)
+			}
+			assert.Equal(t, c.want, got)
+		})
+	}
 }
 
 // A worker that measured its clock only after the main container started tells

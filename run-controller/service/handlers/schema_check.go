@@ -47,7 +47,8 @@ var RequiredColumns = []string{"task_attempts.attempt", "tasks.attempt", "topolo
 	"view_outages.tenant_id", "view_outages.node_key", "view_outages.state", "view_outages.since",
 	"view_outages.seed_key", "view_outages.run_id",
 	"attempt_telemetry.task_ready_at", "attempt_telemetry.job_created_at", "attempt_telemetry.pod_has_machine_at",
-	"attempt_telemetry.pod_name", "attempt_telemetry.machine_name", "attempt_queries.list_index"}
+	"attempt_telemetry.pod_name", "attempt_telemetry.machine_name", "attempt_queries.list_index",
+	"attempt_telemetry.memory_limit_bytes"}
 
 // ErrSchemaNotReady reports a run-controller database that lacks a column the running
 // code reads.

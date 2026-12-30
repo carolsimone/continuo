@@ -18,6 +18,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 - A Job killed at its memory limit says so, with the limit and the setting that raises it, for example `the compile Job of project sales was killed at its memory limit of 2Gi; an admin can raise it (worker.projectJobSizes)`. Its control plane shows that sentence as the message of the task, or as the reason a release check was rejected. MINOR.
 - A team can ask for more memory and CPU for one of its nodes, in the node's own code, and the worker gives them to every Job of that node: the memory as its request and its limit, the CPU as its request. A control plane of 0.28.0 sends neither. MINOR.
 - `worker.maxJobSize` is the most memory and CPU a team may ask for: `default` for every project (`4` cores and `8Gi`), and `projects` for one project. The worker tells it to its control plane, which rejects a release that asks for more, and refuses such a Job itself, naming the setting. A changed maximum applies within seconds, with no restart. While the settings ConfigMap holds no maximum the worker can read, the worker takes no new Run. It never bounds `worker.jobSizes` or `worker.projectJobSizes`. MINOR.
+- The worker tells its control plane the memory limit of each Job it creates, and the control plane shows it beside the most memory the Job used: `memory peak 217.0 MiB of 1 GiB`. No value changes. PATCH.
 
 ### Breaking
 

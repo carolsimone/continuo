@@ -18,6 +18,7 @@ type telemetryJSON struct {
 	PodHasMachineAt        time.Time    `json:"pod_has_machine_at,omitzero"`
 	PodName                string       `json:"pod_name,omitempty"`
 	MachineName            string       `json:"machine_name,omitempty"`
+	MemoryLimit            int64        `json:"memory_limit_bytes,omitempty"`
 	MainContainerStartedAt time.Time    `json:"main_container_started_at,omitzero"`
 	CodeStartedAt          time.Time    `json:"code_started_at,omitzero"`
 	RuntimeExitedAt        time.Time    `json:"runtime_exited_at,omitzero"`
@@ -35,7 +36,7 @@ type telemetryJSON struct {
 func telemetryToJSON(r attempt.Record) telemetryJSON {
 	t, n := r.Telemetry, r.NodeTelemetry
 	out := telemetryJSON{JobCreatedAt: t.JobCreatedAt.UTC(), PodHasMachineAt: t.PodHasMachineAt.UTC(), PodName: t.PodName, MachineName: t.MachineName,
-		MainContainerStartedAt: t.MainContainerStartedAt.UTC(), CodeStartedAt: t.CodeStartedAt.UTC(), RuntimeExitedAt: t.RuntimeExitedAt.UTC(),
+		MemoryLimit: t.MemoryLimitBytes, MainContainerStartedAt: t.MainContainerStartedAt.UTC(), CodeStartedAt: t.CodeStartedAt.UTC(), RuntimeExitedAt: t.RuntimeExitedAt.UTC(),
 		Runtime: string(r.Runtime),
 		CPUTime: microseconds(n.CPUTime), MemoryPeak: n.MemoryPeakBytes,
 		RuntimeStart: microseconds(n.RuntimeStart), WarehouseTime: microseconds(n.WarehouseTime), RuntimeWork: microseconds(n.RuntimeWork)}
@@ -54,7 +55,7 @@ func telemetryToJSON(r attempt.Record) telemetryJSON {
 // addTo sets the node telemetry of r to t's.
 func (t telemetryJSON) addTo(r *attempt.Record) {
 	r.Telemetry = attempt.Telemetry{JobCreatedAt: t.JobCreatedAt, PodHasMachineAt: t.PodHasMachineAt, PodName: t.PodName, MachineName: t.MachineName,
-		MainContainerStartedAt: t.MainContainerStartedAt, CodeStartedAt: t.CodeStartedAt, RuntimeExitedAt: t.RuntimeExitedAt}
+		MemoryLimitBytes: t.MemoryLimit, MainContainerStartedAt: t.MainContainerStartedAt, CodeStartedAt: t.CodeStartedAt, RuntimeExitedAt: t.RuntimeExitedAt}
 	r.Runtime = pkgmodel.NodeRuntime(t.Runtime)
 	if offset := fromMicroseconds(t.ClockOffset); offset != nil {
 		r.ClockOffset = clock.Reading{Offset: *offset, Known: true}

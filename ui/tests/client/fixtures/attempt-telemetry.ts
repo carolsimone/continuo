@@ -25,20 +25,20 @@ export function telemetryOf(
     stages, whole_milliseconds,
     end_recorded_at: stages.some(s => s.state === 'current') ? null : '2026-12-26T06:01:00.000Z',
     pod_name: null, machine_name: null,
-    cpu_time_milliseconds: null, memory_peak_bytes: null, query_count: null, ...over,
+    cpu_time_milliseconds: null, memory_peak_bytes: null, memory_limit_bytes: null, query_count: null, ...over,
   };
 }
 
 // A first attempt whose every moment is known: 48.300s in all, of which continuo
 // 2.920s, Kubernetes 3.380s, the runtime 6.400s and the warehouse 35.600s. It sent 312
-// queries, and its container used 393.75 MiB at most.
+// queries, and its container used 393.75 MiB at most of the 1 GiB it could use.
 export const EVERY_STAGE_KNOWN = telemetryOf([
   ended('continuo_lease_wait', 1_500), ended('continuo_wait', 120), ended('kubernetes_wait', 400),
   ended('kubernetes_start', 2_980), ended('runtime_start', 3_100), ended('warehouse_time', 35_600),
   ended('runtime_work', 3_300), ended('continuo_end', 1_300),
 ], 48_300, {
   pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
-  cpu_time_milliseconds: 6_412, memory_peak_bytes: 412_876_800, query_count: 312,
+  cpu_time_milliseconds: 6_412, memory_peak_bytes: 412_876_800, memory_limit_bytes: 1_073_741_824, query_count: 312,
 });
 
 // The same attempt when nobody told how its runtime splits, so nothing is known of its
@@ -82,10 +82,10 @@ export const IN_KUBERNETES_START = telemetryOf([
   ended('continuo_wait', 90), ended('kubernetes_wait', 1_910), current('kubernetes_start', 7_000),
 ], 9_000, ON_MACHINE_2);
 
-// A second attempt whose runtime goes on.
+// A second attempt whose runtime goes on. Its Job got a larger memory limit than the first one's.
 export const IN_RUNTIME = telemetryOf([
   ended('continuo_wait', 90), ended('kubernetes_wait', 1_910), ended('kubernetes_start', 7_000), current('runtime', 12_000),
-], 21_000, ON_MACHINE_2);
+], 21_000, { ...ON_MACHINE_2, memory_limit_bytes: 2_147_483_648 });
 
 // A second attempt whose runtime has exited and whose end continuo has not recorded yet, as
 // while the worker saves its log. How the time of the runtime splits comes with that end.

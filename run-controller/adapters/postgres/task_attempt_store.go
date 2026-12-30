@@ -111,10 +111,10 @@ func saveAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, a run.Attemp
 		return fmt.Errorf("save attempt %d of task_id %s: %w", a.Number, a.TaskID, err)
 	}
 	const (
-		toldColumns = `job_created_at, pod_has_machine_at, pod_name, machine_name,
+		toldColumns = `job_created_at, pod_has_machine_at, pod_name, machine_name, memory_limit_bytes,
 			     main_container_started_at, code_started_at, runtime_exited_at,
 			     cpu_time_seconds, memory_peak_bytes, runtime_start_seconds, warehouse_time_seconds, runtime_work_seconds, query_totals`
-		toldValues = `$23::timestamptz, $24::timestamptz, NULLIF($25::text, ''), NULLIF($26::text, ''),
+		toldValues = `$23::timestamptz, $24::timestamptz, NULLIF($25::text, ''), NULLIF($26::text, ''), $36::bigint,
 			     $27::timestamptz, $28::timestamptz, $29::timestamptz,
 			     $30::float8, $31::bigint, $32::float8, $33::float8, $34::float8, $35::jsonb`
 	)
@@ -161,7 +161,7 @@ func saveAttempt(ctx context.Context, tx *sqlx.Tx, tenantID string, a run.Attemp
 		a.Telemetry != nil, telemetry.JobCreatedAt, telemetry.PodHasMachineAt, telemetry.PodName, telemetry.MachineName,
 		telemetry.MainContainerStartedAt, telemetry.CodeStartedAt, telemetry.RuntimeExitedAt,
 		measured.CPUTimeSeconds, measured.MemoryPeakBytes, measured.RuntimeStartSeconds, measured.WarehouseTimeSeconds,
-		measured.RuntimeWorkSeconds, measured.QueryTotals)
+		measured.RuntimeWorkSeconds, measured.QueryTotals, telemetry.MemoryLimitBytes)
 	if err != nil {
 		return fmt.Errorf("save attempt %d of task_id %s: %w", a.Number, a.TaskID, err)
 	}

@@ -40,7 +40,7 @@ func attemptsFake() *fakeRunClient {
 				MainContainerStartedAt: ts(2026, 10, 27, 9, 2), CodeStartedAt: msAfter(ts(2026, 10, 27, 9, 2), 8655),
 				RuntimeExitedAt: ts(2026, 10, 27, 9, 3),
 				PodName:         "job-0-x7k2m", MachineName: "machine-1",
-				CpuTimeMilliseconds: new(int64(6412)), MemoryPeakBytes: new(int64(412876800)),
+				CpuTimeMilliseconds: new(int64(6412)), MemoryPeakBytes: new(int64(412876800)), MemoryLimitBytes: new(int64(1 << 30)),
 				QueryTotals: []*runv1.QueryTotals{
 					{Kind: "SELECT", Count: 311, Milliseconds: 32300.512, Rows: new(int64(14))},
 					{Kind: "CREATE", Count: 1, Milliseconds: 16000},
@@ -130,7 +130,7 @@ func TestRunAttempts_PrintsWhereTheTimeOfEachAttemptWent(t *testing.T) {
 		"code_started_at":"2026-10-27T09:02:08.655Z","runtime_exited_at":"2026-10-27T09:03:00.000Z",
 		"end_recorded_at":"2026-10-27T09:03:00.350Z",
 		"pod_name":"job-0-x7k2m","machine_name":"machine-1",
-		"cpu_time_milliseconds":6412,"memory_peak_bytes":412876800,
+		"cpu_time_milliseconds":6412,"memory_peak_bytes":412876800,"memory_limit_bytes":1073741824,
 		"query_totals":[
 			{"kind":"SELECT","count":311,"milliseconds":32300.512,"rows":14},
 			{"kind":"CREATE","count":1,"milliseconds":16000}]}`, string(p.Attempts[0]["telemetry"]))
@@ -163,7 +163,7 @@ func TestRunAttempts_HumanModeWritesWhatIsKnownOfEachAttempt(t *testing.T) {
 	assert.Equal(t, `4 of 4 attempts
   22222222-2222-4222-8222-222222222222  attempt 0  failed  task dbt_error
     whole 3m0.35s: continuo lease wait 0s, continuo wait 120ms, kubernetes wait 400ms, kubernetes start 1m59.48s, runtime start 8.086s, warehouse time 48.3s, runtime work 3.614s, continuo end 350ms
-    CPU time 6.412s, memory peak 393.8 MiB
+    CPU time 6.412s, memory peak 393.8 MiB of 1 GiB
     312 queries: 311 SELECT in 32.301s, 1 CREATE in 16s
     pod job-0-x7k2m on machine machine-1
   22222222-2222-4222-8222-222222222222  attempt 1  running
@@ -223,6 +223,56 @@ func TestRunAttempts_HumanModeSaysWhatIsMissingOnceTheAttemptHasEnded(t *testing
 
 			require.Equal(t, 0, exit)
 			assert.Equal(t, "1 of 1 attempts\n  "+testTaskID+"  attempt 0  "+tc.status+"\n"+tc.want, stderr)
+		})
+	}
+}
+
+// The memory peak names the memory limit of the Job it was measured in: each attempt has its
+// own. An attempt with no known limit shows the peak alone, and one whose peak was not measured
+// names no limit, as there is nothing to compare with it.
+func TestRunAttempts_TheMemoryPeakIsShownWithTheLimitOfItsAttempt(t *testing.T) {
+	const mib = 1 << 20
+	for name, tc := range map[string]struct {
+		peak, limit         *int64
+		wantHuman, wantJSON string
+	}{
+		"a limit of whole GiB":     {new(int64(217 * mib)), new(int64(1024 * mib)), "217.0 MiB of 1 GiB", `{"memory_peak_bytes":227540992,"memory_limit_bytes":1073741824}`},
+		"a limit of whole MiB":     {new(int64(217 * mib)), new(int64(1536 * mib)), "217.0 MiB of 1536 MiB", `{"memory_peak_bytes":227540992,"memory_limit_bytes":1610612736}`},
+		"a limit of 1 GB":          {new(int64(217 * mib)), new(int64(1_000_000_000)), "217.0 MiB of 953.7 MiB", `{"memory_peak_bytes":227540992,"memory_limit_bytes":1000000000}`},
+		"no known limit":           {new(int64(217 * mib)), nil, "217.0 MiB", `{"memory_peak_bytes":227540992}`},
+		"a peak that has no value": {nil, new(int64(1024 * mib)), "not measured", `{"memory_limit_bytes":1073741824}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeRunClient{attemptPgs: []*runv1.ListRunAttemptsResponse{{TotalCount: 1, Attempts: []*runv1.TaskAttempt{{
+				TaskId: testTaskID, Status: "succeeded", DispatchedAt: ts(2026, 10, 27, 9, 0),
+				Telemetry: &runv1.AttemptTelemetry{
+					Stages:            []*runv1.AttemptStage{{Stage: "runtime", State: "ended", Milliseconds: 5000}},
+					WholeMilliseconds: 5000, MemoryPeakBytes: tc.peak, MemoryLimitBytes: tc.limit,
+				},
+			}}}}}
+
+			stdout, _, exit := execute(t, NewAttemptsCommand, fake, testRunID)
+			require.Equal(t, 0, exit)
+			var p struct {
+				Attempts []struct {
+					Telemetry map[string]json.RawMessage `json:"telemetry"`
+				} `json:"attempts"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(stdout), &p))
+			require.Len(t, p.Attempts, 1)
+			memory := map[string]json.RawMessage{}
+			for _, field := range []string{"memory_peak_bytes", "memory_limit_bytes"} {
+				if v, ok := p.Attempts[0].Telemetry[field]; ok {
+					memory[field] = v
+				}
+			}
+			got, err := json.Marshal(memory)
+			require.NoError(t, err)
+			assert.JSONEq(t, tc.wantJSON, string(got))
+
+			_, stderr, exit := executeHuman(t, NewAttemptsCommand, fake, testRunID)
+			require.Equal(t, 0, exit)
+			assert.Contains(t, stderr, "CPU time not measured, memory peak "+tc.wantHuman+"\n")
 		})
 	}
 }

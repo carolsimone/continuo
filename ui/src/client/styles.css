@@ -2279,10 +2279,10 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 /* The numbers of an attempt that runs change every second, and so can the stage it is in,
    whose line is bold and says "so far". Whatever changes stands in a place with room for its
    longest text, so that it moves nothing else: "attempt 12 · 1h 59m 59.999s so far" beside the
-   legend, "memory peak so far 65536.0 MiB" and "query 1234 (TRUNCATE) running 1h 59m 59.999s"
-   in the line of what the attempt uses, whose places wrap as a whole, and "warehouse time ·
-   1,234 queries", "1h 59m 59.999s so far" and the median "1h 59m 59.999s (9 runs)" in the
-   columns. */
+   legend, "memory peak so far 65535.9 MiB of 65535.9 MiB" and "query 1234 (TRUNCATE) running
+   1h 59m 59.999s" in the line of what the attempt uses, whose places wrap as a whole, and
+   "warehouse time · 1,234 queries", "1h 59m 59.999s so far" and the median "1h 59m 59.999s
+   (9 runs)" in the columns. */
 .stages-card--live .stages-card__what { min-width: 204px; }
 .stages-card__live {
   display: flex;
@@ -2294,6 +2294,7 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
   font-variant-numeric: tabular-nums;
 }
 .stages-card__live > * { min-width: min(200px, 100%); }
+.stages-card__live > .stages-card__peak { min-width: min(284px, 100%); }
 .stages-card__live > .stages-card__waiting { min-width: min(290px, 100%); min-height: 1lh; }
 .stages-card--live .stages-grid { grid-template-columns: minmax(206px, max-content) minmax(136px, max-content) minmax(0, 1fr); }
 .stages-card--live.stages-card--medians .stages-grid {

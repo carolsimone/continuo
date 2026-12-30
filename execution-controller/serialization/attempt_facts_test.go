@@ -14,7 +14,7 @@ import (
 
 // goldenAttemptFacts is the exact JSON every fact of an attempt is stored as
 // in deployments.facts. failure_class is derived from failure_reason.
-const goldenAttemptFacts = `{"job_created_at":"2026-10-20T23:01:20.987Z","pod_has_machine_at":"2026-10-20T23:01:21.356Z","pod_name":"svc-s-t-7f3e1a2b-x7k2m","machine_name":"machine-1","main_container_started_at":"2026-10-20T23:01:24.318Z","code_started_at":"2026-10-20T23:01:32.655Z","runtime_exited_at":"2026-10-20T23:01:51.902Z","started_at":"2026-10-20T23:01:24.105Z","finished_at":"2026-10-20T23:01:51.93Z","exit_code":137,"failed_container":"dbt-job","termination_reason":"OOMKilled","job_succeeded":true,"message":"OOMKilled: out of memory","nothing_to_do":true,"log_s3_key":"logs/task-executions/svc/s/t/e.log","run_results_uri":"run-results/task-executions/svc/s/t/e.json","log_message":"Killed","parse_cache":"hydrated","parse_cache_reason":"cache miss","stop_requested_at":"2026-10-20T23:01:40Z","failure_class":"resource","failure_reason":"oom_killed","ending_reason":"oom_killed","worker_stop":"own_end"}`
+const goldenAttemptFacts = `{"job_created_at":"2026-10-20T23:01:20.987Z","pod_has_machine_at":"2026-10-20T23:01:21.356Z","pod_name":"svc-s-t-7f3e1a2b-x7k2m","machine_name":"machine-1","memory_limit_bytes":1073741824,"main_container_started_at":"2026-10-20T23:01:24.318Z","code_started_at":"2026-10-20T23:01:32.655Z","runtime_exited_at":"2026-10-20T23:01:51.902Z","started_at":"2026-10-20T23:01:24.105Z","finished_at":"2026-10-20T23:01:51.93Z","exit_code":137,"failed_container":"dbt-job","termination_reason":"OOMKilled","job_succeeded":true,"message":"OOMKilled: out of memory","nothing_to_do":true,"log_s3_key":"logs/task-executions/svc/s/t/e.log","run_results_uri":"run-results/task-executions/svc/s/t/e.json","log_message":"Killed","parse_cache":"hydrated","parse_cache_reason":"cache miss","stop_requested_at":"2026-10-20T23:01:40Z","failure_class":"resource","failure_reason":"oom_killed","ending_reason":"oom_killed","worker_stop":"own_end"}`
 
 func TestAttemptFactsDTORoundTrip(t *testing.T) {
 	created := time.Date(2026, 10, 20, 23, 1, 20, 987_000_000, time.UTC)
@@ -25,7 +25,7 @@ func TestAttemptFactsDTORoundTrip(t *testing.T) {
 	code := int32(137)
 	want := model.AttemptFacts{
 		Telemetry: workerconn.Telemetry{JobCreatedAt: &created, PodHasMachineAt: &placed,
-			PodName: "svc-s-t-7f3e1a2b-x7k2m", MachineName: "machine-1",
+			PodName: "svc-s-t-7f3e1a2b-x7k2m", MachineName: "machine-1", MemoryLimitBytes: 1 << 30,
 			MainContainerStartedAt: new(time.Date(2026, 10, 20, 23, 1, 24, 318_000_000, time.UTC)),
 			CodeStartedAt:          new(time.Date(2026, 10, 20, 23, 1, 32, 655_000_000, time.UTC)),
 			RuntimeExitedAt:        new(time.Date(2026, 10, 20, 23, 1, 51, 902_000_000, time.UTC))},

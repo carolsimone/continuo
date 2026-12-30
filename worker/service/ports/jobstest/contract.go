@@ -1,5 +1,5 @@
 // Package jobstest holds the contract of the reads of ports.Jobs (Observe,
-// ObserveLive and Changes), so the attempt owner's fake and the Kubernetes
+// ObserveLive and Changes) and of the Jobs it lists and adopts, so the attempt owner's fake and the Kubernetes
 // adapter are held to the same behaviour by the same assertions.
 package jobstest
 
@@ -19,8 +19,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// MemoryLimitBytes is the memory limit a Cluster gives the main container of
+// every Job a test creates or holds in it: 1 GiB.
+const MemoryLimitBytes = int64(1) << 30
+
 // Cluster is a ports.Jobs whose watch runs, with the ways a test changes what
-// Kubernetes holds of a Job, as the Job controller and the kubelet would.
+// Kubernetes holds of a Job, as the Job controller and the kubelet would. The
+// main container of each of its Jobs may use MemoryLimitBytes of memory.
 type Cluster interface {
 	ports.Jobs
 	// AddPod gives the Job of the name its pod, which waits for a machine,
@@ -103,6 +108,33 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		}
 		assert.Equal(t, map[string]jobsize.Key{"job-1": {Project: "sales", Group: model.SizeGroupCompile}, "job-2": {},
 			"job-3": {Project: "sales", Group: model.SizeGroupDbt, MemoryAsked: true}}, sizeKey)
+	})
+
+	t.Run("a Job is held with the memory limit of its recipe's main container", func(t *testing.T) {
+		c := newCluster(t)
+		// The pod of a recipe with outputs runs the recipe's main container
+		// before the stage-out step, which has a limit of its own.
+		stagesOut := recipeOf("job-2")
+		stagesOut.Scratch, stagesOut.Outputs = []string{"out"}, []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}
+		for i, r := range []recipe.Recipe{recipeOf("job-1"), stagesOut} {
+			att := fmt.Sprintf("a-%d", i)
+			for _, sentAgain := range []bool{false, true} {
+				held, adopted, err := c.Create(ctx, att, uint64(i+1), r, nil)
+				require.NoError(t, err)
+				assert.Equal(t, sentAgain, adopted)
+				assert.Equal(t, MemoryLimitBytes, held.MemoryLimitBytes, "%s, adopted %t", r.Job.Name, adopted)
+				assert.Equal(t, []string{r.Job.Name, att}, []string{held.Name, held.Attempt})
+			}
+		}
+
+		listed, err := c.List(ctx)
+
+		require.NoError(t, err)
+		limits := map[string]int64{}
+		for _, j := range listed {
+			limits[j.Name] = j.MemoryLimitBytes
+		}
+		assert.Equal(t, map[string]int64{"job-1": MemoryLimitBytes, "job-2": MemoryLimitBytes}, limits, "a worker that restarted knows the limit of a Job it finds")
 	})
 
 	t.Run("a Job the watch's copy does not hold reads live", func(t *testing.T) {

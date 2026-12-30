@@ -248,41 +248,43 @@ func (j *Jobs) Changes() <-chan string { return j.changes }
 
 // Create creates the Job r describes, or adopts the Job of its name when that
 // Job carries the worker's label and every label of the recipe and was made
-// for the same attempt; one that does not is ports.ErrNameTaken. It returns
-// the Job's creation time, the local time when the API answers none.
-func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (time.Time, bool, error) {
+// for the same attempt; one that does not is ports.ErrNameTaken. The Job it
+// returns has the local time as its creation time when the API answers none.
+func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (ports.HeldJob, bool, error) {
 	job := JobOf(j.settings, r, att, intent, time.Now())
 	if task != nil {
 		job.Annotations[annotationTaskAttempt] = encodeTaskAttempt(*task)
 	}
 	created, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Create(ctx, job, metav1.CreateOptions{})
 	if err == nil {
-		return creationOf(created), false, nil
+		return createdJob(created), false, nil
 	}
 	if !k8serrors.IsAlreadyExists(err) {
-		return time.Time{}, false, fmt.Errorf("create Job %s: %w", job.Name, err)
+		return ports.HeldJob{}, false, fmt.Errorf("create Job %s: %w", job.Name, err)
 	}
 	existing, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Get(ctx, job.Name, metav1.GetOptions{})
 	if err != nil {
-		return time.Time{}, false, fmt.Errorf("read Job %s, which exists: %w", job.Name, err)
+		return ports.HeldJob{}, false, fmt.Errorf("read Job %s, which exists: %w", job.Name, err)
 	}
 	for k, v := range job.Labels {
 		if existing.Labels[k] != v {
-			return time.Time{}, false, fmt.Errorf("%w: Job %s carries %s=%q, not %q", ports.ErrNameTaken, job.Name, k, existing.Labels[k], v)
+			return ports.HeldJob{}, false, fmt.Errorf("%w: Job %s carries %s=%q, not %q", ports.ErrNameTaken, job.Name, k, existing.Labels[k], v)
 		}
 	}
 	if other := existing.Annotations[annotationAttempt]; other != att {
-		return time.Time{}, false, fmt.Errorf("%w: Job %s is attempt %q's, not %q's", ports.ErrNameTaken, job.Name, other, att)
+		return ports.HeldJob{}, false, fmt.Errorf("%w: Job %s is attempt %q's, not %q's", ports.ErrNameTaken, job.Name, other, att)
 	}
-	return creationOf(existing), true, nil
+	return createdJob(existing), true, nil
 }
 
-// creationOf is when job was created, or now when it carries no time.
-func creationOf(job *batchv1.Job) time.Time {
-	if job.CreationTimestamp.IsZero() {
-		return time.Now()
+// createdJob is the Job job as heldJobOf describes it, created now when it
+// carries no creation time.
+func createdJob(job *batchv1.Job) ports.HeldJob {
+	held := heldJobOf(job)
+	if held.CreatedAt.IsZero() {
+		held.CreatedAt = time.Now()
 	}
-	return job.CreationTimestamp.Time
+	return held
 }
 
 // Observe returns what the watch's copy holds of the Job of the name and its
@@ -374,29 +376,39 @@ func (j *Jobs) podsOf(ctx context.Context, name string) ([]*corev1.Pod, error) {
 	return sortedByName(pods), nil
 }
 
-// podOf reads a pod of the worker's Job. In the pod of a recipe with
-// outputs, whose main container is the stage-out step, the recipe's main
-// container is the last init container: it is read as the pod's main
-// container, and the stage-out step on its own.
+// containersOf splits the containers of a pod of the worker's Job by what they
+// are of its recipe: the init containers, the main container and the stage-out
+// step. In the pod of a recipe with outputs the stage-out step is the pod's own
+// main container, so the recipe's is the last init container. stageOut is nil
+// for a recipe with no output, and main for a pod with no container.
+func containersOf(spec *corev1.PodSpec) (inits []corev1.Container, main, stageOut *corev1.Container) {
+	inits = spec.InitContainers
+	if len(spec.Containers) == 0 {
+		return inits, nil, nil
+	}
+	main = &spec.Containers[0]
+	if last := len(inits) - 1; main.Name == recipe.StageOutContainer && last >= 0 {
+		return inits[:last], &inits[last], main
+	}
+	return inits, main, nil
+}
+
+// podOf reads a pod of the worker's Job, its containers as containersOf splits
+// them.
 func podOf(p *corev1.Pod) attempt.Pod {
 	out := attempt.Pod{Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason, Message: p.Status.Message,
 		Deleting: p.DeletionTimestamp != nil, MachineName: p.Spec.NodeName, ScheduledAt: scheduledAt(p),
 		NoMachineReason: noMachineReason(p)}
-	inits := p.Spec.InitContainers
-	stagesOut := len(p.Spec.Containers) > 0 && p.Spec.Containers[0].Name == recipe.StageOutContainer && len(inits) > 0
-	if stagesOut {
-		inits = inits[:len(inits)-1]
-	}
+	inits, main, stageOut := containersOf(&p.Spec)
 	for _, c := range inits {
 		out.Inits = append(out.Inits, containerOf(c, p.Status.InitContainerStatuses))
 	}
 	switch {
-	case stagesOut:
-		out.Main = containerOf(p.Spec.InitContainers[len(inits)], p.Status.InitContainerStatuses)
-		stageOut := containerOf(p.Spec.Containers[0], p.Status.ContainerStatuses)
-		out.StageOut = &stageOut
-	case len(p.Spec.Containers) > 0:
-		out.Main = containerOf(p.Spec.Containers[0], p.Status.ContainerStatuses)
+	case stageOut != nil:
+		out.Main = containerOf(*main, p.Status.InitContainerStatuses)
+		out.StageOut = new(containerOf(*stageOut, p.Status.ContainerStatuses))
+	case main != nil:
+		out.Main = containerOf(*main, p.Status.ContainerStatuses)
 	}
 	return out
 }
@@ -526,14 +538,17 @@ func (j *Jobs) List(ctx context.Context) ([]ports.HeldJob, error) {
 	return out, nil
 }
 
-// heldJobOf is the Job job as its notes describe it; a note that does not
-// parse is left out.
+// heldJobOf is the Job job as its notes and its pod template describe it; a note
+// that does not parse is left out.
 func heldJobOf(job *batchv1.Job) ports.HeldJob {
 	a := job.Annotations
 	h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], Run: job.Labels[recipe.RunLabel], CreatedAt: job.CreationTimestamp.Time,
 		StopOnStartError: a[annotationStopOnStartError] == "true",
 		SizeKey: jobsize.Key{Project: a[annotationProject], Group: pkgmodel.SizeGroup(a[annotationSizeGroup]),
 			MemoryAsked: a[annotationMemoryAsked] == "true"}}
+	if _, main, _ := containersOf(&job.Spec.Template.Spec); main != nil {
+		h.MemoryLimitBytes = main.Resources.Limits.Memory().Value()
+	}
 	h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
 	h.Inputs = decodeFiles(a[annotationInputs])
 	h.Outputs = decodeFiles(a[annotationOutputs])

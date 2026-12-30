@@ -121,7 +121,8 @@ func TestCheckSchema_RequiresTheAttemptsTimeoutColumn(t *testing.T) {
 // telemetry exists, since every dispatch writes a row of it.
 func TestCheckSchema_RequiresTheAttemptTelemetryColumns(t *testing.T) {
 	for _, c := range []string{"attempt_telemetry.task_ready_at", "attempt_telemetry.job_created_at",
-		"attempt_telemetry.pod_has_machine_at", "attempt_telemetry.pod_name", "attempt_telemetry.machine_name"} {
+		"attempt_telemetry.pod_has_machine_at", "attempt_telemetry.pod_name", "attempt_telemetry.machine_name",
+		"attempt_telemetry.memory_limit_bytes"} {
 		if !slices.Contains(RequiredColumns, c) {
 			t.Errorf("RequiredColumns lacks %s", c)
 		}

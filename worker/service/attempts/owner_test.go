@@ -27,6 +27,7 @@ import (
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/bucketlogs"
 	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/jobstest"
 	"github.com/carolsimone/continuo/worker/service/ports/livenumberstest"
 	"github.com/carolsimone/continuo/worker/service/ports/logbuckettest"
 	"github.com/carolsimone/continuo/worker/service/ports/logfollowertest"
@@ -84,6 +85,9 @@ type fakeJobs struct {
 	createDelay time.Duration
 	savedButErr bool
 	changes     chan string
+	// memoryLimit is the memory limit of the main container of every Job the
+	// fake creates or holds, none when zero.
+	memoryLimit int64
 	// judgeErr makes every Judge fail; judges counts the calls.
 	judgeErr error
 	judges   int
@@ -173,6 +177,14 @@ func newFakeJobs() *fakeJobs {
 		handed: map[string]int{}}
 }
 
+// newLimitedJobs is a cluster of Jobs whose main container may use
+// jobstest.MemoryLimitBytes of memory.
+func newLimitedJobs() *fakeJobs {
+	f := newFakeJobs()
+	f.memoryLimit = jobstest.MemoryLimitBytes
+	return f
+}
+
 // printed names each pod of obs that has no name after the Job of the name,
 // hands the container logs the worker follows what the Job's containers
 // printed, and ends the log of each container obs shows ended. The caller
@@ -213,7 +225,7 @@ func (f *fakeJobs) print(pod string, c attempt.Container, log string) {
 	}
 }
 
-func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (createdAt time.Time, adopted bool, err error) {
+func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe, task *protocol.TaskAttempt) (held ports.HeldJob, adopted bool, err error) {
 	f.mu.Lock()
 	delay := f.createDelay
 	f.mu.Unlock()
@@ -223,22 +235,22 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 	f.creates++
 	name := r.Job.Name
 	if f.taken[name] {
-		return time.Time{}, false, fmt.Errorf("%w: %s", ports.ErrNameTaken, name)
+		return ports.HeldJob{}, false, fmt.Errorf("%w: %s", ports.ErrNameTaken, name)
 	}
 	if f.createErr != nil && !f.savedButErr {
-		return time.Time{}, false, f.createErr
+		return ports.HeldJob{}, false, f.createErr
 	}
 	if j, ok := f.jobs[name]; ok {
 		if j.foreign {
-			return time.Time{}, false, fmt.Errorf("%w: %s carries no worker label", ports.ErrNameTaken, name)
+			return ports.HeldJob{}, false, fmt.Errorf("%w: %s carries no worker label", ports.ErrNameTaken, name)
 		}
 		if j.held.Attempt != att {
-			return time.Time{}, false, fmt.Errorf("%w: Job %s is attempt %s's", ports.ErrNameTaken, name, j.held.Attempt)
+			return ports.HeldJob{}, false, fmt.Errorf("%w: Job %s is attempt %s's", ports.ErrNameTaken, name, j.held.Attempt)
 		}
 		if f.createErr != nil {
-			return time.Time{}, false, f.createErr
+			return ports.HeldJob{}, false, f.createErr
 		}
-		return j.held.CreatedAt, true, nil
+		return j.held, true, nil
 	}
 	defer func() {
 		if f.createErr != nil {
@@ -259,8 +271,9 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Task: task, Intent: intent, CreatedAt: time.Now(),
 		Limits:           attempt.LimitsOf(r.Job),
 		SizeKey:          jobsize.KeyOf(r.Job),
+		MemoryLimitBytes: f.memoryLimit,
 		StopOnStartError: r.Job.StopOnStartError, Inputs: inputs, Outputs: outputs}, live: attempt.Observation{JobPresent: true}, copied: attempt.Observation{JobPresent: true}}
-	return f.jobs[name].held.CreatedAt, false, nil
+	return f.jobs[name].held, false, nil
 }
 
 // Observe returns the watch's copy of the Job, or what Kubernetes holds when
@@ -516,7 +529,7 @@ func (f *fakeJobs) HoldUnwatched(_ testing.TB, name string) {
 func (f *fakeJobs) HoldEarlier(_ testing.TB, name string, labels map[string]string, deadline time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, CreatedAt: time.Now().Add(-time.Minute)}, foreign: true,
+	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, CreatedAt: time.Now().Add(-time.Minute), MemoryLimitBytes: f.memoryLimit}, foreign: true,
 		labels: labels, deadline: deadline, live: running(time.Now().Add(-30 * time.Second))}
 }
 
@@ -544,7 +557,7 @@ func (f *fakeJobs) Adopt(_ context.Context, att string, intent uint64, job proto
 	}
 	j.foreign, j.adopted = false, true
 	j.held = ports.HeldJob{Name: job.Name, Attempt: att, Run: j.labels[recipe.RunLabel], Intent: intent, CreatedAt: j.held.CreatedAt,
-		Limits: attempt.Limits{Start: j.deadline, Deadline: j.deadline}, StopOnStartError: true}
+		MemoryLimitBytes: j.held.MemoryLimitBytes, Limits: attempt.Limits{Start: j.deadline, Deadline: j.deadline}, StopOnStartError: true}
 	return j.held, true, nil
 }
 

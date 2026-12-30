@@ -48,9 +48,10 @@ type ExitRecord struct {
 	// Files says what became of each file the recipe names: each input the
 	// worker's stage-in step reported on, then each output.
 	Files []FileEnd
-	// Telemetry is the attempt's moments and where its pod ran. The record tells
-	// them once more, so a Progress that was not stored takes nothing with it: only
-	// the start of the node's code is missing when NodeTelemetry has no split.
+	// Telemetry is the attempt's moments, where its pod ran and how much memory it
+	// might use. The record tells them once more, so a Progress that was not stored
+	// takes nothing with it: only the start of the node's code is missing when
+	// NodeTelemetry has no split.
 	// NodeTelemetry is what the rest of the attempt's node telemetry adds up to,
 	// nil when the record tells nothing of it.
 	Telemetry     workerconn.Telemetry

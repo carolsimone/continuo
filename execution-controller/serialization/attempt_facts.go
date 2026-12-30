@@ -17,6 +17,7 @@ type AttemptFactsDTO struct {
 	PodHasMachineAt        *time.Time                         `json:"pod_has_machine_at,omitempty"`
 	PodName                string                             `json:"pod_name,omitempty"`
 	MachineName            string                             `json:"machine_name,omitempty"`
+	MemoryLimitBytes       int64                              `json:"memory_limit_bytes,omitempty"`
 	MainContainerStartedAt *time.Time                         `json:"main_container_started_at,omitempty"`
 	CodeStartedAt          *time.Time                         `json:"code_started_at,omitempty"`
 	RuntimeExitedAt        *time.Time                         `json:"runtime_exited_at,omitempty"`
@@ -49,8 +50,9 @@ type AttemptFactsDTO struct {
 func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 	return AttemptFactsDTO{
 		JobCreatedAt: f.Telemetry.JobCreatedAt, PodHasMachineAt: f.Telemetry.PodHasMachineAt,
-		PodName: f.Telemetry.PodName, MachineName: f.Telemetry.MachineName, MainContainerStartedAt: f.Telemetry.MainContainerStartedAt,
-		CodeStartedAt: f.Telemetry.CodeStartedAt, RuntimeExitedAt: f.Telemetry.RuntimeExitedAt,
+		PodName: f.Telemetry.PodName, MachineName: f.Telemetry.MachineName, MemoryLimitBytes: f.Telemetry.MemoryLimitBytes,
+		MainContainerStartedAt: f.Telemetry.MainContainerStartedAt,
+		CodeStartedAt:          f.Telemetry.CodeStartedAt, RuntimeExitedAt: f.Telemetry.RuntimeExitedAt,
 		NodeTelemetry: pkgevents.NodeTelemetryOf(f.NodeTelemetry),
 		StartedAt:     f.StartedAt, FinishedAt: f.FinishedAt, ExitCode: f.ExitCode, FailedContainer: f.FailedContainer,
 		TerminationReason: f.TerminationReason,
@@ -71,8 +73,9 @@ func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 func (d AttemptFactsDTO) ToDomain() model.AttemptFacts {
 	return model.AttemptFacts{
 		Telemetry: workerconn.Telemetry{JobCreatedAt: d.JobCreatedAt, PodHasMachineAt: d.PodHasMachineAt,
-			PodName: d.PodName, MachineName: d.MachineName, MainContainerStartedAt: d.MainContainerStartedAt,
-			CodeStartedAt: d.CodeStartedAt, RuntimeExitedAt: d.RuntimeExitedAt},
+			PodName: d.PodName, MachineName: d.MachineName, MemoryLimitBytes: d.MemoryLimitBytes,
+			MainContainerStartedAt: d.MainContainerStartedAt,
+			CodeStartedAt:          d.CodeStartedAt, RuntimeExitedAt: d.RuntimeExitedAt},
 		NodeTelemetry: d.NodeTelemetry.ToDomain(),
 		StartedAt:     d.StartedAt, FinishedAt: d.FinishedAt, ExitCode: d.ExitCode, FailedContainer: d.FailedContainer,
 		TerminationReason: d.TerminationReason,

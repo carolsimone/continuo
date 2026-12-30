@@ -23,6 +23,7 @@ const earlierTTL = int32(30 * 60)
 // HoldEarlier creates, as admin, the Job an execution-controller of an
 // earlier version created itself: labels and no worker label, its
 // time-to-live of earlierTTL, an active deadline when deadline is not zero,
+// a main container with the memory limit jobstest.MemoryLimitBytes,
 // and one pod, labelled as its Job, whose main container runs
 // (jobstest.AdoptCluster).
 func (c *apiCluster) HoldEarlier(t testing.TB, name string, labels map[string]string, deadline time.Duration) {
@@ -33,6 +34,7 @@ func (c *apiCluster) HoldEarlier(t testing.TB, name string, labels map[string]st
 		Spec: batchv1.JobSpec{TTLSecondsAfterFinished: &ttl,
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: podSpec(c.f.settings.JobServiceAccount)}}}
 	job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
+	job.Spec.Template.Spec.Containers[0].Resources = limited("main", "1Gi").Resources
 	if deadline > 0 {
 		seconds := int64(deadline.Seconds())
 		job.Spec.ActiveDeadlineSeconds = &seconds

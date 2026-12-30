@@ -23,7 +23,7 @@ func TestReport_IsEmittedAsItsPayloadAndReadsBack(t *testing.T) {
 	cmd := command.DeployTask{RunID: "run-1", TaskID: "task-1", Attempt: 2, JobName: "svc-sch-tbl-7f3e1a2b-r2"}
 	r := model.Report{Status: pkgmodel.AttemptStatusFailed, QueuedAt: &queued,
 		Telemetry: workerconn.Telemetry{JobCreatedAt: &created, PodHasMachineAt: &placed,
-			PodName: "svc-sch-tbl-7f3e1a2b-r2-x7k2m", MachineName: "machine-1",
+			PodName: "svc-sch-tbl-7f3e1a2b-r2-x7k2m", MachineName: "machine-1", MemoryLimitBytes: 1 << 30,
 			MainContainerStartedAt: &started, CodeStartedAt: &coding, RuntimeExitedAt: &exited},
 		NodeTelemetry: &pkgmodel.NodeTelemetry{CPUTime: new(1500 * time.Millisecond)},
 		ExitCode:      &code, ExecutionSeconds: &secs,
@@ -33,7 +33,7 @@ func TestReport_IsEmittedAsItsPayloadAndReadsBack(t *testing.T) {
 
 	assert.Equal(t, pkgevents.TaskStatusReport{RunID: "run-1", TaskID: "task-1", Attempt: 2, JobName: "svc-sch-tbl-7f3e1a2b-r2",
 		Status: "failed", QueuedAt: &queued, JobCreatedAt: &created, PodHasMachineAt: &placed,
-		PodName: "svc-sch-tbl-7f3e1a2b-r2-x7k2m", MachineName: "machine-1",
+		PodName: "svc-sch-tbl-7f3e1a2b-r2-x7k2m", MachineName: "machine-1", MemoryLimitBytes: 1 << 30,
 		MainContainerStartedAt: &started, CodeStartedAt: &coding, RuntimeExitedAt: &exited,
 		NodeTelemetry: &pkgevents.NodeTelemetry{CPUTimeSeconds: new(1.5)}, ExitCode: &code, ExecutionSeconds: &secs,
 		FailureClass: "task", FailureReason: "exit_code", ErrorMessage: "boom", LogS3Key: "logs/k"}, p)

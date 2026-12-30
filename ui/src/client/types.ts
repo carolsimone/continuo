@@ -179,6 +179,10 @@ export interface AttemptTelemetry {
   // nobody measured them.
   cpu_time_milliseconds: number | null;
   memory_peak_bytes: number | null;
+  // How much memory the main container could use, which run-controller knows once the attempt's
+  // Job was created; null when nobody told it. A server of an earlier version, which answers a
+  // page while the ui is upgraded, leaves it out.
+  memory_limit_bytes?: number | null;
   // How many queries of the attempt ended, as its pod told; null when nothing is known of
   // its queries.
   query_count: number | null;

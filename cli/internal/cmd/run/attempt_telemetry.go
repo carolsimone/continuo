@@ -30,8 +30,9 @@ var splitRuntime = []string{"runtime_start", "warehouse_time", "runtime_work"}
 const momentLayout = "2006-01-02T15:04:05.000Z07:00"
 
 // telemetryEntry is where the time of an attempt went, where its pod ran, what
-// its main container used and its queries added up. CPUTimeMilliseconds and
-// MemoryPeakBytes are nil when they were not measured, so that neither reads as 0.
+// its main container used, how much memory that container could use and its queries
+// added up. CPUTimeMilliseconds and MemoryPeakBytes are nil when they were not measured,
+// and MemoryLimitBytes when the memory limit is not known, so that none reads as 0.
 type telemetryEntry struct {
 	Stages                 []stageEntry       `json:"stages"`
 	WholeMilliseconds      int64              `json:"whole_milliseconds"`
@@ -46,6 +47,7 @@ type telemetryEntry struct {
 	MachineName            string             `json:"machine_name,omitempty"`
 	CPUTimeMilliseconds    *int64             `json:"cpu_time_milliseconds,omitempty"`
 	MemoryPeakBytes        *int64             `json:"memory_peak_bytes,omitempty"`
+	MemoryLimitBytes       *int64             `json:"memory_limit_bytes,omitempty"`
 	QueryTotals            []queryTotalsEntry `json:"query_totals,omitempty"`
 }
 
@@ -76,6 +78,7 @@ func toTelemetryEntry(t *runv1.AttemptTelemetry) *telemetryEntry {
 		MachineName:            t.GetMachineName(),
 		CPUTimeMilliseconds:    t.CpuTimeMilliseconds,
 		MemoryPeakBytes:        t.MemoryPeakBytes,
+		MemoryLimitBytes:       t.MemoryLimitBytes,
 		QueryTotals:            toQueryTotals(t.GetQueryTotals()),
 	}
 	for _, s := range t.GetStages() {
@@ -147,16 +150,39 @@ func (s stageEntry) text(goesOn bool) string {
 	}
 }
 
-// used writes what the main container of an attempt that ended used.
+// used writes what the main container of an attempt that ended used, and beside its memory
+// peak the memory limit when it is known.
 func (t *telemetryEntry) used() string {
 	cpu, memory := "not measured", "not measured"
 	if t.CPUTimeMilliseconds != nil {
 		cpu = length(*t.CPUTimeMilliseconds)
 	}
 	if t.MemoryPeakBytes != nil {
-		memory = fmt.Sprintf("%.1f MiB", float64(*t.MemoryPeakBytes)/(1<<20))
+		memory = fmt.Sprintf("%.1f MiB", float64(*t.MemoryPeakBytes)/mib)
+		if t.MemoryLimitBytes != nil {
+			memory += " of " + memoryLimit(*t.MemoryLimitBytes)
+		}
 	}
 	return fmt.Sprintf("CPU time %s, memory peak %s", cpu, memory)
+}
+
+// The units of memory a person reads, in bytes.
+const (
+	mib = 1 << 20
+	gib = 1 << 30
+)
+
+// memoryLimit renders a memory limit in the unit it was most likely written in: 2 GiB,
+// 512 MiB, and 953.7 MiB when it is a whole number of neither.
+func memoryLimit(bytes int64) string {
+	switch {
+	case bytes%gib == 0:
+		return fmt.Sprintf("%d GiB", bytes/gib)
+	case bytes%mib == 0:
+		return fmt.Sprintf("%d MiB", bytes/mib)
+	default:
+		return fmt.Sprintf("%.1f MiB", float64(bytes)/mib)
+	}
 }
 
 // length renders ms milliseconds as a person reads a duration, such as 1m2.5s.

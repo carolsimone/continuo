@@ -2708,8 +2708,8 @@ type Progress struct {
 	// True for the progress of an attempt in the worker's snapshot: the worker
 	// holds the attempt's Job, or its sealed exit record.
 	Snapshot bool `protobuf:"varint,5,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
-	// The attempt's moments and where its pod runs, as far as the worker knows
-	// them.
+	// The attempt's moments, where its pod runs and how much memory it may use, as
+	// far as the worker knows them.
 	Telemetry     *AttemptTelemetry `protobuf:"bytes,6,opt,name=telemetry,proto3" json:"telemetry,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2787,13 +2787,14 @@ func (x *Progress) GetTelemetry() *AttemptTelemetry {
 	return nil
 }
 
-// AttemptTelemetry is the moments of an attempt, and where its pod runs. A
-// moment is in continuo's server time, the database's clock, in milliseconds: the
-// worker takes its clock offset off its own clock. It is unset while the worker
-// does not know it or has measured no offset. A name is empty while the worker
-// does not know it. The worker sees the first two moments and the names in
-// Kubernetes. The pod's telemetry process tells it the other three, which the
-// worker turns from the clock of the pod's machine into its own first.
+// AttemptTelemetry is the moments of an attempt, where its pod runs and how much
+// memory it may use. A moment is in continuo's server time, the database's
+// clock, in milliseconds: the worker takes its clock offset off its own clock. It
+// is unset while the worker does not know it or has measured no offset. A name is
+// empty while the worker does not know it. The worker sees the first two moments,
+// the names and the memory limit in Kubernetes. The pod's telemetry process tells
+// it the other three moments, which the worker turns from the clock of the pod's
+// machine into its own first.
 type AttemptTelemetry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// When the worker's call that created the attempt's Job returned. When the
@@ -2816,8 +2817,12 @@ type AttemptTelemetry struct {
 	// When the node's runtime exited, which the last send of the telemetry process
 	// tells.
 	RuntimeExitedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=runtime_exited_at,json=runtimeExitedAt,proto3" json:"runtime_exited_at,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The memory limit, in bytes, of the main container of the attempt's recipe, as
+	// its Job in Kubernetes gives it; zero when the worker does not know it or the
+	// container has none. A worker of an earlier version sends none.
+	MemoryLimitBytes int64 `protobuf:"varint,8,opt,name=memory_limit_bytes,json=memoryLimitBytes,proto3" json:"memory_limit_bytes,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AttemptTelemetry) Reset() {
@@ -2897,6 +2902,13 @@ func (x *AttemptTelemetry) GetRuntimeExitedAt() *timestamppb.Timestamp {
 		return x.RuntimeExitedAt
 	}
 	return nil
+}
+
+func (x *AttemptTelemetry) GetMemoryLimitBytes() int64 {
+	if x != nil {
+		return x.MemoryLimitBytes
+	}
+	return 0
 }
 
 // NodeTelemetry is what the node telemetry of an attempt adds up to: so far while
@@ -3346,9 +3358,10 @@ type Exit struct {
 	// True once that copy is complete in the bucket; false while the worker
 	// still holds some of it in a log backup, or lost some of it.
 	CustomerLogComplete bool `protobuf:"varint,17,opt,name=customer_log_complete,json=customerLogComplete,proto3" json:"customer_log_complete,omitempty"`
-	// The attempt's moments and where its pod ran, once more: a Progress that told
-	// it may be lost, while the record is sent until it is stored. code_started_at
-	// is unset when node_telemetry does not say how the runtime's time splits up.
+	// The attempt's moments, where its pod ran and how much memory it might use,
+	// once more: a Progress that told it may be lost, while the record is sent until
+	// it is stored. code_started_at is unset when node_telemetry does not say how
+	// the runtime's time splits up.
 	// The sealed record holds the moments on the worker's own clock, with that
 	// clock's offset, and its digest is of those: each time the record is sent they
 	// are turned into server time by that offset, or by the one of now when none
@@ -5133,7 +5146,7 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\n" +
 	"done_up_to\x18\x04 \x01(\x04R\bdoneUpTo\x12\x1a\n" +
 	"\bsnapshot\x18\x05 \x01(\bR\bsnapshot\x129\n" +
-	"\ttelemetry\x18\x06 \x01(\v2\x1b.worker.v1.AttemptTelemetryR\ttelemetry\"\xbe\x03\n" +
+	"\ttelemetry\x18\x06 \x01(\v2\x1b.worker.v1.AttemptTelemetryR\ttelemetry\"\xec\x03\n" +
 	"\x10AttemptTelemetry\x12@\n" +
 	"\x0ejob_created_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\fjobCreatedAt\x12G\n" +
 	"\x12pod_has_machine_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x0fpodHasMachineAt\x12\x19\n" +
@@ -5141,7 +5154,8 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\fmachine_name\x18\x04 \x01(\tR\vmachineName\x12U\n" +
 	"\x19main_container_started_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x16mainContainerStartedAt\x12B\n" +
 	"\x0fcode_started_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\rcodeStartedAt\x12F\n" +
-	"\x11runtime_exited_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x0fruntimeExitedAt\"\xb9\x03\n" +
+	"\x11runtime_exited_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x0fruntimeExitedAt\x12,\n" +
+	"\x12memory_limit_bytes\x18\b \x01(\x03R\x10memoryLimitBytes\"\xb9\x03\n" +
 	"\rNodeTelemetry\x124\n" +
 	"\bcpu_time\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\acpuTime\x12/\n" +
 	"\x11memory_peak_bytes\x18\x02 \x01(\x03H\x00R\x0fmemoryPeakBytes\x88\x01\x01\x12>\n" +

@@ -71,3 +71,18 @@ func TestTelemetry_AMomentToldAfterItsMachineIsTheSamePods(t *testing.T) {
 	assert.False(t, changed)
 	assert.Equal(t, untimed, others)
 }
+
+// The memory limit is told with the first message of an attempt, or later by a
+// worker that was upgraded meanwhile. The limit told first stands, and a message
+// that names none takes nothing away.
+func TestTelemetry_TheMemoryLimitToldFirstStands(t *testing.T) {
+	limited, changed := workerconn.Telemetry{JobCreatedAt: second(1)}.Merge(workerconn.Telemetry{MemoryLimitBytes: 1 << 30})
+	assert.True(t, changed)
+	assert.Equal(t, workerconn.Telemetry{JobCreatedAt: second(1), MemoryLimitBytes: 1 << 30}, limited)
+
+	for _, next := range []workerconn.Telemetry{{}, {MemoryLimitBytes: 1 << 30}, {MemoryLimitBytes: 2 << 30}} {
+		later, changed := limited.Merge(next)
+		assert.False(t, changed)
+		assert.Equal(t, limited, later)
+	}
+}

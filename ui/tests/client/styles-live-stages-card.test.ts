@@ -29,6 +29,10 @@ describe('styles.css live Stages card', () => {
     expect(declarationsOf('.stages-card__live > *', css)).toContain('min-width: min(200px, 100%);');
   });
 
+  it('gives the memory peak a place with room for the memory limit behind it', () => {
+    expect(declarationsOf('.stages-card__live > .stages-card__peak', css)).toContain('min-width: min(284px, 100%);');
+  });
+
   it('keeps the place of the query it waits for while no query waits', () => {
     const waiting = declarationsOf('.stages-card__live > .stages-card__waiting', css);
     expect(waiting).toContain('min-width: min(290px, 100%);');
