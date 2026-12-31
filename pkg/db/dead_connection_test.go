@@ -128,14 +128,15 @@ func TestAHealthyStatementMayRunLongerThanTheLimit(t *testing.T) {
 }
 
 // The network ends under a transaction that holds the lock of a row. Postgres
-// must notice too: until it ends the transaction, whoever wants the row waits.
+// must notice too: until it ends the transaction, whoever wants the row waits. The
+// test does not roll it back, since that would wait on the dead connection: the
+// proxy closes the connection when the test ends.
 func TestTheRowLockOfADeadTransactionIsFreed(t *testing.T) {
 	t.Parallel()
 	proxy, db := openThroughProxy(t, 1)
 	const lockARow = `SELECT version FROM flyway_schema_history WHERE installed_rank = (SELECT min(installed_rank) FROM flyway_schema_history) FOR UPDATE`
 	dead, err := db.Beginx()
 	require.NoError(t, err)
-	defer func() { _ = dead.Rollback() }()
 	_, err = dead.Exec(lockARow)
 	require.NoError(t, err)
 	direct := openDirectly(t)

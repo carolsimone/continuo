@@ -3,8 +3,6 @@ package db
 import (
 	"context"
 	"net"
-	"runtime"
-	"strings"
 	"syscall"
 	"time"
 
@@ -25,10 +23,11 @@ const DeadConnectionLimit = 10 * time.Second
 // connection was idle: no sent data is unacknowledged then.
 const probeAfter = 5 * time.Second
 
-// tcpUserTimeout is Linux's TCP_USER_TIMEOUT: how many milliseconds sent data
-// may stay unacknowledged before Linux ends the connection. The syscall package
-// does not name it on every system this file is built for.
-const tcpUserTimeout = 0x12
+// limitUnacknowledged makes a socket that is about to connect count its
+// connection as dead once data it sent stays unacknowledged for
+// DeadConnectionLimit. Only Linux, where the components run, has such a limit
+// (dialer_linux.go). Elsewhere it is nil, and a Dialer sets the probes alone.
+var limitUnacknowledged func(network, address string, socket syscall.RawConn) error
 
 // Dialer opens the network connections to Postgres, those of the pool and those
 // that LISTEN. The driver does not give up on a connection whose other side is
@@ -53,20 +52,4 @@ func (d *Dialer) DialTimeout(network, address string, timeout time.Duration) (ne
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	return d.DialContext(ctx, network, address)
-}
-
-// limitUnacknowledged sets TCP_USER_TIMEOUT on a TCP socket before it connects,
-// so the limit holds for the opening of the connection too.
-func limitUnacknowledged(network, _ string, socket syscall.RawConn) error {
-	if runtime.GOOS != "linux" || !strings.HasPrefix(network, "tcp") {
-		return nil
-	}
-	var failed error
-	err := socket.Control(func(fd uintptr) {
-		failed = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, tcpUserTimeout, int(DeadConnectionLimit.Milliseconds()))
-	})
-	if err != nil {
-		return err
-	}
-	return failed
 }
