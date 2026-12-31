@@ -129,6 +129,17 @@ describe('ScheduleRunChart', () => {
     expect(container.querySelector('.rp-dot')).toBeNull();
   });
 
+  it('shows the status and the whole length of each run of an older server, which lists failed runs too', () => {
+    const older = { earlier_runs: undefined, length_milliseconds: undefined };
+    const { container } = render(<ScheduleRunChart runs={[
+      timedRun(26, 65_000, { ...older, kind: 'rerun' }), timedRun(25, 260_000, { ...older, status: 'failed' }),
+    ]} />);
+    const [failed] = places();
+    expect(places().map(place => place.querySelector('.rp-dot')!.className)).toEqual(['rp-dot rp-failed', 'rp-dot rp-succeeded']);
+    expect(words(container)).toBe(`${atText(26)} · Rerun · succeeded · node time 2m 10.000s · run length 1m 5.000s`);
+    expect(barOf(failed)!.getAttribute('aria-label')).toContain(`${atText(25)}: failed, node time 2m 10.000s, run length 4m 20.000s; `);
+  });
+
   it('draws runs of which none started a node', () => {
     const { container } = render(<ScheduleRunChart runs={[timedRun(26, 2_000, { kind: 'rerun', node_time: null })]} />);
     const empty = places()[0];

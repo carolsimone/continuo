@@ -111,7 +111,7 @@ func (s *ScheduleTimes) Performance(ctx context.Context, tenantID, scheduleName 
 func (t *ScheduleTime) add(nodes map[run.NodeID]*nodeSamples, end int, r projection.TimedRun, now time.Time) {
 	t.Length += lengthOf(r)
 	for _, task := range r.Tasks {
-		node := samplesOf(nodes, task)
+		node := samplesOf(nodes, r, task)
 		for i, attempt := range task.Attempts {
 			list, whole := stages.Of(attempt, now)
 			if len(list) == 0 {
@@ -161,21 +161,29 @@ func slowestFirst(a, b NodeSystemMedians) int {
 
 // nodeSamples are the times that the medians of a node are taken of, at most one for each
 // time the schedule got to its end. ends counts them, and lastEnd is the latest one added.
+// node is its task in the newest run that has one, and nodeAt when that run was created.
 type nodeSamples struct {
 	node                                                  projection.TimedTask
+	nodeAt                                                time.Time
 	ends, lastEnd                                         int
 	whole                                                 []int64
 	continuo, kubernetes, runtime, warehouse, noBreakdown []int64
 }
 
-// samplesOf is the samples of the node of task in nodes, which gets one when task is
-// the first of its node.
-func samplesOf(nodes map[run.NodeID]*nodeSamples, task projection.TimedTask) *nodeSamples {
+// samplesOf is the samples in nodes of the node of task, a task of the run r. A node gets
+// its samples with its first task. The runs come in no order of time, as a rerun can finish
+// an old run after a newer one.
+func samplesOf(nodes map[run.NodeID]*nodeSamples, r projection.TimedRun, task projection.TimedTask) *nodeSamples {
 	id := run.NodeID{ProjectName: task.ProjectName, SchemaName: task.SchemaName, TableName: task.TableName}
-	if nodes[id] == nil {
-		nodes[id] = &nodeSamples{node: task, lastEnd: -1}
+	samples := nodes[id]
+	if samples == nil {
+		samples = &nodeSamples{node: task, nodeAt: r.CreatedAt, lastEnd: -1}
+		nodes[id] = samples
 	}
-	return nodes[id]
+	if r.CreatedAt.After(samples.nodeAt) {
+		samples.node, samples.nodeAt = task, r.CreatedAt
+	}
+	return samples
 }
 
 // add adds the times of an attempt that succeeded when the schedule got to its end, end

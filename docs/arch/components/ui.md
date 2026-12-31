@@ -904,7 +904,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     The card `Node time per run` draws one bar for each time the schedule got to its end (`ScheduleRunChart`), the one whose first run is the oldest at the left: the node time split by system, and a dark line at the length on the same scale.
     A bar has no status dot, since the schedule got to its end in each.
     A failed run and the reruns and rebases that finished it are one bar, with their node times and their lengths added up; a failed run that nobody finished has none, and stays under Past runs.
-    The length is `length_milliseconds`, or the time from the run's start to its end when the answer has none.
+    A run-controller of an older version answers with no `length_milliseconds` and lists each run by itself, the failed ones too: then a bar's length is the time from its run's start to its end, and the bar has the dot and the word of its run's status.
     A bar in which no node started has its line alone, and reads `no node started`.
     Above the bars stand the numbers of the bar that the pointer or the keyboard came to last and is still on, or else of the newest one with a node time: the date and the kind of its first run, how many reruns and rebases came after it (`Cron run · 2 reruns`), the node time and the length; each bar takes the focus, since its numbers stand nowhere else on the tab.
     The card `Nodes by median time` (`NodeTimesTable`) lists the nodes that count for the schedule, its own and the seeds they read, as run-controller orders them, the slowest first: the type, how many of these bars its medians are of (`5 of 14 runs`), and its median time, whole and per system.

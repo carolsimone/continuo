@@ -330,6 +330,26 @@ func TestGetSchedulePerformance_ListsEachNodeOnce(t *testing.T) {
 	assert.Equal(t, []string{"crm sch.orders dbt-model", "svc raw.orders dbt-model", "svc sch.customers dbt-model", "svc sch.orders python-node"}, got)
 }
 
+// A rebase can finish an old failed run after a newer run. The newest run that has a task of
+// a node is then not of the newest entry: here the rebase no longer has the node.
+func TestGetSchedulePerformance_TellsTheTypeOfANodeInTheNewestRunThatHasIt(t *testing.T) {
+	store := newStore()
+	const failed, newer, rebased = 0, anHour, 2 * anHour
+	ok := func(at int) projection.TaskAttempt { return between(at, at+1000, "succeeded") }
+	python := timed("orders", ok(newer))
+	python.NodeType = "python-csv"
+	source := dailyRun(failed, timed("orders", ok(failed)), timed("customers", between(failed, failed+1000, "failed")))
+	store.putTimedRuns(t, source,
+		dailyRun(newer, python, timed("customers", ok(newer))),
+		continues(source, run.KindRebase, dailyRun(rebased, timed("customers", ok(rebased)))))
+
+	got := map[string]string{}
+	for _, n := range performanceOf(t, store, 0).GetNodes() {
+		got[n.GetTableName()] = n.GetNodeType()
+	}
+	assert.Equal(t, map[string]string{"orders": "python-csv", "customers": "dbt-model"}, got)
+}
+
 // A request asks for the newest runs up to 30, and for 14 when it names no count. The
 // medians are of these runs alone: the newest run took 1 s, the one before it 2 s, and
 // so on.

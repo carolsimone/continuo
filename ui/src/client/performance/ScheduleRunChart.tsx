@@ -7,26 +7,27 @@ import type { RunNodeTime, TimedRun } from '../types';
 // end, with the node time split by system, and a line at how long that took. A bar can hold more
 // than one run: it has the date and the kind of the first, and how many reruns and rebases came
 // after it. The bars stand in the order of these dates, which is not the order the server sends
-// when a rerun finished an old run after a newer one. runs is not empty. The keyboard reaches each
-// bar, as its numbers stand nowhere else on the page.
+// when a rerun finished an old run after a newer one. A server of an older version sends no length
+// and each run by itself, the failed ones too, so each of its runs shows its status. runs is not
+// empty. The keyboard reaches each bar, as its numbers stand nowhere else on the page.
 export default function ScheduleRunChart({ runs }: { runs: TimedRun[] }) {
   const newestFirst = runs.map(chartedRun).sort((a, b) => timeOf(b.createdAt) - timeOf(a.createdAt));
   return <RunBars runs={newestFirst} label="Node time and length of each run, the oldest first" focusable tall />;
 }
 
 function chartedRun(run: TimedRun): ChartRun {
-  const { run_id: id, created_at, completed_at, earlier_runs = [], length_milliseconds, node_time } = run;
+  const { run_id: id, status, created_at, completed_at, earlier_runs = [], length_milliseconds, node_time } = run;
   const [first, ...later] = [...earlier_runs, run];
   const split = node_time && splitOf(node_time);
   return {
     id, split,
     createdAt: first.created_at,
     kinds: [kindLabel(first.kind), ...countsOf(later, 'rerun'), ...countsOf(later, 'rebase')],
+    status: length_milliseconds == null ? status : undefined,
     // The runtimes of the nodes of a run are one system.
     runtime: 'runtime',
     took: [split ? `node time ${wholeTimeText(split, false)}` : 'no node started'],
     parts: split ? systemParts(split, null, 'runtime') : [],
-    // A server that sends no length sends no earlier runs either.
     length: length_milliseconds ?? (created_at && completed_at ? Date.parse(completed_at) - Date.parse(created_at) : null),
   };
 }
