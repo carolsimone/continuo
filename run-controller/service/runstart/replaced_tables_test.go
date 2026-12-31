@@ -269,10 +269,10 @@ func TestPlanner_RefusesToPlanAReplacedTableWithoutAWarehouseFamily(t *testing.T
 // one, and both hold a view of another schedule that the source's run rebuilt.
 // So a node that reads the view is not taken as changed, and a rebase that also
 // runs changed upstream nodes does not run ml.report again, which would append
-// its rows twice. The view is only compared: it succeeded and its own schedule
-// builds it, so it is no task of the rebase, whatever the live release makes of
-// it. The same holds when the source inherited the view's task, which then names
-// no node it rebuilds for.
+// its rows twice. The view is only compared: it succeeded and ml.scores does not
+// run again, so nothing rebuilds it and it is no task of the rebase, whatever the
+// live release makes of it. The same holds when the source inherited the view's
+// task, which then names no node it rebuilds for.
 func TestPlanner_ARebaseComparesTheRebuiltViewsOfOtherSchedulesAndRunsNone(t *testing.T) {
 	rebuilt := func(key topology.NodeKey) run.Task {
 		t := task(key, run.TaskStatusSucceeded)

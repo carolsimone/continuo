@@ -13,10 +13,11 @@ import (
 // is the source schedule's graph on the live release. SourceGraphs maps the
 // BuiltOn release of every source task to that release restricted to the
 // source run's nodes: the source run's own release, and the release of each
-// earlier run a source success was inherited from. Compared is the live release
-// restricted to g's nodes and the nodes the source run held beyond its schedule,
-// the views it rebuilt there: a rebase compares upstream nodes in it and selects
-// none of them for it. The zero Graph stands for g.
+// earlier run a source success was inherited from. LiveUpstreams is the live
+// release restricted to g's nodes and the nodes the source run held beyond its
+// schedule, such as the views it rebuilt there: a node's upstream nodes on the
+// live release are read from it, and nothing is selected from it. The zero Graph
+// stands for g.
 //
 // The seed is every source task that did not succeed and whose node g still
 // holds, and every node of g the source never ran. The rebase executes the
@@ -31,16 +32,16 @@ import (
 // A node is changed when the source run ran it, both the release its source
 // task's result was built on and the live release hold it, and its content
 // hash, node type, secret ref or upstream nodes differ between that
-// release's graph in SourceGraphs and the live release. A success the source run inherited
-// is compared with the release of the run that built it, not with the source
-// run's own release: a fix promoted after that run is a change even when the
-// source run itself is on a release that holds the fix. Its image tag, test
-// count, unique id and owning project are not compared: a project release
+// release's graph in SourceGraphs and the live release. A success the source
+// run inherited is compared with the release of the run that built it, not with
+// the source run's own release: a fix promoted after that run is a change even
+// when the source run itself is on a release that holds the fix. Its image tag,
+// test count, unique id and owning project are not compared: a project release
 // moves the image of every node it owns.
 type Rebase struct {
 	Source                 Source
 	SourceGraphs           map[string]topology.Graph
-	Compared               topology.Graph
+	LiveUpstreams          topology.Graph
 	IncludeChangedUpstream bool
 }
 
@@ -87,9 +88,8 @@ type ChangedNode struct {
 
 // Replan returns p with plan, a plan that executes every task p.Plan executes
 // and may execute more, such as the rebuilds of the views below the tables it
-// creates again: each task
-// plan executes that p.Plan does not is counted under Downstream, and
-// Inherited is what plan carries over.
+// creates again: each task plan executes that p.Plan does not is counted under
+// Downstream, and Inherited is what plan carries over.
 func (p Preview) Replan(plan Plan) Preview {
 	executed := make(map[topology.NodeKey]bool, len(p.Plan.Tasks))
 	for _, t := range p.Plan.Tasks {
@@ -235,17 +235,17 @@ func changedUpstream(g topology.Graph, closure, widened map[topology.NodeKey]boo
 }
 
 // changedIn returns whether a node is changed between the release its source
-// task's result was built on and g. Upstream nodes are compared within each
-// graph's own node set (Compared, the schedule and the views the source rebuilt
-// beyond it, on the live release; the source run's nodes on the release that
-// built the result), so a node whose upstream left the schedule counts as
-// changed, and one that reads such a view does not. A node the source run did
-// not run, or one the release that built it does not hold, has nothing to
-// compare against and is never changed.
+// task's result was built on and the live release. Upstream nodes are compared
+// within each graph's own node set (LiveUpstreams on the live release; the
+// source run's nodes on the release that built the result), so a node whose
+// upstream left the schedule counts as changed, and one that reads a view of
+// another schedule the source rebuilt does not. A node the source run did not
+// run, or one the release that built it does not hold, has nothing to compare
+// against and is never changed.
 func (s Rebase) changedIn(g topology.Graph) func(topology.NodeKey) bool {
-	compared := g
-	if s.Compared.Len() > 0 {
-		compared = withoutExternal(s.Compared)
+	upstreams := g
+	if s.LiveUpstreams.Len() > 0 {
+		upstreams = withoutExternal(s.LiveUpstreams)
 	}
 	builtOn := make(map[topology.NodeKey]string, len(s.Source.Tasks))
 	for _, t := range s.Source.Tasks {
@@ -268,6 +268,6 @@ func (s Rebase) changedIn(g topology.Graph) func(topology.NodeKey) bool {
 		return live.ContentHash != was.ContentHash ||
 			live.NodeType != was.NodeType ||
 			live.SecretRef != was.SecretRef ||
-			!slices.Equal(compared.Upstreams(k), built.Upstreams(k))
+			!slices.Equal(upstreams.Upstreams(k), built.Upstreams(k))
 	}
 }

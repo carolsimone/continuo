@@ -65,12 +65,12 @@ func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, 
 	if sel.Graph, err = withOwedRebuilds(ctx, u, tenantID, stamp.ReleaseID, sel.Graph, src); err != nil {
 		return sel, runplan.Preview{}, fmt.Errorf("read the rebuilds run %s owes: %w", source.RunID(), err)
 	}
-	compared, err := comparedGraph(ctx, u, tenantID, stamp.ReleaseID, source.ScheduleName(), sel.Graph, src, sourceGraphs)
+	upstreams, err := liveUpstreams(ctx, u, tenantID, stamp.ReleaseID, source.ScheduleName(), sel.Graph, src, sourceGraphs)
 	if err != nil {
-		return sel, runplan.Preview{}, fmt.Errorf("read the views run %s rebuilt: %w", source.RunID(), err)
+		return sel, runplan.Preview{}, fmt.Errorf("read the nodes run %s held beyond its schedule: %w", source.RunID(), err)
 	}
 	pv, err := runplan.Rebase{
-		Source: src, SourceGraphs: sourceGraphs, Compared: compared, IncludeChangedUpstream: opts.IncludeChangedUpstream,
+		Source: src, SourceGraphs: sourceGraphs, LiveUpstreams: upstreams, IncludeChangedUpstream: opts.IncludeChangedUpstream,
 	}.Preview(sel.Graph)
 	sel.Plan = pv.Plan
 	if err != nil {
@@ -115,13 +115,14 @@ func withOwedRebuilds(ctx context.Context, u uow.UnitOfWork, tenantID, release s
 	return u.Topology().Graph(ctx, tenantID, release, append(g.Keys(), owed...))
 }
 
-// comparedGraph returns release restricted to the nodes of g, the rebase's graph,
-// and to every task of src whose node was not of schedule on the release the
-// task was built on: the views src's run rebuilt beyond its schedule. The rebase
-// compares the upstream nodes of each node in it, so a node that reads such a
-// view does not count as changed for it. built holds the releases src's tasks
-// were built on. g is returned as it is when it already holds them all.
-func comparedGraph(ctx context.Context, u uow.UnitOfWork, tenantID, release, schedule string, g topology.Graph,
+// liveUpstreams returns the graph the rebase reads a node's upstream nodes on
+// release from: release restricted to the nodes of g, the rebase's graph, and to
+// every task of src whose node was not of schedule on the release the task was
+// built on. Those are the views src's run rebuilt beyond its schedule and the
+// seeds and Python nodes it ran for them, so a node that reads such a view does
+// not count as changed for it. built holds the releases src's tasks were built
+// on. g is returned as it is when it already holds them all.
+func liveUpstreams(ctx context.Context, u uow.UnitOfWork, tenantID, release, schedule string, g topology.Graph,
 	src runplan.Source, built map[string]topology.Graph) (topology.Graph, error) {
 	var beyond []topology.NodeKey
 	for _, t := range src.Tasks {
