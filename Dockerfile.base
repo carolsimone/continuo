@@ -9,4 +9,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Go asks a module server once for each file, and a broken answer fails `go mod
+# download`. "|" makes Go ask the next server of the list after any error, and
+# the next one here is the same server. It has a slash at its end because Go
+# remembers a failed .mod or .info file by the address of its server.
+ENV GOPROXY=https://proxy.golang.org|https://proxy.golang.org/,direct
+
 WORKDIR /app
