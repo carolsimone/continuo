@@ -19,17 +19,22 @@ function chartedRun(run: TimedRun): ChartRun {
   const { run_id: id, status, created_at, completed_at, earlier_runs = [], length_milliseconds, node_time } = run;
   const [first, ...later] = [...earlier_runs, run];
   const split = node_time && splitOf(node_time);
+  const fromOlderServer = length_milliseconds == null;
   return {
     id, split,
     createdAt: first.created_at,
     kinds: [kindLabel(first.kind), ...countsOf(later, 'rerun'), ...countsOf(later, 'rebase')],
-    status: length_milliseconds == null ? status : undefined,
+    status: fromOlderServer ? status : undefined,
     // The runtimes of the nodes of a run are one system.
     runtime: 'runtime',
     took: [split ? `node time ${wholeTimeText(split, false)}` : 'no node started'],
     parts: split ? systemParts(split, null, 'runtime') : [],
-    length: length_milliseconds ?? (created_at && completed_at ? Date.parse(completed_at) - Date.parse(created_at) : null),
+    length: fromOlderServer ? timeBetween(created_at, completed_at) : length_milliseconds,
   };
+}
+
+function timeBetween(start: string | null, end: string | null): number | null {
+  return start && end ? Date.parse(end) - Date.parse(start) : null;
 }
 
 function timeOf(moment: string | null): number {

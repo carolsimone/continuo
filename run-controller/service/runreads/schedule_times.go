@@ -111,7 +111,7 @@ func (s *ScheduleTimes) Performance(ctx context.Context, tenantID, scheduleName 
 func (t *ScheduleTime) add(nodes map[run.NodeID]*nodeSamples, end int, r projection.TimedRun, now time.Time) {
 	t.Length += lengthOf(r)
 	for _, task := range r.Tasks {
-		node := samplesOf(nodes, r, task)
+		node := samplesFor(nodes, r, task)
 		for i, attempt := range task.Attempts {
 			list, whole := stages.Of(attempt, now)
 			if len(list) == 0 {
@@ -170,10 +170,11 @@ type nodeSamples struct {
 	continuo, kubernetes, runtime, warehouse, noBreakdown []int64
 }
 
-// samplesOf is the samples in nodes of the node of task, a task of the run r. A node gets
-// its samples with its first task. The runs come in no order of time, as a rerun can finish
-// an old run after a newer one.
-func samplesOf(nodes map[run.NodeID]*nodeSamples, r projection.TimedRun, task projection.TimedTask) *nodeSamples {
+// samplesFor returns the samples in nodes of the node of task, a task of the run r. A node
+// gets its samples with its first task, and keeps the task of the newest run. That is not
+// always the first one: when a rerun finished an old run after a newer run, the old run
+// comes before the newer one.
+func samplesFor(nodes map[run.NodeID]*nodeSamples, r projection.TimedRun, task projection.TimedTask) *nodeSamples {
 	id := run.NodeID{ProjectName: task.ProjectName, SchemaName: task.SchemaName, TableName: task.TableName}
 	samples := nodes[id]
 	if samples == nil {

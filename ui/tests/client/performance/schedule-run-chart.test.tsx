@@ -130,7 +130,7 @@ describe('ScheduleRunChart', () => {
   });
 
   it('shows the status and the whole length of each run of an older server, which lists failed runs too', () => {
-    const older = { earlier_runs: undefined, length_milliseconds: undefined };
+    const older = { earlier_runs: [], length_milliseconds: null };
     const { container } = render(<ScheduleRunChart runs={[
       timedRun(26, 65_000, { ...older, kind: 'rerun' }), timedRun(25, 260_000, { ...older, status: 'failed' }),
     ]} />);

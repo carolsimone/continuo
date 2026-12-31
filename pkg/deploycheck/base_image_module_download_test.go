@@ -55,7 +55,7 @@ func TestTheBaseImageDownloadsAModuleAgainWhenTheAnswerBreaksOff(t *testing.T) {
 	if out, err := download.CombinedOutput(); err != nil {
 		t.Fatalf("go mod download with GOPROXY=%s: %v\n%s", servers, err, out)
 	}
-	for _, file := range []string{"v1.0.0.mod", "v1.0.0.zip"} {
+	for _, file := range []string{"v1.0.0.info", "v1.0.0.mod", "v1.0.0.zip"} {
 		if !broken(file) {
 			t.Errorf("the server broke off no answer for %s, so the test shows nothing for it", file)
 		}

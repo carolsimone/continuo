@@ -71,7 +71,7 @@ stack_chart_target() {
 #     pulls each image of the e2e group from
 #     <STACK_PULL_REGISTRY>:<target>-<STACK_PULL_TAG>, up to four at once, and
 #     tags it with its local name. A pull that fails with a transient error
-#     gets up to three tries (stack_pull_one). A pull that still fails fails
+#     gets up to five tries (stack_pull_one). A pull that still fails fails
 #     it, naming the image, its tries and docker's last error. When the
 #     registry does not hold an image it says so too: ci-sharded's images
 #     expire (scripts/ci-expire-images.sh), so a job re-run after that finds
