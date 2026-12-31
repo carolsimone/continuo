@@ -55,8 +55,9 @@ build on it too.
 
 ## The projects
 
-- `dbt-project/`: a view, tables, incremental models with and without a key, a
-  snapshot, a seed, an enforced contract on a table, a view and an incremental
+- `dbt-project/`: a view, a materialized view (on Postgres), tables, incremental
+  models with and without a key and one whose rows are in a folder the project
+  names (on Trino), a snapshot, a seed, an enforced contract on a table, a view and an incremental
   model, a pivot, and models that read the seed, the snapshot, the pivot and the
   table with a contract.
 - `python_project.py`: `python-node` and `python-api` in the modes `replace`,

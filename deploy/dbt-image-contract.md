@@ -148,7 +148,7 @@ needs neither the program nor a Python of continuo's. These containers run it:
 - every seed build of a release check:
   `/continuo-bin/continuo-dbt --workdir=/work --empty-seed=<engine> -- <your seed_build command>`
   (with `--overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths`
-  too for a seed a fix changed). It adds continuo's empty seed load to a copy
+  too in the release check of a fix). It adds continuo's empty seed load to a copy
   of your project (on Postgres and DuckDB a `postgres__load_csv_rows` or
   `duckdb__load_csv_rows` macro that inserts no row, on Trino the seed load
   macro) and runs your `seed_build` command there with
@@ -163,7 +163,7 @@ needs neither the program nor a Python of continuo's. These containers run it:
 - every changed model and snapshot of a release check:
   `/continuo-bin/continuo-dbt --workdir=/work --empty-run=/empty-run/node.sql --node=<dbt's unique id> --node-file=<the node's file> -- <your run or snapshot command>`
   (with `--overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths`
-  too for a node a fix changed). It runs your command in a copy of your
+  too in the release check of a fix). It runs your command in a copy of your
   project, on SQL that returns no row (see "What a release check runs of your
   project" below);
 - every team-image container of the compile Job of a fix's release check:
@@ -281,8 +281,15 @@ the columns, types and sizes your project gives it in production, and your
 materializations, your settings and your macros all take part. It holds no row,
 and it lies in the release's candidate schema, which is deleted after the check.
 
+This holds for a snapshot and for a model whose `materialized` is `table`,
+`view`, `incremental` or `materialized_view`. continuo builds the check's table of
+every other model itself, from the model's compiled SQL: an `ephemeral` model has no
+table in production, and `external` and `table_function` on DuckDB, or a
+materialization you wrote, can write outside the candidate schema. The types of such
+a table can differ from production's.
+
 For each of these nodes, continuo runs your `run` or `snapshot` command in a copy
-of your project, in which it changed four things:
+of your project, in which it changed these things:
 
 - **The SQL returns no row.** dbt runs the node's compiled SQL on the tables of
   the candidate schema, inside a select that returns nothing. Your node's own text
@@ -292,6 +299,12 @@ of your project, in which it changed four things:
 - **No grant runs.**
 - **A snapshot starts from production's columns.** When production has the
   snapshot's table, dbt finds an empty copy of it.
+- **The table goes to the candidate schema, and to no other place.** A node set to
+  another database is built in the database of your profile. On Trino the settings
+  that name a folder for the rows (`location`, `external_location` and
+  `storage_schema` of `properties`, and `storage_uri`) are left out.
+- **No foreign key is made.** The tables of the check hold no key a foreign key
+  could name. The other constraints of a contract stay.
 
 What this asks of your project:
 
@@ -299,12 +312,16 @@ What this asks of your project:
   own, continuo cannot switch hooks or grants off, and the release is rejected
   with a message that names the file.
 - Its `generate_schema_name` macro must use `DBT_TARGET_SCHEMA`, as the next
-  section says. A node your project puts in another schema stops the check before
-  anything is created. A snapshot's own `target_schema` is replaced for the check.
+  section says. A node your project still puts in another schema stops the check
+  before anything is created there. A snapshot's own `target_schema` is replaced for
+  the check. When your project has a `create_schema` macro of its own, dbt can create
+  that other schema, empty, before the check stops.
 - Write `macro-paths` and `packages-install-path` in `dbt_project.yml` as plain
   paths, not as Jinja, and keep both folders inside your image's working folder.
-- Your `run` and `snapshot` commands must name no `--project-dir` that is absolute
-  or leaves the image's working folder.
+- Your `run` and `snapshot` commands must run dbt on the project in the folder they
+  start in, or on a relative `--project-dir` inside it. continuo refuses an absolute
+  one before it starts the command, and a command of your own that runs dbt on another
+  copy of the project fails the check.
 - A changed model must be written in SQL. A dbt model written in Python cannot be
   checked, and its release is rejected.
 

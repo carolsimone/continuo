@@ -61,9 +61,8 @@ type ValidationNode struct {
 	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own names of a
 	// model or snapshot the project's own dbt builds: its unique id, the path of
 	// its file in its project (or package) and the name --select takes, which
-	// differs from TableName when the node sets an alias. The first two are
-	// empty for every other node, and when an earlier release-controller sent
-	// the request.
+	// differs from TableName when the node sets an alias. Empty for every other
+	// node, and when an earlier release-controller sent the request.
 	ManifestUniqueID string
 	OriginalFilePath string
 	DbtName          string

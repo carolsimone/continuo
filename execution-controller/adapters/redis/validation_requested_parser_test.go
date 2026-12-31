@@ -340,6 +340,7 @@ func TestParseValidationRequested_CarriesWhatTheTeamsDbtNeeds(t *testing.T) {
 	assert.Empty(t, ev.SourceOverlayURI)
 	assert.Empty(t, ev.Nodes[0].ManifestUniqueID)
 	assert.Empty(t, ev.Nodes[0].OriginalFilePath)
+	assert.Empty(t, ev.Nodes[0].DbtName, "the validation runtime builds the node, not dbt")
 	assert.Empty(t, ev.Nodes[0].ImageDigest)
 	assert.Zero(t, ev.Nodes[0].Asked)
 }

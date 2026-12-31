@@ -429,8 +429,8 @@ func requestCandidateBuild(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 // (project_name). fix marks a fix's release check, and changed_by_fix each
 // node the fix changed, whose Job runs the fix's code with the releasing
 // project's verify login. source_overlay_uri names the fix's proposed source
-// files: the Job of each model or snapshot the fix changed lays them over the
-// project before the team's dbt builds it. A candidate release has none.
+// files: the Job of each model or snapshot of project that the team's dbt builds
+// lays them over the project first. A candidate release has none.
 func requestValidation(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, topo release.Topology,
 	validationIDs []string, plan release.ValidationPlan, changedByFix map[string]bool) error {
 	releaseID := r.ID()
@@ -602,8 +602,7 @@ func newChangedSeedIDs(topo release.Topology, validationIDs []string, rebuiltFro
 // A seed with an entry in dependentsChecks also carries it as dependents_check,
 // the check execution-controller runs against the warehouse before the seed loads.
 // A seed of changedByFix (the seeds a fix's release check builds from the code
-// the fix changed) carries changed_by_fix: only its Job lays the fix's overlay
-// and runs with the releasing project's verify login.
+// the fix changed) carries changed_by_fix.
 func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsChecks map[string]*seedreload.DependentsCheck,
 	changedByFix map[string]bool) []map[string]any {
 	byID := make(map[string]release.Node, len(topo))
@@ -668,9 +667,9 @@ func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 		"seed_ids_in_order": seedIDs,
 	}
 	// A fix's release check carries the overlay of proposed source files; the
-	// Job of each seed the fix changed (changed_by_fix) lays it over the
-	// checked-in project so a fixed seed CSV is what gets loaded. Omitted
-	// entirely for a candidate release.
+	// Job of each seed of the releasing project lays it over the checked-in
+	// project, so a fixed seed CSV is what gets loaded. Omitted entirely for a
+	// candidate release.
 	if uri := r.SourceOverlayURI(); uri != "" {
 		body["source_overlay_uri"] = uri
 	}

@@ -52,7 +52,7 @@ validation:
   # postgres, trino or duckdb (WAREHOUSE_ENGINE).
   engine: postgres
   # The image's tag, "vX.Y.Z" or "vX.Y.Z@sha256:<digest>".
-  imageTag: "v0.26.0"
+  imageTag: "v0.27.0"
 
 networkPolicy:
   # The Job network policy (see jobs), which the worker proves the cluster
@@ -371,7 +371,7 @@ worker:
   #     this version (deploy/WAREHOUSE-LOGINS.md).
   #   warehouse_verify: the project's login that reads what the project reads
   #     and creates only in the candidate schemas, which a fix's release check
-  #     runs the code the fix changed with. Unmapped, a fix's release check
+  #     runs the fix's code with. Unmapped, a fix's release check
   #     fails naming the role.
   #   csv_source: the store a python-csv node reads its CSV source from. It
   #     names its keys, so the node never gets the whole Secret.

@@ -544,7 +544,7 @@ validation:
   # `continuo.validation.image` (charts/continuo-lib/templates/_common.tpl)
   # that must be kept equal to the default below —
   # scripts/check-validation-image-pin.sh guards the two staying in sync.
-  imageTag: "v0.26.0"
+  imageTag: "v0.27.0"
   # POSTGRES-ONLY, bundled quickstart. When true (default) the chart builds the
   # warehouse Secret <release>-warehouse-validation for the bundled Postgres's
   # warehouse login, with the keys the POSTGRES runner and dbt profiles read:
@@ -881,7 +881,7 @@ worker:
   #     this version (deploy/WAREHOUSE-LOGINS.md).
   #   warehouse_verify: the project's login that reads what the project reads
   #     and creates only in the candidate schemas, which a fix's release check
-  #     runs the code the fix changed with. Unmapped, a fix's release check
+  #     runs the fix's code with. Unmapped, a fix's release check
   #     fails naming the role.
   #   csv_source: the store a python-csv node reads its CSV source from. It
   #     names its keys, so the node never gets the whole Secret.
@@ -1642,7 +1642,7 @@ components:
       POSTGRES_DB: continuo_execution
       ERROR_MESSAGE_MAX_LENGTH: "4096"
       # The chart fills it from validation.engine and validation.imageTag, whose
-      # gate refuses a runner older than v0.20.0; any other value fails the render.
+      # gate refuses a runner older than v0.27.0; any other value fails the render.
       VALIDATION_IMAGE: __VALIDATION_IMAGE__
       S3_SIDECAR_IMAGE: __S3_SIDECAR_IMAGE__
       HTTP_PORT: "8084"

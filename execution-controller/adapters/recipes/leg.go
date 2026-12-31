@@ -62,8 +62,8 @@ var legKinds = map[model.Mode]string{
 // follows, with where execution-controller keeps each file it names. The
 // worker stages every file the leg reads and writes, so no container holds
 // continuo's storage keys: a validation's node file (model.CandidateInput), a
-// fix's overlay (model.OverlayInput) and a seed build's candidate parse cache
-// (model.ParseCacheInput) in, a compile's manifest, compiled code archive,
+// fix's overlay (model.OverlayInput) and the candidate parse cache of a seed
+// build or an empty run (model.ParseCacheInput) in, a compile's manifest, compiled code archive,
 // compile extras and parse caches out. The one container that reads a store
 // itself is a python-csv node's validation runtime, which reads its own CSV
 // source's header through the csv_source role. The Job names the project
@@ -164,7 +164,7 @@ type legParams struct {
 	WorkerProtocol uint32
 	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own unique id of
 	// the node, the path of its file and the name --select takes. Set only for a
-	// validation's dbt model or snapshot.
+	// model or snapshot the project's own dbt builds.
 	ManifestUniqueID string
 	OriginalFilePath string
 	DbtName          string
@@ -231,8 +231,8 @@ func (p legParams) laysFixCode() bool { return p.SourceOverlayURI != "" }
 // seed the fix changed, or a leg that lays the fix's overlay.
 func (p legParams) runsFixCode() bool { return p.ChangedByFix || p.laysFixCode() }
 
-// readsCandidateParseCache reports whether p's seed build may read the
-// release's candidate parse cache: always outside a fix's release check, and
+// readsCandidateParseCache reports whether p's seed build or empty run may read
+// the release's candidate parse cache: always outside a fix's release check, and
 // in one only when the Job runs the fix's code, since the fix's compile wrote
 // that cache from the fix's code.
 func (p legParams) readsCandidateParseCache() bool { return !p.Fix || p.runsFixCode() }
@@ -604,7 +604,7 @@ func onlyPod(main recipe.Container, scratch ...string) pod {
 // parse cache, the optional input model.ParseCacheInput, into the image's
 // target folder before the dbt container, and continuo-dbt's copy takes it
 // along with the rest of the project, so dbt reuses it; one copy serves every
-// seed build of the release on the worker.
+// seed build and empty run of the release on the worker.
 //
 // When p.DependentsCheck is set, the "dependents-check" initContainer runs
 // last, against the seed's production relation, in report mode whatever mode
@@ -648,8 +648,8 @@ func seedBuildPod(p legParams, command []string, partialParsePath, engine string
 // teamLegContainer is the container, called name, of a seed build or an empty
 // run that runs the project's own dbt: the team image (the release's, by digest
 // when it named one), with DBT_TARGET_SCHEMA set to the candidate schema, as
-// the base profile. Its login is the releasing project's verify login for a
-// node or seed the fix changed, whose code no person has reviewed, and
+// the base profile. Its login is the releasing project's verify login when the
+// Job runs a fix's code (runsFixCode), which no person has reviewed, and
 // otherwise the login of the project the node belongs to (legParamsOf). An
 // empty ImageTag is refused: the team image must be explicitly versioned. The
 // caller sets the command.
@@ -798,7 +798,7 @@ func tableCheckPod(p legParams) (legPlan, error) {
 			{Name: "NODE_ID", Value: p.NodeID},
 			{Name: "PROJECT_NAME", Value: p.ProjectName},
 			{Name: "JOB_NAME", Value: p.JobName},
-			{Name: "VALIDATION_OP", Value: tablesExistOp},
+			{Name: recipe.ValidationOpEnv, Value: tablesExistOp},
 			{Name: "TABLES", Value: string(tables)},
 		},
 		Roles:   []recipe.Role{warehouseRole},

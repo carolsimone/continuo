@@ -37,7 +37,7 @@ the test sees no warning.
 
 | Case (`releases/<case>`) | The release | Expected result | Waits for |
 |---|---|---|---|
-| `enforced-contract` | A model with an enforced contract, and a model that reads it | goes live | — |
+| `enforced-contract` | A model with an enforced contract, and a model that reads it through an `ephemeral` model | goes live | — |
 | `snapshot` | A changed snapshot, and a model that reads `dbt_valid_to` | goes live | — |
 | `hooks` | The project gets hooks | goes live, and no hook ran in the check | — |
 | `contract-too-small` | The SQL gives a larger size than the contract | rejected; the message names the column and both sizes | #1437 |

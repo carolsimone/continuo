@@ -117,7 +117,7 @@ func (b *Builder) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recip
 func schemaJobPod(op, candidateSchema string) (pod, error) {
 	return validationOpPod("schema-job", "the schema Job "+op, []recipe.EnvVar{
 		{Name: "DBT_TARGET_SCHEMA", Value: candidateSchema},
-		{Name: "VALIDATION_OP", Value: op},
+		{Name: recipe.ValidationOpEnv, Value: op},
 	})
 }
 
@@ -128,7 +128,7 @@ func schemaJobPod(op, candidateSchema string) (pod, error) {
 func dropPod(schema, table string, objects []string) (pod, error) {
 	nodeID := schema + "." + table
 	return validationOpPod(dropContainer, "the drop of the objects that read "+nodeID, []recipe.EnvVar{
-		{Name: "VALIDATION_OP", Value: dropDependentsOp},
+		{Name: recipe.ValidationOpEnv, Value: dropDependentsOp},
 		{Name: "PROD_SCHEMA", Value: schema},
 		{Name: "TABLE_NAME", Value: table},
 		{Name: "DROP_DEPENDENTS_OBJECTS", Value: jsonNames(objects)},

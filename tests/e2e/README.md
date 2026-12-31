@@ -505,7 +505,7 @@ Tests in one shard run one after another on one stack, so each cleans up what it
 
 ## Release check tests
 
-`release_promote_test.go` drives the dbt release check end-to-end through the ui's public API — `POST /api/v1/releases`, authenticated with a GitHub Actions-shaped OIDC token minted by `stub-github` (`ci_token.go`) — the same request a CD pipeline issues. Validation runs **real `continuo-python-runtime-<engine>` K8s Jobs in kind**, which the worker creates from the recipes execution-controller hands it, as it does the compile and seed-build legs' Jobs (no dbt in the validation path — see the execution-controller doc's `LegRecipe`); the test asserts that the compile and validation Jobs of the release carry the worker's label, so they ran through the worker, exercising the full event chain:
+`release_promote_test.go` drives the dbt release check end-to-end through the ui's public API — `POST /api/v1/releases`, authenticated with a GitHub Actions-shaped OIDC token minted by `stub-github` (`ci_token.go`) — the same request a CD pipeline issues. Validation runs **real `continuo-python-runtime-<engine>` K8s Jobs in kind**, which the worker creates from the recipes execution-controller hands it, as it does the compile and seed-build legs' Jobs (a changed model or snapshot is built there by the project's own dbt, in the team's image — see the execution-controller doc's `LegRecipe`); the test asserts that the compile and validation Jobs of the release carry the worker's label, so they ran through the worker, exercising the full event chain:
 
 ```
 POST /api/v1/releases → release.requested:v1 → topology-controller candidate parse

@@ -22,7 +22,7 @@ const (
 	ReleaseRequestedV1 = "release.requested:v1"
 	// ReleaseParsedV1 — How resolving a candidate release ended, from topology-controller back to release-controller. On success it carries the URI and SHA-256 of the release's topology artifact in S3 and the code bundle URI; on failure the parse failure kind, a detail and the failed nodes. Carries the event envelope; the topology itself is never on the stream.
 	ReleaseParsedV1 = "release.parsed:v1"
-	// ValidationRequestedV1 — dbt --empty validation run requested by release-controller; execution-controller dispatches per-node jobs, each with the roles of the node's project (project_name), or the releasing project's verify role for a node the fix changed (changed_by_fix). Carries the event envelope, naming the tenant the leg runs for.
+	// ValidationRequestedV1 — release-controller requests the validation of a release check's nodes; execution-controller dispatches per-node jobs, each with the roles of the node's project (project_name), or the releasing project's verify role for a job that runs a fix's code. Carries the event envelope, naming the tenant the leg runs for.
 	ValidationRequestedV1 = "validation.requested:v1"
 	// ValidationResultV1 — Unified validation-leg stream from execution-controller. Carries per-node results (kind=node, one per node as it settles) and the terminal decision (kind=complete, emitted last). release-controller projects nodes and decides on complete; the decision reads aggregate_status, so it does not depend on delivery order. execution-controller drops the candidate schema on complete. Carries the event envelope, naming the tenant the leg runs for.
 	ValidationResultV1 = "validation.result:v1"
@@ -32,7 +32,7 @@ const (
 	TableCheckCompletedV1 = "table.check.completed:v1"
 	// WorkerMaxJobSizeToldV1 — The maximum Job size an admin set in the tenant's worker's settings (worker.maxJobSize), the most memory and CPU a team may ask for one of its nodes, for every project and for one project. execution-controller writes it each time the worker tells it, when it connects and when it changes, in the transaction that stores it. release-controller keeps the latest of each tenant, by the time it was told, and rejects a release whose nodes ask for more. Carries the event envelope, naming the worker's tenant.
 	WorkerMaxJobSizeToldV1 = "worker.max_job_size.told:v1"
-	// SeedBuildRequestedV1 — release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs, each with the roles of the seed's project (project_name), or the releasing project's verify role in a fix's release check. Carries the event envelope, naming the tenant the leg runs for.
+	// SeedBuildRequestedV1 — release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs, each with the roles of the seed's project (project_name), or the releasing project's verify role for a job that runs a fix's code. Carries the event envelope, naming the tenant the leg runs for.
 	SeedBuildRequestedV1 = "seed.build.requested:v1"
 	// SeedBuildCompletedV1 — aggregated candidate seed-build result from execution-controller back to release-controller. Carries the event envelope, naming the tenant the leg runs for.
 	SeedBuildCompletedV1 = "seed.build.completed:v1"

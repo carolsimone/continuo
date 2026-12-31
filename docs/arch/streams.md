@@ -679,8 +679,8 @@ roles the chart's `worker.secretRoles` schema accepts to it, and
 accepts.
 
 One vocabulary names which Job size of the worker's settings a Job runs with:
-`size_group` (`model.SizeGroup`): `dbt` (a dbt task of a run and the seed build
-of a release check), `compile` (the compile of a release check), `python-node`,
+`size_group` (`model.SizeGroup`): `dbt` (a dbt task of a run, and the seed build
+and the empty run of a release check), `compile` (the compile of a release check), `python-node`,
 `python-csv` and `python-api` (a Python task, by its node type) and
 `validation` (every other Job of a release check, the dependents drop and the
 worker's own check Jobs).
@@ -910,9 +910,9 @@ node's upstreams in the leg, none for a node built from its production shape),
 artifact) and `relation_name` (the relation the node's build writes when
 it differs from `table_name`: an alias, or a versioned model's
 `<name>_v<version>`).
-A node of `build_from_sql`, a model or snapshot the project's own dbt builds, also carries `manifest_unique_id` and `original_file_path`, dbt's unique id of the node and the path of its file, and, only when the node asks for them, `memory_bytes` and `cpu_millicores`.
-The payload of a fix's release check carries the fix's `source_overlay_uri` too, which the Job of each model or snapshot the fix changed lays over the project.
-A node without `manifest_unique_id` or `original_file_path`, as a release-controller of the previous version sends it, is built by the validation runtime from its compiled SQL alone.
+A model or snapshot of `build_from_sql` that the project's own dbt builds, one whose dbt materialization is `table`, `view`, `incremental`, `materialized_view` or `snapshot` (`release.Node.DbtBuildsOneTable`), also carries `manifest_unique_id` and `original_file_path`, dbt's unique id of the node and the path of its file, and, only when the node asks for them, `memory_bytes` and `cpu_millicores`.
+The payload of a fix's release check carries the fix's `source_overlay_uri` too, which the Job of each model or snapshot of `project` that the project's own dbt builds lays over the project, changed by the fix or not.
+A node without `manifest_unique_id` or `original_file_path` (one of another materialization, or any one a release-controller of the previous version sends) is built by the validation runtime from its compiled SQL alone.
 execution-controller names the validation Job's table
 (`TABLE_NAME`) by `relation_name` when it is present, else by `table_name`.
 `candidate_artifact_uri` is the `s3://` object the node's validation Job
@@ -961,10 +961,10 @@ the release's projects run in: `compile.requested:v1` the changed project's
 validation requests `image_tags` and `image_digests` (each project whose image
 has a digest), and each node its `image_tag` and, when set, its
 `image_digest`.
-execution-controller runs the team image of a compile or
-seed-build Job by digest when the request names one, and refuses a request
+execution-controller runs the team image of a compile Job, a seed build or an
+empty run by digest when the request names one, and refuses a request
 whose digest is not `sha256:` followed by 64 lowercase hex digits as permanent;
-a validation Job runs continuo's own validation image, which no release names.
+every other container of a validation Job runs continuo's own images, which no release names.
 `validation.requested:v1` and `seed.build.requested:v1` carry `project`, the
 releasing project (`release.ChangedProject`), whose secret roles the schema
 Jobs run with; a request without it, as a release-controller of the
@@ -982,10 +982,13 @@ roles"); a request without it is no fix's.
 no fix's code: each signs in with the `warehouse` role of the project whose
 tables it asks about.
 Each node of `validation.requested:v1` the fix changed carries
-`changed_by_fix: true`: its Job runs the fix's code with that verify role, and
-every other node's Job runs with the `warehouse` role of its `project_name`.
+`changed_by_fix: true`: its Job runs the fix's code with that verify role, as does
+the Job of every model and snapshot of `project` that the project's own dbt
+builds, since dbt loads the whole project; every other node's Job runs with the
+`warehouse` role of its `project_name`.
 A node without it is not changed by a fix.
-Each seed of `seed.build.requested:v1` the fix changed carries `changed_by_fix: true` too: only its Job lays the request's `source_overlay_uri` and loads with the releasing project's verify role, and every other seed (such as a seed of another project production lacks) loads with the `warehouse` role of its `project_name`.
+Each seed of `seed.build.requested:v1` the fix changed carries `changed_by_fix: true` too.
+The Job of every seed of `project` lays the request's `source_overlay_uri` over the project and loads with the releasing project's verify role, and a seed of another project (one production lacks) loads with the `warehouse` role of its `project_name`.
 Every validation request carries these fields: the parse leg's, the one the
 table check's answer sends and the one a seed build's success sends.
 

@@ -68,9 +68,10 @@ func (p legParams) runsTeamsDbt() bool {
 // the table, and only step 3 runs the team's code. The dbt container writes
 // only into scratch folders (withDbtScratch), and reads the release's candidate
 // parse cache as a seed build does (candidateParseCache). In a fix's release
-// check, a node of the project the fix changes is built from the project with the
-// fix's overlay laid over it (withFixOverlay). A command continuo-dbt cannot run over the copy (an
-// absolute or climbing --project-dir) is refused for good (copiedProjectDir).
+// check, a node of the project the fix changes is built from the project with
+// the fix's overlay laid over it (withFixOverlay). A command continuo-dbt cannot
+// run over the copy (an absolute or climbing --project-dir) is refused for good
+// (copiedProjectDir).
 func emptyRunPod(p legParams, command []string, partialParsePath string) (legPlan, error) {
 	runtime, err := validationImage("node " + p.NodeID)
 	if err != nil {

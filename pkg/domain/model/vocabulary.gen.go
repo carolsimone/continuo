@@ -915,7 +915,7 @@ func (v SecretRole) IsValid() bool {
 type SizeGroup string
 
 const (
-	// SizeGroupDbt — a Job that builds, tests or loads one node with dbt - every dbt task, whatever its operation, and a release check's seed build.
+	// SizeGroupDbt — a Job that builds, tests or loads one node with dbt - every dbt task, whatever its operation, and a release check's seed build and empty run.
 	SizeGroupDbt SizeGroup = "dbt"
 	// SizeGroupCompile — a release check's compile, which parses and compiles the whole project with dbt.
 	SizeGroupCompile SizeGroup = "compile"

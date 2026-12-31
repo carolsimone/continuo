@@ -128,10 +128,10 @@ type ValidationJobSpec struct {
 	// worker of an earlier version refuses.
 	WorkerProtocol uint32
 	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own names of a
-	// validation's dbt model or snapshot: its unique id, the path of its file in
-	// its project (or package) and the name --select takes, which differs from
-	// TableName when the node sets an alias. Empty for every other node, and
-	// when the request carries none.
+	// model or snapshot the project's own dbt builds: its unique id, the path of
+	// its file in its project (or package) and the name --select takes, which
+	// differs from TableName when the node sets an alias. Empty for every other
+	// node.
 	ManifestUniqueID string
 	OriginalFilePath string
 	DbtName          string

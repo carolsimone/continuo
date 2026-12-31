@@ -115,7 +115,7 @@ func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested,
 			return events.ValidationRequested{},
 				fmt.Errorf("node[%d] (%s) invalid node_type: %w", i, n.UniqueID, err)
 		}
-		nodes = append(nodes, events.ValidationNode{
+		node := events.ValidationNode{
 			NodeID:      n.UniqueID,
 			ProjectName: n.ProjectName,
 			SchemaName:  n.SchemaName,
@@ -133,9 +133,12 @@ func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested,
 			ImageDigest:          n.ImageDigest,
 			ManifestUniqueID:     n.ManifestUniqueID,
 			OriginalFilePath:     n.OriginalFilePath,
-			DbtName:              n.TableName,
 			Asked:                pkg_model.JobAmounts{MemoryBytes: n.MemoryBytes, CPUMillicores: n.CPUMillicores},
-		})
+		}
+		if node.ManifestUniqueID != "" {
+			node.DbtName = n.TableName
+		}
+		nodes = append(nodes, node)
 		nodeIDSet[n.UniqueID] = struct{}{}
 	}
 

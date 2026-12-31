@@ -141,9 +141,8 @@ type ValidationDeployTask struct {
 	ProdSchema      string
 	UpstreamNodeIDs []string
 	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own names of a
-	// validation's dbt model or snapshot: its unique id, the path of its file and
-	// the name --select takes. Empty for every other leg, and when the request
-	// carries none.
+	// model or snapshot the project's own dbt builds: its unique id, the path of
+	// its file and the name --select takes. Empty for every other node and leg.
 	ManifestUniqueID string
 	OriginalFilePath string
 	DbtName          string

@@ -23,7 +23,7 @@ KNOWN = yaml.safe_load((Path(__file__).parent / "known_differences.yaml").read_t
 
 DBT_TABLES = {
     "v_orders", "t_plain", "t_expr", "t_agg", "t_union", "t_contract", "v_contract", "i_plain", "i_key", "i_contract",
-    "snap", "countries", "r_snap", "r_seed", "r_contract", "pivot", "r_pivot",
+    "i_located", "mv_agg", "snap", "countries", "r_snap", "r_seed", "r_contract", "pivot", "r_pivot",
 }
 PYTHON_TABLES = {
     "python_node_replace", "python_node_append", "python_node_upsert",
@@ -58,9 +58,9 @@ def check(warehouse, production, tmp_path_factory):
 def test_production_holds_a_table_of_every_node_with_the_rows_of_two_runs(warehouse, production):
     tables = warehouse.tables(PRODUCTION_SCHEMA)
     assert set(tables) == DBT_TABLES | PYTHON_TABLES
-    rows = {table: warehouse.rows(PRODUCTION_SCHEMA, table) for table in ("i_plain", "i_key", "snap", "python_node_append")}
+    rows = {table: warehouse.rows(PRODUCTION_SCHEMA, table) for table in ("i_plain", "i_key", "i_located", "snap", "python_node_append")}
     # The second run brings two new orders and changes the country of one.
-    assert rows == {"i_plain": 5, "i_key": 5, "snap": 6, "python_node_append": 2}
+    assert rows == {"i_plain": 5, "i_key": 5, "i_located": 5, "snap": 6, "python_node_append": 2}
     required = {column.name for column in tables["python_node_replace"] if column.required}
     assert required == {"id"}, "the comparison sees which columns are required"
 

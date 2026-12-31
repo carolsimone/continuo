@@ -431,10 +431,13 @@ func (r emptyRun) withSQL(text, settings string) string {
 // tableOnItsOwn is Jinja that takes out of the settings of the node dbt runs
 // what ties its table to another one. A foreign key would need a key the empty
 // copy of an unchanged table has not, or lock production's table. On Trino a
-// property can name the folder or the schema of the table's rows, which is
-// production's. Neither changes a column.
-const tableOnItsOwn = `{% for place in ["location", "external_location", "storage_schema"] %}` +
-	`{% do (config.get("properties") or {}).pop(place, none) %}{% endfor %}` +
+// setting can name the folder or the schema of the table's rows, which is
+// production's; dbt-trino writes a list of properties that is there but empty as
+// SQL Trino refuses, so an empty one goes too. None of them changes a column.
+const tableOnItsOwn = `{% set settings = config.model.config.extra %}{% do settings.pop("storage_uri", none) %}` +
+	`{% for place in ["location", "external_location", "storage_schema"] %}` +
+	`{% do (settings.get("properties") or {}).pop(place, none) %}{% endfor %}` +
+	`{% if not settings.get("properties") %}{% do settings.pop("properties", none) %}{% endif %}` +
 	`{% for constrained in [config.model] + (config.model.columns.values() | list) %}` +
 	`{% for key in (constrained.constraints or []) | selectattr("type", "equalto", "foreign_key") | list %}` +
 	`{% do constrained.constraints.remove(key) %}{% endfor %}{% endfor %}`
@@ -529,7 +532,7 @@ func bringIntoCopy(projectCopy, file string) error {
 		if isWithin(root, target) {
 			continue
 		}
-		if err := os.Remove(dir); err != nil {
+		if err := os.Remove(dir); err != nil { //nolint:gosec // G703: dir is in the copy, a link checked above
 			return err
 		}
 		if err := copyTree(target, dir); err != nil {

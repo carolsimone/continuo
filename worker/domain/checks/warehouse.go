@@ -255,8 +255,8 @@ func (p WarehousePlan) checkSQL() recipe.Container {
 // login l's role, under mask, with env beside VALIDATION_OP.
 func (p WarehousePlan) op(name string, l Login, init bool, op string, env ...recipe.EnvVar) recipe.Container {
 	return recipe.Container{Name: name, Init: init, Image: p.w.Images.Validation,
-		Command: masked("continuo-runtime", "validation-op"),
-		Env:     append([]recipe.EnvVar{{Name: "VALIDATION_OP", Value: op}, {Name: "NODE_ID", Value: "worker-check." + name}}, env...),
+		Command: masked(recipe.ValidationCommand()...),
+		Env:     append([]recipe.EnvVar{{Name: recipe.ValidationOpEnv, Value: op}, {Name: "NODE_ID", Value: "worker-check." + name}}, env...),
 		Roles:   []recipe.Role{{Name: l.first().Role}}, Profile: recipe.ProfileNonroot,
 		Mounts: []recipe.Mount{{Scratch: continuoBin, Path: continuoBinPath, ReadOnly: true},
 			{Scratch: "tmp-" + name, Path: "/tmp"}}}

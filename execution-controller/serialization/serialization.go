@@ -152,8 +152,9 @@ type ValidationDeployTaskDTO struct {
 	ParseProdS3URI      string      `json:"parse_prod_s3_uri,omitempty"`
 	ParseCandidateS3URI string      `json:"parse_candidate_s3_uri,omitempty"`
 	SourceOverlayURI    string      `json:"source_overlay_uri,omitempty"`
-	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own names of the
-	// model or snapshot a validation builds; omitted for every other leg.
+	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own names of a
+	// model or snapshot the project's own dbt builds; omitted for every other
+	// node and leg.
 	ManifestUniqueID string `json:"manifest_unique_id,omitempty"`
 	OriginalFilePath string `json:"original_file_path,omitempty"`
 	DbtName          string `json:"dbt_name,omitempty"`

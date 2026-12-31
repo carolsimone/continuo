@@ -395,17 +395,23 @@ def test_the_empty_run_leaves_foreign_keys_out(lab):
 
 
 @pytest.mark.integration
-def test_the_empty_run_leaves_out_the_properties_that_name_a_place(lab):
-    """On Trino a model's `properties` can name the folder or the schema its
-    rows go to, which is production's."""
-    lab.write({"models/placed.sql": "{{ config(materialized='table', properties={'location': \"'s3://lake/placed'\", 'format': \"'ORC'\"}) }}select 1 as id",
-               "macros/shown.sql": "{% macro get_create_table_as_sql(temporary, relation, sql) %}{{ log('properties: ' ~ config.get('properties'), info=True) }}"
+@pytest.mark.parametrize("settings, left", [
+    ("""properties={'location': "'s3://lake/placed'", 'format': "'ORC'"}""", """{'format': "'ORC'"}, None"""),
+    ("""properties={'location': "'s3://lake/placed'"}, storage_uri='s3://lake/placed'""", "None, None"),
+], ids=["with another property", "alone"])
+def test_the_empty_run_leaves_out_the_settings_that_name_a_place(lab, settings, left):
+    """On Trino a model's settings can name the folder or the schema its rows go
+    to, which is production's. An empty list of properties is SQL Trino refuses,
+    so a list that held nothing else goes too."""
+    lab.write({"models/placed.sql": "{{ config(materialized='table', " + settings + ") }}select 1 as id",
+               "macros/shown.sql": "{% macro get_create_table_as_sql(temporary, relation, sql) %}"
+                                   "{{ log('settings: ' ~ config.get('properties') ~ ', ' ~ config.get('storage_uri'), info=True) }}"
                                    "{{ return(adapter.dispatch('get_create_table_as_sql', 'dbt')(temporary, relation, sql)) }}{% endmacro %}"})
 
     code, msg, out = lab.empty_run("model.finance.placed", "models/placed.sql", "select 1 as id")
 
     assert code == 0, out + msg
-    assert 'properties: {\'format\': "\'ORC\'"}' in out, out
+    assert f"settings: {left}" in out, out
 
 
 @pytest.mark.integration
