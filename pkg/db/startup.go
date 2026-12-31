@@ -52,7 +52,7 @@ func connect(ctx context.Context, cfg pkgconfig.PostgresConfig, defaults pkgconf
 	err := startupwait.Wait(ctx, startupwait.Dependency{
 		Name: "Postgres",
 		Ping: func(ctx context.Context) error {
-			conn, err := probe.Connect(ctx)
+			conn, err := probe.open(ctx)
 			if err != nil {
 				return err
 			}

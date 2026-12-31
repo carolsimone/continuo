@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	pkgdb "github.com/carolsimone/continuo/pkg/db"
 	"github.com/lib/pq"
 )
 
@@ -39,9 +40,11 @@ type listener interface {
 }
 
 // newListener builds a listener connection for dsn that reports its
-// connection events to cb. Tests substitute it.
+// connection events to cb. It is opened with the dialer of every Postgres
+// connection, so one that dies without a word is noticed within about
+// pkgdb.DeadConnectionLimit. Tests substitute it.
 var newListener = func(dsn string, cb pq.EventCallbackType) listener {
-	return pq.NewListener(dsn, listenerMinReconnect, listenerMaxReconnect, cb)
+	return pq.NewDialListener(pkgdb.NewDialer(), dsn, listenerMinReconnect, listenerMaxReconnect, cb)
 }
 
 // PostgresWaker listens on the Postgres channel named by its table argument,
@@ -262,10 +265,10 @@ func (w *PostgresWaker) Close() error {
 // blocks on a full channel.
 //
 // Closing a pq listener waits for a connection attempt or a ping in progress,
-// which a dead socket can hold for minutes, so the close runs on its own
-// goroutine and CloseContext returns when ctx is done even if the close has
-// not finished. The close starts only once; every call waits for that close
-// and returns its result.
+// which a dead connection can hold for about pkgdb.DeadConnectionLimit, so the
+// close runs on its own goroutine and CloseContext returns when ctx is done even
+// if the close has not finished. The close starts only once; every call waits
+// for that close and returns its result.
 func (w *PostgresWaker) CloseContext(ctx context.Context) error {
 	w.closeOnce.Do(func() {
 		w.mu.Lock()
