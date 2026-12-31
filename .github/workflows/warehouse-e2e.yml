@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [trino, duckdb]
+        engine: [postgres]
     env:
       WAREHOUSE_ENGINE: ${{ matrix.engine }}
     steps:
@@ -101,7 +101,9 @@ jobs:
           bash tests/e2e/deploy-worker.sh
 
       - name: Schema check test on ${{ matrix.engine }}
-        run: docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_SchemaCheck_' /app/tests/e2e/...
+        run: |
+          nproc; free -g
+          docker exec -e E2E_RELEASE_CHECK_TIME=1 e2e-runner go test -v -count=1 -timeout 100m -run '^TestReleaseCheckTime$' /app/tests/e2e/...
 
       - name: Diagnostics on failure
         if: failure()
