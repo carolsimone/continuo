@@ -33,11 +33,12 @@ type RebaseOptions struct {
 // first, under the topology lock, and a live release other than
 // opts.ExpectedReleaseID is ErrLiveReleaseMoved before anything else is read.
 // The selection carries the live release even when it is refused. Every
-// release it reads is source's tenant's. Each rebuild source did not finish is
-// executed again, with the node it rebuilds for, though they are in no
-// schedule (withOwedRebuilds). The seed reload rules apply to the seeds it
-// loads, and the views below the tables it replaces are rebuilt; the preview's
-// plan is the selection's, and counts each task these add under Downstream.
+// release it reads is source's tenant's. The views source's run held beyond its
+// schedule are part of the graph (withSourceRebuilds): a rebuild source did not
+// finish is executed again, and one that succeeded is carried over. The seed
+// reload rules apply to the seeds it loads, and the views below the tables it
+// replaces are rebuilt; the preview's plan is the selection's, and counts each
+// task these add under Downstream.
 func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, opts RebaseOptions) (Selection, runplan.Preview, error) {
 	tenantID := source.TenantID()
 	stamp, err := p.LiveStamp(ctx, u, tenantID)
@@ -62,8 +63,8 @@ func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, 
 	if err != nil {
 		return sel, runplan.Preview{}, err
 	}
-	if sel.Graph, err = withOwedRebuilds(ctx, u, tenantID, stamp.ReleaseID, sel.Graph, src); err != nil {
-		return sel, runplan.Preview{}, fmt.Errorf("read the rebuilds run %s owes: %w", source.RunID(), err)
+	if sel.Graph, err = withSourceRebuilds(ctx, u, tenantID, stamp.ReleaseID, source.ScheduleName(), sel.Graph, src, sourceGraphs); err != nil {
+		return sel, runplan.Preview{}, fmt.Errorf("read the views run %s rebuilt: %w", source.RunID(), err)
 	}
 	pv, err := runplan.Rebase{
 		Source: src, SourceGraphs: sourceGraphs, IncludeChangedUpstream: opts.IncludeChangedUpstream,
@@ -79,28 +80,42 @@ func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, 
 	return sel, pv.Replan(sel.Plan), nil
 }
 
-// withOwedRebuilds returns g, the source schedule's graph on release, read
-// again with every rebuild of src that did not succeed and the seed or the
-// Python node it rebuilt for, when src ran that node. Such a view is often in
-// no schedule, and the node's task already dropped it, so the rebase executes it
-// again. g is returned as it is when it already holds them all.
-func withOwedRebuilds(ctx context.Context, u uow.UnitOfWork, tenantID, release string, g topology.Graph, src runplan.Source) (topology.Graph, error) {
+// withSourceRebuilds returns g, the graph of schedule on release, read again with
+// the views src's run held beyond schedule, so g is the live form of the graph
+// src ran:
+//   - each rebuild that did not succeed, with the seed or the Python node it
+//     rebuilt for when src ran that node: the node's task already dropped the
+//     view, so the rebase executes it again;
+//   - each view of another schedule, or of none, that succeeded or was carried
+//     over: the rebase carries it over, and a node that reads it keeps it among
+//     its upstreams, which the rebase compares.
+//
+// built holds the releases src's tasks were built on. g is returned as it is
+// when it already holds them all.
+func withSourceRebuilds(ctx context.Context, u uow.UnitOfWork, tenantID, release, schedule string, g topology.Graph,
+	src runplan.Source, built map[string]topology.Graph) (topology.Graph, error) {
 	ran := make(map[topology.NodeKey]bool, len(src.Tasks))
 	for _, t := range src.Tasks {
 		ran[t.Key] = true
 	}
-	var owed []topology.NodeKey
+	var held []topology.NodeKey
 	for _, t := range src.Tasks {
-		if t.RebuildOf == "" || t.Succeeded {
+		if t.Succeeded {
+			if n, ok := built[t.BuiltOn].Node(t.Key); ok && n.IsView() && n.ScheduleName != schedule {
+				held = append(held, t.Key)
+			}
 			continue
 		}
-		owed = append(owed, t.Key)
+		if t.RebuildOf == "" {
+			continue
+		}
+		held = append(held, t.Key)
 		if ran[t.RebuildOf] {
-			owed = append(owed, t.RebuildOf)
+			held = append(held, t.RebuildOf)
 		}
 	}
 	missing := false
-	for _, k := range owed {
+	for _, k := range held {
 		if _, ok := g.Node(k); !ok {
 			missing = true
 		}
@@ -108,7 +123,7 @@ func withOwedRebuilds(ctx context.Context, u uow.UnitOfWork, tenantID, release s
 	if !missing {
 		return g, nil
 	}
-	return u.Topology().Graph(ctx, tenantID, release, append(g.Keys(), owed...))
+	return u.Topology().Graph(ctx, tenantID, release, append(g.Keys(), held...))
 }
 
 // builtOnRootReleases sets the BuiltOn of each inherited task of src to the

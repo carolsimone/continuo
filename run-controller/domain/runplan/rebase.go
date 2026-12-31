@@ -10,7 +10,8 @@ import (
 
 // Rebase selects a rebase of Source onto the live release: a run that
 // restarts the source from its failure. g, the graph Select and Preview take,
-// is the source schedule's graph on the live release. SourceGraphs maps the
+// is the source schedule's graph on the live release, with the views of other
+// schedules the source run rebuilt. SourceGraphs maps the
 // BuiltOn release of every source task to that release restricted to the
 // source run's nodes: the source run's own release, and the release of each
 // earlier run a source success was inherited from.

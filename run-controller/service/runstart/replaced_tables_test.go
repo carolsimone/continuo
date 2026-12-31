@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/identity"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/runplan"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/carolsimone/continuo/run-controller/service/runstart"
 	"github.com/carolsimone/continuo/run-controller/service/uow"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,6 +23,7 @@ const (
 	scoresTop topology.NodeKey = "mart.scores_top"
 	scoresLog topology.NodeKey = "mart.scores_log"
 	report    topology.NodeKey = "ml.report"
+	last      topology.NodeKey = "ml.last"
 )
 
 const afterScores = "rebuild: dropped by the run of ml.scores"
@@ -260,4 +263,47 @@ func TestPlanner_RefusesToPlanAReplacedTableWithoutAWarehouseFamily(t *testing.T
 	u, _ := scoresUoW(model.ModeTypeReplace, nil)
 	_, err := runstart.Planner{Tasks: defaults}.Schedule(context.Background(), u, tenant, "hourly", model.OperationRun)
 	assert.ErrorIs(t, err, runstart.ErrNoWarehouseFamily)
+}
+
+// A view of another schedule that the source's run rebuilt is part of what the
+// rebase compares and carries over. So a node that reads it is not taken as
+// changed, and a rebase that also runs changed upstream nodes does not run
+// ml.report again, which would append its rows twice. The same holds when the
+// source inherited the view itself, whose task then names no node it rebuilds for.
+func TestPlanner_ARebaseCarriesOverTheRebuiltViewsOfOtherSchedules(t *testing.T) {
+	rebuilt := func(key topology.NodeKey) run.Task {
+		t := task(key, run.TaskStatusSucceeded)
+		t.PlanReason, t.RebuildOf = afterScores, scores
+		return t
+	}
+	inherited := func(key topology.NodeKey) run.Task { return inheritedTask(key, uuid.New()) }
+	for name, view := range map[string]func(topology.NodeKey) run.Task{"rebuilt by the source": rebuilt, "inherited by the source": inherited} {
+		t.Run(name, func(t *testing.T) {
+			u, topo := scoresUoW(model.ModeTypeReplace, []run.Task{task(scores, run.TaskStatusSucceeded), view(scoresNow), view(scoresTop),
+				task(report, run.TaskStatusSucceeded), task(last, run.TaskStatusFailed)})
+			g := scoresTopology(model.ModeTypeReplace)
+			nodes := []topology.Node{{Key: last, ProjectName: "ml", SchemaName: "ml", TableName: "last", NodeType: "python-node", ScheduleName: "hourly"}}
+			for _, k := range []topology.NodeKey{scores, scoresNow, scoresTop, report} {
+				n, _ := g.Node(k)
+				nodes = append(nodes, n)
+			}
+			topo.graph = topology.NewGraph(nodes, []topology.Edge{{Upstream: scores, Downstream: scoresNow}, {Upstream: scoresNow, Downstream: scoresTop},
+				{Upstream: scoresNow, Downstream: report}, {Upstream: report, Downstream: last}})
+			topo.schedules["hourly"] = []topology.NodeKey{scores, report, last}
+			source, err := run.NewPendingRun(tenant, uuid.New(), "hourly", run.KindCron, nil, identity.SystemUserID, model.OperationRun,
+				run.ReleaseStamp{ReleaseID: "rel-7", PromotionSeq: 12}, planNow)
+			require.NoError(t, err)
+
+			sel, pv, err := fxPlanner.Rebase(context.Background(), u, source, runstart.RebaseOptions{IncludeChangedUpstream: true})
+
+			require.NoError(t, err)
+			assert.Empty(t, pv.Changed, "nothing changed between the two runs")
+			assert.Equal(t, 1, pv.WillRun())
+			assert.Equal(t, []topology.NodeKey{last}, sel.Plan.Ready)
+			assert.Equal(t, []topology.NodeKey{scoresNow, scoresTop, last, report, scores}, keysOf(sel.Plan.Tasks))
+			for _, k := range []topology.NodeKey{scoresNow, scoresTop, report, scores} {
+				assert.True(t, taskOf(sel.Plan, k).Inherited, k)
+			}
+		})
+	}
 }
