@@ -1,0 +1,41 @@
+# Temporary: finds out why the runner refuses a socket filter. Removed before the merge.
+name: probe-1365
+on:
+  push:
+    branches: [fix/issue-1365-dead-postgres-connections]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Where the filter is refused
+        run: |
+          uname -a; id
+          grep -E "Cap|Seccomp|NoNewPrivs" /proc/self/status; cat /proc/self/attr/current || true
+          for s in net.core.bpf_jit_enable net.core.bpf_jit_limit net.core.bpf_jit_harden net.core.optmem_max kernel.unprivileged_bpf_disabled kernel.apparmor_restrict_unprivileged_userns; do sudo sysctl $s || true; done
+          cat /sys/kernel/security/lsm; echo
+          cat > /tmp/f.py <<'PY'
+          import ctypes, os, socket, struct
+          def attach(s, code, k):
+              insn = ctypes.create_string_buffer(struct.pack("HBBI", code, 0, 0, k))
+              prog = struct.pack("HP", 1, ctypes.addressof(insn))
+              try:
+                  s.setsockopt(socket.SOL_SOCKET, 26, prog); return "ok"
+              except OSError as e:
+                  return str(e)
+          def pair():
+              l = socket.create_server(("127.0.0.1", 0)); c = socket.create_connection(l.getsockname()); a, _ = l.accept(); return l, c, a
+          for name, code, k in [("accept nothing", 6, 0), ("accept 1 byte", 6, 1), ("accept all", 6, 0xffffffff)]:
+              l, c, a = pair()
+              print(name, "| listening:", attach(l, code, k), "| connected:", attach(c, code, k), "| accepted:", attach(a, code, k),
+                    "| new tcp:", attach(socket.socket(), code, k), "| udp:", attach(socket.socket(type=socket.SOCK_DGRAM), code, k), "| unix:", attach(socket.socket(socket.AF_UNIX), code, k))
+          PY
+          echo "== as the runner's user"; python3 /tmp/f.py
+          echo "== as root"; sudo python3 /tmp/f.py
+          echo "== as another user"; sudo -u nobody python3 /tmp/f.py
+          echo "== in a container, as root"; docker run --rm --network host -v /tmp/f.py:/f.py:ro python:3.14-slim python /f.py
+          echo "== in a container, as a user, no rights"; docker run --rm --network host --user 1000 --cap-drop ALL -v /tmp/f.py:/f.py:ro python:3.14-slim python /f.py
+          echo "== who else filters"; sudo bpftool prog show 2>/dev/null | head -40 || true; sudo bpftool cgroup tree 2>/dev/null | head -40 || true
+          sudo dmesg | tail -15
