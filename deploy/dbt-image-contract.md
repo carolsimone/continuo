@@ -1,8 +1,8 @@
 # dbt image contract
 
 What a team's dbt image must provide to run under continuo.
-continuo runs your image as Kubernetes Jobs for scheduled runs, seed builds,
-and release-time compiles: execution-controller writes the recipe of each Job,
+continuo runs your image as Kubernetes Jobs for scheduled runs, for the compile of
+a release, and to create the empty tables of its changed seeds, models and snapshots: execution-controller writes the recipe of each Job,
 and the worker creates it; this page is the contract those Jobs assume. The reference implementation is the
 [`continuo-demo`](https://github.com/carolsimone/continuo-demo)
 repository.
@@ -21,8 +21,8 @@ there is no `:latest` fallback.
 
 The release names the image's digest too (`image_digest` on
 `POST /api/v1/releases`, `sha256:` followed by 64 lowercase hex digits, as your
-registry reports it after the push), and every Job of the release runs
-`<teamImagePrefix>/<project-name>@<digest>`: the compile and seed-build legs,
+registry reports it after the push), and every Job of the release that runs your
+image runs `<teamImagePrefix>/<project-name>@<digest>`: those of its release check,
 every task of a run on the release and a fix's release check of it. A digest
 names the image's content, so a tag pushed again after the release cannot
 change what runs. A release without it is refused (`400`), so the image must
@@ -47,6 +47,10 @@ The contract is **fail-closed**: an override block must define all eight
 operations (`run`, `seed`, `snapshot`, `seed_build`, `test`, `build`,
 `compile`, `parse`) or execution-controller refuses to boot. `{{ node }}` and
 `{{ target_schema }}` placeholders are substituted at dispatch time.
+
+Your `run` and `snapshot` commands also run in each release check, on every
+changed model and snapshot, with no rows (see "What a release check runs of
+your project" below).
 
 Your `seed` command is the plain load, plain `dbt seed`, not `--full-refresh`.
 It is what execution-controller runs for every automatic, scheduled or
@@ -155,6 +159,12 @@ needs neither the program nor a Python of continuo's. These containers run it:
   results after the load, no `--no-write-json`. The seed's check then confirms
   the table holds no row, so a seed `post-hook` that inserts rows rejects the
   release;
+- every changed model and snapshot of a release check:
+  `/continuo-bin/continuo-dbt --workdir=/work --empty-run=/empty-run/node.sql --node=<dbt's unique id> --node-file=<the node's file> -- <your run or snapshot command>`
+  (with `--overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths`
+  too for a node a fix changed). It runs your command in a copy of your
+  project, on SQL that returns no row (see "What a release check runs of your
+  project" below);
 - every team-image container of the compile Job of a fix's release check:
   `/continuo-bin/continuo-dbt --workdir=/work --overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths -- <your command>`.
   It lays the fix's files over a copy of your project and runs your
@@ -191,7 +201,7 @@ On a non-postgres deployment the Secret carries that engine's keys instead
 Run context (scheduled runs only): `TASK_ID`, `SCHEDULE_ID`,
 `SCHEDULE_NAME`, `PROJECT_NAME`, `SCHEMA`, `TABLE_NAME`, `JOB_NAME`.
 
-Release legs (seed-build) receive `PROJECT_NAME`, `SCHEMA`, `TABLE_NAME`,
+The seed build and the empty run of a release check receive `PROJECT_NAME`, `SCHEMA`, `TABLE_NAME`,
 `JOB_NAME` — not `TASK_ID`/`SCHEDULE_ID`/`SCHEDULE_NAME` — plus
 `RELEASE_ID`, `NODE_ID`, and `DBT_TARGET_SCHEMA` (the candidate schema for
 the release check).
@@ -261,6 +271,48 @@ but checks none of its values, and the compile log names it. So:
   code the hash does not cover. execution-controller refuses to boot when they
   differ; `--profiles-dir /project` and `--project-dir /project` count as the
   image default, equal to leaving the flag out, and `-t` counts as `--target`.
+
+## What a release check runs of your project
+
+A release check creates the table of each changed model and snapshot with your
+own dbt, in your own image, with your project's login. So the table has exactly
+the columns, types and sizes your project gives it in production, and your
+materializations, your settings and your macros all take part. It holds no row,
+and it lies in the release's candidate schema, which is deleted after the check.
+
+For each of these nodes, continuo runs your `run` or `snapshot` command in a copy
+of your project, in which it changed four things:
+
+- **The SQL returns no row.** dbt runs the node's compiled SQL on the tables of
+  the candidate schema, inside a select that returns nothing. Your node's own text
+  is read only for its settings, so no query in it runs.
+- **No hook runs.** A node's `pre-hook` and `post-hook`, and the `on-run-start`
+  and `on-run-end` of your project and its packages, are off.
+- **No grant runs.**
+- **A snapshot starts from production's columns.** When production has the
+  snapshot's table, dbt finds an empty copy of it.
+
+What this asks of your project:
+
+- It must not define a macro named `run_hooks` or `apply_grants`. With one of its
+  own, continuo cannot switch hooks or grants off, and the release is rejected
+  with a message that names the file.
+- Its `generate_schema_name` macro must use `DBT_TARGET_SCHEMA`, as the next
+  section says. A node your project puts in another schema stops the check before
+  anything is created. A snapshot's own `target_schema` is replaced for the check.
+- Write `macro-paths` and `packages-install-path` in `dbt_project.yml` as plain
+  paths, not as Jinja, and keep both folders inside your image's working folder.
+- Your `run` and `snapshot` commands must name no `--project-dir` that is absolute
+  or leaves the image's working folder.
+- A changed model must be written in SQL. A dbt model written in Python cannot be
+  checked, and its release is rejected.
+
+When dbt cannot create the table, the release is rejected with dbt's own message,
+for example the one of an enforced contract that does not match the SQL.
+
+The check builds one node at a time. When your command selects more nodes than the
+one it names, the others are stopped before they create anything, and the check
+does not count them.
 
 ## The `generate_schema_name` macro required for validation/releases
 

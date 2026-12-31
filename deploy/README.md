@@ -446,7 +446,7 @@ The size goes by the kind of work, the size group:
 
 | Size group | What runs with it | CPU request | Memory request | Memory limit |
 |---|---|---|---|---|
-| `dbt` | a dbt task, and the seed build of a release check | `250m` | `256Mi` | `1Gi` |
+| `dbt` | a dbt task, and each Job of a release check in which your dbt creates a seed's, model's or snapshot's empty table | `250m` | `256Mi` | `1Gi` |
 | `compile` | the compile of a release check, which reads the whole project | `250m` | `512Mi` | `2Gi` |
 | `python-node`, `python-csv`, `python-api` | a Python task, by its node type | `250m` | `256Mi` | `2Gi` |
 | `validation` | every other Job of a release check, and the worker's own checks | `250m` | `128Mi` | `1Gi` |

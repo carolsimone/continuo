@@ -28,7 +28,8 @@ finance's `table_a`:
 
 1. finance's `warehouse` login copies `table_a` from production into core's
    candidate schema, as an empty table of its columns and types.
-2. core's `warehouse` login builds `table_c` there, reading that copy.
+2. core's `warehouse` login builds `table_c` there, reading that copy: core's own
+   dbt signs in with it and creates the table with no row.
 
 Before it builds anything, the release check asks which of the tables it may
 copy production holds (the table check): finance's `warehouse` login looks up

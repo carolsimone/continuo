@@ -5,6 +5,7 @@ package deployer_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,10 +14,12 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/recipes"
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
@@ -164,6 +167,41 @@ func TestLaunch_HandsEachLegsNodeToTheTenantsWorker(t *testing.T) {
 					files[model.CompiledCodeOutput], "the compiled code archive is kept member by member in the folder")
 			}
 			assert.Zero(t, outboxCountByType(t, db, c.completed), "nothing is published until the worker answers")
+		})
+	}
+}
+
+// The Job of a changed model depends on the worker protocol of the connection it
+// is handed to: the team's own dbt builds the table on a worker that runs the
+// empty SQL step, and the validation runtime alone builds it on one of the
+// version before.
+func TestLaunch_GivesAValidationTheJobItsWorkerKnows(t *testing.T) {
+	for protocol, want := range map[uint32][]string{
+		workerprotocol.EmptyRunVersion:     {"mask-setup", recipe.EmptySQLContainer, "dbt-empty-run", "dbt-job"},
+		workerprotocol.EmptyRunVersion - 1: {"mask-setup", "dbt-job"},
+	} {
+		t.Run(fmt.Sprintf("protocol %d", protocol), func(t *testing.T) {
+			db, cleanup := setupPostgres(t)
+			defer cleanup()
+			_, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(), workerconn.Taking{
+				Identity: workerconn.Identity{TenantID: legTenant, WorkerID: "worker"}, Instance: "ec-1", Protocol: protocol}, time.Minute)
+			require.NoError(t, err)
+			id := seedLeg(t, db, model.ModeValidation, false, func(cmd *command.ValidationDeployTask) {
+				cmd.ValidationOp, cmd.DbtName = string(pkgmodel.ValidationOpBuildFromSQL), "orders"
+				cmd.ManifestUniqueID, cmd.OriginalFilePath = "model.shop.orders", "models/orders.sql"
+			})
+
+			require.NoError(t, legDispatcher(t, db).ProcessBatch(context.Background()))
+
+			var raw []byte
+			require.NoError(t, db.Get(&raw, `SELECT recipe FROM worker_intents WHERE deployment_id = $1`, id))
+			r, err := recipe.Decode(raw)
+			require.NoError(t, err)
+			var got []string
+			for _, c := range r.Containers {
+				got = append(got, c.Name)
+			}
+			assert.Equal(t, want, got)
 		})
 	}
 }

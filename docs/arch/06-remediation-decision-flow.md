@@ -96,7 +96,7 @@ The why of each node stays in its
 dbt or runner log.
 
 `validation_op`, a value of the contract's `validation_op` vocabulary, says
-how the validation leg prepared each node: `build_from_sql`,
+how the validation leg prepared each node: `build_from_sql` (by the project's own dbt),
 `build_from_columns`, `check_binds`, or `build_from_prod` for an unchanged
 upstream built empty from its production table, a dormant node included.
 A

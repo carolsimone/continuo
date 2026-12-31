@@ -72,6 +72,10 @@ dbt/
     test_full_refresh_macro.py # continuo-dbt's full refresh against a real dbt and Postgres
     test_empty_seed_load.py  # continuo-dbt's empty seed load (a release check's seed build)
                              #   against a real dbt and Postgres: production's types, no row
+    test_empty_run.py        # continuo-dbt's empty run (a release check's models and snapshots)
+                             #   against a real dbt and Postgres: production's table, no row,
+                             #   no hook and no grant
+    postgres.py              # The Postgres and the dbt profile these three run against
 ```
 
 ## dbt_upload CLI

@@ -200,7 +200,8 @@ worker:
   resources: {}
   # How much CPU and memory each container of the worker's Jobs requests and
   # how much it may use at most, by size group, the kind of work a Job does:
-  #   dbt: a dbt task of a run, and the seed build of a release check
+  #   dbt: a dbt task of a run, and each Job of a release check in which the
+  #     project's dbt creates a seed's, model's or snapshot's empty table
   #   compile: the compile of a release check
   #   python-node, python-csv, python-api: a Python task, by its node type
   #   validation: every other Job of a release check, and the worker's own

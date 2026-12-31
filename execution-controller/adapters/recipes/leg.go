@@ -580,7 +580,7 @@ func onlyPod(main recipe.Container, scratch ...string) pod {
 // first. A seed-build command continuo-dbt cannot add its macro to (an
 // absolute or climbing --project-dir) is refused for good, and on Trino,
 // whose empty seed load is the seed load macro whose run results continuo-dbt
-// checks, so is one that names --no-write-json (macroCommandProjectDir); a
+// checks, so is one that names --no-write-json (copiedProjectDir); a
 // seed-build command that names --target-path never reaches a recipe, since
 // execution-controller refuses to start on one (commandcfg). The validation
 // leg's seed check confirms the table holds no row whatever the team's dbt

@@ -338,7 +338,7 @@ The vocabularies that carry a failure or the status of an attempt are:
   `seed_full_refresh_kept_table`, `seed_load_macro_conflict`,
   `seed_table_replace_unsupported`, `seed_load_macro_unused`, `seed_load_refused`,
   `unowned_dependents`, `engine_mismatch`,
-  `seed_full_refresh_undefined`, `full_refresh_undefined` (`invalid`) — and
+  `seed_full_refresh_undefined`, `full_refresh_undefined`, `empty_run_refused` (`invalid`) — and
   each one names,
   in its `class:` attribute, the `failure_class` it is filed under.
   The
@@ -373,6 +373,7 @@ The vocabularies that carry a failure or the status of an attempt are:
   dropped; `seed_full_refresh_undefined` and `full_refresh_undefined` by
   execution-controller when a `full_refresh` dispatch arrives and its project's
   dbt-commands block lacks the command, before any container starts.
+  `empty_run_refused` ends no task: `continuo-dbt` names it in a release check, when it cannot run the project's own dbt on a changed model or snapshot with no rows, such as in a project that defines `run_hooks` itself.
   Neither
   vocabulary carries a `healable` flag.
   See
@@ -402,7 +403,7 @@ One vocabulary names how validation prepares a node of a candidate release:
 
 - **`validation_op`** (`model.ValidationOp`) — `build_from_sql` (a dbt model
   or snapshot built from its compiled SQL, its upstream tables pointed at the
-  candidate schema), `build_from_columns` (a
+  candidate schema, by the project's own dbt with no rows), `build_from_columns` (a
   python node built from its validation spec), `check_binds` (a dbt test whose
   compiled SQL is EXPLAINed against the candidate schema, building nothing),
   `check_seed` (a changed dbt seed, whose candidate table the seed-build leg
@@ -904,6 +905,9 @@ node's upstreams in the leg, none for a node built from its production shape),
 artifact) and `relation_name` (the relation the node's build writes when
 it differs from `table_name`: an alias, or a versioned model's
 `<name>_v<version>`).
+A node of `build_from_sql`, a model or snapshot the project's own dbt builds, also carries `manifest_unique_id` and `original_file_path`, dbt's unique id of the node and the path of its file, and, only when the node asks for them, `memory_bytes` and `cpu_millicores`.
+The payload of a fix's release check carries the fix's `source_overlay_uri` too, which the Job of each model or snapshot the fix changed lays over the project.
+A node without `manifest_unique_id` or `original_file_path`, as a release-controller of the previous version sends it, is built by the validation runtime from its compiled SQL alone.
 execution-controller names the validation Job's table
 (`TABLE_NAME`) by `relation_name` when it is present, else by `table_name`.
 `candidate_artifact_uri` is the `s3://` object the node's validation Job
