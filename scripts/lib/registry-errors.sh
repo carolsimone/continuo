@@ -18,8 +18,9 @@
 #   - lag: the registry does not know a part of what it accepted. It refuses a
 #     push ("blob unknown to registry"), it knows an image's name and does not
 #     find its manifest, its configuration or a layer ("failed to copy: ...:
-#     not found", or "unknown blob" from docker's own image store), or a tag
-#     "still names an earlier push", as read-pushed-image.sh says it.
+#     not found", "httpReadSeeker: failed open: ...: not found", or "unknown
+#     blob" from docker's own image store), or a tag "still names an earlier
+#     push", as read-pushed-image.sh says it.
 #   - transient: an unexpected status code, a reset connection, a connection
 #     the registry closed mid-request (an error that ends in ": EOF"), a
 #     timeout or a 5xx status line (such as "503 Service Unavailable"), which
@@ -39,7 +40,7 @@ registry_error_kind() {
   for part in "$image" "${image%@*}" "$name" "${image#"$name"?}"; do
     [ -z "$part" ] || msg="${msg//"$part"/}"
   done
-  if grep -qiE 'blob unknown to registry|unknown blob|failed to copy: .*: not found|still names an earlier push' <<<"$msg"; then
+  if grep -qiE 'blob unknown to registry|unknown blob|(failed to copy|httpReadSeeker: failed open): .*: not found|still names an earlier push' <<<"$msg"; then
     echo lag
   elif grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded|: (unexpected )?EOF$' <<<"$msg" ||
     grep -qE '(^|[^0-9])5[0-9]{2} [A-Z][a-z]' <<<"$msg"; then

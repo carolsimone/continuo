@@ -21,6 +21,7 @@ kind lag "" "ERROR: failed to build: failed to solve: failed to push ${UI}: unkn
 kind lag "$BASE" "${SOLVE} failed to copy: httpReadSeeker: failed open: could not fetch content descriptor sha256:97c9b5b8 (application/vnd.oci.image.config.v1+json) from remote: not found" "a build that does not find its base image's configuration"
 kind lag "$BASE" "${SOLVE} failed to copy: httpReadSeeker: failed open: content at https://ghcr.io/v2/acme/continuo-base/manifests/sha256:74f8bb49 not found: not found" "a build that does not find its base image's manifest"
 kind lag "$BASE" "ERROR: failed to build: failed to solve: failed to compute cache key: failed to copy: httpReadSeeker: failed open: could not fetch content descriptor sha256:6df6f8fe (application/vnd.oci.image.layer.v1.tar+gzip) from remote: not found" "a build that does not find a layer of its base image"
+kind lag "$UI" "ERROR: httpReadSeeker: failed open: content at https://ghcr.io/v2/acme/continuo-ui/manifests/sha256:74f8bb49 not found: not found" "an inspect that finds the name of an image and not its manifest"
 kind lag "$UI" "Error response from daemon: unknown blob" "a pull that does not find a layer, in docker's own image store"
 kind lag "$UI" "ERROR: ${UI} still names an earlier push" "a tag that names the push before it"
 kind missing "$BASE" "${SOLVE} ${BASE}: not found" "a build that does not find its base image's name"
