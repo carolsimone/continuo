@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Runs scripts/deploy/publish-image.sh against a stub docker that logs its
+# Runs scripts/deploy/push-image.sh against a stub docker that logs its
 # arguments: the build gets the tags, both platforms, the build arguments, the
 # image's own build cache and the provenance record, and pushes; blank lines of
 # the two lists are left out; a push the registry refuses for a layer it does
 # not know yet is tried again; and a missing setting stops it before docker.
+#
+# The stub stands in for docker and the registry, which cannot be made to
+# refuse a layer it has just accepted.
 set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/publish-image.sh"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/publish-image_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/push-image.sh"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/push-image_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out" "$tmp/args"; fi; }
 
 mkdir -p "$tmp/bin"
@@ -36,8 +39,7 @@ publish(){
     "$@" bash "$S" > "$tmp/out" 2>&1; rc=$?
 }
 
-# The arguments docker/build-push-action@v7 gave buildx for the same settings,
-# without the two files it writes for itself (--iidfile and --metadata-file).
+# The arguments buildx gets for these settings, one per line.
 cat > "$tmp/want" <<'WANT'
 buildx
 build

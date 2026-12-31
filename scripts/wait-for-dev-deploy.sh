@@ -36,9 +36,10 @@
 # the 30 runs of continuo's own deploy workflow for main created last, newest
 # first, down to the first whose commit does not include the commit waited for:
 # main only moves forward, so no run before that one includes it either. It
-# reads the jobs of each run that has not ended or that failed. A run with a
-# failed job starts no deploy, since its deploy job needs every image job to
-# succeed, so it has failed while its other jobs still run.
+# reads the jobs of each run that has not ended, that failed or that was
+# cancelled. A run with a failed job starts no deploy, since its deploy job
+# needs every image job to succeed, so it has failed while its other jobs still
+# run.
 #
 # - The newest successful run decides what dev runs: when its commit includes
 #   the commit waited for, the wait ends 0. The runs older than it decide
@@ -56,9 +57,10 @@
 #   its waiting line names it.
 # - Otherwise continuo's own deploy workflow decides. While one of its runs that
 #   includes the commit has neither ended nor failed, the wait goes on. When
-#   there is none and one failed, the wait ends 1: no deploy will start. A run
-#   that ended any other way decides nothing: one that succeeded has started its
-#   deploy or had nothing to deploy.
+#   there is none and one failed, or one has a job that failed before the run
+#   was cancelled, the wait ends 1: no deploy will start. A run that ended any
+#   other way decides nothing: one that succeeded has started its deploy or had
+#   nothing to deploy.
 # - Nothing of that by the timeout ends the wait 2. Each pause between polls
 #   ends at the timeout, and the poll that follows it is the last. A timeout
 #   of 0 polls once.
@@ -250,7 +252,7 @@ failed_jobs() {
 # the newest that has neither ended nor failed, and broken to "<commit> <url>
 # <what failed>" of the newest that failed.
 read_workflow() {
-  local id commit status conclusion url
+  local id commit status conclusion url what
   publishing=""
   broken=""
   call "$work/own" run list --workflow deploy.yml --branch main --limit 30 \
@@ -259,18 +261,18 @@ read_workflow() {
   while read -r id commit status conclusion url <&5; do
     includes "$commit" || break
     case "$status:$conclusion" in
-      completed:failure | completed:timed_out | completed:startup_failure)
-        failed_jobs "$id"
-        [ -n "$broken" ] || broken="${commit} ${url} $(if [ -n "$jobs" ]; then echo "failed in ${jobs}"; else echo "ended ${conclusion}"; fi)" ;;
-      completed:*) ;;
-      *)
-        failed_jobs "$id"
-        if [ -n "$jobs" ]; then
-          [ -n "$broken" ] || broken="${commit} ${url} failed in ${jobs}"
-        else
-          [ -n "$publishing" ] || publishing="${commit} ${status} ${url}"
-        fi ;;
+      completed:failure | completed:timed_out | completed:startup_failure) what="ended ${conclusion}" ;;
+      completed:cancelled) what="" ;;
+      completed:*) continue ;;
+      *) what="" ;;
     esac
+    failed_jobs "$id"
+    [ -z "$jobs" ] || what="failed in ${jobs}"
+    if [ -n "$what" ]; then
+      broken="${broken:-${commit} ${url} ${what}}"
+    elif [ "$status" != completed ]; then
+      publishing="${publishing:-${commit} ${status} ${url}}"
+    fi
   done 5<"$work/own"
 }
 

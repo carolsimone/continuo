@@ -205,7 +205,7 @@ stack_pull_images() {
   [ -n "$pairs" ] || { echo "stack_pull_images: docker-bake.hcl's ${group} group names no image" >&2; return 1; }
   echo "Pulling $(wc -l <<<"$pairs" | tr -d ' ') images from ${registry} (tag suffix ${tag})..."
   # shellcheck disable=SC2016 # $1 expands in the bash xargs starts.
-  failed="$(export -f stack_pull_one registry_error_kind
+  failed="$(export -f stack_pull_one registry_error_kind registry_worth_retry
     cut -d' ' -f1 <<<"$pairs" | xargs -P 4 -I{} bash -c 'stack_pull_one "$1"' _ {})" || rc=$?
   if [ -n "$failed" ]; then
     echo "stack_pull_images: could not pull these images:" >&2
@@ -225,19 +225,17 @@ stack_pull_images() {
   done <<<"$pairs"
 }
 
-# stack_pull_one <image>: pulls <image>. A pull that fails with an error of
-# the kind lag or transient (registry_error_kind in
-# scripts/lib/registry-errors.sh) is tried again after 5, 15, 30 and 60 s; any
-# other error ends it at once: an image that is missing may have expired. When
-# the pull fails it prints one line: the kind of docker's last error, the
-# image, how many tries it got and that error. It returns 0 whether the pull
-# succeeded or not, so xargs exits non-zero only when a command it starts could
-# not run.
+# stack_pull_one <image>: pulls <image>. A pull that fails with an error worth
+# another try (the use pull of scripts/lib/registry-errors.sh) is tried again
+# after 5, 15, 30 and 60 s; any other error ends it at once. When the pull
+# fails it prints one line: the kind of docker's last error, the image, how many
+# tries it got and that error. It returns 0 whether the pull succeeded or not,
+# so xargs exits non-zero only when a command it starts could not run.
 stack_pull_one() {
   local image="$1" err kind waits=(5 15 30 60) tries=1
   until err="$(docker pull -q "$image" 2>&1 >/dev/null)"; do
     kind="$(registry_error_kind "$image" "$err")"
-    if { [ "$kind" != lag ] && [ "$kind" != transient ]; } || [ "$tries" -gt "${#waits[@]}" ]; then
+    if ! registry_worth_retry pull "$kind" || [ "$tries" -gt "${#waits[@]}" ]; then
       echo "${kind} ${image} ($([ "$tries" -eq 1 ] && echo "1 try" || echo "${tries} tries")): $(tr '\n' ' ' <<<"$err")"
       return 0
     fi

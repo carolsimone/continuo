@@ -25,13 +25,13 @@ case "$command" in bake | build) ;; *) usage ;; esac
 shift
 [ "$#" -gt 0 ] || usage
 
-kinds=lag
+use=push
 base=""
 for arg in "$@"; do
   case "$arg" in
-    BASE_IMAGE=* | --build-arg=BASE_IMAGE=*)
-      base="${arg#*BASE_IMAGE=}"
-      kinds="lag missing" ;;
+    BASE_IMAGE=*)
+      base="${arg#BASE_IMAGE=}"
+      use=push-on-base ;;
   esac
 done
-registry_retry "$kinds" "$base" docker buildx "$command" --progress plain "$@"
+registry_retry "$use" "$base" docker buildx "$command" --progress plain "$@"

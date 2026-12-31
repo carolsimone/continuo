@@ -813,7 +813,7 @@ A release goes in this order:
    For a short time after a push, ghcr.io can answer that it does not know what
    it has just accepted. The workflow then pushes or reads that image again, in
    up to six tries, 20 seconds apart (`scripts/ci-push-images.sh`,
-   `scripts/deploy/read-published-image.sh`). `scripts/lib/registry-errors.sh`
+   `scripts/deploy/read-pushed-image.sh`). `scripts/lib/registry-errors.sh`
    says which of the registry's errors count. A build step that fails, a missing
    platform or a program that does not run ends the job at once.
 2. Push the `vX.Y.Z` tag on that commit. It can go at once, with no manual

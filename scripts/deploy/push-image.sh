@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds one image for linux/amd64 and linux/arm64 and pushes it, through
+# Builds one image for the platforms of image-platforms.sh and pushes it, through
 # scripts/ci-push-images.sh, which does it again when the registry does not
 # know yet what it has just accepted. The action .github/actions/push-image
 # runs it.
@@ -23,8 +23,9 @@
 #   GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT
 #                  the run, as GitHub sets them
 #
-# Usage: scripts/deploy/publish-image.sh   (from the repository's root)
+# Usage: scripts/deploy/push-image.sh   (from the repository's root)
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/image-platforms.sh"
 : "${BUILD_CONTEXT:?BUILD_CONTEXT is empty}" "${DOCKERFILE:?DOCKERFILE is empty}"
 : "${TAGS:?TAGS is empty}" "${CACHE_SCOPE:?CACHE_SCOPE is empty}"
 
@@ -46,7 +47,7 @@ done <<<"${BUILD_ARGS:-}"
 
 bash "$(dirname "${BASH_SOURCE[0]}")/../ci-push-images.sh" build "${args[@]}" \
   --file "$DOCKERFILE" \
-  --platform linux/amd64,linux/arm64 \
+  --platform "$(IFS=,; echo "${IMAGE_PLATFORMS[*]}")" \
   --cache-from "type=gha,scope=${CACHE_SCOPE}" \
   --cache-to "type=gha,scope=${CACHE_SCOPE},mode=max,ignore-error=true" \
   --attest "type=provenance,mode=max,builder-id=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}" \

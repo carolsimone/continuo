@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs scripts/deploy/read-published-image.sh against a stub docker that answers
+# Runs scripts/deploy/read-pushed-image.sh against a stub docker that answers
 # each read as the test says: an image that is found at once, at the third try
 # and never; an image that lacks a platform; a tag that still names an earlier
 # push; a part of an image that cannot be pulled; and an error that is not worth
@@ -8,14 +8,15 @@
 # The stub stands in for the registry, which cannot be made to lose an image
 # for a moment on purpose.
 set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/read-published-image.sh"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/read-published-image_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/read-pushed-image.sh"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/read-pushed-image_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
 
 mkdir -p "$tmp/bin"
 # The stub reads the answers of `<verb> <image>[ <platform>]` from the file of
 # that name in $STUB, one word per call, the last one repeated: missing, lag
-# (a part is not found), denied, ok (a pull that works), or for an inspect the
+# (a part is not found, as buildx says it), noblob (a layer is not found, as
+# docker's own image store says it), denied, ok (a pull that works), or for an inspect the
 # name of an index file in $STUB.
 cat > "$tmp/bin/docker" <<'STUB'
 #!/usr/bin/env bash
@@ -34,6 +35,7 @@ case "$answer" in
     if [ "$1" = pull ]; then echo "Error response from daemon: manifest unknown" >&2; else echo "ERROR: ${image}: not found" >&2; fi
     exit 1 ;;
   lag) echo "failed to copy: httpReadSeeker: failed open: could not fetch content descriptor sha256:6df from remote: not found" >&2; exit 1 ;;
+  noblob) echo "Error response from daemon: unknown blob" >&2; exit 1 ;;
   denied) echo "Error response from daemon: denied: denied" >&2; exit 1 ;;
   ok) echo "$image" ;;
   *) cat "$STUB/$answer" ;;
@@ -93,7 +95,7 @@ scenario; answers "$AMD" ok
 read_image pull "$IMAGE" linux/amd64
 assert "pull: a platform that is found is pulled once" '[ "$rc" -eq 0 ] && [ "$(calls "$AMD")" = 1 ]'
 
-scenario; answers "$AMD" missing lag ok
+scenario; answers "$AMD" missing noblob ok
 read_image pull "$IMAGE" linux/amd64
 assert "pull: a platform that is found at the third try passes" '[ "$rc" -eq 0 ] && [ "$(calls "$AMD")" = 3 ]'
 

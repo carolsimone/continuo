@@ -281,7 +281,7 @@ func TestCIShardedInstallsTheChartOnTheRunsImages(t *testing.T) {
 // alone. scripts/check-stack-images.sh holds the images the install test runs
 // to those entries and reads nothing else of deploy.yml, so a build argument its
 // build step set for every image would go unseen: the released images would
-// differ from the tested ones. scripts/deploy/publish-image_test.sh holds the
+// differ from the tested ones. scripts/deploy/push-image_test.sh holds the
 // rest of the build command, which stops at no stage.
 func TestDeployBuildsAnImageFromItsMatrixEntryAlone(t *testing.T) {
 	var wf ciWorkflow

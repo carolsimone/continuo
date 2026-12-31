@@ -352,6 +352,18 @@ assert "one failed image job ends the wait while the others still run" "[ $rc -e
 assert "while the images are built the wait names the run" "grep -qx 'waiting: no deploy that includes $B is queued or running; the deploy workflow of $B is in_progress (https://y/runs/11)' \"$tmp/out\""
 
 scenario
+own "[$(own_run 11 "$B" completed cancelled)]"
+jobs 11 "$UI=failure" "$TOPOLOGY=cancelled"
+wait_for "$B"
+assert "an image job that failed before its run was cancelled ends the wait" "[ $rc -eq 1 ] && grep -q '^failed: the deploy workflow of $B failed in build-publish (ui) ' \"$tmp/out\""
+
+scenario
+own "[$(own_run 11 "$B" completed cancelled)]"
+jobs 11 "$UI=success" "$TOPOLOGY=cancelled"
+wait_for "$B" 0
+assert "a cancelled deploy workflow with no failed job ends nothing" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running' \"$tmp/out\""
+
+scenario
 own "[$(own_run 11 "$B" in_progress)]"
 jobs 11 build-base=timed_out
 wait_for "$B"

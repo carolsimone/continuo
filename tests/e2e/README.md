@@ -285,9 +285,9 @@ test-containers` gets the `container-tests` group the same three ways, just
 before it runs them, and `load-chart-images.sh` the `chart` group
 (`stack_group_images`). In
 both cases it fails, naming each one, when an image of the group is not
-in the image store. In pull mode, a pull that fails with a transient registry
-error (an unexpected status code, a reset connection, a timeout, a 5xx answer,
-or a part of the image that the registry does not find yet although it knows
+in the image store. In pull mode, a pull that fails with an error a later try
+can get past (an unexpected status code, a reset connection, a timeout, a 5xx
+answer, or a part of the image that the registry does not find yet although it knows
 the image's name, as ghcr.io can for a short time after a push)
 is tried again after 5, 15, 30 and 60 s. A pull that still fails, or that
 fails for another reason, fails `setup.sh`, naming each image, its tries and

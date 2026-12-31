@@ -90,7 +90,7 @@ func TestPushesAnImage(t *testing.T) {
 		"buildx build that loads":             {ciStep{Run: "docker buildx build --load ."}, false},
 		"the script":                          {ciStep{Run: "bash scripts/ci-push-images.sh bake --push e2e"}, false},
 		"a copy of an image already there":    {ciStep{Run: "docker buildx imagetools create -t a:b a:latest"}, false},
-		"the read of an image after its push": {ciStep{Run: "bash scripts/deploy/read-published-image.sh platforms a:b"}, false},
+		"the read of an image after its push": {ciStep{Run: "bash scripts/deploy/read-pushed-image.sh platforms a:b"}, false},
 	} {
 		if got := pushesAnImage(tc.step); got != tc.want {
 			t.Errorf("%s: pushes an image: %v, want %v", name, got, tc.want)
@@ -98,7 +98,7 @@ func TestPushesAnImage(t *testing.T) {
 	}
 }
 
-// stepNamed returns the one step of a deploy.yml job with that name.
+// stepNamed returns the first step with that name, and its place in the job.
 func stepNamed(t *testing.T, steps []ciStep, name string) (int, ciStep) {
 	t.Helper()
 	i := slices.IndexFunc(steps, func(s ciStep) bool { return s.Name == name })
@@ -110,13 +110,13 @@ func stepNamed(t *testing.T, steps []ciStep, name string) (int, ciStep) {
 
 // For a short time after a push the registry can answer that it does not find
 // the image. So deploy.yml reads what it has just pushed only through
-// read-published-image.sh, which asks again: build-base ends once :v1 names the
+// read-pushed-image.sh, which asks again: build-base ends once :v1 names the
 // new base image and all of it can be pulled, and build-publish checks the
 // platforms and pulls the other architecture's variant with it. The program of
 // that variant then runs once, on the pulled image, so one that does not run
 // fails the job at once.
 func TestDeployReadsAPushedImageUntilTheRegistryFindsIt(t *testing.T) {
-	const readScript = "scripts/deploy/read-published-image.sh"
+	const readScript = "scripts/deploy/read-pushed-image.sh"
 	var wf ciWorkflow
 	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "workflows", "deploy.yml")), &wf); err != nil {
 		t.Fatalf("parse deploy.yml: %v", err)

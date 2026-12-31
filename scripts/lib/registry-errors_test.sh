@@ -21,16 +21,32 @@ kind lag "" "ERROR: failed to build: failed to solve: failed to push ${UI}: unkn
 kind lag "$BASE" "${SOLVE} failed to copy: httpReadSeeker: failed open: could not fetch content descriptor sha256:97c9b5b8 (application/vnd.oci.image.config.v1+json) from remote: not found" "a build that does not find its base image's configuration"
 kind lag "$BASE" "${SOLVE} failed to copy: httpReadSeeker: failed open: content at https://ghcr.io/v2/acme/continuo-base/manifests/sha256:74f8bb49 not found: not found" "a build that does not find its base image's manifest"
 kind lag "$BASE" "ERROR: failed to build: failed to solve: failed to compute cache key: failed to copy: httpReadSeeker: failed open: could not fetch content descriptor sha256:6df6f8fe (application/vnd.oci.image.layer.v1.tar+gzip) from remote: not found" "a build that does not find a layer of its base image"
+kind lag "$UI" "Error response from daemon: unknown blob" "a pull that does not find a layer, in docker's own image store"
+kind lag "$UI" "ERROR: ${UI} still names an earlier push" "a tag that names the push before it"
 kind missing "$BASE" "${SOLVE} ${BASE}: not found" "a build that does not find its base image's name"
 kind missing "$UI" "ERROR: ${UI}: not found" "an inspect that does not find the image"
 kind missing "$UI" "Error response from daemon: manifest unknown" "a pull that does not find the image"
 kind missing "$UI" "Error response from daemon: failed to resolve reference \"${UI}\": ${UI}: not found" "a pull through containerd that does not find the image"
 kind transient "$UI" "failed to copy: httpReadSeeker: failed open: unexpected status code https://ghcr.io/v2/acme/continuo-ui/blobs/sha256:8e87: 503 Service Unavailable" "a 503"
+kind lag "$UI" "failed to copy: httpReadSeeker: failed open: unexpected status code https://ghcr.io/v2/acme/continuo-ui/blobs/sha256:8e87: 404: not found" "an error that fits two kinds is of the first"
 kind transient "$UI" 'Get "https://ghcr.io/v2/": net/http: TLS handshake timeout' "a timeout"
 kind other "$BASE" "ERROR: failed to build: failed to solve: golang:9.99: failed to resolve source metadata for docker.io/library/golang:9.99: docker.io/library/golang:9.99: not found" "a build on an image no registry holds"
 kind other "$BASE" 'ERROR: failed to build: failed to solve: process "/bin/sh -c go build" did not complete successfully: exit code: 1' "a build step that fails"
 kind other "" "ERROR: ${UI}: not found" "an image not found that nobody asked for"
 kind other "$UI" "Error response from daemon: denied: denied" "a denied pull"
+
+# use USE KIND...: a command of that USE is tried again on these kinds alone.
+use(){
+  local name="$1" got="" k; shift
+  for k in lag transient missing other; do ! registry_worth_retry "$name" "$k" || got="${got:+$got }$k"; done
+  if [ "$got" = "$*" ]; then echo "ok - ${name} is tried again on: $*"; else echo "NOT OK - ${name} is tried again on: ${got}, want $*"; fail=1; fi
+}
+use push lag
+use push-on-base lag missing
+use read-back lag transient missing
+use pull lag transient
+registry_worth_retry pul lag 2> "$tmp/err"; rc=$?
+assert "a use that does not exist is refused, naming it" '[ "$rc" -eq 2 ] && grep -q "no use named pul" "$tmp/err"'
 
 # answers WORD...: what each try of the command says; the last word answers
 # every later try too. ok prints data; lag, missing and other fail with that
@@ -48,33 +64,33 @@ command_under_test(){
     cachelag) printf '#9 ERROR: blob unknown to registry - sha256:abc\nERROR: exit code: 3\n' >&2; return 3 ;;
   esac
 }
-# retry KINDS ANSWER...: registry_retry on the command; its exit code is in rc.
+# retry USE ANSWER...: registry_retry on the command; its exit code is in rc.
 retry(){
-  local kinds="$1"; shift; answers "$@"
+  local use="$1"; shift; answers "$@"
   mkdir -p "$tmp/t"
-  TMPDIR="$tmp/t" REGISTRY_TRIES=3 REGISTRY_WAIT_SECONDS=0 registry_retry "$kinds" "$UI" command_under_test > "$tmp/out" 2> "$tmp/err"; rc=$?
+  TMPDIR="$tmp/t" REGISTRY_TRIES=3 REGISTRY_WAIT_SECONDS=0 registry_retry "$use" "$UI" command_under_test > "$tmp/out" 2> "$tmp/err"; rc=$?
 }
 tries(){ wc -l < "$tmp/tries" | tr -d ' '; }
 
-retry "lag" ok
+retry push ok
 assert "a command that works runs once" '[ "$rc" -eq 0 ] && [ "$(tries)" = 1 ]'
 assert "its output and its progress reach the caller apart" '[ "$(cat "$tmp/out")" = data ] && [ "$(cat "$tmp/err")" = progress ]'
 
-retry "lag missing" lag missing ok
-assert "an error of a kind the caller names is tried again until the command works" '[ "$rc" -eq 0 ] && [ "$(tries)" = 3 ]'
+retry push-on-base lag missing ok
+assert "an error worth another try for the use is tried again until the command works" '[ "$rc" -eq 0 ] && [ "$(tries)" = 3 ]'
 assert "the caller gets the output of the try that worked alone" '[ "$(cat "$tmp/out")" = data ]'
 assert "the log says which try follows" 'grep -q "try 2 of 3" "$tmp/err" && grep -q "try 3 of 3" "$tmp/err"'
 
-retry "lag" lag
+retry push lag
 assert "it gives up after the last try, with the command's exit code" '[ "$rc" -eq 1 ] && [ "$(tries)" = 3 ] && grep -q "after 3 tries" "$tmp/err"'
 
-retry "lag" missing
-assert "an error of a kind the caller does not name ends it at once" '[ "$rc" -eq 1 ] && [ "$(tries)" = 1 ]'
+retry push missing
+assert "an error not worth another try for the use ends it at once" '[ "$rc" -eq 1 ] && [ "$(tries)" = 1 ]'
 
-retry "lag missing transient" other
-assert "an error of no kind worth another try ends it at once, with the command's exit code" '[ "$rc" -eq 3 ] && [ "$(tries)" = 1 ]'
+retry read-back other
+assert "an error no use is tried again on ends it at once, with the command's exit code" '[ "$rc" -eq 3 ] && [ "$(tries)" = 1 ]'
 
-retry "lag" cachelag
+retry push cachelag
 assert "only the error that ended the command counts" '[ "$rc" -eq 3 ] && [ "$(tries)" = 1 ]'
 assert "no temporary file is left" '[ -z "$(ls -A "$tmp/t")" ]'
 exit "$fail"

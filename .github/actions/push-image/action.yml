@@ -51,4 +51,4 @@ runs:
         TAGS: ${{ inputs.tags }}
         BUILD_ARGS: ${{ inputs.build-args }}
         CACHE_SCOPE: ${{ inputs.cache-scope }}
-      run: bash scripts/deploy/publish-image.sh
+      run: bash scripts/deploy/push-image.sh

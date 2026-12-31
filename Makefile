@@ -710,9 +710,9 @@ test-topology:
 # know yet, and a build that does not find its base image yet, are tried again,
 # up to a limit, and any other failure is not.
 # The scripts deploy.yml publishes an image with, each against a stub docker:
-# deploy/publish-image_test.sh (the whole build command: tags, both platforms,
+# deploy/push-image_test.sh (the whole build command: tags, both platforms,
 # build arguments, build cache and provenance) and
-# deploy/read-published-image_test.sh (the reads of an image just pushed: one
+# deploy/read-pushed-image_test.sh (the reads of an image just pushed: one
 # found at once, at the third try and never, one that lacks a platform, and a
 # tag that still names an earlier push).
 # ci-sharded-gate_test.sh runs the pass rule of ci-sharded's final job: every
@@ -793,8 +793,8 @@ guards:
 	bash scripts/check-read-retention_test.sh
 	bash scripts/ensure-dev-env_test.sh
 	bash scripts/deploy/last-deployed-commit_test.sh
-	bash scripts/deploy/publish-image_test.sh
-	bash scripts/deploy/read-published-image_test.sh
+	bash scripts/deploy/push-image_test.sh
+	bash scripts/deploy/read-pushed-image_test.sh
 	bash scripts/install-test/changelog-check_test.sh
 	bash scripts/install-test/check-datastore-images-anon-pullable_test.sh
 	bash scripts/install-test/load-chart-images_test.sh
