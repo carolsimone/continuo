@@ -1,7 +1,7 @@
 continuo-contracts==0.6.0
-continuo-engine-contract==0.17.0
-continuo-postgres-adapter==0.8.1
-continuo-python-runtime==0.27.0
+continuo-engine-contract==0.18.0
+continuo-postgres-adapter==0.8.2
+continuo-python-runtime==0.28.0
 opentelemetry-api==1.46.2
 opentelemetry-exporter-otlp-common==0.67b2
 opentelemetry-exporter-otlp-json-common==0.67b2

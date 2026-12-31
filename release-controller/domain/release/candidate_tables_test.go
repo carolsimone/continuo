@@ -28,7 +28,7 @@ type candidateSQLCase struct {
 	Tables [][2]string `json:"tables"`
 }
 
-func TestCandidateTables_GivesEachCaseTheTableListThatRewritesItsSQLByteForByte(t *testing.T) {
+func TestCandidateTables_GivesEachCaseItsTableList(t *testing.T) {
 	raw, err := os.ReadFile("testdata/candidate_sql_cases.json")
 	require.NoError(t, err)
 	var doc struct {
