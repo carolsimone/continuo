@@ -71,3 +71,23 @@ func TestOpenReadsThePasswordFileForEveryNewConnection(t *testing.T) {
 	writePassword(password)
 	require.NoError(t, db.GetContext(ctx, &one, `SELECT 1`), "the restored file signs in again")
 }
+
+// Postgres compiles no statement of a pool connection before it runs it, however much it
+// expects the statement to cost.
+func TestOpenKeepsPostgresFromCompilingStatements(t *testing.T) {
+	v := &pkgconfig.Validator{}
+	cfg := pkgconfig.LoadPostgres(v)
+	if cfg.Host == "" {
+		testdeps.Unavailable(t, "POSTGRES_HOST not set; run `make test-go COMPONENT=pkg`")
+	}
+	require.Empty(t, v.Missing())
+	ctx := context.Background()
+	db, err := pkgdb.Open(ctx, cfg, pkgconfig.PoolConfig{MaxOpenConns: 1, MaxIdleConns: 1})
+	require.NoError(t, err)
+	defer db.Close()
+
+	var jit string
+	require.NoError(t, db.GetContext(ctx, &jit, `SHOW jit`))
+
+	assert.Equal(t, "off", jit)
+}

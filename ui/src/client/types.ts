@@ -256,6 +256,9 @@ export interface NodeRun {
   // src/server/generated/vocabulary.gen.ts; '' when the run names no release.
   node_type: string;
   run_status: RunStatus;    // the status of the run the task belongs to
+  // Why the run built the node or chose its operation, such as a rebuild after the table it
+  // reads was created again; null or absent when the run says nothing about it.
+  plan_reason?: string | null;
   task_id: string;
   task_status: TaskStatus;
   attempt: number;          // 0-based number of the task's current attempt
@@ -321,7 +324,8 @@ export interface RunSystemTime {
   unknown: boolean;
 }
 
-// The time of every attempt of every node of a run, added up and split by system.
+// The time of every attempt of the schedule's nodes in the runs of a TimedRun, added up and
+// split by system.
 export interface RunNodeTime {
   whole_milliseconds: number;
   continuo: RunSystemTime;
@@ -337,14 +341,23 @@ export interface RunNodeTime {
   whole_incomplete: boolean;
 }
 
-// A completed run of a schedule with its node time, null when no node of it started.
+// One time a schedule got to its end: the run in which every node of the schedule had
+// succeeded, with the earlier runs it continues.
 export interface TimedRun extends RunSummary {
   kind: string;
+  // The failed or cancelled runs that this one, a rerun or a rebase, continues, the oldest
+  // first.
+  earlier_runs?: (RunSummary & { kind: string })[];
+  // How long the schedule took in all these runs, without the time between them; null or
+  // absent when the server does not say.
+  length_milliseconds?: number | null;
+  // The time of the schedule's nodes in all these runs, null when none of them started.
   node_time: RunNodeTime | null;
 }
 
-// The medians of a node's times over the runs of a SchedulePerformance in which its latest
-// attempt succeeded: runs says in how many. A median is null when none of them has the number.
+// The medians of a node's times over the runs of a SchedulePerformance in which an attempt of
+// it succeeded, each with the latest such attempt: runs says in how many. A median is null when
+// none of them has the number.
 export interface NodeSystemMedians {
   project_name: string;
   schema_name: string;
@@ -359,8 +372,9 @@ export interface NodeSystemMedians {
   no_breakdown_milliseconds: Median | null;
 }
 
-// Where the time of a schedule's last completed runs went: the runs, the newest first, and
-// the medians of each node over them, the slowest node first.
+// Where the time of a schedule went the last times it got to its end: one entry of runs for
+// each time, the newest first, and the medians of each of its nodes over them, the slowest
+// node first.
 export interface SchedulePerformance {
   runs: TimedRun[];
   nodes: NodeSystemMedians[];

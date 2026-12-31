@@ -60,8 +60,8 @@ func NewNodeRunRepository(db *sqlx.DB, tenantID string, logger *slog.Logger) Nod
 //
 // Each carries:
 //   - run-level: run_id, schedule_name, kind, terminal_status
-//   - task-level: task_status, attempt, image_tag, and, while the task waits
-//     for the node's lease, wait_reason, lease_wait_since and the run whose
+//   - task-level: task_status, attempt, image_tag, plan_reason, and, while the task
+//     waits for the node's lease, wait_reason, lease_wait_since and the run whose
 //     task holds the lease in the repository's tenant
 //   - the node's content_hash and node_type in the release of the run; both are
 //     empty when the run names no release
@@ -90,7 +90,7 @@ func (r *nodeRunRepository) List(
 		-- the limit is applied before the attempts are joined, so the read
 		-- looks up the attempts of at most $5 tasks, however many the node has
 		WITH newest AS (
-			SELECT t.task_id, t.run_id, t.status, t.attempt, t.image_tag, t.operation, t.node_key,
+			SELECT t.task_id, t.run_id, t.status, t.attempt, t.image_tag, t.operation, t.plan_reason, t.node_key,
 			       t.wait_reason, t.lease_wait_since, t.dispatched_at,
 			       s.schedule_name, s.kind, s.status AS run_status, s.release_id, s.created_at AS run_created_at
 			FROM tasks t
@@ -113,6 +113,7 @@ func (r *nodeRunRepository) List(
 		       newest.image_tag        AS image_tag,
 		       newest.run_created_at   AS created_at,
 		       newest.operation        AS operation,
+		       newest.plan_reason      AS plan_reason,
 		       COALESCE(n.content_hash, '') AS content_hash,
 		       COALESCE(n.node_type, '') AS node_type,
 		       COALESCE(newest.wait_reason, '') AS wait_reason,
@@ -164,6 +165,7 @@ type nodeRunRow struct {
 	ImageTag       string         `db:"image_tag"`
 	CreatedAt      time.Time      `db:"created_at"`
 	Operation      string         `db:"operation"`
+	PlanReason     string         `db:"plan_reason"`
 	ContentHash    string         `db:"content_hash"`
 	NodeType       string         `db:"node_type"`
 	WaitReason     string         `db:"wait_reason"`
@@ -210,6 +212,7 @@ func toNodeRun(row nodeRunRow) *projection.NodeRun {
 		ImageTag:       row.ImageTag,
 		CreatedAt:      row.CreatedAt,
 		Operation:      row.Operation,
+		PlanReason:     row.PlanReason,
 		ContentHash:    row.ContentHash,
 		NodeType:       row.NodeType,
 		WaitReason:     run.WaitReason(row.WaitReason),

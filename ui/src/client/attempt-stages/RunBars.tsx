@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { formatDate } from '../detail-page-helpers';
-import { kindLabel } from '../node-helpers';
 import { StageParts } from './StageBar';
 import SystemsLegend from './SystemsLegend';
 import { axisTicks, formatMilliseconds, percent, type BarPart, type RuntimeName, type TimeSplit } from './stages';
@@ -8,14 +7,15 @@ import { axisTicks, formatMilliseconds, percent, type BarPart, type RuntimeName,
 // For how many runs there always is a place.
 const FEWEST_PLACES = 5;
 
-// ChartRun is what a chart of runs draws and says of one run.
+// ChartRun is what a chart of runs draws and says of one bar's place.
 export interface ChartRun {
   id: string;
   createdAt: string | null;
-  kind: string;
-  // The status of the dot under the bar.
-  status: string;
-  // What stands after the status, such as how long the run took in words.
+  // What kinds of run the bar is of, in words, such as "Cron run" and "2 reruns".
+  kinds: string[];
+  // The status of the dot under the bar. A run with none has no dot.
+  status?: string;
+  // What stands after these, such as how long the run took in words.
   took: string[];
   // The time the bar shows, null when there is none, and its parts from the baseline up.
   split: TimeSplit | null;
@@ -26,8 +26,8 @@ export interface ChartRun {
 }
 
 // RunBars draws the last runs of something: one bar per run, the oldest first, split by
-// system, all on one scale, with a dot for its status under it and, when a run has a length,
-// a line at it. A median is a line across the bars. Above the bars stand the numbers of the
+// system, all on one scale, with a dot under it when the run has a status and a line across it
+// when the run has a length. A median is a line across the bars. Above the bars stand the numbers of the
 // run that the pointer or the keyboard came to last and is still on, or else of the newest run
 // that has a bar. runs has the newest run first, and at least one. label names the chart for a
 // screen reader. A focusable chart lets the keyboard reach each run, for a page that has the
@@ -53,7 +53,7 @@ export default function RunBars({ runs, label, median, focusable = false, tall =
     <div className={className}>
       <div className="run-chart__shown">
         <span className="run-chart__run">
-          <b>{formatDate(shown.createdAt)}</b>{` · ${[kindLabel(shown.kind), shown.status, ...shown.took].join(' · ')}`}
+          <b>{formatDate(shown.createdAt)}</b>{` · ${[...shown.kinds, ...(shown.status ? [shown.status] : []), ...shown.took].join(' · ')}`}
           {shown.length != null && (
             <>{' · '}<span className="run-chart__length-key" aria-hidden="true" />{lengthText(shown.length)}</>
           )}
@@ -74,8 +74,8 @@ export default function RunBars({ runs, label, median, focusable = false, tall =
           // A finger leaves a bar as soon as it is lifted, so what it pointed at stays.
           onPointerLeave={e => e.pointerType !== 'touch' && setPointed(null)}
         >
-          {oldestFirst.map(({ id, createdAt, status, took, split, parts, length }, i) => {
-            const inWords = `${formatDate(createdAt)}: ${[status, ...took, ...(length != null ? [lengthText(length)] : [])].join(', ')}`;
+          {oldestFirst.map(({ id, createdAt, kinds, status, took, split, parts, length }, i) => {
+            const inWords = `${formatDate(createdAt)}: ${[...(status ? [status] : kinds), ...took, ...(length != null ? [lengthText(length)] : [])].join(', ')}`;
             return (
               <li
                 key={id}
@@ -98,7 +98,7 @@ export default function RunBars({ runs, label, median, focusable = false, tall =
                   )
                   : <span className="sr-only">{inWords}</span>}
                 {length != null && <span className="run-chart__length" style={{ bottom: percent(length, top) }} aria-hidden="true" />}
-                <span className={`rp-dot rp-${status}`} aria-hidden="true" />
+                {status && <span className={`rp-dot rp-${status}`} aria-hidden="true" />}
                 {dates[i].map(({ text, only }) => (
                   <span key={text} className={`run-chart__when${only ? ` run-chart__when--${only}` : ''}`} aria-hidden="true">{text}</span>
                 ))}

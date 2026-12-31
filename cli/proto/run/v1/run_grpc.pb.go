@@ -414,13 +414,25 @@ type RunServiceClient interface {
 	// release is live.
 	// Errors: none beyond the service-wide ones.
 	ListScheduleTopologies(ctx context.Context, in *ListScheduleTopologiesRequest, opts ...grpc.CallOption) (*ListScheduleTopologiesResponse, error)
-	// GetSchedulePerformance tells where the time of a schedule's last runs went:
-	// the node time of each run, split by system, and the medians of each node over
-	// those runs. The runs are the newest completed ones of the schedule, whatever
-	// their status and however they started, as many as the request asks for. A run
-	// that only tests, or that builds, does other work with the same nodes and is
-	// left out. All of it is read at once, so the medians are of the runs returned.
-	// A schedule with no such run returns no run and no node.
+	// GetSchedulePerformance tells how long a schedule takes when it runs to its end:
+	// the length of each of the last times it did, its node time split by system, and
+	// the medians of each node over them.
+	//
+	// Only the tasks that count for the schedule are told of: those of its own nodes,
+	// and of the dbt seeds, which its nodes read. A run also builds nodes that are not
+	// in the schedule, such as the views below a table it creates again, and their tasks
+	// count nowhere here. Every task of a run whose release is not stored counts, as nothing
+	// says which schedule its node belongs to.
+	//
+	// The schedule got to its end in a completed run when every task that counts
+	// succeeded, one the run inherited included. A failed or cancelled run and the
+	// reruns and rebases that took the schedule to its end are told as one. A failed run
+	// that nobody finished is left out, and so is a rerun or a rebase that continues a
+	// run in which the schedule had already got to its end. A run that only tests, or
+	// that builds, does other work with the same nodes and is left out too.
+	//
+	// All of it is read at once, so the medians are of the runs returned. A schedule
+	// that never got to its end returns no run and no node.
 	// Errors: INVALID_ARGUMENT (empty schedule_name).
 	GetSchedulePerformance(ctx context.Context, in *GetSchedulePerformanceRequest, opts ...grpc.CallOption) (*GetSchedulePerformanceResponse, error)
 }
@@ -1060,13 +1072,25 @@ type RunServiceServer interface {
 	// release is live.
 	// Errors: none beyond the service-wide ones.
 	ListScheduleTopologies(context.Context, *ListScheduleTopologiesRequest) (*ListScheduleTopologiesResponse, error)
-	// GetSchedulePerformance tells where the time of a schedule's last runs went:
-	// the node time of each run, split by system, and the medians of each node over
-	// those runs. The runs are the newest completed ones of the schedule, whatever
-	// their status and however they started, as many as the request asks for. A run
-	// that only tests, or that builds, does other work with the same nodes and is
-	// left out. All of it is read at once, so the medians are of the runs returned.
-	// A schedule with no such run returns no run and no node.
+	// GetSchedulePerformance tells how long a schedule takes when it runs to its end:
+	// the length of each of the last times it did, its node time split by system, and
+	// the medians of each node over them.
+	//
+	// Only the tasks that count for the schedule are told of: those of its own nodes,
+	// and of the dbt seeds, which its nodes read. A run also builds nodes that are not
+	// in the schedule, such as the views below a table it creates again, and their tasks
+	// count nowhere here. Every task of a run whose release is not stored counts, as nothing
+	// says which schedule its node belongs to.
+	//
+	// The schedule got to its end in a completed run when every task that counts
+	// succeeded, one the run inherited included. A failed or cancelled run and the
+	// reruns and rebases that took the schedule to its end are told as one. A failed run
+	// that nobody finished is left out, and so is a rerun or a rebase that continues a
+	// run in which the schedule had already got to its end. A run that only tests, or
+	// that builds, does other work with the same nodes and is left out too.
+	//
+	// All of it is read at once, so the medians are of the runs returned. A schedule
+	// that never got to its end returns no run and no node.
 	// Errors: INVALID_ARGUMENT (empty schedule_name).
 	GetSchedulePerformance(context.Context, *GetSchedulePerformanceRequest) (*GetSchedulePerformanceResponse, error)
 	mustEmbedUnimplementedRunServiceServer()

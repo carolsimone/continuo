@@ -20,13 +20,13 @@ export const NODE_TIME_NO_BREAKDOWN: RunNodeTime = {
 
 export const createdOn = (day: number) => `2026-12-${String(day).padStart(2, '0')}T01:00:00.000Z`;
 
-// timedRun is the run of the schedule daily that started on the given day of December and took
-// length milliseconds.
+// timedRun is one time the schedule daily got to its end, in the run that started on the given
+// day of December and took length milliseconds, with no earlier run.
 export function timedRun(day: number, length: number, over: Partial<TimedRun> = {}): TimedRun {
   return {
     run_id: `run-${day}`, schedule_name: 'daily', kind: 'cron', status: 'succeeded',
     created_at: createdOn(day), completed_at: new Date(Date.parse(createdOn(day)) + length).toISOString(),
-    failure_reason: null, release_id: 'rel-1', node_time: NODE_TIME, ...over,
+    failure_reason: null, release_id: 'rel-1', earlier_runs: [], length_milliseconds: length, node_time: NODE_TIME, ...over,
   };
 }
 
@@ -56,6 +56,6 @@ export const NODES: NodeSystemMedians[] = [
 ];
 
 export const PERFORMANCE: SchedulePerformance = {
-  runs: [timedRun(26, 90_000), timedRun(25, 260_000, { status: 'failed', kind: 'manual', node_time: NODE_TIME_NO_BREAKDOWN })],
+  runs: [timedRun(26, 90_000), timedRun(25, 260_000, { kind: 'manual', node_time: NODE_TIME_NO_BREAKDOWN })],
   nodes: NODES,
 };

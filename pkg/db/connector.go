@@ -25,30 +25,39 @@ type connector struct {
 
 var _ driver.Connector = connector{}
 
-// serverLimitsSQL gives Postgres the limits the Dialer has on this side, so it
-// ends the session of a client that is gone, and frees the locks it held, within
-// about DeadConnectionLimit, or once the statement it still runs for that client
-// ends. Without them Postgres first checks a silent client after two hours. They
-// are statements, not connection parameters, because PgBouncer refuses a
-// connection with a parameter it does not know. One message carries all three, so
+// sessionSettingsSQL is what the pool sets on each of its connections.
+//
+// The three limits are those the Dialer has on this side, so Postgres ends the
+// session of a client that is gone, and frees the locks it held, within about
+// DeadConnectionLimit, or once the statement it still runs for that client ends.
+// Without them Postgres first checks a silent client after two hours.
+//
+// jit = off keeps Postgres from compiling a statement before it runs it. Postgres
+// compiles when it expects a statement to cost much, and compiling pays off for a
+// statement that computes for seconds. The statements of continuo end in less than
+// that, and Postgres can expect far too high a cost of one: compiling it then takes
+// longer than running it.
+//
+// They are statements, not connection parameters, because PgBouncer refuses a
+// connection with a parameter it does not know. One message carries them all, so
 // they cost one round trip.
-var serverLimitsSQL = fmt.Sprintf(`SET tcp_user_timeout = %d; SET tcp_keepalives_idle = %d; SET tcp_keepalives_interval = %d`,
+var sessionSettingsSQL = fmt.Sprintf(`SET tcp_user_timeout = %d; SET tcp_keepalives_idle = %d; SET tcp_keepalives_interval = %d; SET jit = off`,
 	DeadConnectionLimit.Milliseconds(), int(probeAfter.Seconds()), int(probeAfter.Seconds()))
 
 func newConnector(cfg pkgconfig.PostgresConfig) connector {
 	return connector{dsn: cfg.DSNWithoutPassword(), password: cfg.Password}
 }
 
-// Connect opens one connection for the pool and sets Postgres's own limits on
-// it. Its errors never carry the password.
+// Connect opens one connection for the pool and sets sessionSettingsSQL on it.
+// Its errors never carry the password.
 func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
 	conn, err := c.open(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := conn.(driver.ExecerContext).ExecContext(ctx, serverLimitsSQL, nil); err != nil {
+	if _, err := conn.(driver.ExecerContext).ExecContext(ctx, sessionSettingsSQL, nil); err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("limit how long postgres waits for a dead client: %w", err)
+		return nil, fmt.Errorf("set up the postgres session: %w", err)
 	}
 	return conn, nil
 }

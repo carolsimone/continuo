@@ -456,7 +456,7 @@ test-topology:
 #   runs the three modes of scripts/lib/stack-images.sh against a stub docker:
 #   build (BUILD_BATCH targets per bake run, base images first, then compose
 #   builds what a compose profile adds), pull from the images job's registry
-#   (up to three tries for a pull that fails with a transient error),
+#   (up to five tries for a pull that fails with a transient error),
 #   and SKIP_IMAGE_BUILD=1 (both refuse a profile service the bake file does
 #   not build), and the same three for one group's images alone. Both need docker
 #   with buildx and compose, and jq.

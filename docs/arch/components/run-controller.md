@@ -753,7 +753,7 @@ Tasks whose runs were created at the same moment keep one order, by `task_id`.
 Each row is one task with `tasks.operation = <operation>` (or, for `operation=run`, `tasks.operation IN ('run','full_refresh')`), and carries:
 
 - run-level: `run_id` (= `runs.run_id`), `schedule_name`, `kind` (`cron` | `manual` | `rerun` | `rebase` | `single_node_run` | `promote_seed`), `run_status` (the run's `runs.status`, active statuses included)
-- task-level: `task_id`, `task_status`, `attempt` (the number of the task's current attempt, 0-based), `image_tag`, `operation` (`run` | `test` | `build` | `full_refresh`), `content_hash` and `node_type` (field 24) (the node's content hash and type in the run's release, read from `topology_nodes` through `runs.release_id` and the task's `node_key`; both empty when the run names no release or its release lacks the node), and, while the task waits for its node's write lease, `wait_reason` (`node_lease`), `waiting_on_run_id` (the run whose task holds the lease) and `waiting_since` (RFC3339), fields 19, 20 and 21, each empty otherwise
+- task-level: `task_id`, `task_status`, `attempt` (the number of the task's current attempt, 0-based), `image_tag`, `operation` (`run` | `test` | `build` | `full_refresh`), `plan_reason` (field 25, the task's `tasks.plan_reason`: why the planner added the task or chose its operation, such as `rebuild: dropped by the load of analytics.seed_users`; empty for an ordinary task), `content_hash` and `node_type` (field 24) (the node's content hash and type in the run's release, read from `topology_nodes` through `runs.release_id` and the task's `node_key`; both empty when the run names no release or its release lacks the node), and, while the task waits for its node's write lease, `wait_reason` (`node_lease`), `waiting_on_run_id` (the run whose task holds the lease) and `waiting_since` (RFC3339), fields 19, 20 and 21, each empty otherwise
 - attempt-level, from the task's latest attempt: `started_at`, `completed_at` (the attempt's `finished_at`), `error_message`, `log_s3_key`, `run_results_uri`, `failure_class`, `failure_reason` — empty/null when the task has no attempt yet (e.g. a task still in `pending`) or the attempt has not reported the fact; `run_results_uri` is additionally empty for any attempt whose container printed no structured result block (every dbt attempt), and `failure_class` and `failure_reason` are empty unless the latest attempt failed
 - `blocking_objects` (field 22): on a task whose latest attempt failed `unowned_dependents`, the lowercased `<schema>.<name>` of each dependant its dependents check found and did not allow, in the findings' order; empty otherwise.
   ui's full-refresh dialog offers them to be acknowledged
@@ -841,21 +841,39 @@ Error contract: an empty or non-matching filter set yields an empty `nodes` list
 - `ListScheduleTopologies` returns one row per schedule of the live release: its `node_count` (nodes with an empty `schedule_name` are not counted, so an `unknown-external` or a dormant node adds neither a schedule nor a model to any count) and `last_updated_at`, the live release's `topology_releases.loaded_at`, the time `run-controller` loaded it; and, once for the response, `dormant_node_count` (field 2), the live release's nodes `dormantNodeCondition` keeps: an empty `schedule_name` and a type of `dormantNodeTypeNames`, the types `model.IsDormant` calls dormant, the condition the `dormant_only` filter of `ListNodes` uses too.
   One statement (`summariesQuery`) reads the schedules and the count, so both are of the same release; a live release whose every node is dormant returns no schedule and its count.
   It is empty, with a count of 0, when no release is live.
-- `GetSchedulePerformance(schedule_name, runs)` tells where the time of the schedule's last runs went.
-  It is of the newest completed runs of operation `run`, whatever their status and kind, the newest first: a run that only tests, or that builds, does other work with the same nodes and is left out.
-  `runs` is how many: 0 or less means 14 (`DefaultPerformanceRuns`), and more than 30 means 30 (`MaxPerformanceRuns`).
-  - `runs` holds each run (`RunSummary`) with its `node_time` (`NodeTime`): the time of every attempt of every node of the run, added up (`whole_milliseconds`) and split by system, each stage counted for the system it is named after (`stages.Split`).
+- `GetSchedulePerformance(schedule_name, runs)` tells how long the schedule takes when it runs to its end, and where that time goes.
+  It is of the last times the schedule got to its end, the newest first.
+  `runs` is of how many: 0 or less means 14 (`DefaultPerformanceRuns`), and more than 30 means 30 (`MaxPerformanceRuns`).
+  - A task counts for the schedule when its node's `schedule_name` in the run's release is the schedule of the run, or when its node is a dbt seed, which the schedule's nodes read.
+    Every other task builds a node outside the schedule, such as a view below a table the run created again ("Seed reloads" and "Views below a Python node that replaces its table" below), and is in no number of the answer.
+    When the run's release is not stored, nothing says which schedule a node belongs to, and every task of the run counts.
+    The rule reads the node's schedule and not `tasks.rebuild_seed_key`, because a task that a rerun inherits does not keep that key.
+  - The schedule got to its end in a completed run of operation `run` in which at least one task counts and every task that counts is `succeeded`, one the run inherited included.
+    So the run itself can be `failed`, at a view outside the schedule.
+    A run that only tests, or that builds, does other work with the same nodes and is left out.
+  - `runs` holds one entry (`TimedRun`) for each time the schedule got to its end: `run`, the run in which it did (`RunSummary`), and `earlier_runs`, the runs that one continues, the oldest first.
+    A rerun and a rebase continue the run `runs.source_run_id` names, so the read goes back from run to run until one came from none, or from one that is not stored.
+    A failed or cancelled run and the reruns and rebases that finished it are therefore one entry, and one that nobody finished is in none.
+    Of two reruns of one run, only the one in which the schedule got to its end is in the entry.
+    A rerun or a rebase that continues a run in which the schedule had already got to its end, straight or through others, has no entry.
+  - `node_time` (`NodeTime`) is the time of every attempt of every task that counts, over `run` and `earlier_runs`, added up (`whole_milliseconds`) and split by system, each stage counted for the system it is named after (`stages.Split`).
     The time of a `runtime` stage, which nobody split between the runtime and the warehouse, stands apart in `no_breakdown_milliseconds`, and the time that went to stages of unknown length in `unknown_milliseconds`.
     A system (`SystemTime`) with no stage of known length has no `milliseconds`, and `unknown` says that a stage of its has no known length; an unknown `runtime` stage makes both the runtime and the warehouse unknown.
     `whole_incomplete` says that the whole leaves out a time nobody recorded: a `continuo_lease_wait` or the end of an attempt.
-    `node_time` is unset when no attempt of the run was dispatched.
-  - `nodes` holds each node that has a task in one of these runs (`NodeSystemMedians`), the one with the longest median whole time first, the ones with none last, and then by name.
-    Its medians are of the runs in which the latest attempt of its task succeeded (`runs` says in how many), each with the times of that attempt: the whole time, each system, and the runtime and the warehouse together where nobody told the split.
-    A time the attempt does not have, a system with a stage of unknown length included, takes no place in its median, and each median says how many runs it is of, as in `ListNodeTasks`.
+    `node_time` is unset when no attempt that counts was dispatched.
+  - `length_milliseconds` is how long the schedule took: of each run of the entry, the time from its creation to the end of its last attempt that counts, added up.
+    The time between two runs is not in it, and neither is a node outside the schedule that is built last.
+    The time a node of the schedule waits for a node outside it, such as a view it reads, is in it.
+  - `nodes` holds each node that has a task that counts in one of these runs (`NodeSystemMedians`), the one with the longest median whole time first, the ones with none last, and then by name.
+    Its medians are of the entries in which an attempt of it succeeded (`runs` says in how many), each with the times of the newest attempt that did: the whole time, each system, and the runtime and the warehouse together where nobody told the split.
+    So a node that failed in the first run of an entry and succeeded in the rerun has one time in it, the one that succeeded.
+    A time the attempt does not have, a system with a stage of unknown length included, takes no place in its median, and each median says how many entries it is of, as in `ListNodeTasks`.
     `node_type` is the node's type in the newest of the runs it has a task in, empty when that run's release is not stored.
-  - One SQL statement reads the runs, their tasks and every attempt of theirs (`postgres.TimedRunReadRepository`), so the medians are of the runs returned.
-    It reads the tasks run by run through a `LATERAL` join, and `run-controller` adds the times up on each read and stores none.
-  - A schedule with no such run returns no run and no node, and an empty `schedule_name` is `INVALID_ARGUMENT`.
+  - Two SQL statements read the entries (`postgres.TimedRunReadRepository`): the first their runs, and the second the tasks that count of these runs, with every attempt of theirs, so the medians are of the runs returned.
+    The first looks at the completed runs of the schedule from the newest one back until it has as many entries as asked for, so a failed run in between costs the look at its tasks and takes no place.
+    The second looks the attempts up in the order of their key and leaves the order of the rows to `run-controller`, which takes them in while Postgres looks the next ones up.
+    `run-controller` adds the times up on each read and stores none.
+  - A schedule that never got to its end returns no run and no node, and an empty `schedule_name` is `INVALID_ARGUMENT`.
   - The ui adds up the attempts of the run page itself (`splitTime`): `run-controller/domain/stages/testdata/time_split.json` holds cases of attempts and their split, and a test of each side reads them, so the two add up the same way.
 
 #### Schedule commands
