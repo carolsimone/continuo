@@ -694,8 +694,8 @@ When a wait is on a node whose holder is in flight, or behind an older waiter of
 A new run on the source's schedule that restarts the source from its failure on the live release: it re-executes the source's tasks that did not succeed, the live schedule's nodes the source never ran, every node below those and, with `include_changed_upstream`, every changed node upstream of what it re-executes, while inheriting every other success.
 A node is changed when its `content_hash`, `node_type`, `secret_ref` or upstream nodes differ between the live release and the release the source's result for the node was built on — the source's release for a node the source ran, the release of the run that ran it for a success the source inherited; `image_tag` alone is not a change.
 A view of another schedule that the source rebuilt below a seed or a Python node is looked up in both releases, so a node that reads it is not changed for it.
-Such a view is a task of the rebase only when the source did not finish its rebuild or the rebase creates the table below it again.
-The changed nodes upstream are looked for in the schedule's graph on the live release, so one that is upstream only through such a view is neither listed nor executed.
+Such a view is a task of the rebase only when the source did not finish its rebuild or the rebase creates the table above it again.
+The changed nodes upstream are looked for among the tasks of the rebase, so one that is upstream only through a view of another schedule whose rebuild finished is neither listed nor executed.
 The ui previews the selection before it confirms, and the trigger names the release it previewed.
 The source run is never mutated; the schedule's run history grows by one row per rebase trigger.
 

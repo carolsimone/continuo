@@ -1527,10 +1527,10 @@ execution-controller refuses a dispatched `full_refresh` whose project's dbt-com
 
 **Reruns and rebases.**
 A rerun or a rebase of a `full_refresh` run plans its seed as an operator's full refresh again, so the task of a seed set to `+full_refresh: false` carries the mark `overrides_full_refresh_setting` again.
-The new run keeps the operation, reason and seed of each rebuild the source did not finish, a dormant view's included, while that seed's task is carried over as succeeded (`runplan.carryRebuilds`): the seed's load already dropped the relation and the new run does not load the seed again.
+The new run keeps the operation, reason and seed of each source rebuild it executes again, a dormant view's included, while that seed's task is carried over as succeeded (`runplan.carryRebuilds`): the seed's load already dropped the relation and the new run does not load the seed again.
 A rebuild whose seed the new run loads again is planned by that load.
 A rebase also brings in every rebuild of the source that did not succeed, and the seed it rebuilds after when the source ran it, though they are in no schedule (`withOwedRebuilds`).
-A rebuild of another schedule's view that succeeded is a task of the rebase only when the rebase creates the table below it again, which rebuilds the view as in any run.
+A rebuild of another schedule's view that succeeded is a task of the rebase only when the rebase creates the table above it again, which rebuilds the view as in any run.
 The rebase finds the view in the live release too, so a node that reads it does not count as changed for it and does not run again for it when the rebase includes changed upstream nodes (`liveUpstreams`).
 A rebuild carried over keeps the source's operation even when the live release changed the view's materialization.
 
