@@ -25,8 +25,8 @@ const probeAfter = 5 * time.Second
 
 // limitUnacknowledged makes a socket that is about to connect count its
 // connection as dead once data it sent stays unacknowledged for
-// DeadConnectionLimit. Only Linux, where the components run, has such a limit
-// (dialer_linux.go). Elsewhere it is nil, and a Dialer sets the probes alone.
+// DeadConnectionLimit. It is set on Linux alone (dialer_linux.go), where the
+// components run. Elsewhere it is nil, and a Dialer sets the probes alone.
 var limitUnacknowledged func(network, address string, socket syscall.RawConn) error
 
 // Dialer opens the network connections to Postgres, those of the pool and those

@@ -214,7 +214,7 @@ A network can die without a word, when a machine is lost or a firewall forgets a
 So the operating system ends such a connection after about 10 seconds (`pkg/db.DeadConnectionLimit`): a statement on it fails, the pool drops it, and the next statement uses another one.
 `pkg/db.NewDialer` sets this on every connection to Postgres, the pool's and the `LISTEN` connections: data Postgres has not acknowledged for 10 seconds ends the connection (`TCP_USER_TIMEOUT`, which also bounds the opening), and a connection quiet for 5 seconds is probed every 5 seconds (TCP keep-alive), which finds a connection that died while Postgres ran a statement or while no statement used it.
 A statement on a healthy connection may run for any time, since Postgres's machine answers the probes meanwhile.
-`TCP_USER_TIMEOUT` exists on Linux only, where the components run; on a developer's Mac the dialer sets the probes alone.
+`TCP_USER_TIMEOUT` exists on Linux only, where the components run; on another system, such as a developer's Mac, the dialer sets the probes alone.
 On each connection of the pool `pkg/db` also sets the same limits on Postgres's side (`SET tcp_user_timeout`, `tcp_keepalives_idle` and `tcp_keepalives_interval`), so Postgres ends the session of a client that is gone, and frees the row locks it held, within about 10 seconds too, or once the statement it still runs for that client ends.
 They are statements and not connection parameters, because PgBouncer refuses a connection with a parameter it does not know.
 Behind a pooler they hold for the pooler's own connection to Postgres, so the pooler's settings decide when the session of a component that is gone ends.
