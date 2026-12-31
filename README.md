@@ -8,6 +8,8 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/carolsimone/continuo?label=release)](https://github.com/carolsimone/continuo/releases)
 
+**[Website](https://continuo-data.com/)** · **[Try it locally](https://continuo-data.com/docs/instantiate-continuo/)** · **[Blog](https://continuo-data.com/blog/)**
+
 continuo is a control plane for data pipelines with built-in agentic
 remediation. It orchestrates independent data projects — dbt (data build
 tool) models, Python scripts, and CSV (comma-separated values) loads alike —
