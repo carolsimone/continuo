@@ -358,11 +358,11 @@ jobs:
     # registry cache too, ghcr.io/<owner>/continuo-ci-cache:<target>
     # (mode=max); a cache the registry refuses is an error line of the log and
     # fails nothing. An image the registry refuses because it does not know a
-    # layer yet is pushed again (scripts/ci-push-images.sh). Every e2e shard pulls the e2e group in scripts/setup.sh, while
-    # its kind cluster is created, the first shard pulls the container-tests
-    # group for its container tests, and each install job pulls the images the
-    # chart names. The builder runs at most four build steps at once, one per
-    # CPU of the runner.
+    # layer yet is pushed again (scripts/ci-push-images.sh). Every e2e shard
+    # pulls the e2e group in scripts/setup.sh, while its kind cluster is
+    # created, the first shard pulls the container-tests group for its container
+    # tests, and each install job pulls the images the chart names. The builder
+    # runs at most four build steps at once, one per CPU of the runner.
     #
     # A pull request from a fork, and any run Dependabot starts, gets a
     # read-only token and cannot push: this job then pushes nothing and leaves
@@ -431,7 +431,7 @@ jobs:
           STACK_CACHE: ${{ steps.refs.outputs.cache }}
           BUILDER: ${{ steps.buildx.outputs.name }}
         run: >-
-          bash scripts/ci-push-images.sh --builder "$BUILDER" --allow 'fs=*'
+          bash scripts/ci-push-images.sh bake --builder "$BUILDER" --allow 'fs=*'
           --file docker-compose.yml --file docker-bake.hcl
           --provenance false --push e2e container-tests
 

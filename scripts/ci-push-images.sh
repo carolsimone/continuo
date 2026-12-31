@@ -1,35 +1,37 @@
 #!/usr/bin/env bash
-# Builds images with docker buildx bake and pushes them, and pushes again when
-# the registry does not know a layer yet. ghcr.io can accept a layer and, for a
-# short time after, refuse the image that names it with "blob unknown to
-# registry". Another try pushes the images that are left: the builder keeps
-# what it built, so no build step runs again. Any other failure ends the script
-# at once.
+# Builds images with docker buildx and pushes them, and does it again when the
+# registry does not know yet what it has just accepted. ghcr.io can accept a
+# layer and, for a short time after, refuse the image that names it with "blob
+# unknown to registry", or not find a part of the base image that an earlier
+# job of the workflow pushed. Another try pushes the images that are left: the
+# builder keeps what it built, so no build step runs again. Any other failure
+# ends the script at once, such as a build step that fails or an image no
+# registry holds.
 #
-# PUSH_TRIES (default 6) tries, PUSH_WAIT_SECONDS (default 20) apart.
+# A build that names its base image with the build argument BASE_IMAGE is tried
+# again when the registry does not find that image by its name either, since
+# deploy.yml can have pushed it a moment before.
 #
-# Usage: scripts/ci-push-images.sh <docker buildx bake argument>...
+# scripts/lib/registry-errors.sh says which errors are worth another try, how
+# many tries there are and how long the script waits between two of them.
+#
+# Usage: scripts/ci-push-images.sh bake|build <docker buildx argument>...
 set -uo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib/registry-errors.sh"
 
-[ "$#" -gt 0 ] || { echo "usage: ci-push-images.sh <docker buildx bake argument>..." >&2; exit 2; }
-tries="${PUSH_TRIES:-6}"
-wait_seconds="${PUSH_WAIT_SECONDS:-20}"
-log="$(mktemp "${TMPDIR:-/tmp}/ci-push-images.XXXXXX")" || exit 1
-trap 'rm -f "$log"' EXIT
+usage() { echo "usage: ci-push-images.sh bake|build <docker buildx argument>..." >&2; exit 2; }
+command="${1:-}"
+case "$command" in bake | build) ;; *) usage ;; esac
+shift
+[ "$#" -gt 0 ] || usage
 
-for ((try = 1; ; try++)); do
-  docker buildx bake --progress plain "$@" 2>&1 | tee "$log"
-  rc="${PIPESTATUS[0]}"
-  [ "$rc" -ne 0 ] || exit 0
-  # The last lines hold the error that ended the bake; an earlier line can be a
-  # build cache's, which ends nothing (cache_to in docker-bake.hcl).
-  if ! sed -n '/^ERROR: /,$p' "$log" | grep -q 'blob unknown to registry'; then
-    exit "$rc"
-  fi
-  if [ "$try" -ge "$tries" ]; then
-    echo "ci-push-images: the registry still refuses a layer it accepted, after ${tries} tries" >&2
-    exit "$rc"
-  fi
-  echo "::warning::The registry does not know a layer it just accepted; try $((try + 1)) of ${tries} follows in ${wait_seconds} s."
-  sleep "$wait_seconds"
+kinds=lag
+base=""
+for arg in "$@"; do
+  case "$arg" in
+    BASE_IMAGE=* | --build-arg=BASE_IMAGE=*)
+      base="${arg#*BASE_IMAGE=}"
+      kinds="lag missing" ;;
+  esac
 done
+registry_retry "$kinds" "$base" docker buildx "$command" --progress plain "$@"

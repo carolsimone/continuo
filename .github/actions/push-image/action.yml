@@ -1,0 +1,54 @@
+name: Push an image
+description: >
+  Builds an image for linux/amd64 and linux/arm64 and pushes it to the GitHub
+  Container Registry, with the image's own build cache in the GitHub Actions
+  cache. It does it again when the registry does not know yet what it has just
+  accepted, which docker/build-push-action does not. The job needs the
+  repository checked out, a buildx builder and a login to the registry.
+
+inputs:
+  context:
+    description: The folder the image is built from.
+    required: true
+  file:
+    description: The image's Dockerfile, from the repository's root.
+    required: true
+  tags:
+    description: The full tags to push, one per line.
+    required: true
+  build-args:
+    description: Build arguments, NAME=value, one per line. Blank lines are left out.
+    default: ""
+  cache-scope:
+    description: The name of the image's build cache.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # GitHub gives the address and the token of its cache to an action's own
+    # program, not to a run step. This step hands them to the next one alone,
+    # so no other step of the job holds the token.
+    - name: Read the address and the token of the build cache
+      id: cache
+      uses: actions/github-script@v9
+      with:
+        script: |
+          if (process.env.ACTIONS_RUNTIME_TOKEN) core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN)
+          for (const name of ['ACTIONS_CACHE_SERVICE_V2', 'ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN']) {
+            core.setOutput(name, process.env[name] ?? '')
+          }
+
+    - name: Build and push
+      shell: bash
+      env:
+        ACTIONS_CACHE_SERVICE_V2: ${{ steps.cache.outputs.ACTIONS_CACHE_SERVICE_V2 }}
+        ACTIONS_CACHE_URL: ${{ steps.cache.outputs.ACTIONS_CACHE_URL }}
+        ACTIONS_RESULTS_URL: ${{ steps.cache.outputs.ACTIONS_RESULTS_URL }}
+        ACTIONS_RUNTIME_TOKEN: ${{ steps.cache.outputs.ACTIONS_RUNTIME_TOKEN }}
+        BUILD_CONTEXT: ${{ inputs.context }}
+        DOCKERFILE: ${{ inputs.file }}
+        TAGS: ${{ inputs.tags }}
+        BUILD_ARGS: ${{ inputs.build-args }}
+        CACHE_SCOPE: ${{ inputs.cache-scope }}
+      run: bash scripts/deploy/publish-image.sh
