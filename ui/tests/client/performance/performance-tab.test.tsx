@@ -164,16 +164,16 @@ describe('the Performance tab of a schedule', () => {
     expect(stillShown).toBeEmptyDOMElement();
   });
 
-  it('says so when no run of the schedule has ended', async () => {
+  it('says so when the schedule never got to its end', async () => {
     performance = () => json({ runs: [], nodes: [] });
     await open('/schedule/daily?panel=performance');
-    expect(screen.getByText('No completed run yet.')).toBeInTheDocument();
+    expect(screen.getByText('No complete run yet.')).toBeInTheDocument();
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Show' })).toBeInTheDocument();
   });
 
   it('has the runs and no table when no node of theirs is known', async () => {
-    performance = () => json({ runs: [timedRun(26, 2_000, { status: 'failed', node_time: null })], nodes: [] });
+    performance = () => json({ runs: [timedRun(26, 2_000, { kind: 'rerun', node_time: null })], nodes: [] });
     await open('/schedule/daily?panel=performance');
     expect(barsShown()).toBe(1);
     expect(screen.queryByRole('table')).toBeNull();

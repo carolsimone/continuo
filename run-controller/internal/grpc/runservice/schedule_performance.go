@@ -12,8 +12,8 @@ import (
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 )
 
-// GetSchedulePerformance returns the node time of each of a schedule's newest completed
-// runs, split by system, and the medians of each node over them.
+// GetSchedulePerformance returns the node time and the length of each of the last times a
+// schedule got to its end, split by system, and the medians of each node over them.
 func (s *Server) GetSchedulePerformance(ctx context.Context, req *runv1.GetSchedulePerformanceRequest) (*runv1.GetSchedulePerformanceResponse, error) {
 	tenantID, err := requestTenant(ctx)
 	if err != nil {
@@ -31,7 +31,13 @@ func (s *Server) GetSchedulePerformance(ctx context.Context, req *runv1.GetSched
 		Nodes: make([]*runv1.NodeSystemMedians, 0, len(performance.Nodes)),
 	}
 	for _, r := range performance.Runs {
-		resp.Runs = append(resp.Runs, &runv1.TimedRun{Run: toProtoRunSummary(r.RunSummary), NodeTime: toProtoNodeTime(r.NodeTime)})
+		timed := &runv1.TimedRun{
+			Run: toProtoRunSummary(r.RunSummary), NodeTime: toProtoNodeTime(r.NodeTime), LengthMilliseconds: new(r.Length.Milliseconds()),
+		}
+		for _, earlier := range r.Earlier {
+			timed.EarlierRuns = append(timed.EarlierRuns, toProtoRunSummary(earlier))
+		}
+		resp.Runs = append(resp.Runs, timed)
 	}
 	for _, n := range performance.Nodes {
 		resp.Nodes = append(resp.Nodes, &runv1.NodeSystemMedians{
@@ -51,7 +57,7 @@ func (s *Server) GetSchedulePerformance(ctx context.Context, req *runv1.GetSched
 	return resp, nil
 }
 
-// toProtoNodeTime renders the node time of a run; nil stays unset.
+// toProtoNodeTime renders a node time; nil stays unset.
 func toProtoNodeTime(t *stages.Split) *runv1.NodeTime {
 	if t == nil {
 		return nil

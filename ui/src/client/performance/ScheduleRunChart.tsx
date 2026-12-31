@@ -1,29 +1,43 @@
 import RunBars, { type ChartRun } from '../attempt-stages/RunBars';
 import { systemParts, wholeTimeText, type TimeSplit } from '../attempt-stages/stages';
+import { kindLabel } from '../node-helpers';
 import type { RunNodeTime, TimedRun } from '../types';
 
-// ScheduleRunChart draws where the time of a schedule's runs went: a bar per run with its node
-// time split by system, a line at the length of the run, and under it a dot with the run's
-// status. runs is not empty and has the newest run first. The keyboard reaches each run, as
-// its numbers stand nowhere else on the page.
+// ScheduleRunChart draws where the time of a schedule went: a bar for each time it got to its
+// end, with the node time split by system, and a line at how long that took. A bar can hold more
+// than one run: it has the date and the kind of the first, and how many reruns and rebases came
+// after it. runs is not empty and has the newest first. The keyboard reaches each bar, as its
+// numbers stand nowhere else on the page.
 export default function ScheduleRunChart({ runs }: { runs: TimedRun[] }) {
   return <RunBars runs={runs.map(chartedRun)} label="Node time and length of each run, the oldest first" focusable tall />;
 }
 
-function chartedRun({ run_id: id, created_at: createdAt, completed_at, kind, status, node_time }: TimedRun): ChartRun {
+function chartedRun(run: TimedRun): ChartRun {
+  const { run_id: id, created_at, completed_at, earlier_runs = [], length_milliseconds, node_time } = run;
+  const [first, ...later] = [...earlier_runs, run];
   const split = node_time && splitOf(node_time);
   return {
-    id, createdAt, kind, status, split,
+    id, split,
+    createdAt: first.created_at,
+    kind: [kindLabel(first.kind), ...countsOf(later, 'rerun'), ...countsOf(later, 'rebase')],
     // The runtimes of the nodes of a run are one system.
     runtime: 'runtime',
     took: [split ? `node time ${wholeTimeText(split, false)}` : 'no node started'],
     parts: split ? systemParts(split, null, 'runtime') : [],
-    length: createdAt && completed_at ? Date.parse(completed_at) - Date.parse(createdAt) : null,
+    // A server that sends no length sends no earlier runs either.
+    length: length_milliseconds ?? (created_at && completed_at ? Date.parse(completed_at) - Date.parse(created_at) : null),
   };
 }
 
-// splitOf reads a node time as splitTime gives the time of attempts. The attempts of a
-// completed run have all ended, so a breakdown nobody told does not come any more.
+// countsOf says how many of runs are of the given kind, such as "2 reruns", and nothing when
+// none is.
+function countsOf(runs: { kind: string }[], kind: 'rerun' | 'rebase'): string[] {
+  const count = runs.filter(r => r.kind === kind).length;
+  return count === 0 ? [] : [`${count} ${kind}${count === 1 ? '' : 's'}`];
+}
+
+// splitOf reads a node time as splitTime gives the time of attempts. The attempts of
+// completed runs have all ended, so a breakdown nobody told does not come any more.
 function splitOf(time: RunNodeTime): TimeSplit {
   return {
     whole: time.whole_milliseconds,

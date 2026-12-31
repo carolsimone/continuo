@@ -1,4 +1,5 @@
 import { isLiveAttempt, isTerminalStatus, latestAttempt } from '../detail-page-helpers';
+import { kindLabel } from '../node-helpers';
 import type { RunStatus } from '../../server/generated/vocabulary.gen';
 import type { NodeMedians, NodeRun } from '../types';
 import RunBars, { type ChartRun } from './RunBars';
@@ -22,7 +23,7 @@ function chartedRun({ task_id: id, created_at: createdAt, kind, task_status: sta
   const runtime = runtimeName(node_type);
   const newest = latestAttempt(attempts);
   const split = splitTime(attempts);
-  const run = { id, createdAt, kind, status, runtime, split };
+  const run = { id, createdAt, kind: [kindLabel(kind)], status, runtime, split };
   if (!split || !newest) {
     const why = status === 'succeeded' ? 'inherited from an earlier run'
       : isTerminalStatus(status as RunStatus) ? 'never started' : 'not started yet';

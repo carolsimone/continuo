@@ -702,6 +702,8 @@ a.release-author:hover { text-decoration: underline; }
 /* Why the run planned a task the way it did, under the node's name and
    schema on the run page's task rows. */
 .task-reason { color: #64748b; font-size: 11.5px; margin-top: 2px; }
+/* A long reason takes no width from the times beside it. */
+.times-table .task-reason { max-width: 280px; overflow-wrap: anywhere; }
 /* Muted per-row qualifier cell (e.g. the failed stage on a rejected release).
    Present only on some rows; absent values use .nodes-dash, never a coloured
    info-strip. */
@@ -2207,11 +2209,12 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 .run-chart__place > .rp-dot { position: absolute; top: calc(100% + 5px); width: min(8px, 100% - 1px); }
 .run-chart__when {
   position: absolute;
-  top: calc(100% + 17px);
+  top: calc(100% + 7px);
   white-space: nowrap;
   font-size: 10.5px;
   color: #64748b;
 }
+.rp-dot ~ .run-chart__when { top: calc(100% + 17px); }
 .run-chart__median {
   position: absolute;
   left: 0;

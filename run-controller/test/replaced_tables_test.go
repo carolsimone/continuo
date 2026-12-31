@@ -16,6 +16,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/seeds"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
+	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 	svchandlers "github.com/carolsimone/continuo/run-controller/service/handlers"
 	"github.com/carolsimone/continuo/run-controller/service/runstart"
 	"github.com/carolsimone/continuo/run-controller/service/uow"
@@ -134,4 +135,40 @@ func TestReplacedTable_ARunOfANodeThatAppendsHoldsNoView(t *testing.T) {
 
 	h.finish(t, runID, task(runID, "raw.ap_scores"), run.AttemptSucceeded)
 	assert.Zero(t, countOf(t, runControllerDB, `SELECT count(*) FROM view_outages WHERE seed_key = 'raw.ap_scores'`))
+}
+
+// The history of a node says why a run built it again, below a Python node that replaces
+// its table and below a seed whose table a full refresh creates again. A task that is in
+// the run for its own schedule, or for itself, has no reason.
+func TestListNodeTasks_TellsWhyARunBuiltTheNodeAgain(t *testing.T) {
+	needServer(t)
+	ctx := t.Context()
+	h := newBuiltHarness(runControllerDB)
+	reasons := func(project, table string) []string {
+		resp, err := runClient.ListNodeTasks(ctx, &runv1.ListNodeTasksRequest{ProjectName: project, SchemaName: "raw", TableName: table})
+		require.NoError(t, err)
+		var out []string
+		for _, task := range resp.GetTasks() {
+			out = append(out, task.GetPlanReason())
+		}
+		return out
+	}
+
+	scoresRelease(t, "hr", model.ModeTypeReplace)
+	startOn(t, h, "hr-hourly")
+	assert.Equal(t, []string{"rebuild: dropped by the run of raw.hr_scores"}, reasons("service-2", "hr_now"))
+	assert.Equal(t, []string{""}, reasons("service-1", "hr_scores"))
+
+	view := scheduledNode("raw", "hr_rates_view", "dbt-model", "hr-daily", "raw.hr_rates")
+	view.Materialized = "view"
+	promoteRelease(t, runControllerDB, scheduledNode("raw", "hr_rates", "dbt-seed", ""), view)
+	planner := runstart.Planner{Tasks: defaultPlanner.Tasks, Family: warehouse.SchemaBound, Engine: "postgres"}
+	_, err := svchandlers.NewRunCommands(h.factory, noRunMetrics{}, planner, h.logger).StartSingleNodeRun(ctx, svchandlers.StartSingleNodeRunCommand{
+		RequestID: uuid.New(), StartSingleNodeRunInput: svchandlers.StartSingleNodeRunInput{
+			TenantID: pkgevents.DefaultTenantID, Target: run.NodeID{ProjectName: "service-1", SchemaName: "raw", TableName: "hr_rates"},
+			MetadataSource: run.MetadataSourceLatest, Operation: model.OperationFullRefresh,
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"rebuild: dropped by the load of raw.hr_rates"}, reasons("service-1", "hr_rates_view"))
 }

@@ -58,8 +58,12 @@ way. The bars have one scale here too, so you can compare last night with the ni
 before. The date of a row opens that run on its run page. Beside each number of an
 attempt stands the node's median: see [is this a usual time?](#is-this-a-usual-time)
 
-**The Performance tab.** Open a schedule and click **Performance**: it shows the last
-runs of the schedule and its nodes, the slowest first. See
+A run can build a view again that is not in its schedule, because it created the
+table below the view again. Such a row says so under the name of the schedule, for
+example `rebuild: dropped by the run of analytics.demo_orders_csv`.
+
+**The Performance tab.** Open a schedule and click **Performance**: it shows how long
+the schedule took the last times it ran to its end, and its nodes, the slowest first. See
 [which nodes take the most time](#which-nodes-take-the-most-time).
 
 **The command line.** `continuo run attempts <run-id>` prints the attempts of a
@@ -205,23 +209,36 @@ alone.
 
 A schedule takes longer than you want. Which node should you work on, and is it the
 node's queries, its own work, or the wait for a machine? Open the schedule and click
-**Performance**. Choose the last 7, 14 or 30 runs under **Show**. A run that only
-tests or builds is left out.
+**Performance**. Choose the last 7, 14 or 30 runs under **Show**.
 
-**Node time per run** has one bar per run, the oldest at the left. The bar is the
-run's node time: the time of every attempt of all its nodes, added up and split by
-system. The dark line across it is the length of the run, from its start to its end.
-Nodes run in parallel, so the bar can be higher than the line. Move the pointer over
-a bar to read its numbers, or go from bar to bar with the Tab key. The dot under a
-bar has the colour of the run's status. A run in which no node started has a line and
-no bar.
+The tab is about complete runs: each one ran the schedule to its end, so every node of
+the schedule succeeded.
 
-**Nodes by median time** lists every node of these runs, the one with the longest
+- **A failed run and the reruns and rebases that finished it are one complete run.**
+  Their times are added up, without the hours between them.
+- **A failed run that nobody finished is not on the tab.** You find it under
+  **Past runs**.
+- **Only the nodes of the schedule count, and the seeds they read.** A run can also
+  build views again that are not in the schedule. Their time is not in any number
+  here, and when only such a view failed, the schedule still ran to its end.
+- **A run that only tests or builds is left out.**
+
+**Node time per run** has one bar per complete run, the oldest at the left. The bar is
+its node time: the time of every attempt of the schedule's nodes, added up and split by
+system. The dark line across it is its length, from its start to the end of the last
+node. Nodes run in parallel, so the bar can be higher than the line. Move the pointer
+over a bar to read its numbers, or go from bar to bar with the Tab key. The numbers
+name the first run and how many came after it: `Cron run · 2 reruns`.
+
+For example, a run of `daily` fails after 1 minute, its rerun fails after 2 minutes,
+and the next rerun takes 3 minutes and succeeds. That is one bar, and its line is at
+6 minutes.
+
+**Nodes by median time** lists the nodes of the schedule, the one with the longest
 median first. For each node you see:
 
-- how many of these runs its medians are of: the ones in which an attempt of the node
-  succeeded. Only that attempt counts. A rerun or a rebase that took over the node's
-  success from an earlier run has no attempt of it, so it does not count.
+- how many of these complete runs its medians are of: the ones in which an attempt of
+  the node succeeded. Each gives one time, that of the latest attempt that succeeded.
 - the median of its whole time
 - the median time of each system. They do not add up to the median of the whole time,
   because each one is the middle of its own numbers.

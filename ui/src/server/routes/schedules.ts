@@ -54,7 +54,7 @@ function toScheduleSummary(s: any) {
   };
 }
 
-// toRunSummary renders a RunService RunSummary: one completed run of a schedule.
+// toRunSummary renders a RunService RunSummary: one run of a schedule.
 function toRunSummary(r: any) {
   return {
     run_id: r.run_id,
@@ -67,9 +67,22 @@ function toRunSummary(r: any) {
   };
 }
 
-// toNodeTime renders a RunService NodeTime: what every attempt of a run took, split by
-// system. A system with no stage of known length has null milliseconds, never 0. A run with
-// no dispatched attempt has no node time: null.
+// toTimedRun renders a RunService TimedRun: one time the schedule got to its end, in a run and
+// the earlier runs it continues. A run-controller that does not know the earlier runs and the
+// length sends neither: [] and null.
+function toTimedRun(r: any) {
+  const summary = (run: any) => ({ ...toRunSummary(run), kind: run.kind });
+  return {
+    ...summary(r.run),
+    earlier_runs: (r.earlier_runs || []).map(summary),
+    length_milliseconds: r.length_milliseconds == null ? null : Number(r.length_milliseconds),
+    node_time: toNodeTime(r.node_time),
+  };
+}
+
+// toNodeTime renders a RunService NodeTime: what every attempt of a TimedRun took, split by
+// system. A system with no stage of known length has null milliseconds, never 0. A TimedRun
+// with no dispatched attempt has no node time: null.
 function toNodeTime(t: any) {
   if (!t) return null;
   const system = (s: any) => ({
@@ -218,9 +231,9 @@ export function createSchedulesRouter(client: GrpcClient) {
     });
   });
 
-  // GET /api/schedules/:name/performance?runs= — where the time of the schedule's last
-  // completed runs went (newest first): the node time of each run, split by system, and the
-  // median times of each node over those runs.
+  // GET /api/schedules/:name/performance?runs= — where the time of the schedule went the last
+  // times it got to its end (newest first): the runs each time took, their node time, split by
+  // system, and their length, and the median times of each node of the schedule over them.
   router.get('/:name/performance', (req, res) => {
     const request = {
       schedule_name: req.params.name,
@@ -229,11 +242,7 @@ export function createSchedulesRouter(client: GrpcClient) {
     client.getSchedulePerformance(request, (err: any, resp: any) => {
       if (err) return sendGrpcError(res, err);
       res.json({
-        runs: (resp.runs || []).map((r: any) => ({
-          ...toRunSummary(r.run),
-          kind: r.run.kind,
-          node_time: toNodeTime(r.node_time),
-        })),
+        runs: (resp.runs || []).map(toTimedRun),
         nodes: (resp.nodes || []).map(toNodeSystemMedians),
       });
     });

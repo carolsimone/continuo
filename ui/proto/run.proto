@@ -412,13 +412,25 @@ service RunService {
   rpc ListScheduleTopologies(ListScheduleTopologiesRequest)
       returns (ListScheduleTopologiesResponse);
 
-  // GetSchedulePerformance tells where the time of a schedule's last runs went:
-  // the node time of each run, split by system, and the medians of each node over
-  // those runs. The runs are the newest completed ones of the schedule, whatever
-  // their status and however they started, as many as the request asks for. A run
-  // that only tests, or that builds, does other work with the same nodes and is
-  // left out. All of it is read at once, so the medians are of the runs returned.
-  // A schedule with no such run returns no run and no node.
+  // GetSchedulePerformance tells how long a schedule takes when it runs to its end:
+  // the node time and the length of each of the last times it did, split by system,
+  // and the medians of each node over them.
+  //
+  // Only the tasks that count for the schedule are told of: those of its own nodes,
+  // and of the dbt seeds, which its nodes read. A run also builds views again that
+  // are not in the schedule, below a table it creates again, and their tasks count
+  // nowhere here. Every task of a run whose release is not stored counts, as nothing
+  // says which schedule its node belongs to.
+  //
+  // The schedule got to its end in a completed run when every task that counts
+  // succeeded, one the run inherited included. A failed or cancelled run and the
+  // reruns and rebases that took the schedule to its end are told as one. A failed run
+  // that nobody finished is left out, and so is a rerun or a rebase that continues a
+  // run in which the schedule had already got to its end. A run that only tests, or
+  // that builds, does other work with the same nodes and is left out too.
+  //
+  // All of it is read at once, so the medians are of the runs returned. A schedule
+  // that never got to its end returns no run and no node.
   // Errors: INVALID_ARGUMENT (empty schedule_name).
   rpc GetSchedulePerformance(GetSchedulePerformanceRequest)
       returns (GetSchedulePerformanceResponse);
@@ -1036,6 +1048,7 @@ message NodeTask {
   // failure_reason above are those of the last one.
   repeated TaskAttempt attempts = 23;
   string node_type = 24;          // the type of the node in the release of the run, such as dbt-model; empty when the run names no release
+  string plan_reason = 25;        // why the planner added the task or chose its operation, as Task.plan_reason; empty for an ordinary task
 }
 
 message ListNodesRequest {
@@ -1176,25 +1189,32 @@ message GetScheduleGraphResponse {
 
 message GetSchedulePerformanceRequest {
   string schedule_name = 1;  // Required
-  int32 runs = 2;            // how many runs at most; 0 or less means 14, and more than 30 means 30
+  int32 runs = 2;            // of how many times the schedule got to its end, at most; 0 or less means 14, and more than 30 means 30
 }
 
 message GetSchedulePerformanceResponse {
-  repeated TimedRun runs = 1;  // newest first
-  // nodes are the nodes that have a task in one of the runs, the longest median
-  // whole time first. The nodes with no such median come last, by name.
+  repeated TimedRun runs = 1;  // one entry for each time the schedule got to its end, newest first
+  // nodes are the nodes that have a task that counts in one of the runs, the longest
+  // median whole time first. The nodes with no such median come last, by name.
   repeated NodeSystemMedians nodes = 2;
 }
 
-// TimedRun is a run and where the time of its nodes went.
+// TimedRun is one time a schedule got to its end, and where the time of its nodes went.
 message TimedRun {
-  RunSummary run = 1;
-  NodeTime node_time = 2;  // unset when no attempt of the run was dispatched
+  RunSummary run = 1;      // the run in which the schedule got to its end
+  NodeTime node_time = 2;  // over run and earlier_runs; unset when no attempt that counts was dispatched
+  // earlier_runs are the runs that run continues, the oldest first: the failed or
+  // cancelled run it is a rerun or a rebase of, the one that run came from, and so on.
+  repeated RunSummary earlier_runs = 3;
+  // length_milliseconds is how long run and earlier_runs took: of each, the time from
+  // its creation to the end of its last attempt that counts, added up. The time between
+  // two runs is not in it. A run-controller that does not know the field leaves it unset.
+  optional int64 length_milliseconds = 4;
 }
 
-// NodeTime is the time of every attempt of every node of a run, added up and split
-// by the system that spent it: each stage of AttemptStage counts for the system it
-// is named after. Nodes run in parallel, so it can be longer than the run.
+// NodeTime is the time of every attempt of every task that counts of a TimedRun, added
+// up and split by the system that spent it: each stage of AttemptStage counts for the
+// system it is named after. Nodes run in parallel, so it can be longer than the runs.
 message NodeTime {
   int64 whole_milliseconds = 1;
   SystemTime continuo = 2;
@@ -1217,17 +1237,17 @@ message SystemTime {
   bool unknown = 2;                 // whether it has a stage of unknown length too
 }
 
-// NodeSystemMedians are the medians of a node's times over the runs of a
-// GetSchedulePerformanceResponse in which the latest attempt of its task succeeded,
-// each with the times of that attempt. A time the attempt does not have, such as the
-// one of a system with a stage of unknown length, takes no place in its median, so
-// each median says how many runs it is of. A median is unset when no run has the time.
+// NodeSystemMedians are the medians of a node's times over the entries of runs of a
+// GetSchedulePerformanceResponse in which an attempt of it succeeded, each with the
+// times of the newest one that did. A time the attempt does not have, such as the one
+// of a system with a stage of unknown length, takes no place in its median, so each
+// median says how many entries it is of. A median is unset when none has the time.
 message NodeSystemMedians {
   string project_name = 1;
   string schema_name = 2;
   string table_name = 3;
   string node_type = 4;                // the type of the node in the newest of the runs that has a task of it, such as dbt-model; empty when that run's release is not stored
-  int32 runs = 5;                      // in how many of the runs the latest attempt of the node's task succeeded; 0 when in none, and then no median is set
+  int32 runs = 5;                      // in how many entries of runs an attempt of the node succeeded; 0 when in none, and then no median is set
   Median whole_milliseconds = 6;       // of the whole times; the whole time of an attempt whose continuo lease wait or end is unknown takes no place
   Median continuo_milliseconds = 7;
   Median kubernetes_milliseconds = 8;

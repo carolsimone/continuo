@@ -98,6 +98,7 @@ function NodeRunRow({ run: r, project, longest, medians, openAttempts }: {
           <RowToggle label={`Attempts in the run created ${created}`} isOpen={isOpen} onToggle={toggle}>
             <Link className="nodes-run-date" to={runPagePath(r.run_id)} onClick={e => e.stopPropagation()}>{created}</Link>
             <div className="nodes-node-schema">{r.schedule_name}</div>
+            {r.plan_reason && <div className="task-reason">{r.plan_reason}</div>}
           </RowToggle>
         </td>
         <td>{kindLabel(r.kind)}</td>

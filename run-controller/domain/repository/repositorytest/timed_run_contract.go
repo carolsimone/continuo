@@ -23,9 +23,31 @@ import (
 // gone when its test ends.
 type TimedRunStore interface {
 	repository.TimedRunReader
-	// PlantRun stores r as a run of the tenant that applies operation, active when it
-	// has no CompletedAt. Every run the suite plants names a release of its own.
-	PlantRun(t *testing.T, tenantID string, operation model.Operation, r projection.TimedRun)
+	// PlantRun stores r as a run of the tenant, active when it has no CompletedAt.
+	// Every run the suite plants names a release of its own.
+	PlantRun(t *testing.T, tenantID string, r PlantedRun)
+}
+
+// PlantedRun is a run as a store keeps it, with what ListTimedRuns chooses runs and
+// tasks by.
+type PlantedRun struct {
+	projection.RunSummary
+	Operation model.Operation
+	// SourceRunID is the run that a rerun or a rebase came from; uuid.Nil on any other.
+	SourceRunID uuid.UUID
+	// ReleaseNotStored marks a run whose release is not stored, so nothing says which
+	// schedule and type its nodes have.
+	ReleaseNotStored bool
+	Tasks            []PlantedTask
+}
+
+// PlantedTask is a task of a PlantedRun.
+type PlantedTask struct {
+	projection.TimedTask
+	Status run.TaskStatus
+	// Schedule is the schedule of the node in the release of the run; empty on a node
+	// that has none.
+	Schedule string
 }
 
 // RunTimedRunContract holds the implementation newStore builds to the behaviour
@@ -40,14 +62,44 @@ func RunTimedRunContract(t *testing.T, newStore func(t *testing.T) TimedRunStore
 	}
 	const hour = 3_600_000
 	tenant := func() string { return "contract-" + uuid.NewString() }
-	completed := func(schedule string, createdAt int, tasks ...projection.TimedTask) projection.TimedRun {
+	task := func(table string, nodeType model.NodeType, schedule string, status run.TaskStatus) PlantedTask {
+		return PlantedTask{
+			TimedTask: projection.TimedTask{ProjectName: "erp", SchemaName: "sales", TableName: table, NodeType: string(nodeType)},
+			Status:    status, Schedule: schedule,
+		}
+	}
+	// orders is a node of the schedule daily, and outside a view of no schedule that a
+	// run of daily builds again.
+	orders := func(status run.TaskStatus) PlantedTask {
+		return task("orders", model.NodeTypeDbtModel, "daily", status)
+	}
+	outside := func(status run.TaskStatus) PlantedTask { return task("outside", model.NodeTypeDbtModel, "", status) }
+	const succeeded, failed = run.TaskStatusSucceeded, run.TaskStatusFailed
+	// completed is a cron run of schedule with tasks, which failed when one of them did
+	// not succeed.
+	completed := func(schedule string, createdAt int, tasks ...PlantedTask) PlantedRun {
 		id := uuid.New()
-		return projection.TimedRun{
+		r := PlantedRun{
 			RunSummary: projection.RunSummary{
 				RunID: id, ScheduleName: schedule, Kind: run.KindCron, Status: run.RunStatusSucceeded,
 				ReleaseID: "rel-" + id.String()[:8], CreatedAt: *at(createdAt), CompletedAt: at(createdAt + 60_000),
 			},
-			Tasks: tasks,
+			Operation: model.OperationRun, Tasks: tasks,
+		}
+		if slices.ContainsFunc(tasks, func(t PlantedTask) bool { return t.Status != succeeded }) {
+			r.Status = run.RunStatusFailed
+		}
+		return r
+	}
+	// from is r as the run of the given kind that came from source.
+	from := func(source PlantedRun, kind run.Kind, r PlantedRun) PlantedRun {
+		r.Kind, r.SourceRunID = kind, source.RunID
+		return r
+	}
+	plant := func(t *testing.T, store TimedRunStore, tenantID string, runs ...PlantedRun) {
+		t.Helper()
+		for _, r := range runs {
+			store.PlantRun(t, tenantID, r)
 		}
 	}
 	list := func(t *testing.T, store TimedRunStore, tenantID, schedule string, limit int) []projection.TimedRun {
@@ -55,48 +107,175 @@ func RunTimedRunContract(t *testing.T, newStore func(t *testing.T) TimedRunStore
 		runs, err := store.ListTimedRuns(ctx, tenantID, schedule, limit)
 		require.NoError(t, err)
 		for i := range runs {
-			slices.SortFunc(runs[i].Tasks, func(a, b projection.TimedTask) int { return cmp.Compare(a.TableName, b.TableName) })
-			runs[i] = timedInUTC(runs[i])
+			runs[i] = inOneForm(runs[i])
 		}
 		return runs
 	}
-	idsOf := func(runs []projection.TimedRun) []uuid.UUID {
-		ids := make([]uuid.UUID, 0, len(runs))
-		for _, r := range runs {
-			ids = append(ids, r.RunID)
+	// idsOf are the runs of each time the schedule got to its end, the oldest run first.
+	idsOf := func(ends []projection.TimedRun) [][]uuid.UUID {
+		ids := make([][]uuid.UUID, 0, len(ends))
+		for _, end := range ends {
+			var runs []uuid.UUID
+			for _, r := range append(slices.Clone(end.Earlier), end) {
+				runs = append(runs, r.RunID)
+			}
+			ids = append(ids, runs)
 		}
 		return ids
 	}
+	each := func(ends ...[]PlantedRun) [][]uuid.UUID {
+		ids := make([][]uuid.UUID, 0, len(ends))
+		for _, end := range ends {
+			var runs []uuid.UUID
+			for _, r := range end {
+				runs = append(runs, r.RunID)
+			}
+			ids = append(ids, runs)
+		}
+		return ids
+	}
+	type end = []PlantedRun
 
 	t.Run("a schedule's completed runs are listed newest first, up to the limit, of the tenant alone", func(t *testing.T) {
 		store, mine, theirs := newStore(t), tenant(), tenant()
-		oldest, newest, middle := completed("daily", 0), completed("daily", 2*hour), completed("daily", hour)
-		for _, r := range []projection.TimedRun{oldest, newest, middle} {
-			store.PlantRun(t, mine, model.OperationRun, r)
-		}
-		active := completed("daily", 3*hour)
+		oldest, newest, middle := completed("daily", 0, orders(succeeded)), completed("daily", 2*hour, orders(succeeded)), completed("daily", hour, orders(succeeded))
+		plant(t, store, mine, oldest, newest, middle)
+		active := completed("daily", 3*hour, orders(succeeded))
 		active.Status, active.CompletedAt = run.RunStatusRunning, nil
-		store.PlantRun(t, mine, model.OperationRun, active)
-		store.PlantRun(t, mine, model.OperationRun, completed("weekly", 4*hour))
-		store.PlantRun(t, theirs, model.OperationRun, completed("daily", 5*hour))
+		plant(t, store, mine, active, completed("weekly", 4*hour, task("orders", model.NodeTypeDbtModel, "weekly", succeeded)))
+		plant(t, store, theirs, completed("daily", 5*hour, orders(succeeded)))
 
-		assert.Equal(t, []uuid.UUID{newest.RunID, middle.RunID, oldest.RunID}, idsOf(list(t, store, mine, "daily", 30)))
-		assert.Equal(t, []uuid.UUID{newest.RunID, middle.RunID}, idsOf(list(t, store, mine, "daily", 2)))
+		assert.Equal(t, each(end{newest}, end{middle}, end{oldest}), idsOf(list(t, store, mine, "daily", 30)))
+		assert.Equal(t, each(end{newest}, end{middle}), idsOf(list(t, store, mine, "daily", 2)))
 		assert.Empty(t, list(t, store, mine, "hourly", 30), "a schedule that never ran has none")
 	})
 
 	t.Run("a run that tests or builds takes no place among the runs", func(t *testing.T) {
 		store, tenantID := newStore(t), tenant()
-		older, newer := completed("daily", 0), completed("daily", 3*hour)
-		store.PlantRun(t, tenantID, model.OperationRun, older)
-		store.PlantRun(t, tenantID, model.OperationTest, completed("daily", hour))
-		store.PlantRun(t, tenantID, model.OperationBuild, completed("daily", 2*hour))
-		store.PlantRun(t, tenantID, model.OperationRun, newer)
+		older, newer := completed("daily", 0, orders(succeeded)), completed("daily", 3*hour, orders(succeeded))
+		tests, builds := completed("daily", hour, orders(succeeded)), completed("daily", 2*hour, orders(succeeded))
+		tests.Operation, builds.Operation = model.OperationTest, model.OperationBuild
+		plant(t, store, tenantID, older, tests, builds, newer)
 
-		assert.Equal(t, []uuid.UUID{newer.RunID, older.RunID}, idsOf(list(t, store, tenantID, "daily", 2)))
+		assert.Equal(t, each(end{newer}, end{older}), idsOf(list(t, store, tenantID, "daily", 2)))
 	})
 
-	t.Run("each run comes with its tasks, and each task with the moments of its attempts", func(t *testing.T) {
+	t.Run("a run comes with the tasks that count for the schedule, and with no other", func(t *testing.T) {
+		store, tenantID := newStore(t), tenant()
+		tasksOf := func(r projection.TimedRun) []string {
+			var tables []string
+			for _, t := range r.Tasks {
+				tables = append(tables, t.TableName)
+			}
+			return tables
+		}
+		first := completed("daily", 0,
+			task("node", model.NodeTypePythonNode, "daily", succeeded),
+			task("own_view_built_again", model.NodeTypeDbtModel, "daily", succeeded),
+			task("seed_of_no_schedule", model.NodeTypeDbtSeed, "", succeeded),
+			task("view_of_another_schedule", model.NodeTypeDbtModel, "hourly", succeeded),
+			task("view_of_no_schedule", model.NodeTypeDbtModel, "", succeeded),
+			orders(failed),
+		)
+		// A rerun carries over what succeeded, the views outside the schedule included.
+		rerun := from(first, run.KindRerun, completed("daily", hour, append(slices.Clone(first.Tasks[:5]), orders(succeeded))...))
+		plant(t, store, tenantID, first, rerun)
+
+		got := list(t, store, tenantID, "daily", 30)
+
+		require.Len(t, got, 1)
+		counted := []string{"node", "orders", "own_view_built_again", "seed_of_no_schedule"}
+		assert.Equal(t, counted, tasksOf(got[0]))
+		require.Len(t, got[0].Earlier, 1)
+		assert.Equal(t, counted, tasksOf(got[0].Earlier[0]))
+	})
+
+	t.Run("every task of a run whose release is not stored counts, as nothing says which schedule its node has", func(t *testing.T) {
+		store, tenantID := newStore(t), tenant()
+		unknown := completed("daily", 0, task("orders", "", "", succeeded), task("view", "", "", succeeded))
+		unknown.ReleaseNotStored = true
+		alsoUnknown := completed("daily", hour, task("orders", "", "", succeeded), task("view", "", "", failed))
+		alsoUnknown.ReleaseNotStored = true
+		plant(t, store, tenantID, unknown, alsoUnknown)
+
+		got := list(t, store, tenantID, "daily", 30)
+
+		require.Equal(t, each(end{unknown}), idsOf(got), "a task that counts failed in the newer one")
+		assert.Len(t, got[0].Tasks, 2)
+	})
+
+	t.Run("a failed run and the reruns and rebases that took the schedule to its end are one", func(t *testing.T) {
+		for _, kind := range []run.Kind{run.KindRerun, run.KindRebase} {
+			store, tenantID := newStore(t), tenant()
+			first := completed("daily", 0, orders(failed))
+			second := from(first, kind, completed("daily", hour, orders(failed)))
+			third := from(second, kind, completed("daily", 2*hour, orders(succeeded)))
+			plant(t, store, tenantID, first, second, third)
+
+			assert.Equal(t, each(end{first, second, third}), idsOf(list(t, store, tenantID, "daily", 30)), kind)
+		}
+	})
+
+	t.Run("a cancelled run is continued like a failed one", func(t *testing.T) {
+		store, tenantID := newStore(t), tenant()
+		cancelled := completed("daily", 0, orders(run.TaskStatusCancelled))
+		cancelled.Status = run.RunStatusCancelled
+		rerun := from(cancelled, run.KindRerun, completed("daily", hour, orders(succeeded)))
+		plant(t, store, tenantID, cancelled, rerun)
+
+		assert.Equal(t, each(end{cancelled, rerun}), idsOf(list(t, store, tenantID, "daily", 30)))
+	})
+
+	t.Run("of two reruns of one failed run, the one that failed is left out", func(t *testing.T) {
+		store, tenantID := newStore(t), tenant()
+		first := completed("daily", 0, orders(failed))
+		unused := from(first, run.KindRerun, completed("daily", hour, orders(failed)))
+		last := from(first, run.KindRerun, completed("daily", 2*hour, orders(succeeded)))
+		plant(t, store, tenantID, first, unused, last)
+
+		assert.Equal(t, each(end{first, last}), idsOf(list(t, store, tenantID, "daily", 30)))
+	})
+
+	t.Run("a run that came from one no longer stored stands alone", func(t *testing.T) {
+		store, tenantID := newStore(t), tenant()
+		rerun := from(completed("daily", 0), run.KindRerun, completed("daily", hour, orders(succeeded)))
+		plant(t, store, tenantID, rerun)
+
+		assert.Equal(t, each(end{rerun}), idsOf(list(t, store, tenantID, "daily", 30)))
+	})
+
+	t.Run("a run in which only a view outside the schedule failed is there, and what continues it is not", func(t *testing.T) {
+		store, tenantID := newStore(t), tenant()
+		first := completed("daily", 0, orders(succeeded), outside(failed))
+		again := from(first, run.KindRerun, completed("daily", hour, orders(succeeded), outside(failed)))
+		// A rebase can execute nodes of the schedule again, and the rerun of it finishes them.
+		rebase := from(again, run.KindRebase, completed("daily", 2*hour, orders(failed), outside(succeeded)))
+		last := from(rebase, run.KindRerun, completed("daily", 3*hour, orders(succeeded), outside(succeeded)))
+		plant(t, store, tenantID, first, again, rebase, last)
+
+		assert.Equal(t, each(end{first}), idsOf(list(t, store, tenantID, "daily", 30)))
+	})
+
+	t.Run("a run with no task that counts is not there", func(t *testing.T) {
+		store, tenantID := newStore(t), tenant()
+		plant(t, store, tenantID, completed("daily", 0), completed("daily", hour, outside(succeeded)))
+
+		assert.Empty(t, list(t, store, tenantID, "daily", 30))
+	})
+
+	t.Run("failed runs take no place in the limit", func(t *testing.T) {
+		store, tenantID := newStore(t), tenant()
+		older := completed("daily", 0, orders(succeeded))
+		failedFirst := completed("daily", hour, orders(failed))
+		rerun := from(failedFirst, run.KindRerun, completed("daily", 2*hour, orders(succeeded)))
+		plant(t, store, tenantID, older, failedFirst, rerun,
+			completed("daily", 3*hour, orders(failed)), completed("daily", 4*hour, orders(failed)), completed("daily", 5*hour, orders(run.TaskStatusSkipped)))
+
+		assert.Equal(t, each(end{failedFirst, rerun}, end{older}), idsOf(list(t, store, tenantID, "daily", 2)))
+		assert.Equal(t, each(end{failedFirst, rerun}), idsOf(list(t, store, tenantID, "daily", 1)))
+	})
+
+	t.Run("each run comes with the moments of the attempts of its tasks", func(t *testing.T) {
 		store, tenantID := newStore(t), tenant()
 		split := model.NodeTelemetry{
 			RuntimeStart: new(1500 * time.Millisecond), WarehouseTime: new(3 * time.Second), RuntimeWork: new(250 * time.Millisecond),
@@ -115,28 +294,58 @@ func RunTimedRunContract(t *testing.T, newStore func(t *testing.T) TimedRunStore
 			First: true, DispatchedAt: at(100), Status: run.AttemptSucceeded, StartedAt: at(2000), FinishedAt: at(5000), EndRecordedAt: at(5200),
 		}
 		refused := stages.Moments{First: true, Status: run.AttemptFailed, EndRecordedAt: at(50)}
-		full := completed("daily", hour,
-			projection.TimedTask{ProjectName: "crm", SchemaName: "sales", TableName: "accounts", NodeType: "dbt-seed", Attempts: []stages.Moments{untold}},
-			projection.TimedTask{ProjectName: "crm", SchemaName: "sales", TableName: "inherited", NodeType: "dbt-model"},
-			projection.TimedTask{ProjectName: "erp", SchemaName: "sales", TableName: "orders", NodeType: "dbt-model", Attempts: []stages.Moments{lost, retried}},
-			projection.TimedTask{ProjectName: "erp", SchemaName: "ledger", TableName: "refused", NodeType: "python-node", Attempts: []stages.Moments{refused}},
+		of := func(t PlantedTask, attempts ...stages.Moments) PlantedTask {
+			t.Attempts = attempts
+			return t
+		}
+		first := completed("daily", 0,
+			of(task("accounts", model.NodeTypeDbtSeed, "", succeeded), untold),
+			of(task("ledger", model.NodeTypePythonNode, "daily", failed), refused),
+			task("never_started", model.NodeTypeDbtModel, "daily", run.TaskStatusSkipped),
 		)
-		full.Kind, full.Status, full.FailureReason = run.KindRebase, run.RunStatusFailed, run.RunFailureStalled
-		empty := completed("daily", 0)
-		empty.Status = run.RunStatusSkipped
+		first.FailureReason = run.RunFailureStalled
 		// The store also holds what an attempt used and where it ran, which the read
 		// leaves out.
 		withUse := retried
 		withUse.Telemetry = new(*retried.Telemetry)
 		withUse.Telemetry.PodName, withUse.Telemetry.Measured.CPUTime = "orders-x7k2m", new(4*time.Second)
-		planted := full
-		planted.Tasks = slices.Clone(full.Tasks)
-		planted.Tasks[2].Attempts = []stages.Moments{lost, withUse}
-		store.PlantRun(t, tenantID, model.OperationRun, planted)
-		store.PlantRun(t, tenantID, model.OperationRun, empty)
+		rebase := from(first, run.KindRebase, completed("daily", hour,
+			task("accounts", model.NodeTypeDbtSeed, "", succeeded),
+			of(task("ledger", model.NodeTypePythonNode, "daily", succeeded), untold),
+			of(task("never_started", model.NodeTypeDbtModel, "daily", succeeded), lost, withUse),
+		))
+		plant(t, store, tenantID, first, rebase)
 
-		assert.Equal(t, []projection.TimedRun{full, empty}, list(t, store, tenantID, "daily", 30))
+		timed := func(table string, nodeType model.NodeType, attempts ...stages.Moments) projection.TimedTask {
+			return projection.TimedTask{ProjectName: "erp", SchemaName: "sales", TableName: table, NodeType: string(nodeType), Attempts: attempts}
+		}
+		assert.Equal(t, []projection.TimedRun{{
+			RunSummary: rebase.RunSummary,
+			Tasks: []projection.TimedTask{
+				timed("accounts", model.NodeTypeDbtSeed),
+				timed("ledger", model.NodeTypePythonNode, untold),
+				timed("never_started", model.NodeTypeDbtModel, lost, retried),
+			},
+			Earlier: []projection.TimedRun{{
+				RunSummary: first.RunSummary,
+				Tasks: []projection.TimedTask{
+					timed("accounts", model.NodeTypeDbtSeed, untold),
+					timed("ledger", model.NodeTypePythonNode, refused),
+					timed("never_started", model.NodeTypeDbtModel),
+				},
+			}},
+		}}, list(t, store, tenantID, "daily", 30))
 	})
+}
+
+// inOneForm is r and its earlier runs with their tasks in the order of their tables and
+// every moment in UTC, so that two that hold the same are equal.
+func inOneForm(r projection.TimedRun) projection.TimedRun {
+	slices.SortFunc(r.Tasks, func(a, b projection.TimedTask) int { return cmp.Compare(a.TableName, b.TableName) })
+	for i := range r.Earlier {
+		r.Earlier[i] = inOneForm(r.Earlier[i])
+	}
+	return timedInUTC(r)
 }
 
 // timedInUTC is r with every moment in UTC, so that two that are the same moment are

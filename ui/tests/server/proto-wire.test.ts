@@ -494,6 +494,19 @@ describe('proto wire: run.proto', () => {
     expect((await answer()).body.medians).toEqual(none);
   });
 
+  it("a node's history reads why each run built the node as the proto declares it", async () => {
+    const m = runMethod('ListNodeTasks');
+    const reason = 'rebuild: dropped by the load of analytics.seed_users';
+    const client = {
+      listNodeTasks: (_req: any, cb: any) =>
+        cb(null, m.responseDeserialize(m.responseSerialize({ tasks: [{ run_id: 'r1', plan_reason: reason }, { run_id: 'r2' }] }))),
+    };
+    const app = express();
+    app.use('/api/nodes', createNodesRouter(client as any, {} as any));
+    const { tasks } = (await request(app).get('/api/nodes/svc/sch/orders/runs')).body;
+    expect(tasks.map((t: any) => t.plan_reason)).toEqual([reason, null]);
+  });
+
   it("the queries route sends and reads an attempt's query list as the proto declares it", async () => {
     // The fake RPC passes its request and its response through the real
     // serializers: rows the warehouse did not report are not on the wire, and a 0 is.
@@ -568,9 +581,14 @@ describe('proto wire: run.proto', () => {
         runs: [
           {
             run: {
-              run_id: 'run-2', schedule_name: 'daily', status: 'succeeded', kind: 'cron', release_id: 'rel-1',
+              run_id: 'run-2', schedule_name: 'daily', status: 'succeeded', kind: 'rerun', release_id: 'rel-1',
               created_at: '2026-12-26T01:00:00.000Z', completed_at: '2026-12-26T01:01:30.000Z',
             },
+            earlier_runs: [{
+              run_id: 'run-0', schedule_name: 'daily', status: 'failed', kind: 'cron', release_id: 'rel-1',
+              created_at: '2026-12-26T00:00:00.000Z', completed_at: '2026-12-26T00:00:20.000Z',
+            }],
+            length_milliseconds: 3_000_000_000,
             node_time: {
               whole_milliseconds: 130_000,
               continuo: { milliseconds: 2_000 },
@@ -606,8 +624,13 @@ describe('proto wire: run.proto', () => {
       expect(res.body).toEqual({
         runs: [
           {
-            run_id: 'run-2', schedule_name: 'daily', kind: 'cron', status: 'succeeded', failure_reason: null, release_id: 'rel-1',
+            run_id: 'run-2', schedule_name: 'daily', kind: 'rerun', status: 'succeeded', failure_reason: null, release_id: 'rel-1',
             created_at: '2026-12-26T01:00:00.000Z', completed_at: '2026-12-26T01:01:30.000Z',
+            earlier_runs: [{
+              run_id: 'run-0', schedule_name: 'daily', kind: 'cron', status: 'failed', failure_reason: null, release_id: 'rel-1',
+              created_at: '2026-12-26T00:00:00.000Z', completed_at: '2026-12-26T00:00:20.000Z',
+            }],
+            length_milliseconds: 3_000_000_000,
             node_time: {
               whole_milliseconds: 130_000,
               continuo: { milliseconds: 2_000, unknown: false },
@@ -622,6 +645,8 @@ describe('proto wire: run.proto', () => {
           {
             run_id: 'run-1', schedule_name: 'daily', kind: 'manual', status: 'failed', failure_reason: 'empty_selection', release_id: null,
             created_at: '2026-12-25T01:00:00.000Z', completed_at: '2026-12-25T01:00:01.000Z',
+            // A run-controller that does not know these two fields sends neither.
+            earlier_runs: [], length_milliseconds: null,
             node_time: null,
           },
         ],

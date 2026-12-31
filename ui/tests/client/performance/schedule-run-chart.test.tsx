@@ -26,11 +26,11 @@ describe('ScheduleRunChart', () => {
       ['stage-part stage-part--runtime', '40000'], ['stage-part stage-part--warehouse', '60000'],
     ]);
     expect(barOf(newer)).toHaveAccessibleName(
-      `${atText(26)}: succeeded, node time 2m 10.000s, run length 1m 5.000s; `
+      `${atText(26)}: Cron run, node time 2m 10.000s, run length 1m 5.000s; `
       + 'continuo 5.000s; Kubernetes 25.000s; runtime 40.000s; warehouse 1m 0.000s',
     );
     expect(barOf(older)).toHaveAccessibleName(
-      `${atText(25)}: succeeded, node time 1m 5.000s + unknown, run length 4m 20.000s; `
+      `${atText(25)}: Cron run, node time 1m 5.000s + unknown, run length 4m 20.000s; `
       + 'continuo 2.000s + unknown; Kubernetes 13.000s; runtime (no breakdown) 50.000s; warehouse no breakdown; '
       + 'a stage of unknown length',
     );
@@ -38,10 +38,10 @@ describe('ScheduleRunChart', () => {
 
   it('shows the numbers of the newest run, and of the run the pointer or the keyboard is on', () => {
     const { container } = render(<ScheduleRunChart runs={[
-      timedRun(26, 65_000), timedRun(25, 260_000, { status: 'failed', kind: 'rerun', node_time: NODE_TIME_NO_BREAKDOWN }),
+      timedRun(26, 65_000), timedRun(25, 260_000, { kind: 'manual', node_time: NODE_TIME_NO_BREAKDOWN }),
     ]} />);
-    const newest = `${atText(26)} · Cron run · succeeded · node time 2m 10.000s · run length 1m 5.000s`;
-    const older = `${atText(25)} · Rerun · failed · node time 1m 5.000s + unknown · run length 4m 20.000s`;
+    const newest = `${atText(26)} · Cron run · node time 2m 10.000s · run length 1m 5.000s`;
+    const older = `${atText(25)} · Manual run · node time 1m 5.000s + unknown · run length 4m 20.000s`;
     expect(words(container)).toBe(newest);
     expect(parts(container)).toEqual(['continuo 5.000s', 'Kubernetes 25.000s', 'runtime 40.000s', 'warehouse 1m 0.000s']);
 
@@ -82,23 +82,46 @@ describe('ScheduleRunChart', () => {
     expect(words(container)).toContain(atText(24));
   });
 
-  it('has the length and the status of a run in which no node started, and no bar', () => {
+  it('names the first run of a bar, and how many reruns and rebases took the schedule to its end after it', () => {
     const { container } = render(<ScheduleRunChart runs={[
-      timedRun(26, 2_000, { status: 'failed', node_time: null }), timedRun(25, 65_000),
+      timedRun(26, 60_000, { kind: 'rebase', earlier_runs: [timedRun(25, 30_000, { status: 'failed' })], length_milliseconds: 90_000 }),
+      timedRun(24, 180_000, {
+        kind: 'rerun', length_milliseconds: 360_000,
+        earlier_runs: [timedRun(22, 60_000, { status: 'failed' }), timedRun(23, 120_000, { status: 'failed', kind: 'rerun' })],
+      }),
     ]} />);
-    const empty = places()[1];
-    expect(barOf(empty)).toBeNull();
-    expect(lengthOf(empty)).not.toBeNull();
-    expect(empty.querySelector('.rp-dot')).toHaveClass('rp-failed');
-    expect(empty).toHaveTextContent(`${atText(26)}: failed, no node started, run length 2.000s`);
-    fireEvent.pointerEnter(empty);
-    expect(words(container)).toBe(`${atText(26)} · Cron run · failed · no node started · run length 2.000s`);
+    const [two, one] = places();
+    expect(words(container)).toBe(`${atText(25)} · Cron run · 1 rebase · node time 2m 10.000s · run length 1m 30.000s`);
+    fireEvent.pointerEnter(two);
+    expect(words(container)).toBe(`${atText(22)} · Cron run · 2 reruns · node time 2m 10.000s · run length 6m 0.000s`);
+    expect(barOf(two)!.getAttribute('aria-label')).toContain(
+      `${atText(22)}: Cron run, 2 reruns, node time 2m 10.000s, run length 6m 0.000s; `,
+    );
+    expect([lengthOf(two)!.style.bottom, lengthOf(one)!.style.bottom]).toEqual(['100%', '25%']);
+    const dayOf = (day: number) => new Date(createdOn(day)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    expect(places().map(place => place.querySelector('.run-chart__when')!.textContent)).toEqual([dayOf(22), dayOf(25)]);
+  });
+
+  it('counts the reruns and the rebases of a bar apart', () => {
+    const { container } = render(<ScheduleRunChart runs={[timedRun(26, 60_000, {
+      kind: 'rerun', length_milliseconds: 90_000,
+      earlier_runs: [timedRun(23, 1_000, { kind: 'manual' }), timedRun(24, 1_000, { kind: 'rerun' }), timedRun(25, 1_000, { kind: 'rebase' })],
+    })]} />);
+    expect(words(container)).toContain(' · Manual run · 2 reruns · 1 rebase · node time ');
+  });
+
+  it('has no dot under a bar: every bar is of a schedule that got to its end', () => {
+    const { container } = render(<ScheduleRunChart runs={[timedRun(26, 65_000)]} />);
+    expect(container.querySelector('.rp-dot')).toBeNull();
   });
 
   it('draws runs of which none started a node', () => {
-    const { container } = render(<ScheduleRunChart runs={[timedRun(26, 2_000, { status: 'failed', node_time: null })]} />);
-    expect(words(container)).toBe(`${atText(26)} · Cron run · failed · no node started · run length 2.000s`);
-    expect(lengthOf(places()[0])!.style.bottom).toBe('100%');
+    const { container } = render(<ScheduleRunChart runs={[timedRun(26, 2_000, { kind: 'rerun', node_time: null })]} />);
+    const empty = places()[0];
+    expect(barOf(empty)).toBeNull();
+    expect(lengthOf(empty)!.style.bottom).toBe('100%');
+    expect(empty).toHaveTextContent(`${atText(26)}: Rerun, no node started, run length 2.000s`);
+    expect(words(container)).toBe(`${atText(26)} · Rerun · no node started · run length 2.000s`);
   });
 
   it('marks no run as slower: one that took ten times as long is drawn as any other', () => {
