@@ -32,15 +32,6 @@ queryable. The missing piece is using that to flag a node whose run time is
 getting worse and to point at the change that caused it. A "maintenance" agent harness 
 with the right skills propose a solution the data team will have to edit or merge.
 
-### Standardize every node on the Open Data Contract Standard (ODCS)
-
-Every node — dbt models, Python nodes, and seeds — will
-carry a data contract in the Open Data Contract Standard (ODCS) format: schema,
-data-quality expectations, and ownership expressed the same way regardless of
-runtime. One contract format across the whole graph replaces the per-runtime
-metadata we derive today and gives the control plane and the remediation agents
-a single, portable contract to enforce and reason about.
-
 ### Data-quality gate in the release check
 
 Today a candidate release is gated by compilation, manifest parsing, and schema
@@ -54,8 +45,9 @@ data.
 ### One control plane for streaming and batch
 
 A single view, with contract enforcement and topology, for the streaming and
-batch nodes continuo runs. A streaming node carries the same ODCS contract as a
-dbt or Python node and is enforced the same way.
+batch nodes continuo runs. A streaming node carries the same
+[data contract](contracts.md) as a dbt or Python node, in the Open Data Contract
+Standard (ODCS) format, and is enforced the same way.
 
 Generating contracts from backend database and event schemas, and showing a
 software engineer the downstream impact on their pull request, is not part of
