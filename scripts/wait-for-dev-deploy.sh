@@ -36,7 +36,9 @@
 # the 30 runs of continuo's own deploy workflow for main created last, newest
 # first, down to the first whose commit does not include the commit waited for:
 # main only moves forward, so no run before that one includes it either. It
-# reads the jobs of each run that has not ended, that failed or that was
+# leaves out a run started with force_publish, which publishes images and never
+# deploys: deploy.yml's run-name gives it the title "publish images, no deploy".
+# It reads the jobs of each run that has not ended, that failed or that was
 # cancelled. A run with a failed job starts no deploy, since its deploy job
 # needs every image job to succeed, so it has failed while its other jobs still
 # run.
@@ -248,16 +250,17 @@ failed_jobs() {
 }
 
 # read_workflow: reads the runs of continuo's own deploy workflow whose commit
-# includes SHA, newest first. It sets publishing to "<commit> <status> <url>" of
-# the newest that has neither ended nor failed, and broken to "<commit> <url>
-# <what failed>" of the newest that failed or has a failed job.
+# includes SHA, newest first, without those that only publish images. It sets
+# publishing to "<commit> <status> <url>" of the newest that has neither ended
+# nor failed, and broken to "<commit> <url> <what failed>" of the newest that
+# failed or has a failed job.
 read_workflow() {
   local id commit status conclusion url failure
   publishing=""
   broken=""
   call "$work/own" run list --workflow deploy.yml --branch main --limit 30 \
-    --json databaseId,number,headSha,status,conclusion,url \
-    --jq 'sort_by(-.number)[] | "\(.databaseId) \(.headSha) \(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'
+    --json databaseId,number,headSha,status,conclusion,displayTitle,url \
+    --jq 'sort_by(-.number)[] | select(.displayTitle != "publish images, no deploy") | "\(.databaseId) \(.headSha) \(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'
   while read -r id commit status conclusion url <&5; do
     includes "$commit" || break
     failure=""

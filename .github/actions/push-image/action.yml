@@ -23,6 +23,11 @@ inputs:
     description: The name of the image's build cache.
     required: true
 
+outputs:
+  digest:
+    description: The digest of the image it pushed, sha256:...
+    value: ${{ steps.push.outputs.digest }}
+
 runs:
   using: composite
   steps:
@@ -44,6 +49,7 @@ runs:
           }
 
     - name: Build and push
+      id: push
       shell: bash
       env:
         ACTIONS_CACHE_SERVICE_V2: ${{ steps.cache.outputs.ACTIONS_CACHE_SERVICE_V2 }}

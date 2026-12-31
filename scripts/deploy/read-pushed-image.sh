@@ -11,11 +11,12 @@
 #     The image has a variant for each platform of image-platforms.sh.
 #   read-pushed-image.sh pull <image> <platform>
 #     Pulls that variant into the image store.
-#   read-pushed-image.sh whole <image> <other tag of the same push>
+#   read-pushed-image.sh whole <image> <digest>
 #     For a tag that moves from push to push, such as continuo-base:v1: the tag
-#     names what <other tag>, which no earlier push had, names; the image has
-#     every platform; and every layer of each can be pulled. A later job can
-#     then build on the tag without getting an earlier push.
+#     names the push of that <digest> (sha256:...); the image has every platform;
+#     and every layer of each can be pulled. A later job can then build on the
+#     tag. Only the digest tells one push from another: when a run is started
+#     again, each of its tags can still name the image of its first try.
 #
 # It needs docker with buildx, and jq. Exit code 2 is a usage error.
 set -uo pipefail
@@ -23,7 +24,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/registry-errors.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/image-platforms.sh"
 
 usage() {
-  echo "usage: read-pushed-image.sh platforms <image> | pull <image> <platform> | whole <image> <other tag of the same push>" >&2
+  echo "usage: read-pushed-image.sh platforms <image> | pull <image> <platform> | whole <image> <digest>" >&2
   exit 2
 }
 
@@ -72,11 +73,13 @@ case "${1:-}:$#" in
   pull:3)
     pull "$2" "$3" || exit 1 ;;
   whole:3)
-    pushed="$(registry_retry read-back "$3" index "$3")" || exit 1
+    [[ "$3" =~ ^sha256:[0-9a-f]{64}$ ]] || usage
+    push="${2%:*}@$3"
+    pushed="$(registry_retry read-back "$push" index "$push")" || exit 1
     found="$(registry_retry read-back "$2" index_of_push "$2" "$pushed")" || exit 1
     require_platforms "$2" "$found" || exit 1
     for platform in "${IMAGE_PLATFORMS[@]}"; do
-      pull "$2" "$platform" || exit 1
+      pull "$push" "$platform" || exit 1
     done ;;
   *) usage ;;
 esac

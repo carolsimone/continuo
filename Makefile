@@ -657,7 +657,8 @@ test-topology:
 # a skipped deploy deciding; failed image jobs of the commit, named, which end
 # the wait while other jobs still run, but not while the deploy workflow of a
 # later commit can still start a deploy; a cancelled deploy workflow, which
-# ends the wait only when an image job had failed before; a cancelled deploy,
+# ends the wait only when an image job had failed before; a run that only
+# publishes images, which decides nothing; a cancelled deploy,
 # which waits and names it; a run whose title names no full sha, left out; a deployed sha GitHub does not
 # know, which includes nothing; a run with no start time, which starts when
 # it was created; an earlier successful attempt of a re-run run, counted at
@@ -712,7 +713,7 @@ test-topology:
 # up to a limit, and any other failure is not.
 # The scripts deploy.yml publishes an image with, each against a stub docker:
 # deploy/push-image_test.sh (the whole build command: tags, both platforms,
-# build arguments, build cache and provenance) and
+# build arguments, build cache and provenance; and the digest it gives) and
 # deploy/read-pushed-image_test.sh (the reads of an image just pushed: one
 # found at once, at the third try and never, one that lacks a platform, and a
 # tag that still names an earlier push).

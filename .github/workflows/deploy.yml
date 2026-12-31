@@ -1,5 +1,10 @@
 name: deploy
 
+# A run that only publishes images says so in its title:
+# scripts/wait-for-dev-deploy.sh leaves it out, since it never deploys. GitHub
+# gives any other run its own title, such as the commit's.
+run-name: ${{ inputs.force_publish && 'publish images, no deploy' || '' }}
+
 on:
   push:
     branches:
@@ -260,6 +265,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push continuo-base
+        id: push
         uses: ./.github/actions/push-image
         with:
           context: .
@@ -279,7 +285,8 @@ jobs:
         # image just pushed and every layer of both platforms can be pulled.
         env:
           BASE_IMAGE: ghcr.io/${{ github.repository_owner }}/continuo-base
-        run: bash scripts/deploy/read-pushed-image.sh whole "${BASE_IMAGE}:v1" "${BASE_IMAGE}:${GITHUB_SHA}"
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: bash scripts/deploy/read-pushed-image.sh whole "${BASE_IMAGE}:v1" "${DIGEST}"
 
   build-publish:
     # force_publish backfills :<git-sha> images on a manual dispatch even

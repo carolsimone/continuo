@@ -107,43 +107,44 @@ scenario; answers "$AMD" denied
 read_image pull "$IMAGE" linux/amd64
 assert "pull: a pull the registry denies fails at once" '[ "$rc" -ne 0 ] && [ "$(calls "$AMD")" = 1 ]'
 
-BASE=r.example/acme/continuo-base:v1; PUSHED=r.example/acme/continuo-base:abc123
-# base V1 PUSHED: the answers for the two tags, each a list of words, with both
-# platforms there to pull.
+BASE=r.example/acme/continuo-base:v1
+DIGEST="sha256:$(printf 'a%.0s' {1..64})"; PUSHED="r.example/acme/continuo-base@${DIGEST}"
+# base V1 PUSHED: the answers for the tag and for the digest of the push, each a
+# list of words, with both platforms of the push there to pull.
 base(){
   scenario
   # shellcheck disable=SC2086 # each argument is a list of answers
   { answers "inspect $BASE" $1; answers "inspect $PUSHED" $2; }
-  answers "pull $BASE linux/amd64" ok; answers "pull $BASE linux/arm64" ok
+  answers "pull $PUSHED linux/amd64" ok; answers "pull $PUSHED linux/arm64" ok
 }
 
 base both both
-read_image whole "$BASE" "$PUSHED"
+read_image whole "$BASE" "$DIGEST"
 assert "whole: a tag that names the push, with both platforms, passes" '[ "$rc" -eq 0 ]'
-assert "whole: it pulls each platform under the tag" '[ "$(calls "pull $BASE linux/amd64")" = 1 ] && [ "$(calls "pull $BASE linux/arm64")" = 1 ]'
+assert "whole: it pulls each platform of the push by its digest" '[ "$(calls "pull $PUSHED linux/amd64")" = 1 ] && [ "$(calls "pull $PUSHED linux/arm64")" = 1 ]'
 
 base "missing old both" "missing both"
-read_image whole "$BASE" "$PUSHED"
+read_image whole "$BASE" "$DIGEST"
 assert "whole: it waits while the tag is not found or still names an earlier push" '[ "$rc" -eq 0 ] && [ "$(calls "inspect $BASE")" = 3 ] && grep -q "earlier push" "$tmp/out"'
 
 base old both
-read_image whole "$BASE" "$PUSHED"
+read_image whole "$BASE" "$DIGEST"
 assert "whole: a tag that never names the push fails after the last try, and nothing is pulled" '[ "$rc" -ne 0 ] && [ "$(calls "inspect $BASE")" = 3 ] && ! grep -q "^pull" "$tmp/stub/log"'
 
 base half half
-read_image whole "$BASE" "$PUSHED"
+read_image whole "$BASE" "$DIGEST"
 assert "whole: an image that lacks a platform fails at once" '[ "$rc" -ne 0 ] && [ "$(calls "inspect $BASE")" = 1 ] && grep -q "is missing linux/arm64" "$tmp/out"'
 
-base both both; answers "pull $BASE linux/arm64" lag lag ok
-read_image whole "$BASE" "$PUSHED"
-assert "whole: a layer that is not found yet is asked for again" '[ "$rc" -eq 0 ] && [ "$(calls "pull $BASE linux/arm64")" = 3 ]'
+base both both; answers "pull $PUSHED linux/arm64" lag noblob ok
+read_image whole "$BASE" "$DIGEST"
+assert "whole: a layer that is not found yet is asked for again" '[ "$rc" -eq 0 ] && [ "$(calls "pull $PUSHED linux/arm64")" = 3 ]'
 
-base both both; answers "pull $BASE linux/arm64" lag
-read_image whole "$BASE" "$PUSHED"
-assert "whole: a layer that is never found fails" '[ "$rc" -ne 0 ] && [ "$(calls "pull $BASE linux/arm64")" = 3 ]'
+base both both; answers "pull $PUSHED linux/arm64" lag
+read_image whole "$BASE" "$DIGEST"
+assert "whole: a layer that is never found fails" '[ "$rc" -ne 0 ] && [ "$(calls "pull $PUSHED linux/arm64")" = 3 ]'
 
 scenario
-for args in "" "platforms" "platforms $IMAGE extra" "pull $IMAGE" "whole $BASE" "other $IMAGE"; do
+for args in "" "platforms" "platforms $IMAGE extra" "pull $IMAGE" "whole $BASE" "whole $BASE sha256:" "whole $BASE $IMAGE" "other $IMAGE"; do
   # shellcheck disable=SC2086 # each case splits into its arguments
   read_image $args
   assert "'${args}' is a usage error" '[ "$rc" -eq 2 ] && grep -q "usage" "$tmp/out" && [ ! -s "$tmp/stub/log" ]'

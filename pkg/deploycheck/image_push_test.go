@@ -125,8 +125,13 @@ func TestDeployReadsAPushedImageUntilTheRegistryFindsIt(t *testing.T) {
 	base := wf.Jobs["build-base"].Steps
 	push := slices.IndexFunc(base, func(s ciStep) bool { return s.Uses == pushImageAction })
 	wait, waitStep := stepNamed(t, base, "Wait until every job can build on the pushed continuo-base")
-	if want := readScript + ` whole "${BASE_IMAGE}:v1" "${BASE_IMAGE}:${GITHUB_SHA}"`; !strings.Contains(waitStep.Run, want) {
+	if want := readScript + ` whole "${BASE_IMAGE}:v1" "${DIGEST}"`; !strings.Contains(waitStep.Run, want) {
 		t.Errorf("build-base waits with %q, want %q", waitStep.Run, want)
+	}
+	if push >= 0 {
+		if got, want := waitStep.Env["DIGEST"], "${{ steps."+base[push].ID+".outputs.digest }}"; base[push].ID == "" || got != want {
+			t.Errorf("build-base waits for the digest %q, want %q, the push's own: on a re-run the tag of the commit can still name the first try's image", got, want)
+		}
 	}
 	if push < 0 || wait != len(base)-1 || push > wait {
 		t.Errorf("build-base pushes at step %d and waits at step %d of %d, want the wait last, after the push: build-publish starts when the job ends", push, wait, len(base))
@@ -151,5 +156,25 @@ func TestDeployReadsAPushedImageUntilTheRegistryFindsIt(t *testing.T) {
 		if strings.Contains(s.Run, "imagetools inspect "+image) {
 			t.Errorf("step %q reads the pushed image itself, want it to use %s", s.Name, readScript)
 		}
+	}
+}
+
+// A run of deploy.yml started with force_publish publishes images and never
+// deploys. The wait for dev knows it by its title alone, since GitHub's list of
+// runs does not tell a run's inputs, so the workflow and the script name the
+// same title.
+func TestAPublishOnlyRunHasTheTitleTheWaitForDevLeavesOut(t *testing.T) {
+	const title = "publish images, no deploy"
+	var wf struct {
+		RunName string `yaml:"run-name"`
+	}
+	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "workflows", "deploy.yml")), &wf); err != nil {
+		t.Fatalf("parse deploy.yml: %v", err)
+	}
+	if want := "${{ inputs.force_publish && '" + title + "' || '' }}"; wf.RunName != want {
+		t.Errorf("deploy.yml's run-name is %q, want %q", wf.RunName, want)
+	}
+	if script := readRepoFile(t, "scripts", "wait-for-dev-deploy.sh"); !strings.Contains(script, `select(.displayTitle != "`+title+`")`) {
+		t.Errorf("scripts/wait-for-dev-deploy.sh does not leave out the runs titled %q", title)
 	}
 }

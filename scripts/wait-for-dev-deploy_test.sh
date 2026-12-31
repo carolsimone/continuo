@@ -130,11 +130,11 @@ run(){
 }
 # own ANSWER...: one answer per poll of the runs of continuo's deploy workflow.
 own(){ printf '%s\n' "$@" > "$tmp/stub/own"; }
-# own_run NUMBER COMMIT STATUS [CONCLUSION]: one run of continuo's deploy
-# workflow, as gh run list prints it.
+# own_run NUMBER COMMIT STATUS [CONCLUSION [TITLE]]: one run of continuo's deploy
+# workflow, as gh run list prints it. TITLE is the commit's title when left out.
 own_run(){
-  printf '{"databaseId":%s,"number":%s,"headSha":"%s","status":"%s","conclusion":"%s","url":"https://y/runs/%s"}' \
-    "$1" "$1" "$2" "$3" "${4:-}" "$1"
+  printf '{"databaseId":%s,"number":%s,"headSha":"%s","status":"%s","conclusion":"%s","displayTitle":"%s","url":"https://y/runs/%s"}' \
+    "$1" "$1" "$2" "$3" "${4:-}" "${5:-fix: a change}" "$1"
 }
 # jobs NUMBER NAME=CONCLUSION...: one answer to the call for the jobs of run
 # NUMBER of continuo's deploy workflow; an empty conclusion is a job not ended.
@@ -401,6 +401,19 @@ own "[$(own_run 11 "$B" completed failure)]"
 jobs 11 "$UI=success" deploy=failure
 wait_for "$B"
 assert "a deploy cancelled for good ends the wait once its deploy workflow has failed" "[ $rc -eq 1 ] && grep -q '^failed: the deploy workflow of $B failed in deploy ' \"$tmp/out\""
+
+PUBLISH_ONLY='publish images, no deploy'
+scenario
+own "[$(own_run 12 "$C" completed failure "$PUBLISH_ONLY"), $(own_run 11 "$B" completed success)]"
+jobs 12 "$UI=failure"
+wait_for "$B" 0
+assert "a failed run that only publishes images ends nothing" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running' \"$tmp/out\""
+
+scenario
+own "[$(own_run 12 "$C" in_progress "" "$PUBLISH_ONLY"), $(own_run 11 "$B" completed failure)]"
+jobs 11 "$UI=failure"
+wait_for "$B"
+assert "a running one that only publishes images hides no failure" "[ $rc -eq 1 ] && [ \"\$(polls)\" -eq 1 ] && grep -q '^failed: the deploy workflow of $B failed in build-publish (ui) ' \"$tmp/out\""
 
 scenario
 own "[$(own_run 12 "$B" completed success), $(own_run 11 "$A" completed failure)]"

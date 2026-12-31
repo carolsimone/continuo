@@ -24,10 +24,11 @@
 #     the registry closed mid-request (an error that ends in ": EOF"), a
 #     timeout or a 5xx status line (such as "503 Service Unavailable"), which
 #     a later try can get past.
-#   - missing: the registry does not find <image> by its name: "manifest
-#     unknown", containerd's "failed to resolve reference ...: not found" or
-#     buildx's "<image>: not found". An image that was pushed a moment ago
-#     will be found later; one that has expired will not.
+#   - missing: the registry does not find <image> by its name: an error that
+#     ends in "<image>: not found", or docker's "manifest unknown" for a pull,
+#     which can leave out the name. A build says "manifest unknown" of any image
+#     it uses, so there it is no such error. An image that was pushed a moment
+#     ago will be found later; one that has expired will not.
 #   - other: any other error, such as a denied pull, a build step that fails or
 #     another image that is not found.
 registry_error_kind() {
@@ -42,7 +43,7 @@ registry_error_kind() {
   elif grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded|: (unexpected )?EOF$' <<<"$msg" ||
     grep -qE '(^|[^0-9])5[0-9]{2} [A-Z][a-z]' <<<"$msg"; then
     echo transient
-  elif grep -qiE 'manifest unknown|failed to resolve reference.*: not found|: : not found$' <<<"$msg"; then
+  elif grep -qiE '^(Error response from daemon: )?(manifest for +not found: )?manifest unknown|: : not found$' <<<"$msg"; then
     echo missing
   else
     echo other
