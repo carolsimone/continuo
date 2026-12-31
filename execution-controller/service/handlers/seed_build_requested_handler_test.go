@@ -129,8 +129,8 @@ func TestSeedBuildRequestedHandler_MsgProcIDNilAllowed(t *testing.T) {
 }
 
 // TestSeedBuildRequestedHandler_ThreadsSourceOverlayURI verifies the handler
-// puts a fix's source overlay on every enqueued seed-build
-// task, which is what carries it onto the seed Job's pod spec.
+// puts a fix's source overlay on the seed-build task of every seed of the
+// project it fixes, which is what carries it onto the seed Job's pod spec.
 func TestSeedBuildRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
@@ -144,9 +144,9 @@ func TestSeedBuildRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 			{NodeID: "seed.shop.country_codes", ProjectName: "shop", SchemaName: "public",
 				TableName: "country_codes", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1", ChangedByFix: true},
 			{NodeID: "seed.shop.currencies", ProjectName: "shop", SchemaName: "public",
-				TableName: "currencies", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1", ChangedByFix: true},
-			// A seed of another project that production lacks: the fix did not
-			// change it, so its Job runs no fix's code.
+				TableName: "currencies", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1"},
+			// A seed of another project that production lacks: its Job runs no
+			// fix's code.
 			{NodeID: "seed.finance.rates", ProjectName: "finance", SchemaName: "finance",
 				TableName: "rates", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-fin"},
 		},
@@ -158,12 +158,12 @@ func TestSeedBuildRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{})
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 3)
-	for _, dep := range depl.added[:2] {
-		assert.Equal(t, evt.SourceOverlayURI, dep.ValidationCommand().SourceOverlayURI, "a seed the fix changed loads the fix's file")
-		assert.True(t, dep.ValidationCommand().ChangedByFix)
+	for i, dep := range depl.added[:2] {
+		assert.Equal(t, evt.SourceOverlayURI, dep.ValidationCommand().SourceOverlayURI, "dbt loads the fixed project to build its seeds")
+		assert.Equal(t, i == 0, dep.ValidationCommand().ChangedByFix)
 	}
 	other := depl.added[2].ValidationCommand()
-	assert.Empty(t, other.SourceOverlayURI, "a seed the fix did not change gets no overlay")
+	assert.Empty(t, other.SourceOverlayURI, "a seed of another project gets no overlay")
 	assert.False(t, other.ChangedByFix)
 }
 

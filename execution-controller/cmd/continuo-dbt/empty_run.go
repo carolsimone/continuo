@@ -35,6 +35,27 @@ func (r emptyRun) hooksAndGrantsOff() string {
 `
 }
 
+// createSchemaMacro is the name of the macro dbt creates a schema with.
+const createSchemaMacro = "create_schema"
+
+// onlyTheCandidateSchema is the macro the empty run adds to a project that has
+// no create_schema of its own. dbt creates the schema of each node it selects
+// before it renders one, so before withSQL can stop a node the project puts
+// elsewhere: this one creates the candidate schema alone. For another schema it
+// runs a statement that does nothing, since dbt commits after the macro.
+func (r emptyRun) onlyTheCandidateSchema() string {
+	return `{% macro ` + createSchemaMacro + `(relation) %}{% if not relation.schema or ` + r.inCandidateSchema("relation") + ` %}` +
+		`{{ return(adapter.dispatch("` + createSchemaMacro + `", "dbt")(relation)) }}{% endif %}{% call statement("no_schema") %}select 1{% endcall %}{% endmacro %}
+`
+}
+
+// inCandidateSchema is the Jinja test that relation, a Jinja variable, lies in
+// the candidate schema of the database the project's profile names.
+func (r emptyRun) inCandidateSchema(relation string) string {
+	return "(" + relation + ".schema | lower == " + jinjaString(strings.ToLower(r.schema)) +
+		" and (" + relation + ".database or target.database) | lower == target.database | lower)"
+}
+
 const emptyRunFileStem = "continuo_empty_run"
 
 // projectHooks are the settings of a dbt_project.yml whose hooks dbt runs
@@ -157,9 +178,10 @@ func printFailure(node string, reason pkgmodel.FailureReason, message string) {
 // ended is the exit status of the empty run whose dbt, run by command, exited
 // with status: 0 when dbt's run results for project say it built the node, even
 // when dbt failed for a node hooksAndGrantsOff stopped, else status, with a
-// nodeFailure when dbt says why the node failed. It refuses when dbt exited
-// with 0 and its results do not hold the node: the command selected none. A dbt
-// that left no results it can read decides by its status.
+// nodeFailure when dbt says why the node failed. It refuses when dbt ran other
+// SQL than r's for the node, so on another project than the copy, and when dbt
+// exited with 0 and its results do not hold the node: the command selected none.
+// A dbt that left no results it can read decides by its status.
 func (r emptyRun) ended(project string, command []string, status int) (int, error) {
 	results, _, err := loadRunResults(project)
 	if err != nil {
@@ -169,6 +191,11 @@ func (r emptyRun) ended(project string, command []string, status int) (int, erro
 	for _, result := range results {
 		if result.UniqueID != r.node {
 			continue
+		}
+		if result.CompiledCode != "" && strings.TrimSpace(result.CompiledCode) != strings.TrimSpace(r.sql) {
+			return 0, refusal{emptyRunRefused, "the project's command ran dbt on another project than the copy continuo made" +
+				" for the release check, so " + r.node + " was built with its rows and its hooks; the command must run dbt in the" +
+				" directory it starts in, or name a relative --project-dir (" + strings.Join(command, " ") + ")"}
 		}
 		switch {
 		case result.Status == "success":
@@ -204,9 +231,10 @@ func (r emptyRun) packageFolder(project string, packages []dbtPackage) (string, 
 		r.packageName + ", which declares " + r.node}
 }
 
-// turnMacrosOff adds hooksAndGrantsOff to project. dbt looks a macro up in the
+// turnMacrosOff adds hooksAndGrantsOff to project, and onlyTheCandidateSchema
+// unless project has a create_schema macro itself. dbt looks a macro up in the
 // node's own package, then in the project, so it refuses when either defines
-// one of the two itself.
+// one of the first two itself.
 func (r emptyRun) turnMacrosOff(project, folder, projectCopy string) error {
 	paths, err := checkedMacroPaths(project, projectCopy)
 	if err != nil {
@@ -228,7 +256,15 @@ func (r emptyRun) turnMacrosOff(project, folder, projectCopy string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: a macro path dbt reads, made as a shell's mkdir makes it
 		return err
 	}
-	return writeMacro(dir, emptyRunFileStem, r.hooksAndGrantsOff())
+	macros := r.hooksAndGrantsOff()
+	_, own, err := firstDefined(project, paths, r.onlyTheCandidateSchema())
+	if err != nil {
+		return err
+	}
+	if own == nil {
+		macros += r.onlyTheCandidateSchema()
+	}
+	return writeMacro(dir, emptyRunFileStem, macros)
 }
 
 // refuseOwnMacros refuses when a file below paths of folder, the folder of
@@ -352,7 +388,7 @@ func (r emptyRun) rewriteNode(folder, file string) (string, error) {
 		// dbt runs a microbatch model that has no table yet once per batch from
 		// its begin date to now; from the present hour on that is one batch.
 		begin := time.Now().UTC().Truncate(time.Hour).Format("2006-01-02T15:04:05")
-		return file, replaceFile(file, r.withSQL(text, "begin", begin))
+		return file, replaceFile(file, r.withSQL(text, "begin="+jinjaString(begin)+", database=target.database"))
 	}
 	if ext := path.Ext(r.file); ext == ".yml" || ext == ".yaml" {
 		return r.rewriteYAMLSnapshot(folder, file)
@@ -368,28 +404,40 @@ func (r emptyRun) noSuchSnapshot() error {
 	return unloadable{"the file " + r.file + " of the image's dbt project holds no snapshot named " + r.name}
 }
 
-// snapshotWithSQL is withSQL for a snapshot. Its own target_schema, where a
-// project may name one, is the schema dbt builds a snapshot in, whatever
-// generate_schema_name says.
+// snapshotWithSQL is withSQL for a snapshot. Its own target_schema and
+// target_database, where a project may name them, are where dbt builds a
+// snapshot, whatever generate_schema_name and generate_database_name say.
 func (r emptyRun) snapshotWithSQL(text string) string {
-	return r.withSQL(text, "target_schema", r.schema)
+	return r.withSQL(text, "target_schema="+jinjaString(r.schema)+", target_database=target.database")
 }
 
 // withSQL is the text of a node that runs r's SQL. dbt renders a node's text
 // twice: while it parses the project, for its settings and for what it reads,
-// which text still gives it, with the one setting name set to value last; and
-// when it runs the node, for the SQL, which is then r's alone, so nothing in
-// text queries the warehouse. Before that SQL it stops dbt when the project
-// puts the node in another schema than the candidate schema.
-func (r emptyRun) withSQL(text, name, value string) string {
-	candidate := jinjaString(strings.ToLower(r.schema))
-	return "{% if not execute %}" + text + "\n{{ config(" + name + "=" + jinjaString(value) + ") }}{% endif %}" +
-		"{% if execute and this.schema | lower != " + candidate + " %}{{ exceptions.raise_compiler_error(" +
-		jinjaString("continuo stopped this release check before it built "+r.node+": the project puts it in the schema ") +
-		" ~ this.schema ~ " + jinjaString(", not in the candidate schema "+r.schema+" DBT_TARGET_SCHEMA names;"+
-		" the project's generate_schema_name macro must use DBT_TARGET_SCHEMA when it is set") + ") }}{% endif %}" +
-		"{{ " + jinjaString(r.sql) + " }}"
+// which text still gives it, with settings, the arguments of a config call, set
+// last; and when it runs the node, for the SQL, which is then r's alone, so
+// nothing in text queries the warehouse. Before that SQL it stops dbt when the
+// project puts the node outside the candidate schema, and has the node's table
+// touch no other one (tableOnItsOwn).
+func (r emptyRun) withSQL(text, settings string) string {
+	return "{% if not execute %}" + text + "\n{{ config(" + settings + ") }}{% else %}" +
+		"{% if not " + r.inCandidateSchema("this") + " %}{{ exceptions.raise_compiler_error(" +
+		jinjaString("continuo stopped this release check before it built "+r.node+": the project puts it in ") +
+		" ~ this.database ~ " + jinjaString(".") + " ~ this.schema ~ " + jinjaString(", not in ") + " ~ target.database ~ " +
+		jinjaString("."+r.schema+", the candidate schema; the project's generate_schema_name macro must use DBT_TARGET_SCHEMA"+
+			" when it is set, and its generate_database_name macro the database the node's settings name") + ") }}{% endif %}" +
+		tableOnItsOwn + "{% endif %}{{ " + jinjaString(r.sql) + " }}"
 }
+
+// tableOnItsOwn is Jinja that takes out of the settings of the node dbt runs
+// what ties its table to another one. A foreign key would need a key the empty
+// copy of an unchanged table has not, or lock production's table. On Trino a
+// property can name the folder or the schema of the table's rows, which is
+// production's. Neither changes a column.
+const tableOnItsOwn = `{% for place in ["location", "external_location", "storage_schema"] %}` +
+	`{% do (config.get("properties") or {}).pop(place, none) %}{% endfor %}` +
+	`{% for constrained in [config.model] + (config.model.columns.values() | list) %}` +
+	`{% for key in (constrained.constraints or []) | selectattr("type", "equalto", "foreign_key") | list %}` +
+	`{% do constrained.constraints.remove(key) %}{% endfor %}{% endfor %}`
 
 // jinjaString is text as a Jinja string literal of printable ASCII characters,
 // with no character that could end the literal or start or end a Jinja tag.

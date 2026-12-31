@@ -69,9 +69,9 @@ var legKinds = map[model.Mode]string{
 // source's header through the csv_source role. The Job names the project
 // whose roles every container runs with (legParamsOf): a validation or seed
 // build names the project its node belongs to, whose own login builds the
-// node, and in a fix's release check a compile, a node the fix changed or a
-// seed build of a seed the fix changed names the releasing project, whose
-// verify login runs the fix's code (loginRole). The Job
+// node, and in a fix's release check a Job that runs the fix's code
+// (legParams.runsFixCode) names the releasing project, whose verify login it
+// runs with (loginRole). The Job
 // carries the labels of the leg (app=dbt-job, mode, release-id, node-id,
 // project_name, and schema_name and table_name for a node), its start timeout
 // is the Builder's and its deadline the start timeout plus the leg's timeout;
@@ -146,8 +146,7 @@ type legParams struct {
 	ProjectName string
 	Project     string
 	// Fix is true for a leg of a fix's release check, and ChangedByFix for a
-	// validation node or a seed the fix changed: the containers that run the
-	// fix's code run with the releasing project's verify login.
+	// validation node or a seed the fix changed (runsFixCode).
 	Fix          bool
 	ChangedByFix bool
 	SchemaName   string
@@ -200,8 +199,8 @@ type legParams struct {
 
 	// SourceOverlayURI locates the source-overlay tarball a fix's release
 	// check lays over a staged copy of the team project before dbt runs. Set
-	// only for the compile, the seed builds of the seeds a fix changed and the
-	// empty runs of the models and snapshots it changed.
+	// only for the compile, and the seed builds and the empty runs of the nodes
+	// of the project it fixes.
 	SourceOverlayURI string
 
 	// DependentsCheck is the check a seed-build pod runs against the seed's
@@ -227,8 +226,9 @@ func (p legParams) op() pkg_model.ValidationOp {
 // alone.
 func (p legParams) laysFixCode() bool { return p.SourceOverlayURI != "" }
 
-// runsFixCode reports whether p's Job runs a fix's code: a validation or seed
-// build of a node or seed the fix changed, or a leg that lays the fix's overlay.
+// runsFixCode reports whether p's Job runs a fix's code, so with the releasing
+// project's verify login (loginRole): a validation or seed build of a node or
+// seed the fix changed, or a leg that lays the fix's overlay.
 func (p legParams) runsFixCode() bool { return p.ChangedByFix || p.laysFixCode() }
 
 // readsCandidateParseCache reports whether p's seed build may read the
@@ -564,8 +564,8 @@ func onlyPod(main recipe.Container, scratch ...string) pod {
 
 // seedBuildPod lays out the plan of a seed-build Job: the team image (the
 // release's, by digest when it named one) runs the project's seed-build
-// command with the project's login (its verify login for a seed a fix's
-// release check changed) and DBT_TARGET_SCHEMA=<CandidateSchema>, so the
+// command with the project's login (its verify login when the Job runs a
+// fix's code, legParams.runsFixCode) and DBT_TARGET_SCHEMA=<CandidateSchema>, so the
 // generate_schema_name macro materializes the seed into the candidate schema.
 // ImageTag must be non-empty: the team image must be explicitly versioned.
 //
@@ -586,8 +586,8 @@ func onlyPod(main recipe.Container, scratch ...string) pod {
 // leg's seed check confirms the table holds no row whatever the team's dbt
 // does.
 //
-// When p.SourceOverlayURI is non-empty (a seed a fix's release check
-// changed), the worker stages the fix's overlay, the required input
+// When p.SourceOverlayURI is non-empty (a seed of the project a fix
+// changes, in its release check), the worker stages the fix's overlay, the required input
 // model.OverlayInput, into the shared folder, the "overlay" initContainer
 // (the s3-sidecar image, no storage keys) lays the proposed files out in
 // /shared/overlay and writes the paths the fix removes, when it removes any,
@@ -599,7 +599,7 @@ func onlyPod(main recipe.Container, scratch ...string) pod {
 // target folder of continuo-dbt's copy, at the copy of the directory of the
 // project's partial_parse.msgpack (partialParsePath), and its log folder.
 // When S3_BUCKET is set and the seed reads the candidate parse cache (any
-// seed of a candidate release, a seed a fix changed in a fix's release
+// seed of a candidate release, a seed of the fixed project in a fix's release
 // check: readsCandidateParseCache), the worker stages the release's candidate
 // parse cache, the optional input model.ParseCacheInput, into the image's
 // target folder before the dbt container, and continuo-dbt's copy takes it

@@ -106,7 +106,8 @@ func TestRun_AnEmptyRunKeepsTheModelsTextForParsingAndRunsTheGivenSQL(t *testing
 	assert.True(t, strings.HasPrefix(model, "{% if not execute %}"+text+"\n"), model)
 	assert.True(t, strings.HasSuffix(model,
 		`{{ "select * from (\nselect 1 as id\n) as continuo_no_rows where 1 = 0" }}`), model)
-	assert.Contains(t, model, `{% if execute and this.schema | lower != "_candidate_abc" %}`,
+	assert.Contains(t, model, `{% else %}{% if not (this.schema | lower == "_candidate_abc" and`+
+		` (this.database or target.database) | lower == target.database | lower) %}{{ exceptions.raise_compiler_error(`,
 		"dbt stops before it writes to a schema other than the candidate schema")
 	assert.Equal(t, "select 2 as id", b.inCopy(t, "models/marts/other.sql"))
 	assert.Equal(t, text, readFile(t, filepath.Join(b.project, "models/marts/fct_payments.sql")),
@@ -123,7 +124,7 @@ func TestRun_AnEmptyRunHasAMicrobatchModelBeginNow(t *testing.T) {
 	code, msg, out := b.emptyRun(t, "model.finance.fct_payments", "models/fct_payments.sql")
 
 	require.Equal(t, 0, code, out+msg)
-	begin := regexp.MustCompile(`\n\{\{ config\(begin="([^"]+)"\) \}\}\{% endif %\}`).FindStringSubmatch(b.inCopy(t, "models/fct_payments.sql"))
+	begin := regexp.MustCompile(`\n\{\{ config\(begin="([^"]+)", database=target\.database\) \}\}\{% else %\}`).FindStringSubmatch(b.inCopy(t, "models/fct_payments.sql"))
 	require.NotNil(t, begin)
 	at, err := time.Parse("2006-01-02T15:04:05", begin[1])
 	require.NoError(t, err)
@@ -152,6 +153,37 @@ func TestRun_AnEmptyRunTurnsHooksAndGrantsOff(t *testing.T) {
 	assert.Contains(t, macros, `{% macro run_hooks(hooks, inside_transaction=True) %}{% if model.unique_id != "model.finance.fct_payments" %}`+
 		`{{ exceptions.raise_compiler_error(`, "a node the check did not ask for is stopped before it is built")
 	assert.Contains(t, macros, "{% macro apply_grants(relation, grant_config, should_revoke=True) %}{% endmacro %}")
+}
+
+// dbt creates the schema of each node it selects before it renders one, so the
+// macro it creates one with creates the candidate schema alone. A project that
+// has a create_schema of its own keeps it: dbt loads no project with two.
+func TestRun_AnEmptyRunCreatesNoOtherSchema(t *testing.T) {
+	const macro = `{% macro create_schema(relation) %}{% if not relation.schema or (relation.schema | lower == "_candidate_abc" and`
+	for own, added := range map[string]bool{"": true, "{% macro create_schema(relation) %}create schema x{% endmacro %}": false} {
+		b := newBox(t)
+		writeFiles(t, b.project, map[string]string{"models/fct_payments.sql": "select 1 as id", "macros/own.sql": own})
+
+		code, msg, out := b.emptyRun(t, "model.finance.fct_payments", "models/fct_payments.sql")
+
+		require.Equal(t, 0, code, out+msg)
+		macros := b.inCopy(t, "macros/continuo_empty_run.sql")
+		assert.Contains(t, macros, "{% macro run_hooks(")
+		assert.Equal(t, added, strings.Contains(macros, macro), macros)
+	}
+}
+
+// A command may change to the image's own folder before it runs dbt:
+// DBT_PROJECT_DIR names the copy to it.
+func TestRun_AnEmptyRunNamesTheCopyToDbt(t *testing.T) {
+	b := newBox(t)
+	writeFiles(t, b.project, map[string]string{"dbt/dbt_project.yml": "name: finance\n", "dbt/models/fct_payments.sql": "select 1 as id"})
+
+	code, msg, out := b.run(t, append(b.emptyRunOptions(t, "model.finance.fct_payments", "models/fct_payments.sql"), "--project-dir=dbt"),
+		[]string{"env"}, "DBT_TARGET_SCHEMA=_candidate_abc")
+
+	require.Equal(t, 0, code, out+msg)
+	assert.Contains(t, strings.Split(out, "\n"), "DBT_PROJECT_DIR="+filepath.Join(b.copyOf(), "dbt"))
 }
 
 // A hook a merge key brings in is a hook dbt runs, so an empty list, which
@@ -247,7 +279,7 @@ func TestRun_AnEmptyRunOfASnapshotChangesItsOwnBlock(t *testing.T) {
 	require.True(t, found, got)
 	assert.Equal(t, twoSnapshots[:len(head)], head)
 	assert.True(t, strings.HasPrefix(block, "{% if not execute %}\n  {{ config(target_schema='snapshots', unique_key=\"id\") }}\n"+
-		"  select * from {{ ref('fct_payments') }}\n\n{{ config(target_schema=\"_candidate_abc\") }}{% endif %}"), block)
+		"  select * from {{ ref('fct_payments') }}\n\n{{ config(target_schema=\"_candidate_abc\", target_database=target.database) }}{% else %}"), block)
 	assert.True(t, strings.HasSuffix(block, `where 1 = 0" }}{%- endsnapshot -%}`+"\n"), block)
 }
 
@@ -268,7 +300,7 @@ func TestRun_AnEmptyRunWritesAYAMLSnapshotAsABlock(t *testing.T) {
 		"      config:\n        strategy: check\n        unique_key: id\n", b.inCopy(t, "snaps/crm/snaps.yml"))
 	block := b.inCopy(t, "snaps/crm/payments_snap.sql")
 	assert.True(t, strings.HasPrefix(block, "{% snapshot payments_snap %}{% if not execute %}select * from {{ source('crm', 'payments') }}\n"+
-		"{{ config(target_schema=\"_candidate_abc\") }}{% endif %}"), block)
+		"{{ config(target_schema=\"_candidate_abc\", target_database=target.database) }}{% else %}"), block)
 	assert.True(t, strings.HasSuffix(block, `where 1 = 0" }}{% endsnapshot %}`+"\n"), block)
 }
 
@@ -333,7 +365,6 @@ func TestRun_AnEmptyRunIsRefusedForANodeItCannotRun(t *testing.T) {
 	}
 }
 
-// With no candidate schema named, dbt would build the node in production.
 // `--select customers` also selects every model of a folder, or of a package,
 // named customers. One of those that the node reads would run before it and
 // stop, and dbt would skip the node, so the selection names the node's file too.
@@ -462,6 +493,33 @@ func TestRun_AnEmptyRunInWhichDbtRanNoNodeIsRefused(t *testing.T) {
 		" command does not select it (dbt run --select fct_payments,file:fct_payments.sql)", msg)
 }
 
+// The SQL dbt says it ran for the node tells whether it ran the copy: a script
+// can name the image's own project, whose hooks run and whose rows load.
+func TestRun_AnEmptyRunOfAnotherProjectThanTheCopyIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		compiled string
+		code     int
+	}{
+		"the copy":                          {strings.ReplaceAll(emptySQL, "\n", `\\n`), 0},
+		"the copy, with a line break after": {strings.ReplaceAll(emptySQL, "\n", `\\n`) + `\\n`, 0},
+		"another project":                   {"select 1 as id", refusedExit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBox(t)
+			writeFiles(t, b.project, map[string]string{"models/fct_payments.sql": "select 1 as id"})
+
+			code, msg, out := b.emptyRunWith(t, "model.finance.fct_payments", "models/fct_payments.sql",
+				b.dbtReports("0", `{"unique_id": "model.finance.fct_payments", "status": "success", "compiled_code": "`+tc.compiled+`"}`)...)
+
+			require.Equal(t, tc.code, code, out)
+			if tc.code != 0 {
+				assert.Contains(t, msg, "empty_run_refused: the project's command ran dbt on another project than the copy")
+			}
+		})
+	}
+}
+
+// With no candidate schema named, dbt would build the node in production.
 func TestRun_AnEmptyRunWithNoCandidateSchemaNeverStartsDbt(t *testing.T) {
 	b := newBox(t)
 	writeFiles(t, b.project, map[string]string{"models/a.sql": "select 1"})

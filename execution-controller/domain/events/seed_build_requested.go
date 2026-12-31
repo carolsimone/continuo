@@ -25,8 +25,8 @@ type SeedBuildNode struct {
 	// returns; nil when the request asks for none.
 	DependentsCheck *seedreload.DependentsCheck
 	// ChangedByFix is true for a seed a fix's release check builds from the
-	// code the fix changed: only its Job lays the fix's overlay and runs with
-	// the releasing project's verify login.
+	// code the fix changed: its Job runs with the releasing project's verify
+	// login.
 	ChangedByFix bool
 	// Asked is the memory and the CPU the seed's contract asks for its Jobs; a
 	// field it does not ask for is 0.

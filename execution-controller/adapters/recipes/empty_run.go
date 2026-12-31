@@ -67,9 +67,9 @@ func (p legParams) runsTeamsDbt() bool {
 // Steps 2 to 4 carry one login (loginRole), so the warehouse shows one owner of
 // the table, and only step 3 runs the team's code. The dbt container writes
 // only into scratch folders (withDbtScratch), and reads the release's candidate
-// parse cache as a seed build does (candidateParseCache). A node a fix changed
-// is built from the project with the fix's overlay laid over it
-// (withFixOverlay). A command continuo-dbt cannot run over the copy (an
+// parse cache as a seed build does (candidateParseCache). In a fix's release
+// check, a node of the project the fix changes is built from the project with the
+// fix's overlay laid over it (withFixOverlay). A command continuo-dbt cannot run over the copy (an
 // absolute or climbing --project-dir) is refused for good (copiedProjectDir).
 func emptyRunPod(p legParams, command []string, partialParsePath string) (legPlan, error) {
 	runtime, err := validationImage("node " + p.NodeID)
@@ -122,7 +122,7 @@ func emptyRunPod(p legParams, command []string, partialParsePath string) (legPla
 			{Scratch: emptyRunScratch, Path: emptyRunDir}},
 		Profile: recipe.ProfileNonroot,
 	})
-	login := []recipe.Role{loginRole(p.ChangedByFix)}
+	login := []recipe.Role{loginRole(p.runsFixCode())}
 	if p.NodeType == pkg_model.NodeTypeDbtSnapshot {
 		plan.pod.inits = append(plan.pod.inits, recipe.Container{
 			Name: copyProductionContainer, Image: runtime, Command: recipe.ValidationCommand(),

@@ -17,6 +17,7 @@ Run inside the dbt-compile-and-load image, with Postgres reachable:
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import uuid
@@ -151,7 +152,11 @@ class Lab:
 
     @staticmethod
     def tables(schema):
-        return sorted(name for (name,) in query("SELECT relname FROM pg_class WHERE relkind IN ('r', 'v') AND relnamespace = %s::regnamespace", schema))
+        return sorted(name for (name,) in query("SELECT relname FROM pg_class WHERE relkind IN ('r', 'v', 'm') AND relnamespace = %s::regnamespace", schema))
+
+    @staticmethod
+    def has_schema(schema):
+        return query("SELECT to_regnamespace(%s) IS NOT NULL", schema)[0][0]
 
 
 PAYMENTS = "select cast(1 as bigint) as id, 'EUR' as code, cast(9.5 as numeric) as amount, '{{ x }} {% y %}' as marks"
@@ -305,9 +310,124 @@ def test_a_project_that_ignores_the_candidate_schema_stops_before_it_writes(lab)
     code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS)
 
     assert code == 1, out + msg
-    assert f"the project puts it in the schema {lab.prod}, not in the candidate schema {lab.candidate}" in out
+    assert re.search(rf"the project puts it in \w+\.{lab.prod}, not in \w+\.{lab.candidate}, the candidate schema", out), out
     assert lab.tables(lab.prod) == ["trace"]
     assert lab.tables(lab.candidate) == []
+
+
+@pytest.mark.integration
+def test_the_empty_run_creates_no_schema_but_the_candidate_schema(lab):
+    """dbt creates the schema of each node it selects before it renders one."""
+    new = lab.prod + "_new"
+    lab.write({"macros/team.sql": PROJECT["macros/team.sql"].replace("return(target.schema)", f"return('{new}')")})
+    try:
+        code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS)
+
+        assert code == 1, out + msg
+        assert f".{new}, not in " in out, out
+        assert not lab.has_schema(new)
+    finally:
+        query(f'DROP SCHEMA IF EXISTS "{new}" CASCADE')
+
+
+@pytest.mark.integration
+def test_the_empty_run_creates_a_candidate_schema_that_is_not_there(lab):
+    query(f'DROP SCHEMA "{lab.candidate}"')
+
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS)
+
+    assert code == 0, out + msg
+    assert lab.tables(lab.candidate) == ["payments"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("node, file, sql", [
+    ("model.finance.moved", "models/moved.sql", "{{ config(database='elsewhere') }}select 1 as id"),
+    ("snapshot.finance.moved", "snapshots/moved.sql", "{% snapshot moved %}{{ config(target_database='elsewhere', target_schema='s',"
+     " unique_key='id', strategy='check', check_cols='all') }}select 1 as id{% endsnapshot %}"),
+])
+def test_the_empty_run_builds_a_node_of_another_database_in_the_projects_own(lab, node, file, sql):
+    lab.write({file: sql})
+
+    code, msg, out = lab.empty_run(node, file, "select 1 as id")
+
+    assert code == 0, out + msg
+    assert lab.tables(lab.candidate) == ["moved"]
+
+
+@pytest.mark.integration
+def test_the_empty_run_builds_a_materialized_view(lab):
+    lab.write({"models/stored.sql": "{{ config(materialized='materialized_view') }}select 1 as id"})
+
+    code, msg, out = lab.empty_run("model.finance.stored", "models/stored.sql", "select 1 as id")
+
+    assert code == 0, out + msg
+    assert lab.columns(lab.candidate, "stored") == [("id", "integer", False)]
+    assert lab.rows(lab.candidate, "stored") == 0
+
+
+@pytest.mark.integration
+def test_the_empty_run_leaves_foreign_keys_out(lab):
+    """The table a foreign key names is a copy with no primary key when the
+    release does not change it, and production's own when the key names it in
+    plain text."""
+    query(f'CREATE TABLE "{lab.prod}".payments (id bigint PRIMARY KEY)')
+    query(f'CREATE TABLE "{lab.candidate}".payments (id bigint)')
+    lab.write({"models/lines.sql": "{{ config(materialized='table') }}select 1::bigint as id, 1::bigint as payment, 2::bigint as other",
+               "models/lines.yml": f"""models:
+  - name: lines
+    config: {{contract: {{enforced: true}}}}
+    constraints:
+      - {{type: primary_key, columns: [id]}}
+      - {{type: foreign_key, columns: [other], expression: '"{lab.prod}".payments (id)'}}
+    columns:
+      - {{name: id, data_type: bigint, constraints: [{{type: not_null}}]}}
+      - {{name: payment, data_type: bigint, constraints: [{{type: foreign_key, to: ref('payments'), to_columns: [id]}}, {{type: not_null}}]}}
+      - {{name: other, data_type: bigint}}
+"""})
+
+    code, msg, out = lab.empty_run("model.finance.lines", "models/lines.sql", "select 1::bigint as id, 1::bigint as payment, 2::bigint as other")
+
+    assert code == 0, out + msg
+    assert lab.columns(lab.candidate, "lines") == [("id", "bigint", True), ("payment", "bigint", True), ("other", "bigint", False)]
+    kinds = query("SELECT contype::text FROM pg_constraint WHERE conrelid = to_regclass(%s) AND contype <> 'n'", f'"{lab.candidate}"."lines"')
+    assert kinds == [["p"]], "the primary key stays and no foreign key is made"
+
+
+@pytest.mark.integration
+def test_the_empty_run_leaves_out_the_properties_that_name_a_place(lab):
+    """On Trino a model's `properties` can name the folder or the schema its
+    rows go to, which is production's."""
+    lab.write({"models/placed.sql": "{{ config(materialized='table', properties={'location': \"'s3://lake/placed'\", 'format': \"'ORC'\"}) }}select 1 as id",
+               "macros/shown.sql": "{% macro get_create_table_as_sql(temporary, relation, sql) %}{{ log('properties: ' ~ config.get('properties'), info=True) }}"
+                                   "{{ return(adapter.dispatch('get_create_table_as_sql', 'dbt')(temporary, relation, sql)) }}{% endmacro %}"})
+
+    code, msg, out = lab.empty_run("model.finance.placed", "models/placed.sql", "select 1 as id")
+
+    assert code == 0, out + msg
+    assert 'properties: {\'format\': "\'ORC\'"}' in out, out
+
+
+@pytest.mark.integration
+def test_a_command_that_changes_to_the_images_own_folder_runs_the_copy(lab):
+    lab.production("run", "--select", "payments")
+    query(f'TRUNCATE "{lab.prod}".trace')
+
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS,
+                                   ["sh", "-c", f'cd "{lab.root}" && exec dbt run --select payments "$@"', "sh"])
+
+    assert code == 0, out + msg
+    assert lab.trace() == []
+    assert lab.rows(lab.candidate, "payments") == 0
+
+
+@pytest.mark.integration
+def test_a_command_that_runs_the_images_own_project_is_refused(lab):
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS,
+                                   ["sh", "-c", f'exec dbt run --project-dir "{lab.root}" --select payments "$@"', "sh"])
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("empty_run_refused: the project's command ran dbt on another project than the copy continuo made"), msg
 
 
 @pytest.mark.integration

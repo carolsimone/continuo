@@ -143,8 +143,8 @@ func TestAValidationWithNoOpBuildsTheNodeFromItsSQL(t *testing.T) {
 
 // The containers of an empty run sign in with one login, so the table dbt
 // builds, the copy of production it starts from and the read of its columns
-// belong to one owner: the project the node belongs to, or, for a node a fix
-// changed, the releasing project's verify login, which creates only in
+// belong to one owner: the project the node belongs to, or, when dbt loads a
+// fix's code, the releasing project's verify login, which creates only in
 // candidate schemas.
 func TestTheContainersOfAnEmptyRunShareOneLogin(t *testing.T) {
 	logins := func(r recipe.Recipe) [][]recipe.Role {
@@ -159,34 +159,39 @@ func TestTheContainersOfAnEmptyRunShareOneLogin(t *testing.T) {
 	other := goldenSnapshotRun(t)
 	other.ProjectName, other.Fix = "finance", true
 	r := emptyRunOf(t, other)
-	assert.Equal(t, "finance", r.Job.Project, "a node the fix did not change signs in as its own project")
+	assert.Equal(t, "finance", r.Job.Project, "a node of another project than the fixed one signs in as its own project")
 	own := []recipe.Role{warehouseRole}
 	assert.Equal(t, [][]recipe.Role{own, own, own}, logins(r))
 
-	changed := goldenSnapshotRun(t)
-	changed.Fix, changed.ChangedByFix, changed.SourceOverlayURI = true, true, goldenFixOverlay
-	r = emptyRunOf(t, changed)
-	assert.Equal(t, "sales", r.Job.Project)
-	verify := []recipe.Role{{Name: pkgmodel.SecretRoleWarehouseVerify}}
-	assert.Equal(t, [][]recipe.Role{verify, verify, verify}, logins(r))
+	for _, changedByFix := range []bool{true, false} {
+		fixed := goldenSnapshotRun(t)
+		fixed.Fix, fixed.ChangedByFix, fixed.SourceOverlayURI = true, changedByFix, goldenFixOverlay
+		r = emptyRunOf(t, fixed)
+		assert.Equal(t, "sales", r.Job.Project)
+		verify := []recipe.Role{{Name: pkgmodel.SecretRoleWarehouseVerify}}
+		assert.Equal(t, [][]recipe.Role{verify, verify, verify}, logins(r))
+	}
 }
 
-// A node a fix changed is built from the project with the fix's overlay laid
-// over it. A node the fix did not change is built from the image alone, and
-// reads no parse cache the fix's compile wrote.
-func TestAFixsEmptyRunLaysTheOverlayOnlyForANodeTheFixChanged(t *testing.T) {
-	changed := goldenEmptyRun(t)
-	changed.Fix, changed.ChangedByFix, changed.SourceOverlayURI = true, true, goldenFixOverlay
-	r := emptyRunOf(t, changed)
-	assert.Equal(t, []string{recipe.MaskSetupContainer, "overlay", "empty-sql", "dbt-empty-run", "dbt-job"}, containerNames(r.Containers))
-	dbt := containerNamed(t, r, "dbt-empty-run")
-	assert.Contains(t, dbt.Command, "--overlay="+overlayDir)
-	assert.Contains(t, dbt.Command, "--delete-list="+overlayDeleteList)
-	assert.True(t, r.Job.Fix)
+// A node of the project a fix changes is built from the project with the fix's
+// overlay laid over it, whether the fix changed the node or not. A node of
+// another project is
+// built from its image alone, and reads no parse cache the fix's compile wrote.
+func TestAFixsEmptyRunLaysTheOverlayForEveryNodeOfTheFixedProject(t *testing.T) {
+	for _, changedByFix := range []bool{true, false} {
+		fixed := goldenEmptyRun(t)
+		fixed.Fix, fixed.ChangedByFix, fixed.SourceOverlayURI = true, changedByFix, goldenFixOverlay
+		r := emptyRunOf(t, fixed)
+		assert.Equal(t, []string{recipe.MaskSetupContainer, "overlay", "empty-sql", "dbt-empty-run", "dbt-job"}, containerNames(r.Containers))
+		dbt := containerNamed(t, r, "dbt-empty-run")
+		assert.Contains(t, dbt.Command, "--overlay="+overlayDir)
+		assert.Contains(t, dbt.Command, "--delete-list="+overlayDeleteList)
+		assert.True(t, r.Job.Fix)
+	}
 
-	unchanged := goldenEmptyRun(t)
-	unchanged.Fix = true
-	r = emptyRunOf(t, unchanged)
+	other := goldenEmptyRun(t)
+	other.ProjectName, other.Fix = "finance", true
+	r := emptyRunOf(t, other)
 	assert.Equal(t, []string{recipe.MaskSetupContainer, "empty-sql", "dbt-empty-run", "dbt-job"}, containerNames(r.Containers))
 	assert.False(t, r.Job.Fix)
 	for _, in := range r.Inputs {

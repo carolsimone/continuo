@@ -775,10 +775,12 @@ func releaseNotices(d *Deps, r *releasecheck.Check, candidate, prod release.Topo
 // production shape). project_name is the project the node belongs to, whose
 // login builds it, and changed_by_fix, set only on a node in changedByFix,
 // marks a node the fix changed, whose Job runs the fix's code with the
-// releasing project's verify login. A model or snapshot built from its SQL
-// (build_from_sql), which the team's own dbt builds, also carries what dbt
-// knows it by, manifest_unique_id and original_file_path, and the memory and
-// CPU it asks for. Dispatch ordering is deterministic but
+// releasing project's verify login. A node the team's own dbt builds, a model or
+// snapshot built from its SQL (build_from_sql) whose build makes one table
+// (release.Node.DbtBuildsOneTable), also carries what dbt knows it by,
+// manifest_unique_id and original_file_path, and the memory and CPU it asks
+// for; the validation runtime builds any other one from its SQL alone. Dispatch
+// ordering is deterministic but
 // NOT topological; per-node execution sequencing is enforced at runtime by
 // the execution-controller's gating on upstream_node_ids, not by position in
 // this list.
@@ -813,7 +815,7 @@ func validationNodesInOrder(bucket, releaseID string, topo release.Topology, val
 		if changedByFix[id] {
 			node["changed_by_fix"] = true
 		}
-		if op == pkg_model.ValidationOpBuildFromSQL {
+		if op == pkg_model.ValidationOpBuildFromSQL && n.DbtBuildsOneTable() {
 			node["manifest_unique_id"] = n.ManifestUniqueID
 			node["original_file_path"] = n.OriginalFilePath
 			putAskedSize(node, n.Asked)

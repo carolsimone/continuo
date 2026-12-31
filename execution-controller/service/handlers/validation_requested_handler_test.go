@@ -320,7 +320,8 @@ func TestValidationRequestedHandler_ARequestWithNoProjectAndNoCompileIsRefusedFo
 
 // Each row keeps what the team's own dbt needs to build its node: dbt's names
 // of the node, the digest of the team image, the size the node asks for and,
-// for a node the fix changed, the fix's proposed source files.
+// for every node of the project a fix changes, the fix's proposed source files:
+// dbt loads the whole project to build one node.
 func TestValidationRequestedHandler_EachRowKeepsWhatTheTeamsDbtNeeds(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
@@ -335,12 +336,14 @@ func TestValidationRequestedHandler_EachRowKeepsWhatTheTeamsDbtNeeds(t *testing.
 				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t", ImageDigest: "sha256:f1", Asked: asked, ChangedByFix: true},
 			{NodeID: "model.crm.churn", ProjectName: "crm", SchemaName: "sc", TableName: "churn",
 				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t"},
+			{NodeID: "model.shop.report", ProjectName: "shop", SchemaName: "sc", TableName: "report",
+				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t"},
 		},
 	}
 
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 
-	require.Len(t, depl.added, 2)
+	require.Len(t, depl.added, 3)
 	spec := depl.added[0].ValidationCommand().ToValidationJobSpec()
 	assert.Equal(t, "orders_v2", spec.TableName)
 	assert.Equal(t, "orders.v2", spec.DbtName)
@@ -349,5 +352,8 @@ func TestValidationRequestedHandler_EachRowKeepsWhatTheTeamsDbtNeeds(t *testing.
 	assert.Equal(t, "sha256:f1", spec.ImageDigest)
 	assert.Equal(t, asked, spec.Asked)
 	assert.Equal(t, "s3://b/overlay.tar.gz", spec.SourceOverlayURI)
-	assert.Empty(t, depl.added[1].ValidationCommand().SourceOverlayURI, "the fix did not change this node")
+	assert.Empty(t, depl.added[1].ValidationCommand().SourceOverlayURI, "the fix is of another project")
+	below := depl.added[2].ValidationCommand()
+	assert.Equal(t, "s3://b/overlay.tar.gz", below.SourceOverlayURI, "dbt loads the fixed project to build a node below the fix")
+	assert.False(t, below.ChangedByFix)
 }

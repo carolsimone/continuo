@@ -158,8 +158,8 @@ type ValidationDeployTask struct {
 	ParseCandidateS3URI string
 	// SourceOverlayURI locates the source-overlay tarball a leg of a fix's
 	// release check lays over the project before dbt runs: the compile, and the
-	// seed build or validation of a node the fix changed; empty otherwise. Its
-	// DTO field is omitempty so an absent value keeps the job_params JSON
+	// seed build or validation of a node of the project it fixes; empty
+	// otherwise. Its DTO field is omitempty so an absent value keeps the job_params JSON
 	// byte-identical.
 	SourceOverlayURI string
 	// DependentsCheck is the report-mode check a seed-build pod runs against

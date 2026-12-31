@@ -148,7 +148,8 @@ type ValidationJobSpec struct {
 	ParseCandidateS3URI string
 	// SourceOverlayURI locates the source-overlay tarball a leg of a fix's
 	// release check lays over the project before dbt runs: the compile, and the
-	// seed build or validation of a dbt node the fix changed. Empty otherwise.
+	// seed build or validation of a dbt node of the project it fixes. Empty
+	// otherwise.
 	SourceOverlayURI string
 	// DependentsCheck is the report-mode check a seed-build pod runs against the
 	// seed's production table before dbt; nil when the dispatch asks for none.

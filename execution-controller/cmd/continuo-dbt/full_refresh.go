@@ -510,6 +510,7 @@ type runResult struct {
 	Status          string          `json:"status"`
 	RelationName    string          `json:"relation_name"`
 	Message         string          `json:"message"`
+	CompiledCode    string          `json:"compiled_code"`
 	AdapterResponse json.RawMessage `json:"adapter_response"`
 }
 

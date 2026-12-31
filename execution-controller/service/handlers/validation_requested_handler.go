@@ -77,7 +77,7 @@ func (h *ValidationRequestedHandler) Handle(
 			ManifestUniqueID:     n.ManifestUniqueID,
 			OriginalFilePath:     n.OriginalFilePath,
 			DbtName:              n.DbtName,
-			SourceOverlayURI:     overlayOf(n.ChangedByFix, evt.SourceOverlayURI),
+			SourceOverlayURI:     fixOverlayOf(n.ProjectName, project, evt.SourceOverlayURI),
 			Asked:                n.Asked,
 		}
 		gated := evt.CandidateSchema != ""

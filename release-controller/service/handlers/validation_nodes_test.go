@@ -45,13 +45,13 @@ func TestValidationNodesInOrder_CarriesEachNodesCandidateTables(t *testing.T) {
 // for. No other entry does: the runtime builds those alone.
 func TestValidationNodesInOrder_NamesToDbtTheNodesTheTeamsDbtBuilds(t *testing.T) {
 	asked := pkg_model.JobAmounts{MemoryBytes: 2 << 30, CPUMillicores: 500}
-	node := func(id, nodeType string) release.Node {
+	node := func(id, nodeType, materialized string) release.Node {
 		return release.Node{UniqueID: id, SchemaName: "analytics", TableName: id, NodeType: nodeType, ProjectName: "s", ImageTag: "t",
-			ManifestUniqueID: "dbt." + id, OriginalFilePath: "files/" + id, Asked: asked}
+			ManifestUniqueID: "dbt." + id, OriginalFilePath: "files/" + id, Asked: asked, Materialized: materialized}
 	}
 	topo := release.Topology{
-		node("history", "dbt-snapshot"), node("orders", "dbt-model"), node("rates", "dbt-seed"),
-		node("score", "python-node"), node("test", "dbt-test"), node("upstream", "dbt-model"),
+		node("history", "dbt-snapshot", "snapshot"), node("orders", "dbt-model", "table"), node("rates", "dbt-seed", "seed"),
+		node("score", "python-node", ""), node("test", "dbt-test", "test"), node("upstream", "dbt-model", "table"),
 	}
 	ids := []string{"history", "orders", "rates", "score", "test", "upstream"}
 	in, rebuilt := map[string]bool{}, map[string]bool{}
@@ -75,12 +75,41 @@ func TestValidationNodesInOrder_NamesToDbtTheNodesTheTeamsDbtBuilds(t *testing.T
 	}
 }
 
+// The team's own dbt builds a model only when dbt's build of it makes one table
+// or view of the warehouse: an external model would write production's file, an
+// ephemeral one makes no table, and what a team's own materialization does
+// continuo cannot tell.
+func TestValidationNodesInOrder_NamesNoModelToDbtWhoseBuildIsMoreOrLessThanItsTable(t *testing.T) {
+	for materialized, builtByDbt := range map[string]bool{
+		"table": true, "view": true, "incremental": true, "materialized_view": true,
+		"ephemeral": false, "external": false, "table_function": false, "insert_by_period": false, "": false,
+	} {
+		topo := release.Topology{{UniqueID: "orders", SchemaName: "a", TableName: "orders", NodeType: "dbt-model", ProjectName: "s", ImageTag: "t",
+			ManifestUniqueID: "model.s.orders", ManifestReleaseID: "rel-1", OriginalFilePath: "models/orders.sql", Materialized: materialized,
+			Asked: pkg_model.JobAmounts{MemoryBytes: 1 << 30}}}
+		in := map[string]bool{"orders": true}
+
+		got := validationNodesInOrder("b", "rel-1", topo, []string{"orders"}, in, release.ValidationPlan{Rebuilt: in}, nil)[0]
+
+		assert.Equal(t, "build_from_sql", got["validation_op"], materialized)
+		assert.NotEmpty(t, got["candidate_artifact_uri"], materialized)
+		for _, key := range []string{"manifest_unique_id", "original_file_path", "memory_bytes"} {
+			if builtByDbt {
+				assert.Contains(t, got, key, materialized)
+			} else {
+				assert.NotContains(t, got, key, materialized)
+			}
+		}
+	}
+}
+
 // A node that asks for no size carries none.
 func TestValidationNodesInOrder_CarriesNoSizeWhenNoneIsAsked(t *testing.T) {
 	topo := release.Topology{{UniqueID: "orders", SchemaName: "a", TableName: "orders", NodeType: "dbt-model", ProjectName: "s", ImageTag: "t",
-		ManifestUniqueID: "model.s.orders", OriginalFilePath: "models/orders.sql"}}
+		ManifestUniqueID: "model.s.orders", OriginalFilePath: "models/orders.sql", Materialized: "table"}}
 	in := map[string]bool{"orders": true}
 	got := validationNodesInOrder("b", "rel-1", topo, []string{"orders"}, in, release.ValidationPlan{Rebuilt: in}, nil)
+	assert.Contains(t, got[0], "manifest_unique_id")
 	assert.NotContains(t, got[0], "memory_bytes")
 	assert.NotContains(t, got[0], "cpu_millicores")
 }

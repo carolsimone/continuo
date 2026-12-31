@@ -268,7 +268,9 @@ func runSteps(opts options, relay *child.Relay) (int, error) {
 		if project, err = projectDBTLoads(cwd, projectCopy, opts.projectDir, declared); err != nil {
 			return 0, err
 		}
-		if declared != "" {
+		// A command that changes to the image's own folder would load the
+		// project there, hooks and all; the variable names the copy to it.
+		if declared != "" || opts.emptyRun != "" {
 			env = withEnv(env, "DBT_PROJECT_DIR", project)
 		}
 	}
