@@ -98,7 +98,7 @@ const (
 	RejectReasonNothingToValidate RejectReason = "nothing_to_validate"
 	// RejectReasonSeedBuildFailed — building the release's candidate seeds failed.
 	RejectReasonSeedBuildFailed RejectReason = "seed_build_failed"
-	// RejectReasonValidationFailed — at least one node failed the candidate's dbt --empty validation run.
+	// RejectReasonValidationFailed — at least one node of the candidate failed its validation in the candidate schema.
 	RejectReasonValidationFailed RejectReason = "validation_failed"
 	// RejectReasonUpgradeInterrupted — the release check was in `parsing` when release-controller moved to topology artifacts; its parse result was published on a stream the new version no longer reads. Submit the release again.
 	RejectReasonUpgradeInterrupted RejectReason = "upgrade_interrupted"
@@ -213,7 +213,7 @@ func (v RejectReason) Healable() bool {
 type ValidationOp string
 
 const (
-	// ValidationOpBuildFromSQL — a dbt model or snapshot built from its own candidate code; the runner builds its compiled SQL, with no data, in the candidate schema.
+	// ValidationOpBuildFromSQL — a dbt model or snapshot built from its own candidate code, with no data, in the candidate schema; the project's own dbt builds it, or the runner from its compiled SQL when its materialization is one the project's dbt does not build in a check.
 	ValidationOpBuildFromSQL ValidationOp = "build_from_sql"
 	// ValidationOpBuildFromColumns — a python node built from its own candidate code; the runner bind-checks its declared reads and creates its empty typed table from its validation spec.
 	ValidationOpBuildFromColumns ValidationOp = "build_from_columns"

@@ -138,10 +138,11 @@ func TestACandidateReleasesLegsRunWithTheProjectsLogin(t *testing.T) {
 // person has reviewed, run with the releasing project's verify login, which
 // reads what the project reads and creates only in the candidate schemas: the
 // compile's dbt containers, the seed build's dbt container, and the
-// validation of a node the fix changed. Every other node of the check is built
-// by its own project's login, as in any release check: a node below the fix's
-// change, of the releasing project or another, and a table copied from
-// production. The seed's dependents check runs continuo's code and reads
+// validation of a node the fix changed. Every other node that continuo's runtime
+// builds is built by its own project's login, as in any release check: a node
+// below the fix's change, of the releasing project or another, and a table
+// copied from production. (empty_run_test.go holds the logins of the nodes the
+// project's own dbt builds.) The seed's dependents check runs continuo's code and reads
 // production with the releasing project's own login.
 func TestAFixsCodeRunsWithTheVerifyLogin(t *testing.T) {
 	fix := func(s deploy.ValidationJobSpec) deploy.ValidationJobSpec {

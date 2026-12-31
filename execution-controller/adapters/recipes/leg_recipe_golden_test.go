@@ -495,12 +495,12 @@ func TestATableChecksJobAsksWithItsProjectsLogin(t *testing.T) {
 	}
 }
 
-// In a fix's release check, a seed the fix did not change (a seed of another
-// project that production lacks) lays no overlay and runs no fix's code: its
-// Job signs in with its own project's warehouse login, as its production
-// load does. A seed the fix changed lays the overlay and signs in with the
-// releasing project's verify login.
-func TestAFixsSeedBuildRunsTheFixsLoginOnlyForASeedTheFixChanged(t *testing.T) {
+// In a fix's release check, the seed build of another project (a seed that
+// production lacks) lays no overlay and runs no fix's code: its Job signs in
+// with its own project's warehouse login, as its production load does. The
+// seed build of the project the fix changes lays the overlay and signs in with
+// that project's verify login.
+func TestAFixsSeedBuildRunsTheFixsLoginOnlyWithTheFixsOverlay(t *testing.T) {
 	other := goldenSeedBuild(t)
 	other.ProjectName, other.Fix = "finance", true
 	plan, err := goldenBuilder().LegRecipe(model.ModeSeedBuild, other)
@@ -524,14 +524,14 @@ func TestAFixsSeedBuildRunsTheFixsLoginOnlyForASeedTheFixChanged(t *testing.T) {
 }
 
 // In a fix's release check the project's candidate parse cache was written
-// by the fix's compile, from the fix's code. A seed the fix did not change
-// runs with its project's warehouse login, so its Job never reads that cache
-// (dbt parses the project itself); a seed the fix changed reads it, with the
-// verify login.
-func TestAFixsUnchangedSeedReadsNoParseCacheTheFixsCompileWrote(t *testing.T) {
-	unchanged := goldenSeedBuild(t)
-	unchanged.Fix = true
-	plan, err := goldenBuilder().LegRecipe(model.ModeSeedBuild, unchanged)
+// by the fix's compile, from the fix's code. The seed build of another project
+// runs with that project's warehouse login, so its Job never reads that cache
+// (dbt parses the project itself); the seed build of the project the fix
+// changes reads it, with the verify login.
+func TestASeedBuildWithoutTheFixsOverlayReadsNoParseCacheTheFixsCompileWrote(t *testing.T) {
+	other := goldenSeedBuild(t)
+	other.ProjectName, other.Fix = "finance", true
+	plan, err := goldenBuilder().LegRecipe(model.ModeSeedBuild, other)
 	require.NoError(t, err)
 	assert.NotContains(t, plan.Files, model.ParseCacheInput)
 	for _, in := range plan.Recipe.Inputs {

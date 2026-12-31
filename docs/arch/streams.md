@@ -403,7 +403,8 @@ One vocabulary names how validation prepares a node of a candidate release:
 
 - **`validation_op`** (`model.ValidationOp`) — `build_from_sql` (a dbt model
   or snapshot built from its compiled SQL, its upstream tables pointed at the
-  candidate schema, by the project's own dbt with no rows), `build_from_columns` (a
+  candidate schema, with no rows, by the project's own dbt or, for a materialization
+  the project's dbt does not build in a check, by the runner), `build_from_columns` (a
   python node built from its validation spec), `check_binds` (a dbt test whose
   compiled SQL is EXPLAINed against the candidate schema, building nothing),
   `check_seed` (a changed dbt seed, whose candidate table the seed-build leg
@@ -910,7 +911,7 @@ node's upstreams in the leg, none for a node built from its production shape),
 artifact) and `relation_name` (the relation the node's build writes when
 it differs from `table_name`: an alias, or a versioned model's
 `<name>_v<version>`).
-A model or snapshot of `build_from_sql` that the project's own dbt builds, one whose dbt materialization is `table`, `view`, `incremental`, `materialized_view` or `snapshot` (`release.Node.DbtBuildsOneTable`), also carries `manifest_unique_id` and `original_file_path`, dbt's unique id of the node and the path of its file, and, only when the node asks for them, `memory_bytes` and `cpu_millicores`.
+A model or snapshot of `build_from_sql` that the project's own dbt builds (`release.Node.DbtBuildsOneTable`; `components/release-controller.md`, "Redis producer", lists the materializations) also carries `manifest_unique_id` and `original_file_path`, dbt's unique id of the node and the path of its file, and, only when the node asks for them, `memory_bytes` and `cpu_millicores`.
 The payload of a fix's release check carries the fix's `source_overlay_uri` too, which the Job of each model or snapshot of `project` that the project's own dbt builds lays over the project, changed by the fix or not.
 A node without `manifest_unique_id` or `original_file_path` (one of another materialization, or any one a release-controller of the previous version sends) is built by the validation runtime from its compiled SQL alone.
 execution-controller names the validation Job's table

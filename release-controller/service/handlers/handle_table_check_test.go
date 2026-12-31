@@ -410,11 +410,10 @@ func TestHandleParsedManifest_ACheckThatCopiesNothingAsksNothing(t *testing.T) {
 	assert.NotNil(t, lastEntryOn(store, streams.ValidationRequestedV1))
 }
 
-// In a fix's release check, only a seed the fix changed runs the fix's code:
-// its seed-build entry carries changed_by_fix, so its Job lays the fix's
-// overlay and signs in with the releasing project's verify login. A seed of
-// another project that production lacks is built with its own project's
-// login, from its own code.
+// In a fix's release check, the seed-build entry of a seed the fix changed
+// carries changed_by_fix, and the request carries the fix's overlay. A seed of
+// another project that production lacks has no such mark: it is built with its
+// own project's login, from its own code.
 func TestHandleTableCheckResult_AFixsSeedBuildMarksOnlyTheSeedsTheFixChanged(t *testing.T) {
 	const overlay = "s3://continuo/core/verify-rel-seed-2/source-overlay.tar.gz"
 	deps, store := seedToParsingFixWithOverlay(t, "verify-rel-seed-2", map[string]string{"core": "sha-core"}, overlay)

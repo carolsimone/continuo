@@ -285,8 +285,8 @@ This holds for a snapshot and for a model whose `materialized` is `table`,
 `view`, `incremental` or `materialized_view`. continuo builds the check's table of
 every other model itself, from the model's compiled SQL: an `ephemeral` model has no
 table in production, and `external` and `table_function` on DuckDB, or a
-materialization you wrote, can write outside the candidate schema. The types of such
-a table can differ from production's.
+materialization you wrote under a name of its own, can write outside the candidate
+schema. The types of such a table can differ from production's.
 
 For each of these nodes, continuo runs your `run` or `snapshot` command in a copy
 of your project, in which it changed these things:
