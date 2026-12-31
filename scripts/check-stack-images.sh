@@ -15,7 +15,8 @@
 #     is tagged with the image compose gives that service;
 #   - with a registry set, every target of the e2e group has exactly the tag
 #     <registry>:<target>-<tag>, and reads and writes the registry cache
-#     <cache>:<target> (mode=max), and is labelled org.continuo.ci-run=<tag>,
+#     <cache>:<target> (mode=max, and ignore-error=true, so a cache the registry
+#     refuses fails no build), and is labelled org.continuo.ci-run=<tag>,
 #     so each run pushes image versions of its own, which
 #     scripts/ci-expire-images.sh expires by age;
 #   - the chart group holds exactly one target for each image the build-publish
@@ -172,7 +173,9 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
         (select(($d.labels // {})["org.continuo.ci-run"] != "t1")
           | "target \($t) is not labelled org.continuo.ci-run=<tag> in the registry, so two runs could push one image version"),
         (select(([$d["cache-to"][]? | select(.type == "registry" and .ref == "registry.example/cache:\($t)" and .mode == "max")] | length) != 1)
-          | "target \($t) does not write the registry cache registry.example/cache:\($t) with mode=max") );
+          | "target \($t) does not write the registry cache registry.example/cache:\($t) with mode=max"),
+        ($d["cache-to"][]? | select(.["ignore-error"] != "true")
+          | "target \($t) writes its cache without ignore-error=true, so a cache the registry refuses fails the build") );
   members($r; "e2e") as $e2e
   | members($lt; "container-tests") as $tests
   | members($l; "stack") as $stack

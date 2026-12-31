@@ -203,10 +203,12 @@ the `e2e` group of `docker-bake.hcl` (the build services of
 `e2e-runner`, `continuo-dbt`, `s3-sidecar`, the worker, the e2e fixture
 images and the dbt project images) and of its `container-tests` group (the test
 images `agent-remediation-tests` and `topology-controller-tests`), with
-`docker/bake-action`. It pushes each
+`scripts/ci-push-images.sh`, which pushes an image again when the registry does
+not know one of its layers yet. It pushes each
 to `ghcr.io/<owner>/continuo-ci-images:<target>-run-<run id>` and keeps the
 build cache in `ghcr.io/<owner>/continuo-ci-cache:<target>`, so a run reuses
-the layers of the runs before it; it writes nothing to the GitHub Actions
+the layers of the runs before it (a cache the registry refuses is an error line
+of the log and fails nothing); it writes nothing to the GitHub Actions
 cache. The `expire-images` job then deletes the images older than three days, and the
 cache versions a newer push left untagged three days ago or more
 (`scripts/ci-expire-images.sh`); no shard waits for it. A shard or an

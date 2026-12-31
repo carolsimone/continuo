@@ -64,9 +64,12 @@ function "cache_from" {
   result = STACK_CACHE == "" ? [] : ["type=registry,ref=${STACK_CACHE}:${name}"]
 }
 
+# The cache only makes the next build faster, so an export the registry refuses
+# is an ERROR line of the build log and not a failed build (ignore-error). An
+# image that cannot be pushed still fails it.
 function "cache_to" {
   params = [name]
-  result = STACK_CACHE == "" ? [] : ["type=registry,ref=${STACK_CACHE}:${name},mode=max"]
+  result = STACK_CACHE == "" ? [] : ["type=registry,ref=${STACK_CACHE}:${name},mode=max,ignore-error=true"]
 }
 
 # In the registry, each image is labelled with the run that pushed it, so no

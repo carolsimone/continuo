@@ -696,6 +696,9 @@ test-topology:
 # stub gh: by age, tagged versions kept with --untagged-only, an
 # organization's package under orgs/, an already deleted version tolerated,
 # any other failed delete reported, and an owner gh cannot read refused.
+# ci-push-images_test.sh runs the images job's build and push against a stub
+# docker: a push refused for a layer the registry does not know yet is tried
+# again, up to a limit, and any other failure is not.
 # ci-sharded-gate_test.sh runs the pass rule of ci-sharded's final job: every
 # job succeeded, or on a docs-only pull request changes and checks succeeded
 # and the rest was skipped; anything else fails, and so does a NEEDS that holds
@@ -800,6 +803,7 @@ guards:
 	bash scripts/refresh-e2e-durations_test.sh
 	bash scripts/ci-sharded-gate_test.sh
 	bash scripts/ci-expire-images_test.sh
+	bash scripts/ci-push-images_test.sh
 	bash scripts/check-example-alert-rules.sh
 	cd pkg && go test ./...
 	cd pkg && go test -race ./lifecycle/...
