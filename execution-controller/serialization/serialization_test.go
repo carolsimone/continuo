@@ -337,6 +337,29 @@ func TestValidationDeployTaskDTO_StoresATableChecksTables(t *testing.T) {
 	}
 }
 
+// dbt's own names of a node are stored in job_params, so the Job of an attempt
+// that waited for its upstreams or for Job capacity, or that is created after a
+// restart, still has the team's dbt build the node; a leg with none stores none.
+func TestValidationDeployTaskDTO_RoundTripsDbtsNamesOfTheNode(t *testing.T) {
+	raw, err := json.Marshal(ValidationDeployTaskFromDomain(command.ValidationDeployTask{
+		JobName: "j", ManifestUniqueID: "model.shop.dim.v2", OriginalFilePath: "models/dim_v2.sql", DbtName: "dim.v2",
+	}))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"manifest_unique_id":"model.shop.dim.v2","original_file_path":"models/dim_v2.sql","dbt_name":"dim.v2"`)
+	var dto ValidationDeployTaskDTO
+	require.NoError(t, json.Unmarshal(raw, &dto))
+	got := dto.ToDomain()
+	assert.Equal(t, "model.shop.dim.v2", got.ManifestUniqueID)
+	assert.Equal(t, "models/dim_v2.sql", got.OriginalFilePath)
+	assert.Equal(t, "dim.v2", got.DbtName)
+
+	raw, err = json.Marshal(ValidationDeployTaskFromDomain(command.ValidationDeployTask{JobName: "j"}))
+	require.NoError(t, err)
+	for _, key := range []string{"manifest_unique_id", "original_file_path", "dbt_name"} {
+		assert.NotContains(t, string(raw), key)
+	}
+}
+
 // The memory and the CPU a node asks for are stored in job_params, so an
 // attempt that waited for Job capacity, or a restart, still gets them; a
 // command that asks for none stores neither.

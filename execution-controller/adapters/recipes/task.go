@@ -220,24 +220,23 @@ func telemetryMount() recipe.Mount {
 	return recipe.Mount{Scratch: telemetryScratch, Path: telemetryDir}
 }
 
-// withDbtScratch gives the dbt container of a task or seed-build pod (p's main
-// container) a scratch folder for each place dbt writes, so it runs on a
-// read-only root filesystem: its target folder, the parse-cache scratch folder
+// withDbtScratch gives c, the dbt container of p, a task's, a seed build's or
+// an empty run's pod, a scratch folder for each place dbt writes, so it runs on
+// a read-only root filesystem: its target folder, the parse-cache scratch folder
 // mounted at the directory of the project's partial_parse.msgpack
 // (partialParsePath), where dbt reads the parse cache, and named to dbt by
 // DBT_TARGET_PATH; and its log folder, logs, named by DBT_LOG_PATH: the
-// telemetry folder in a task's pod and the dbt-logs scratch folder in a seed
-// build's. Both variables win over the target and log paths the image or
+// telemetry folder in a task's pod and the dbt-logs scratch folder in a release
+// check leg's. Both variables win over the target and log paths the image or
 // the project sets, and a dbt command that names --target-path, --log-path or
 // --partial-parse-file-path is refused when execution-controller starts. A
 // container that runs continuo-dbt points DBT_TARGET_PATH at the target folder
-// of its copy of the project instead (withSeedMacros, the seed build of a
-// fix's release check), which the copy of the image's working directory holds,
-// the staged parse cache included. Like every read-only container, it also
-// gets a /tmp of its own (withTmps, in finishPod), and like every dbt
-// container it runs with dbt's usage tracking off (dbtUsageTrackingOff).
-func withDbtScratch(p *pod, partialParsePath string, logs recipe.Mount) {
-	c := &p.main
+// of its copy of the project instead (inProjectCopy), which the copy of the
+// image's working directory holds, the staged parse cache included. Like every
+// read-only container, it also gets a /tmp of its own (withTmps, in finishPod),
+// and like every dbt container it runs with dbt's usage tracking off
+// (dbtUsageTrackingOff).
+func withDbtScratch(p *pod, c *recipe.Container, partialParsePath string, logs recipe.Mount) {
 	targetDir := path.Dir(partialParsePath)
 	p.scratch = append(p.scratch, parseCacheScratch, logs.Scratch)
 	c.Mounts = append(c.Mounts, recipe.Mount{Scratch: parseCacheScratch, Path: targetDir}, logs)
@@ -321,7 +320,7 @@ func dbtTaskPod(params taskParams, command []string, partialParsePath string) (p
 		Roles:   []recipe.Role{warehouseRole},
 		Profile: recipe.ProfileBase,
 	}}
-	withDbtScratch(&p, partialParsePath, telemetryMount())
+	withDbtScratch(&p, &p.main, partialParsePath, telemetryMount())
 	withDbtTelemetryLog(&p.main)
 
 	if params.OverridesFullRefreshSetting || params.SeedLoadMacro {
@@ -366,36 +365,36 @@ func seedCommandProjectDir(params taskParams, command []string, macros seedMacro
 	if params.OverridesFullRefreshSetting {
 		what = "overrides the seed's full refresh setting"
 	}
-	return macroCommandProjectDir(params.JobName, what, command, macros)
+	return copiedProjectDir(params.JobName, what, "seed command", command, macros.readsRunResults())
 }
 
-// macroCommandProjectDir is the relative --project-dir of command, a seed
-// command continuo-dbt adds macros to for Job jobName, which does what (for
-// the refusal's words); "" when it names none. A --project-dir continuo-dbt
-// cannot copy with its macros (absolute, or climbing out of the image's
-// working directory) is refused for good, and so, when continuo-dbt reads
-// dbt's run results after the command (macros.readsRunResults), is a
-// --no-write-json or --target-path that sends them where it cannot read them.
-func macroCommandProjectDir(jobName, what string, command []string, macros seedMacros) (string, error) {
+// copiedProjectDir is the relative --project-dir of command, a dbt command
+// continuo-dbt runs over a copy of the project it adds macros to, "" when it
+// names none; Job jobName does what, and the project's settings call the
+// command name, for the refusal's words. A --project-dir continuo-dbt cannot
+// copy with its macros (absolute, or climbing out of the image's working
+// directory) is refused for good, and so, when continuo-dbt reads dbt's run
+// results after the command (readsRunResults), is a --no-write-json or
+// --target-path that sends them where it cannot read them.
+func copiedProjectDir(jobName, what, name string, command []string, readsRunResults bool) (string, error) {
 	projectDir, _ := commandProjectDir(command)
-	readsRunResults := macros.readsRunResults()
 	switch cleaned := path.Clean(projectDir); {
 	case path.IsAbs(projectDir):
-		return "", fmt.Errorf("%w: job %s %s, and its seed command names --project-dir %s, "+
-			"an absolute path the copy of the project that holds continuo's macros does not replace; give the seed command a relative --project-dir or none",
-			events.ErrPermanent, jobName, what, projectDir)
+		return "", fmt.Errorf("%w: job %s %s, and its %s names --project-dir %s, "+
+			"an absolute path the copy of the project that holds continuo's macros does not replace; give the %s a relative --project-dir or none",
+			events.ErrPermanent, jobName, what, name, projectDir, name)
 	case cleaned == ".." || strings.HasPrefix(cleaned, "../"):
-		return "", fmt.Errorf("%w: job %s %s, and its seed command names --project-dir %s, "+
-			"outside the image's working directory, which is the only directory copied with continuo's macros; give the seed command a --project-dir inside it or none",
-			events.ErrPermanent, jobName, what, projectDir)
+		return "", fmt.Errorf("%w: job %s %s, and its %s names --project-dir %s, "+
+			"outside the image's working directory, which is the only directory copied with continuo's macros; give the %s a --project-dir inside it or none",
+			events.ErrPermanent, jobName, what, name, projectDir, name)
 	case readsRunResults && commandNamesFlag(command, "--no-write-json"):
-		return "", fmt.Errorf("%w: job %s %s, and its seed command names --no-write-json, "+
-			"so dbt would write no run results to check how the load ended; remove --no-write-json from the seed command",
-			events.ErrPermanent, jobName, what)
+		return "", fmt.Errorf("%w: job %s %s, and its %s names --no-write-json, "+
+			"so dbt would write no run results to check how the load ended; remove --no-write-json from the %s",
+			events.ErrPermanent, jobName, what, name, name)
 	case readsRunResults && commandNamesFlag(command, "--target-path"):
-		return "", fmt.Errorf("%w: job %s %s, and its seed command names --target-path, "+
-			"which sends dbt's run results where continuo-dbt cannot read them to check how the load ended; remove --target-path from the seed command",
-			events.ErrPermanent, jobName, what)
+		return "", fmt.Errorf("%w: job %s %s, and its %s names --target-path, "+
+			"which sends dbt's run results where continuo-dbt cannot read them to check how the load ended; remove --target-path from the %s",
+			events.ErrPermanent, jobName, what, name, name)
 	}
 	return projectDir, nil
 }

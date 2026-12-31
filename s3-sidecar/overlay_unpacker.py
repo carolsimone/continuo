@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Lay a fix's proposed source files over a Job's dbt project.
 
-Runs as the `overlay` initContainer (s3-sidecar image) of the compile Job and
-the seed-build Job of a fix's release check. Reads OVERLAY_ARCHIVE, the fix's
+Runs as the `overlay` initContainer (s3-sidecar image) of the compile Job, the
+seed builds and the empty runs of a fix's release check. Reads OVERLAY_ARCHIVE, the fix's
 overlay, which the worker's stage-in step staged into the pod — a gzip tarball
 whose member names are project-relative paths (e.g. models/orders.sql) — and
 extracts it into OVERLAY_DEST; each team-image container of the Job then

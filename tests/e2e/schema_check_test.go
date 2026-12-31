@@ -107,18 +107,16 @@ type schemaCheckCase struct {
 func schemaCheckCases() []schemaCheckCase {
 	return []schemaCheckCase{
 		{
-			name:     "enforced-contract",
-			waitsFor: 1436,
-			outcome:  goesLive(),
+			name:    "enforced-contract",
+			outcome: goesLive(),
 			afterRun: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
 				s.requireRows(t, ctx, `SELECT code, customers FROM e2e_schema.sc_customer_codes`,
 					[]string{"ab", "1"}, []string{"cd", "1"}, []string{"ef", "1"})
 			},
 		},
 		{
-			name:     "snapshot",
-			waitsFor: 1436,
-			outcome:  goesLive(),
+			name:    "snapshot",
+			outcome: goesLive(),
 			before: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
 				s.load(t, ctx, `INSERT INTO e2e_raw.schema_check_orders VALUES (4, 'FR', 'gh', 2.00)`)
 			},
@@ -128,9 +126,8 @@ func schemaCheckCases() []schemaCheckCase {
 			},
 		},
 		{
-			name:     "hooks",
-			waitsFor: 1436,
-			outcome:  goesLive(),
+			name:    "hooks",
+			outcome: goesLive(),
 			whenLive: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
 				s.requireRows(t, ctx, `SELECT hook FROM e2e_raw.schema_check_hook_calls`)
 			},
@@ -472,7 +469,7 @@ func (s *schemaCheckStack) filesOf(t *testing.T, name string) (fstest.MapFS, str
 }
 
 // schemaCheckRelations lists the tables and the views the nodes of files build,
-// each sorted.
+// each sorted. The ephemeral models, in dbt/models/inlined/, build neither.
 func schemaCheckRelations(files fstest.MapFS) (tables, views []string) {
 	for name := range files {
 		folder, file := path.Split(name)

@@ -72,7 +72,7 @@ func (h *SeedBuildRequestedHandler) Handle(
 			JobName:          BuildValidationJobName(evt.ReleaseID, seedBuildJobPrefix+s.NodeID),
 			CandidateSchema:  evt.CandidateSchema,
 			ChangedByFix:     s.ChangedByFix,
-			SourceOverlayURI: overlayOf(s, evt.SourceOverlayURI),
+			SourceOverlayURI: fixOverlayOf(s.ProjectName, project, evt.SourceOverlayURI),
 			DependentsCheck:  s.DependentsCheck,
 			Asked:            s.Asked,
 			// Seed-build tasks have no SQL URI, upstreams, validation op, or prod schema.
@@ -97,12 +97,14 @@ func (h *SeedBuildRequestedHandler) Handle(
 	return createCandidateSchema(ctx, u, h.schemas, evt.ReleaseCheck(), project, evt.CandidateSchema, model.ModeSeedBuild)
 }
 
-// overlayOf is the overlay of proposed source files a seed's Job lays over
-// its project before `dbt seed` loads it: the fix's, for a seed the fix
-// changed, so its Job loads the proposed CSV; none for any other seed, whose
-// Job runs no fix's code.
-func overlayOf(s events.SeedBuildNode, overlay string) string {
-	if !s.ChangedByFix {
+// fixOverlayOf is the overlay of proposed source files the Job of a node of
+// nodeProject lays over the project before the project's dbt builds the node:
+// overlay, the fix's, for every node of releasing, the project it fixes, and
+// none for a node of another project. dbt loads the whole project to build one
+// node, and the image holds the project without the fix, so a node the fix did
+// not change needs it too. A node that names no project is one of releasing.
+func fixOverlayOf(nodeProject, releasing, overlay string) string {
+	if nodeProject != "" && nodeProject != releasing {
 		return ""
 	}
 	return overlay

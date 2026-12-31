@@ -4,12 +4,17 @@ import json
 import logging
 import os
 import subprocess
+import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 DBT_PROJECT = Path(__file__).parent / "dbt-project"
+# The folder of the table whose place the project names. Each run of the test has
+# its own: Trino creates no table in a folder that holds files, and a run that
+# was stopped leaves its files behind.
+_NAMED_PLACE = "s3://continuo/trino-seed-load/i_located_" + uuid.uuid4().hex
 _RESULT_BEGIN, _RESULT_END = "===CONTINUO_VALIDATION_RESULT_BEGIN===", "===CONTINUO_VALIDATION_RESULT_END==="
 
 
@@ -21,7 +26,8 @@ def dbt(command: Sequence[str], folder: Path, env: Mapping[str, str] | None = No
     """Run a command of the team's dbt image in the image's project, which it
     only reads: dbt writes its target and its log under folder."""
     _run(command, {"PATH": f"/opt/team/bin:{os.environ['PATH']}", "DBT_TARGET_PATH": str(folder / "target"),
-                   "DBT_LOG_PATH": str(folder / "log"), "DBT_SEND_ANONYMOUS_USAGE_STATS": "false", **(env or {})}, DBT_PROJECT)
+                   "DBT_LOG_PATH": str(folder / "log"), "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+                   "NAMED_PLACE": _NAMED_PLACE, **(env or {})}, DBT_PROJECT)
 
 
 def runtime(command: Sequence[str], env: Mapping[str, str]) -> None:

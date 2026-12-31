@@ -12,12 +12,15 @@ FROM continuo-dbt:latest AS program
 
 FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim AS team
 ARG ENGINE
-ENV UV_PROJECT_ENVIRONMENT=/opt/team UV_LINK_MODE=copy
+# pip compiles the Python files it installs and uv does not unless told to. Without
+# the compiled files every dbt start in a pod compiles dbt again, since a pod's
+# root filesystem is read-only.
+ENV UV_PROJECT_ENVIRONMENT=/opt/team UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
 WORKDIR /build
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-cache --group "${ENGINE}"
 
-FROM ghcr.io/carolsimone/continuo-python-runtime-${ENGINE}:v0.26.0
+FROM ghcr.io/carolsimone/continuo-python-runtime-${ENGINE}:v0.27.0
 ARG ENGINE
 COPY --from=team /opt/team /opt/team
 COPY --from=program /continuo-dbt /usr/local/bin/continuo-dbt

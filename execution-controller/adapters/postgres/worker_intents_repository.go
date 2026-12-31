@@ -50,21 +50,24 @@ func NewWorkerIntentRepository(exec outbox.Executor) repository.WorkerIntentRepo
 // admissionRepository.WorkerOffers both pick the first.
 const tenantWorkerOrder = `(c.valid_until > now()) IS TRUE DESC, c.connected_since DESC NULLS LAST, c.worker_id`
 
-func (r *workerIntentRepository) WorkerOf(ctx context.Context, tenantID string) (string, bool, error) {
-	var workers []string
+func (r *workerIntentRepository) WorkerOf(ctx context.Context, tenantID string) (workerconn.TenantWorker, bool, error) {
+	var workers []struct {
+		ID       string `db:"worker_id"`
+		Protocol uint32 `db:"protocol_version"`
+	}
 	if err := r.exec.SelectContext(ctx, &workers, `
-		SELECT c.worker_id
+		SELECT c.worker_id, coalesce(c.protocol_version, 0) AS protocol_version
 		FROM worker_connections c
 		WHERE c.tenant_id = $1
 		  AND NOT EXISTS (SELECT 1 FROM worker_removals rm WHERE rm.tenant_id = c.tenant_id AND rm.worker_id = c.worker_id)
 		ORDER BY `+tenantWorkerOrder+`
 		LIMIT 1`, tenantID); err != nil {
-		return "", false, fmt.Errorf("find the worker of tenant %s: %w", tenantID, err)
+		return workerconn.TenantWorker{}, false, fmt.Errorf("find the worker of tenant %s: %w", tenantID, err)
 	}
 	if len(workers) == 0 {
-		return "", false, nil
+		return workerconn.TenantWorker{}, false, nil
 	}
-	return workers[0], true, nil
+	return workerconn.TenantWorker{ID: workers[0].ID, Protocol: workers[0].Protocol}, true, nil
 }
 
 func (r *workerIntentRepository) AddRun(ctx context.Context, in workerconn.RunIntent) error {

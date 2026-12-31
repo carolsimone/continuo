@@ -38,7 +38,7 @@ UPGRADE NOTES
   reloaded; a Python project is released as "python", built on
   continuo-python-runtime 0.13.0 or later. The steps are in deploy/README.md,
   "Re-baseline after a fingerprint change".
-  The default validation image is now v0.26.0.
+  The default validation image is now v0.27.0.
   An overridden dbt-commands file whose run commands parse with other --vars,
   --target, --profile, --profiles-dir or --project-dir values than its compile
   command stops execution-controller from starting, and so does one whose
@@ -56,9 +56,9 @@ UPGRADE NOTES
   commands name --target-path, --log-path or --partial-parse-file-path, or
   whose compile command names --log-path, or whose compile.manifest_path sits
   directly under / or a folder the pod mounts itself (/tmp,
-  /continuo/telemetry, /dbt-logs, /work, /continuo-bin, /shared), or anywhere
-  under /continuo/secrets or /continuo/pod-token, stops execution-controller
-  from starting. So does one whose node commands name --log-level-file,
+  /continuo/telemetry, /dbt-logs, /work, /continuo-bin, /empty-run, /shared),
+  or anywhere under /continuo/secrets or /continuo/pod-token, stops
+  execution-controller from starting. So does one whose node commands name --log-level-file,
   --log-format-file or --log-file-max-bytes: continuo sets these itself for
   dbt's log file, from which it reads how long each query took. Job pods run
   under the ServiceAccount
@@ -81,7 +81,7 @@ UPGRADE NOTES
   buildx imagetools create, crane copy), to keep the digest. With
   global.imageRegistry "" (side-loaded images) images stay named by tag.
 
-  A validation.imageTag below v0.20.0 fails the render: a runner below v0.15.0
+  A validation.imageTag below v0.27.0 fails the render: a runner below v0.15.0
   knows neither the dependents check's op dependents_check nor build_from_prod,
   one below v0.17.0 exits 2 in a report-mode dependents check it cannot run,
   which fails the seed's load, and one below v0.18.0 cannot read the compiled
@@ -91,9 +91,10 @@ UPGRADE NOTES
   check fails, and one below v0.19.0 knows no tables_exist op, which a release
   check runs before it plans, so every release check that copies a table
   fails, and one below v0.20.0 knows no check_seed op, which checks a changed
-  seed, so every release check of a changed seed fails. Re-pin it to v0.20.0
-  or later, or drop the
-  override to track the chart's default (an upgrade with --reuse-values keeps
+  seed, so every release check of a changed seed fails, and one below v0.27.0
+  knows none of the ops that run around a project's own dbt, so every release
+  check of a changed model or snapshot fails. Re-pin it to v0.27.0 or later,
+  or drop the override to track the chart's default (an upgrade with --reuse-values keeps
   the earlier chart's default: use --reset-then-reuse-values). A components
   entry that sets VALIDATION_IMAGE to anything but __VALIDATION_IMAGE__ fails
   the render too: set it back to __VALIDATION_IMAGE__ and pin the image with

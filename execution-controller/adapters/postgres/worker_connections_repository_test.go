@@ -563,6 +563,26 @@ func TestWorkerConnections_TakeRecordsTheJobCapacityTheWorkerOffers(t *testing.T
 	}
 }
 
+// A connection that takes the lease records the protocol spoken on it, and a
+// later take replaces it, so the tenant's work is written for the worker that
+// runs it: an upgraded worker gets the Jobs its new version knows, and one
+// rolled back those its old version does.
+func TestWorkerConnections_TakeRecordsTheProtocolSpokenWithTheWorker(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	for _, protocol := range []uint32{20, 21, 20, 0} {
+		_, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1", Protocol: protocol}, 45*time.Second)
+		require.NoError(t, err)
+
+		worker, found, err := postgres.NewWorkerIntentRepository(db).WorkerOf(ctx, acmeWorker.TenantID)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, workerconn.TenantWorker{ID: acmeWorker.WorkerID, Protocol: protocol}, worker)
+	}
+}
+
 // The check results of a Hello are stored when its connection takes the
 // lease, each check's with its time, a check not run with none and a check
 // that is off as off, and a report replaces them; Statuses reads them back in

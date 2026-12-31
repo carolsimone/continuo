@@ -344,27 +344,27 @@ func TestLoad_ValidationErrors(t *testing.T) {
 		{
 			name:    "manifest_path sits in the pod's /tmp",
 			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/tmp/manifest.json\"",
-			wantErr: `default.compile.manifest_path: its directory "/tmp" is the root, or at or under a folder the pod of a run or seed build already mounts`,
+			wantErr: `default.compile.manifest_path: its directory "/tmp" is the root, or at or under a folder the pod of a run, seed build or empty run already mounts`,
 		},
 		{
 			name:    "manifest_path sits at the root",
 			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/manifest.json\"",
-			wantErr: `default.compile.manifest_path: its directory "/" is the root, or at or under a folder the pod of a run or seed build already mounts`,
+			wantErr: `default.compile.manifest_path: its directory "/" is the root, or at or under a folder the pod of a run, seed build or empty run already mounts`,
 		},
 		{
 			name:    "manifest_path sits where the worker mounts the Secrets",
 			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/continuo/secrets/warehouse/manifest.json\"",
-			wantErr: `default.compile.manifest_path: its directory "/continuo/secrets/warehouse" is the root, or at or under a folder the pod of a run or seed build already mounts`,
+			wantErr: `default.compile.manifest_path: its directory "/continuo/secrets/warehouse" is the root, or at or under a folder the pod of a run, seed build or empty run already mounts`,
 		},
 		{
 			name:    "manifest_path sits where the worker mounts the pod token",
 			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/continuo/pod-token/manifest.json\"",
-			wantErr: `default.compile.manifest_path: its directory "/continuo/pod-token" is the root, or at or under a folder the pod of a run or seed build already mounts (/continuo-bin, /continuo/pod-token, /continuo/secrets, /continuo/telemetry, /dbt-logs, /shared, /tmp, /work)`,
+			wantErr: `default.compile.manifest_path: its directory "/continuo/pod-token" is the root, or at or under a folder the pod of a run, seed build or empty run already mounts (/continuo-bin, /continuo/pod-token, /continuo/secrets, /continuo/telemetry, /dbt-logs, /empty-run, /shared, /tmp, /work)`,
 		},
 		{
 			name:    "manifest_path sits in the telemetry folder",
 			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/continuo/telemetry/manifest.json\"",
-			wantErr: `default.compile.manifest_path: its directory "/continuo/telemetry" is the root, or at or under a folder the pod of a run or seed build already mounts`,
+			wantErr: `default.compile.manifest_path: its directory "/continuo/telemetry" is the root, or at or under a folder the pod of a run, seed build or empty run already mounts`,
 		},
 		{
 			name:    "run names its own target path",

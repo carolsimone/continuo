@@ -73,6 +73,12 @@ func (h *ValidationRequestedHandler) Handle(
 			ValidationOp:         n.ValidationOp,
 			ProdSchema:           n.ProdSchema,
 			ChangedByFix:         n.ChangedByFix,
+			ImageDigest:          n.ImageDigest,
+			ManifestUniqueID:     n.ManifestUniqueID,
+			OriginalFilePath:     n.OriginalFilePath,
+			DbtName:              n.DbtName,
+			SourceOverlayURI:     fixOverlayOf(n.ProjectName, project, evt.SourceOverlayURI),
+			Asked:                n.Asked,
 		}
 		gated := evt.CandidateSchema != ""
 		if err := createValidationDeployment(ctx, u, cmd, msgProcID, now, len(n.UpstreamNodeIDs) > 0, gated); err != nil {

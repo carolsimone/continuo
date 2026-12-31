@@ -105,8 +105,9 @@ func continuoDbtOf(r recipe.Recipe) string {
 
 // dbtCommands are the commands of a dbt-commands file, block by block (the
 // default and each project's), each with the role it runs with: every op
-// with the project's own login, and compile, parse and seed_build also with
-// its verify login, which a fix's release check runs them with.
+// with the project's own login, and compile, parse, seed_build, run and
+// snapshot also with its verify login, which a fix's release check runs them
+// with.
 func dbtCommands(t *testing.T, path string) map[pkgmodel.SecretRole][][]string {
 	t.Helper()
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: a fixed file of the repository
@@ -135,7 +136,7 @@ func dbtCommands(t *testing.T, path string) map[pkgmodel.SecretRole][][]string {
 				command = append(command, strings.ReplaceAll(w.(string), "{{ node }}", "fct_orders"))
 			}
 			out[pkgmodel.SecretRoleWarehouse] = append(out[pkgmodel.SecretRoleWarehouse], command)
-			if op == "parse" || op == "seed_build" {
+			if slices.Contains([]string{"parse", "seed_build", "run", "snapshot"}, op) {
 				out[pkgmodel.SecretRoleWarehouseVerify] = append(out[pkgmodel.SecretRoleWarehouseVerify], command)
 			}
 		}

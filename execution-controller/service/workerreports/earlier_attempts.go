@@ -58,17 +58,17 @@ func (s *Service) claimEarlierAttempt(ctx context.Context, skip []uuid.UUID) (uu
 		}
 		attempt = d.ID()
 		intents := u.WorkerIntentsRepo()
-		workerID, hasWorker, err := intents.WorkerOf(ctx, d.TenantID())
+		worker, hasWorker, err := intents.WorkerOf(ctx, d.TenantID())
 		if err != nil || !hasWorker {
 			return err
 		}
-		if err := d.ClaimOnWorker(workerID, s.now()); err != nil {
+		if err := d.ClaimOnWorker(worker.ID, s.now()); err != nil {
 			return err
 		}
 		if err := u.DeploymentsRepo().Save(ctx, d); err != nil {
 			return err
 		}
-		id := workerconn.Identity{TenantID: d.TenantID(), WorkerID: workerID}
+		id := workerconn.Identity{TenantID: d.TenantID(), WorkerID: worker.ID}
 		if err := intents.AddClaim(ctx, id, d.ID()); err != nil {
 			return err
 		}

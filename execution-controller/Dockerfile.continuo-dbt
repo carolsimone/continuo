@@ -41,6 +41,7 @@ COPY pkg/clockoffset/ ./pkg/clockoffset/
 COPY pkg/domain/model/ ./pkg/domain/model/
 COPY pkg/nodetelemetry/ ./pkg/nodetelemetry/
 COPY pkg/recipe/ ./pkg/recipe/
+COPY pkg/validationresult/ ./pkg/validationresult/
 COPY pkg/warehouse/ ./pkg/warehouse/
 COPY execution-controller/cmd/internal/cgroup/ ./execution-controller/cmd/internal/cgroup/
 COPY execution-controller/cmd/internal/child/ ./execution-controller/cmd/internal/child/

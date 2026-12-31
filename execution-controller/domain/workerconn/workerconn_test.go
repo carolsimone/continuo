@@ -157,10 +157,12 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 // protocol 18 sends no live numbers, so a running attempt's page would show
 // none, and one of protocol 19 reads no attempt of a task from a Run, so the
 // attempt's node telemetry could name neither its release nor its first two
-// moments. All nineteen are refused, naming the version to upgrade to.
+// moments. All nineteen are refused, naming the version to upgrade to. A worker
+// of protocol 20 refuses only a recipe with the empty SQL step, so it is taken,
+// like one of the current protocol, 21.
 func TestAWorkerOfAnOlderProtocolIsRefused(t *testing.T) {
-	require.Equal(t, uint32(20), workerprotocol.ProtocolVersion)
-	j := workerconn.NewJudge("0.27.3", workerprotocol.ProtocolVersion)
+	require.Equal(t, uint32(21), workerprotocol.ProtocolVersion)
+	j := workerconn.NewJudge("0.27.3", workerprotocol.AcceptedVersions()...)
 	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
 	// The release before is one execution-controller takes a worker of, so only the
 	// protocol refuses it.
@@ -172,6 +174,27 @@ func TestAWorkerOfAnOlderProtocolIsRefused(t *testing.T) {
 		assert.Equal(t, model.WorkerConnectionRefusalProtocolUnsupported, refusal.Reason)
 		assert.Equal(t, "0.27.3", refusal.UpgradeTo, "protocol %d", older)
 	}
-	worker.ProtocolVersions = []uint32{workerprotocol.ProtocolVersion}
-	assert.Nil(t, j.Hello(id, worker))
+	for _, taken := range []uint32{20, workerprotocol.ProtocolVersion} {
+		worker.ProtocolVersions = []uint32{taken}
+		assert.Nil(t, j.Hello(id, worker), "protocol %d", taken)
+	}
+}
+
+// The two sides speak the newest protocol both know, whatever the order the
+// worker names them in.
+func TestJudgeProtocol_IsTheNewestBothSidesKnow(t *testing.T) {
+	judge := workerconn.NewJudge("0.27.3", 2, 3)
+	for _, c := range []struct {
+		worker []uint32
+		want   uint32
+	}{{[]uint32{2}, 2}, {[]uint32{3}, 3}, {[]uint32{3, 2}, 3}, {[]uint32{2, 3, 4}, 3}, {[]uint32{4}, 0}, {nil, 0}} {
+		assert.Equal(t, c.want, judge.Protocol(hello("0.27.3", c.worker...)), "a worker that speaks %v", c.worker)
+	}
+}
+
+// A refusal names every protocol execution-controller speaks.
+func TestJudgeHello_ARefusalNamesEveryProtocolItTakes(t *testing.T) {
+	r := workerconn.NewJudge("0.27.3", 2, 3).Hello(acme, hello("0.27.3", 1))
+	require.NotNil(t, r)
+	assert.Contains(t, r.Message, "execution-controller speaks protocol 2, 3; upgrade the worker to 0.27.3")
 }

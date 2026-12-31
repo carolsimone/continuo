@@ -136,6 +136,9 @@ It strips the parts that do not identify the failure itself:
 
 - The database's echoed statement: everything from a `LINE <n>:` marker that **opens its own line** to the end of the message, newlines included.
   Cut **first**, before the normalizations below.
+- The node dbt names around the message: ` in model <name> (<path>)` in the heading, the closing line `compiled code at <path>`, and the node's own line in the list of what the failure came through (`> called by model <name> (<path>)`).
+  A macro in that list stays, because it is part of the reason.
+  A heading with no message under it keeps the name, because nothing else in it tells two failures apart.
 - Candidate schema names (`candidate_<hex>`  → `candidate_schema`)
 - UUIDs and invocation IDs
 - ISO timestamps and clock times
@@ -148,6 +151,9 @@ Postgres appends the failing statement to its error as `LINE n: <sql>`, and for 
 Keeping it keyed the signature on the victim rather than on the fault: two models broken by a single upstream change signed differently, and `SharedUpstreamCause` in `agent-remediation` — which clusters only on identical signatures — could never group them, so the shared cause was repaired once per victim instead of once at the source, silently.
 Everything the database says *ahead* of the marker is the diagnosis and is kept, so distinct faults (a missing column vs a missing relation, or two different tokens named by `at or near "x"`) still sign distinctly.
 The line anchor is what keeps the cut to echoed context: an engine that states the position inline instead of on its own line — Trino's `Query failed: line 5:8: <diagnosis>` — keeps its whole message, and that position is normalized with the other line/column numbers below rather than taking the diagnosis with it.
+
+The node dbt names is dropped for the same reason.
+A release check's models and snapshots are built by the team's own dbt, which writes `Database Error in model <name> (<path>)` above the database's message and `compiled code at <path>` under it, so two models broken by one upstream change differ in both lines.
 
 After stripping, it folds the category with the normalized error text and returns a SHA-256 hex digest.
 The same underlying error yields an identical `error_signature` in two different releases, and also across two different nodes that failed for the same reason — which is what lets the downstream agent correlate recurring failures and group co-caused ones.

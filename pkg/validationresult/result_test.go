@@ -287,3 +287,21 @@ func TestParseTablesExist_RefusesAnotherOp(t *testing.T) {
 		t.Fatalf("parsed = %+v, err = %v", p, err)
 	}
 }
+
+// A block a Go program prints is cut out of its log and read back as it was
+// written, whatever characters its message holds.
+func TestBlock_IsReadBackAsItWasWritten(t *testing.T) {
+	want := Result{SchemaVersion: SchemaVersion, Status: "error", Message: "Database Error\n  \"a\" < 'b' & ===", Failures: 1,
+		UniqueID: "model.finance.a", Reason: "why"}
+	log, block := Split("before\n" + Block(Result{Status: want.Status, Message: want.Message, Failures: 1, UniqueID: want.UniqueID, Reason: want.Reason}))
+	if log != "before\n\n" {
+		t.Errorf("the log keeps %q", log)
+	}
+	got, err := Parse([]byte(block))
+	if err != nil || *got != want {
+		t.Errorf("got %+v, %v, want %+v", got, err, want)
+	}
+	if !strings.Contains(block, `< 'b' & ===`) {
+		t.Errorf("the message is escaped for HTML, which hides a secret from the masking: %s", block)
+	}
+}

@@ -11,7 +11,8 @@
 # what each version adds.
 roles:
   # A project's own login: its dbt tasks and the compile of its release
-  # checks in the team image (plain dbt, and the customname-dbt commands the
+  # checks and the runs with no rows of their models and snapshots in the team
+  # image (plain dbt, and the customname-dbt commands the
   # finance project of files/dbt-commands.yaml runs), its Python tasks in the
   # project's Python image, and continuo's validation runtime: the
   # validation, table check, seed check, schema and dependents Jobs.
@@ -34,16 +35,21 @@ roles:
     - [customname-dbt, compile-project]
     - [continuo-runtime, run]
     - [continuo-runtime, validation-op]
-  # A project's verify login, which a fix's release check runs the code the
-  # fix changed with: its compile and parses, the load of a seed the fix
-  # changed, and the validation of a node the fix changed.
+  # A project's verify login, which a fix's release check runs the fix's code
+  # with: its compile and parses, the load with no rows of the project's seeds,
+  # the run with no rows of its models and snapshots, and continuo's validation
+  # runtime on a node the fix changed.
   warehouse_verify:
     - [dbt, compile]
     - [dbt, parse]
     - [dbt, seed]
+    - [dbt, run]
+    - [dbt, snapshot]
     - [customname-dbt, compile-project]
     - [customname-dbt, parse-project]
     - [customname-dbt, load-seed]
+    - [customname-dbt, run-model]
+    - [customname-dbt, capture-snapshot]
     - [continuo-runtime, validation-op]
   # The CSV source of a python-csv node: its task and its validation.
   csv_source:

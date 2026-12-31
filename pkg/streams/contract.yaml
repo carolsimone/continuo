@@ -86,7 +86,7 @@ streams:
 
   - name: validation.requested:v1
     const: ValidationRequestedV1
-    description: dbt --empty validation run requested by release-controller; execution-controller dispatches per-node jobs, each with the roles of the node's project (project_name), or the releasing project's verify role for a node the fix changed (changed_by_fix). Carries the event envelope, naming the tenant the leg runs for.
+    description: release-controller requests the validation of a release check's nodes; execution-controller dispatches per-node jobs, each with the roles of the node's project (project_name), or the releasing project's verify role for a job that runs a fix's code. Carries the event envelope, naming the tenant the leg runs for.
     producers: [release-controller]
     consumers:
       - component: execution-controller
@@ -134,7 +134,7 @@ streams:
 
   - name: seed.build.requested:v1
     const: SeedBuildRequestedV1
-    description: release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs, each with the roles of the seed's project (project_name), or the releasing project's verify role in a fix's release check. Carries the event envelope, naming the tenant the leg runs for.
+    description: release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs, each with the roles of the seed's project (project_name), or the releasing project's verify role for a job that runs a fix's code. Carries the event envelope, naming the tenant the leg runs for.
     producers: [release-controller]
     consumers:
       - component: execution-controller
@@ -395,7 +395,7 @@ vocabularies:
       - value: validation_failed
         const: ValidationFailed
         healable: true
-        description: at least one node failed the candidate's dbt --empty validation run.
+        description: at least one node of the candidate failed its validation in the candidate schema.
       - value: upgrade_interrupted
         const: UpgradeInterrupted
         healable: false
@@ -433,7 +433,7 @@ vocabularies:
     values:
       - value: build_from_sql
         const: BuildFromSQL
-        description: a dbt model or snapshot built from its own candidate code; the runner builds its compiled SQL, with no data, in the candidate schema.
+        description: a dbt model or snapshot built from its own candidate code, with no data, in the candidate schema; the project's own dbt builds it, or the runner from its compiled SQL when its materialization is one the project's dbt does not build in a check.
       - value: build_from_columns
         const: BuildFromColumns
         description: a python node built from its own candidate code; the runner bind-checks its declared reads and creates its empty typed table from its validation spec.
@@ -778,7 +778,7 @@ vocabularies:
     values:
       - value: dbt
         const: Dbt
-        description: a Job that builds, tests or loads one node with dbt - every dbt task, whatever its operation, and a release check's seed build.
+        description: a Job that builds, tests or loads one node with dbt - every dbt task, whatever its operation, and a release check's seed build and empty run.
       - value: compile
         const: Compile
         description: a release check's compile, which parses and compiles the whole project with dbt.
@@ -1315,3 +1315,7 @@ vocabularies:
         const: CompiledCodeUnwritten
         class: infra
         description: continuo-dbt, in the compile Job's compile container, could not write the compiled code archive (an earlier archive at its place cannot be removed before dbt runs, or, once dbt compiled the release's project, the manifest dbt wrote cannot be read or names a node whose unique_id cannot name a file, or the archive cannot be written); continuo's own failure, which release-controller rejects as artifact_upload_failed.
+      - value: empty_run_refused
+        const: EmptyRunRefused
+        class: invalid
+        description: a release check runs the project's own dbt on a changed model or snapshot with no rows, and continuo-dbt refused it on a condition no retry clears - before dbt ran, the project defines its own run_hooks or apply_grants macro, a hook lies in a file continuo-dbt cannot change, a macro path or the package folder is written as Jinja or leaves the image's working directory, the node is a dbt Python model, or the image's project holds no such node; or, once dbt ran, the project's command had run it on another project than the copy continuo made, or had not selected the node.

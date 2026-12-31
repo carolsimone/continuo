@@ -204,6 +204,23 @@ func TestARecordGivesTheResultBlockOfAnInitContainer(t *testing.T) {
 	assert.Empty(t, rec.InitResultBlock("mask-setup"))
 }
 
+// The block that says why an attempt failed is the main container's, or that of
+// the failed init container that kept it from starting. A dependents check's
+// block is read by rules of its own (ReadDependentsCheck).
+func TestARecordGivesTheResultBlockOfTheContainerThatFailed(t *testing.T) {
+	stopped := func(name string) model.ExitRecord {
+		return model.ExitRecord{Containers: []model.ContainerEnd{{Name: "mask-setup", Init: true, Terminated: true, ResultBlock: "setup"},
+			{Name: name, Init: true, Terminated: true, ExitCode: 1, ResultBlock: "why"}, {Name: "dbt-job"}}}
+	}
+	assert.Equal(t, "why", stopped("dbt-empty-run").FailureBlock())
+	assert.Empty(t, stopped(model.DependentsCheckContainer).FailureBlock())
+	main := stopped("dbt-empty-run")
+	main.Containers[1].ExitCode, main.ResultBlock = 0, "main"
+	assert.Equal(t, "main", main.FailureBlock())
+	main.ResultBlock = ""
+	assert.Empty(t, main.FailureBlock(), "no container before the main one failed")
+}
+
 // The facts of a record hold the attempt's node telemetry: its moments, where
 // its pod ran, and what the rest adds up to.
 func TestARecordGivesTheAttemptsNodeTelemetry(t *testing.T) {

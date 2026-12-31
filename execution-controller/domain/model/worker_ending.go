@@ -130,6 +130,22 @@ func (r ExitRecord) InitResultBlock(name string) string {
 	return ""
 }
 
+// FailureBlock is the result block that says why the attempt failed: the main
+// container's or, when an init container failed and so kept it from starting,
+// that container's. A dependents check's is left out: ReadDependentsCheck
+// decides what it says of the attempt.
+func (r ExitRecord) FailureBlock() string {
+	for _, c := range r.Containers {
+		if c.Init && c.Terminated && c.ExitCode != 0 {
+			if c.Name == DependentsCheckContainer {
+				return ""
+			}
+			return c.ResultBlock
+		}
+	}
+	return r.ResultBlock
+}
+
 // decidedEndings are the worker's endings that stand for a failure reason
 // execution-controller decides outright: the worker ended the attempt itself
 // or found its Job missing, and a stop asked for later does not change it,

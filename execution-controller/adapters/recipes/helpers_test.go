@@ -21,7 +21,7 @@ import (
 // makes programDir, the folder builtProgram builds continuo-dbt into, and
 // removes it once the tests end.
 func TestMain(m *testing.M) {
-	os.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.26.0")
+	os.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.27.0")
 	dir, err := os.MkdirTemp("", "continuo-dbt-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -54,6 +54,11 @@ func pythonTaskRecipe(params taskParams) (recipe.Recipe, error) {
 
 func validationRecipe(p legParams) (recipe.Recipe, error) {
 	plan, err := validationPod(p)
+	return plan.pod.recipe(), err
+}
+
+func emptyRunRecipe(p legParams, command []string, partialParsePath string) (recipe.Recipe, error) {
+	plan, err := emptyRunPod(p, command, partialParsePath)
 	return plan.pod.recipe(), err
 }
 

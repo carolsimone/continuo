@@ -131,8 +131,8 @@ type Candidate struct {
 // Fix holds the facts only a fix's release check has: which
 // rejected release it verifies a fix for, the try of that release's
 // remediation it proves (named by its round and its number within the round),
-// and the overlay of proposed source its compile and seed-build Jobs lay over
-// the project's source.
+// and the overlay of proposed source that every Job that runs the project's own
+// dbt lays over the project's source.
 type Fix struct {
 	VerifiesReleaseID string
 	Round             int

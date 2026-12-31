@@ -148,7 +148,7 @@ type CrossProjectEdge struct {
 // upstream edge whose target is absent from the CANDIDATE topology — a dangling
 // reference that cannot be built into the candidate schema and would make the
 // dependent's SQL fail. Pass the full validation build set: any node that will
-// run a candidate --empty job must have all its upstreams present. Under
+// be validated in the candidate schema must have all its upstreams present. Under
 // self-contained validation every in-topology upstream (intra- or cross-project)
 // is built in the candidate schema, so only truly unknown upstreams are flagged.
 // Output is sorted (node, upstream).

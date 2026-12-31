@@ -309,3 +309,48 @@ func TestParseValidationRequested_TableNameFallsBackToTableName(t *testing.T) {
 	assert.Equal(t, "orders", ev.Nodes[0].TableName)
 	assert.Equal(t, "customers", ev.Nodes[1].TableName)
 }
+
+// A node the team's own dbt builds carries dbt's names of it, the digest of
+// the team image and the size it asks for, and the request the fix's proposed
+// source files. A request of an earlier release-controller has none of them.
+func TestParseValidationRequested_CarriesWhatTheTeamsDbtNeeds(t *testing.T) {
+	const digest = "sha256:f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+	p := validationPayload()
+	p["source_overlay_uri"] = "s3://b/overlay.tar.gz"
+	node := p["nodes"].([]map[string]any)[0]
+	node["table_name"], node["relation_name"] = "dim.v2", "dim_v2"
+	node["manifest_unique_id"], node["original_file_path"] = "model.shop.dim.v2", "models/dim_v2.sql"
+	node["image_digest"] = digest
+	node["memory_bytes"], node["cpu_millicores"] = int64(2<<30), 500
+
+	ev, err := ParseValidationRequested(validationMsg(t, p, ""))
+
+	require.NoError(t, err)
+	assert.Equal(t, "s3://b/overlay.tar.gz", ev.SourceOverlayURI)
+	got := ev.Nodes[0]
+	assert.Equal(t, "dim_v2", got.TableName)
+	assert.Equal(t, "dim.v2", got.DbtName)
+	assert.Equal(t, "model.shop.dim.v2", got.ManifestUniqueID)
+	assert.Equal(t, "models/dim_v2.sql", got.OriginalFilePath)
+	assert.Equal(t, digest, got.ImageDigest)
+	assert.Equal(t, pkg_model.JobAmounts{MemoryBytes: 2 << 30, CPUMillicores: 500}, got.Asked)
+
+	ev, err = ParseValidationRequested(validationMsg(t, validationPayload(), ""))
+	require.NoError(t, err)
+	assert.Empty(t, ev.SourceOverlayURI)
+	assert.Empty(t, ev.Nodes[0].ManifestUniqueID)
+	assert.Empty(t, ev.Nodes[0].OriginalFilePath)
+	assert.Empty(t, ev.Nodes[0].DbtName, "the validation runtime builds the node, not dbt")
+	assert.Empty(t, ev.Nodes[0].ImageDigest)
+	assert.Zero(t, ev.Nodes[0].Asked)
+}
+
+func TestParseValidationRequested_RefusesADigestOrASizeNoJobCanHave(t *testing.T) {
+	for key, value := range map[string]any{"image_digest": "sha256:short", "memory_bytes": -1, "cpu_millicores": -1} {
+		p := validationPayload()
+		p["nodes"].([]map[string]any)[0][key] = value
+		_, err := ParseValidationRequested(validationMsg(t, p, ""))
+		require.Error(t, err, key)
+		assert.Contains(t, err.Error(), "model.shop.orders", key)
+	}
+}

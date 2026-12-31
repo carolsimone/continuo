@@ -12,12 +12,14 @@ import (
 )
 
 // Each Job names the size group of what it runs: a task the group of its
-// node's type, a release check's seed build the dbt group, its compile the
-// compile group, and every Job of the validation image the validation group.
+// node's type, a release check's seed build and empty run, which run the
+// project's own dbt, the dbt group, its compile the compile group, and every Job
+// of the validation image alone the validation group.
 func TestEveryRecipeNamesTheSizeGroupOfItsJob(t *testing.T) {
 	want := map[string]pkgmodel.SizeGroup{
 		"task": "dbt", "validation-dbt": "validation", "validation-python-csv": "validation", "validation-from-prod": "validation",
 		"validation-seed-check": "validation", "seed-build": "dbt", "seed-build-fix": "dbt", "table-check": "validation",
+		"empty-run-model": "dbt", "empty-run-snapshot": "dbt", "empty-run-fix": "dbt",
 		"compile": "compile", "compile-fix": "compile",
 		"schema-create": "validation", "schema-drop": "validation", "dependents-drop": "validation",
 	}

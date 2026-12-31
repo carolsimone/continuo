@@ -30,12 +30,14 @@ import (
 // nodes (unchanged seeds are built from prod; new/changed seeds are
 // pre-built).
 type ValidationNode struct {
-	NodeID               string // dbt unique_id
-	ProjectName          string
-	SchemaName           string
-	TableName            string
-	NodeType             pkg_model.NodeType
-	ImageTag             string
+	NodeID      string // dbt unique_id
+	ProjectName string
+	SchemaName  string
+	TableName   string
+	NodeType    pkg_model.NodeType
+	ImageTag    string
+	// ImageDigest is the digest of the team image, when the release named one.
+	ImageDigest          string
 	UpstreamNodeIDs      []string
 	CandidateArtifactURI string
 	// CandidateTables are the [schema, relation] pairs of the node's upstream
@@ -52,9 +54,21 @@ type ValidationNode struct {
 	ProdSchema   string
 	// ChangedByFix is true for a node a fix's release check builds from the
 	// code the fix changed: its Job runs the fix's code with the releasing
-	// project's verify login. Every other node's Job runs with the login of
-	// ProjectName, the project the node belongs to.
+	// project's verify login, as does the Job of any node whose project's dbt
+	// loads the fix's files (SourceOverlayURI). Every other node's Job runs with
+	// the login of ProjectName, the project the node belongs to.
 	ChangedByFix bool
+	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own names of a
+	// model or snapshot the project's own dbt builds: its unique id, the path of
+	// its file in its project (or package) and the name --select takes, which
+	// differs from TableName when the node sets an alias. Empty for every other
+	// node, and when an earlier release-controller sent the request.
+	ManifestUniqueID string
+	OriginalFilePath string
+	DbtName          string
+	// Asked is the memory and the CPU such a node asks for its Jobs; zero when
+	// it asks for none.
+	Asked pkg_model.JobAmounts
 }
 
 // ValidationRequested is the parsed validation.requested:v1 stream payload —
@@ -79,8 +93,8 @@ type ValidationRequested struct {
 	// Project is the project the release check releases, whose roles the
 	// schema Jobs and the Jobs that run the fix's code run with; every other
 	// node's Job runs with the roles of its own ProjectName. Fix is true for a
-	// fix's release check, whose nodes the fix changed (ChangedByFix) run with
-	// the releasing project's verify login. Empty when the request names none:
+	// fix's release check, whose Jobs that run the fix's code run with the
+	// releasing project's verify login. Empty when the request names none:
 	// the handler then takes the project of the release's compile.
 	Project         string
 	Fix             bool
@@ -90,4 +104,9 @@ type ValidationRequested struct {
 	ImageTags       map[string]string
 	CandidateSchema string
 	DBTFlags        []string
+	// SourceOverlayURI locates the proposed source files of a fix's release
+	// check, which the Job of each model or snapshot of Project lays over the
+	// project before the project's own dbt builds it; empty for a candidate
+	// release.
+	SourceOverlayURI string
 }

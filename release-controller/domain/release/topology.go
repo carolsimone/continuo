@@ -79,6 +79,20 @@ func (n Node) IsExternal() bool {
 	return pkg_model.NodeType(n.NodeType).IsExternal()
 }
 
+// oneTableMaterializations are dbt's materializations whose build makes the
+// node's table or view in the warehouse and nothing else.
+var oneTableMaterializations = map[string]bool{
+	"table": true, "view": true, "incremental": true, "materialized_view": true, "snapshot": true,
+}
+
+// DbtBuildsOneTable reports whether dbt's build of n, a dbt model or snapshot,
+// makes its table or view in the warehouse and nothing else, so the project's
+// own dbt can build it in a release check. An ephemeral model makes no table,
+// an external one (DuckDB) also writes its rows to a file, a table_function
+// (DuckDB) is no table, and continuo cannot tell what a materialization a team
+// wrote under a name of its own does.
+func (n Node) DbtBuildsOneTable() bool { return oneTableMaterializations[n.Materialized] }
+
 // WithoutTests returns a copy of the topology without dbt-test nodes. A test
 // is validation-only: it is bind-checked in the candidate schema and kept in
 // the live release's topology so an unchanged test is not re-checked next release, but it is

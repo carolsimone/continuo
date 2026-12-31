@@ -18,7 +18,7 @@ shows how to give it on Postgres, Trino and DuckDB.
 | Role | Which Jobs sign in with it | What its login needs |
 |---|---|---|
 | `warehouse` | The project's scheduled runs; the compile and the schema Jobs that create and drop the candidate schemas (`_candidate_<release>`) of the release checks it releases; each Job of any project's release check that builds, copies or checks one of its tables (a changed seed's check included); the table check Job of any project's release check that asks which of its tables production holds; a seed's dependents check and drop | Write its own production tables; read the production tables of the projects its nodes refer to; look its own tables up in the warehouse's catalog; create schemas whose name starts with `_candidate_`; create and read tables in every candidate schema |
-| `warehouse_verify` | In a fix's release check (agent remediation verifying its fix), the releasing project's containers that run the fix's code: the compile and parse containers, the seed build of each seed the fix changed, and the validation of each node the fix changed | Read what its project's `warehouse` login reads (its own production tables and the projects it reads), since a fix's code reads them and Postgres checks read rights even to plan a query; create and read tables in every candidate schema. No write in any production schema |
+| `warehouse_verify` | In a fix's release check (agent remediation verifying its fix), the releasing project's containers that run the fix's code: the compile and parse containers, the build of each of that project's seeds, models and snapshots the check builds from its code (dbt loads the whole project, with the fix's files, to build one of them), and the validation of each other node the fix changed | Read what its project's `warehouse` login reads (its own production tables and the projects it reads), since a fix's code reads them and Postgres checks read rights even to plan a query; create and read tables in every candidate schema. No write in any production schema |
 | `csv_source` | A `python-csv` node's run and validation, which read the node's CSV source themselves | Read the bucket that holds the CSV source |
 | `api_secret` | A `python-api` node whose contract names a `continuo-api-<name>` Secret (`secret_ref`) | Whatever the API needs; list the Secret under the project's `api_secret` |
 
@@ -28,7 +28,8 @@ finance's `table_a`:
 
 1. finance's `warehouse` login copies `table_a` from production into core's
    candidate schema, as an empty table of its columns and types.
-2. core's `warehouse` login builds `table_c` there, reading that copy.
+2. core's `warehouse` login builds `table_c` there, reading that copy: core's own
+   dbt signs in with it and creates the table with no row.
 
 Before it builds anything, the release check asks which of the tables it may
 copy production holds (the table check): finance's `warehouse` login looks up

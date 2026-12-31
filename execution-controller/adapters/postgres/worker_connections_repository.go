@@ -60,10 +60,10 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		), taken AS (
 		    INSERT INTO worker_connections AS w (tenant_id, worker_id, held_by_instance, epoch, connected_since,
 		                                         disconnected_since, from_address, valid_until, ready, failed_check,
-		                                         version, clock_offset_seconds, renewed_at, job_capacity, checks)
+		                                         version, clock_offset_seconds, renewed_at, job_capacity, checks, protocol_version)
 		    SELECT $1::varchar, $2::varchar, $3::text, 1, now(), NULL::timestamptz, NULLIF($4::text, ''),
 		           now() + make_interval(secs => $5), $6::boolean, NULLIF($7::text, ''),
-		           NULLIF($8::text, ''), $9::double precision, now(), NULLIF(LEAST($11::bigint, 2147483647), 0), $12::jsonb
+		           NULLIF($8::text, ''), $9::double precision, now(), NULLIF(LEAST($11::bigint, 2147483647), 0), $12::jsonb, NULLIF(LEAST($13::bigint, 2147483647), 0)
 		      FROM (SELECT 1) AS one LEFT JOIN offline ON true
 		     WHERE NOT EXISTS (SELECT 1 FROM worker_removals r WHERE r.tenant_id = $1::varchar AND r.worker_id = $2::varchar)
 		    ON CONFLICT (tenant_id, worker_id) DO UPDATE SET
@@ -79,7 +79,8 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		        clock_offset_seconds = EXCLUDED.clock_offset_seconds,
 		        renewed_at           = EXCLUDED.renewed_at,
 		        job_capacity         = EXCLUDED.job_capacity,
-		        checks               = EXCLUDED.checks
+		        checks               = EXCLUDED.checks,
+		        protocol_version     = EXCLUDED.protocol_version
 		    RETURNING w.epoch, w.done_up_to
 		), spell AS (
 		    SELECT greatest(extract(epoch FROM now() - since)::double precision, 0) AS seconds
@@ -98,7 +99,7 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		SELECT epoch, done_up_to FROM taken`,
 		t.TenantID, t.WorkerID, t.Instance, t.FromAddress, validFor.Seconds(), t.Ready, t.FailedCheck,
 		t.Version, clockOffsetParam(t.ClockOffset), pq.Array(workerconn.OfflineSpellBounds), int64(t.JobCapacity),
-		checksParam(t.Checks),
+		checksParam(t.Checks), int64(t.Protocol),
 	).Scan(&epoch, &doneUpTo)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workerconn.Lease{}, fmt.Errorf("take the lease of worker %s/%s: %w", t.TenantID, t.WorkerID, workerconn.ErrWorkerRemoved)

@@ -15,7 +15,6 @@ Run inside the dbt-compile-and-load image, with Postgres reachable:
 
   docker exec dbt-compile-and-load uv run --with pytest pytest tests/test_empty_seed_load.py -v
 """
-import json
 import os
 import shutil
 import subprocess
@@ -23,60 +22,22 @@ import uuid
 
 import pytest
 
+from tests.postgres import profile, query
+
 PROGRAM = os.environ.get("CONTINUO_DBT") or shutil.which("continuo-dbt")
 REFUSED_EXIT = 3
 
 
-def _pg_params():
-    return dict(
-        host=os.getenv("POSTGRES_HOST", "postgres"),
-        port=int(os.getenv("POSTGRES_PORT", "5432")),
-        dbname=os.getenv("POSTGRES_DB", "continuo_dbt"),
-        user=os.getenv("POSTGRES_USER", "continuo_svc"),
-        password=os.getenv("POSTGRES_PASSWORD", "continuo"),
-    )
-
-
-def _dbt_python():
-    """The Python that runs dbt, from the shebang of the dbt script: it has the
-    Postgres driver dbt-postgres installs, which the test's own venv lacks."""
-    with open(shutil.which("dbt")) as f:
-        shebang = f.readline()
-    assert shebang.startswith("#!"), f"dbt is not a Python script: {shebang!r}"
-    return shebang[2:].strip().split()[0]
-
-
-_QUERY = """
-import json, sys
-import psycopg2
-params, sql, args = json.loads(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])
-conn = psycopg2.connect(**params)
-try:
-    with conn, conn.cursor() as cur:
-        cur.execute(sql, args)
-        print(json.dumps(cur.fetchall() if cur.description else None, default=str))
-finally:
-    conn.close()
-"""
-
-
-def _query(sql, *args):
-    r = subprocess.run([_dbt_python(), "-c", _QUERY, json.dumps(_pg_params()), sql, json.dumps(list(args))],
-                       capture_output=True, text=True)
-    assert r.returncode == 0, f"query failed: {r.stderr}"
-    return json.loads(r.stdout)
-
-
 def _column_types(schema, table):
     """(name, type) of each column of schema.table, in order, as format_type names it."""
-    return [tuple(row) for row in _query(
+    return [tuple(row) for row in query(
         "SELECT a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
         "WHERE a.attrelid = to_regclass(%s) AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
         f'"{schema}"."{table}"')]
 
 
 def _rows(schema, table):
-    return _query(f'SELECT count(*) FROM "{schema}"."{table}"')[0][0]
+    return query(f'SELECT count(*) FROM "{schema}"."{table}"')[0][0]
 
 
 PROJECT = {
@@ -91,19 +52,7 @@ seeds:
         code: varchar(3)
         amount: numeric(10,2)
 """,
-    "profiles.yml": """es_fixture:
-  target: dev
-  outputs:
-    dev:
-      type: postgres
-      host: "{{ env_var('POSTGRES_HOST', 'postgres') }}"
-      port: "{{ env_var('POSTGRES_PORT', '5432') | int }}"
-      dbname: "{{ env_var('POSTGRES_DB', 'continuo_dbt') }}"
-      user: "{{ env_var('POSTGRES_USER', 'continuo_svc') }}"
-      password: "{{ env_var('POSTGRES_PASSWORD', 'continuo') }}"
-      schema: "{{ env_var('ES_SCHEMA') }}"
-      threads: 1
-""",
+    "profiles.yml": profile("es_fixture", "{{ env_var('ES_SCHEMA') }}"),
     # Integers, decimals, text, booleans, dates and timestamps, typed by dbt's guess.
     "seeds/mixed.csv": "id,ratio,label,flag,day,at\n"
                        "1,1.5,a,true,2024-01-31,2024-01-31 10:00:00\n"
@@ -135,7 +84,7 @@ def project(tmp_path):
     env.pop("DBT_TARGET_PATH", None)
     yield {"root": root, "tmp": tmp_path, "env": env, "schema": schema}
     for s in schemas:
-        _query(f'DROP SCHEMA IF EXISTS "{s}" CASCADE')
+        query(f'DROP SCHEMA IF EXISTS "{s}" CASCADE')
 
 
 def _plain_seed(p, schema):
@@ -196,4 +145,4 @@ def test_a_project_with_its_own_postgres_load_csv_rows_is_refused_before_dbt_run
 
     assert code == REFUSED_EXIT, out
     assert msg.startswith("seed_load_macro_conflict: the project already defines a macro named postgres__load_csv_rows"), msg
-    assert _query("SELECT to_regclass(%s)::text", f'"{schema}"."mixed"') == [[None]], "dbt never ran"
+    assert query("SELECT to_regclass(%s)::text", f'"{schema}"."mixed"') == [[None]], "dbt never ran"

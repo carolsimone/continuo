@@ -69,10 +69,22 @@ class ReleaseCheck:
             folder, {"DBT_TARGET_SCHEMA": self.schema})
 
     def _build_from_sql(self, node: dict, compiled: str) -> None:
-        sql = self._folder / f"{node['alias']}.sql"
+        """Build a model or a snapshot with the steps of its Job
+        (execution-controller/adapters/recipes/empty_run.go): the SQL that returns
+        no row, for a snapshot the copy of production's table, the team's dbt, and
+        the read of the new table's columns."""
+        table, folder, snapshot = node["alias"], self._folder / f"empty-run-{node['alias']}", node["resource_type"] == "snapshot"
+        folder.mkdir()
+        sql, empty_sql = folder / "compiled.sql", folder / "node.sql"
         sql.write_text(compiled)
-        self._validation("build_from_sql", node["alias"], {"CANDIDATE_SQL_PATH": str(sql)},
+        self._validation("write_empty_sql", table, {"CANDIDATE_SQL_PATH": str(sql), "EMPTY_SQL_PATH": str(empty_sql)},
                          [self._relations[up] for up in node["depends_on"]["nodes"] if up in self._relations])
+        if snapshot:
+            self._validation("copy_if_exists", table, {"PROD_SCHEMA": python_project.SCHEMA}, [])
+        dbt(["continuo-dbt", f"--workdir={folder / 'work'}", f"--empty-run={empty_sql}", f"--node={node['unique_id']}",
+             f"--node-file={node['original_file_path']}", "--", "dbt", "snapshot" if snapshot else "run", "--select", node["name"]],
+            folder, {"DBT_TARGET_SCHEMA": self.schema})
+        self._validation("read_columns", table, {}, [])
 
     def _attempt(self, table: str, build, *arguments) -> None:
         try:

@@ -410,19 +410,35 @@ func requestCandidateBuild(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 		return fmt.Errorf("save release: %w", err)
 	}
 
-	candidateSchema := CandidateSchemaFor(releaseID)
+	if err := requestValidation(ctx, d, u, r, topo, validationIDs, plan, changedByFix); err != nil {
+		return err
+	}
+	if err := u.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	recordLegEnded(ctx, d, r, ended)
+	d.Telemetry.ReleaseValidationRequested(ctx, releaseID, len(validationIDs))
+	return nil
+}
 
+// requestValidation writes the validation.requested:v1 entry of r, whose plan
+// builds the nodes validationIDs, to u's outbox; the caller commits u.
+//
+// project is the releasing project, whose roles the schema Jobs run with; each
+// node's Job runs with the roles of the project the node belongs to
+// (project_name). fix marks a fix's release check, and changed_by_fix each
+// node the fix changed, whose Job runs the fix's code with the releasing
+// project's verify login. source_overlay_uri names the fix's proposed source
+// files: the Job of each model or snapshot of project that the team's dbt builds
+// lays them over the project first. A candidate release has none.
+func requestValidation(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releasecheck.Check, topo release.Topology,
+	validationIDs []string, plan release.ValidationPlan, changedByFix map[string]bool) error {
+	releaseID := r.ID()
 	inSet := make(map[string]bool, len(validationIDs))
 	for _, id := range validationIDs {
 		inSet[id] = true
 	}
-
-	// project is the releasing project, whose roles the schema Jobs run with;
-	// each node's Job runs with the roles of the project the node belongs to
-	// (project_name). fix marks a fix's release check, and changed_by_fix each
-	// node the fix changed, whose Job runs the fix's code with the releasing
-	// project's verify login.
-	payload, err := json.Marshal(map[string]any{
+	body := map[string]any{
 		"release_id":        releaseID,
 		"project":           r.ChangedProject(),
 		"fix":               r.Fix() != nil,
@@ -431,9 +447,13 @@ func requestCandidateBuild(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 		"node_ids_in_order": validationIDs,
 		"image_tags":        r.ImageTags(),
 		"image_digests":     r.ImageDigests(),
-		"candidate_schema":  candidateSchema,
+		"candidate_schema":  CandidateSchemaFor(releaseID),
 		"dbt_flags":         []string{"--empty"},
-	})
+	}
+	if uri := r.SourceOverlayURI(); uri != "" {
+		body["source_overlay_uri"] = uri
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)
 	}
@@ -448,12 +468,6 @@ func requestCandidateBuild(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 	}); err != nil {
 		return fmt.Errorf("outbox insert: %w", err)
 	}
-
-	if err := u.Commit(); err != nil {
-		return fmt.Errorf("commit: %w", err)
-	}
-	recordLegEnded(ctx, d, r, ended)
-	d.Telemetry.ReleaseValidationRequested(ctx, releaseID, len(validationIDs))
 	return nil
 }
 
@@ -588,8 +602,7 @@ func newChangedSeedIDs(topo release.Topology, validationIDs []string, rebuiltFro
 // A seed with an entry in dependentsChecks also carries it as dependents_check,
 // the check execution-controller runs against the warehouse before the seed loads.
 // A seed of changedByFix (the seeds a fix's release check builds from the code
-// the fix changed) carries changed_by_fix: only its Job lays the fix's overlay
-// and runs with the releasing project's verify login.
+// the fix changed) carries changed_by_fix.
 func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsChecks map[string]*seedreload.DependentsCheck,
 	changedByFix map[string]bool) []map[string]any {
 	byID := make(map[string]release.Node, len(topo))
@@ -613,12 +626,7 @@ func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsCh
 		if n.ImageDigest != "" {
 			seed["image_digest"] = n.ImageDigest
 		}
-		if n.Asked.MemoryBytes > 0 {
-			seed["memory_bytes"] = n.Asked.MemoryBytes
-		}
-		if n.Asked.CPUMillicores > 0 {
-			seed["cpu_millicores"] = n.Asked.CPUMillicores
-		}
+		putAskedSize(seed, n.Asked)
 		if p := dependentsChecks[id]; p != nil {
 			seed["dependents_check"] = events.DependentsCheckOf(p)
 		}
@@ -659,9 +667,9 @@ func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 		"seed_ids_in_order": seedIDs,
 	}
 	// A fix's release check carries the overlay of proposed source files; the
-	// Job of each seed the fix changed (changed_by_fix) lays it over the
-	// checked-in project so a fixed seed CSV is what gets loaded. Omitted
-	// entirely for a candidate release.
+	// Job of each seed of the releasing project lays it over the checked-in
+	// project, so a fixed seed CSV is what gets loaded. Omitted entirely for a
+	// candidate release.
 	if uri := r.SourceOverlayURI(); uri != "" {
 		body["source_overlay_uri"] = uri
 	}
@@ -766,7 +774,12 @@ func releaseNotices(d *Deps, r *releasecheck.Check, candidate, prod release.Topo
 // production shape). project_name is the project the node belongs to, whose
 // login builds it, and changed_by_fix, set only on a node in changedByFix,
 // marks a node the fix changed, whose Job runs the fix's code with the
-// releasing project's verify login. Dispatch ordering is deterministic but
+// releasing project's verify login. A node the team's own dbt builds, a model or
+// snapshot built from its SQL (build_from_sql) whose build makes one table
+// (release.Node.DbtBuildsOneTable), also carries what dbt knows it by,
+// manifest_unique_id and original_file_path, and the memory and CPU it asks
+// for; the validation runtime builds any other one from its SQL alone. Dispatch
+// ordering is deterministic but
 // NOT topological; per-node execution sequencing is enforced at runtime by
 // the execution-controller's gating on upstream_node_ids, not by position in
 // this list.
@@ -801,9 +814,26 @@ func validationNodesInOrder(bucket, releaseID string, topo release.Topology, val
 		if changedByFix[id] {
 			node["changed_by_fix"] = true
 		}
+		if op == pkg_model.ValidationOpBuildFromSQL && n.DbtBuildsOneTable() {
+			node["manifest_unique_id"] = n.ManifestUniqueID
+			node["original_file_path"] = n.OriginalFilePath
+			putAskedSize(node, n.Asked)
+		}
 		out = append(out, node)
 	}
 	return out
+}
+
+// putAskedSize puts the memory and the CPU a node asks for its Jobs on its
+// entry of a leg request, as memory_bytes and cpu_millicores; one it does not
+// ask for stays absent.
+func putAskedSize(entry map[string]any, asked pkg_model.JobAmounts) {
+	if asked.MemoryBytes > 0 {
+		entry["memory_bytes"] = asked.MemoryBytes
+	}
+	if asked.CPUMillicores > 0 {
+		entry["cpu_millicores"] = asked.CPUMillicores
+	}
 }
 
 var nonAlphanumUnderscore = regexp.MustCompile(`[^a-zA-Z0-9_]`)

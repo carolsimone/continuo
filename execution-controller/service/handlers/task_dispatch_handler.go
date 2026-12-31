@@ -152,24 +152,24 @@ func (h *TaskDispatchHandler) reportLost(ctx context.Context, u uow.UnitOfWork, 
 func (h *TaskDispatchHandler) claim(ctx context.Context, u uow.UnitOfWork, cmd command.DeployTask, procID *uuid.UUID,
 	known pkgmodel.AttemptStatus, now time.Time) error {
 	intents := u.WorkerIntentsRepo()
-	workerID, found, err := intents.WorkerOf(ctx, cmd.TenantID)
+	assigned, found, err := intents.WorkerOf(ctx, cmd.TenantID)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return h.reportLost(ctx, u, cmd, procID, known, now)
 	}
-	d := model.NewClaimedDeployment(cmd, procID, workerID, now)
+	d := model.NewClaimedDeployment(cmd, procID, assigned.ID, now)
 	added, err := h.store(ctx, u, d, pkgmodel.AttemptStatusQueued, "")
 	if err != nil || !added {
 		return err
 	}
-	worker := workerconn.Identity{TenantID: d.TenantID(), WorkerID: workerID}
+	worker := workerconn.Identity{TenantID: d.TenantID(), WorkerID: assigned.ID}
 	if err := intents.AddClaim(ctx, worker, d.ID()); err != nil {
 		return err
 	}
 	h.logger.Warn("No record of an acknowledged attempt of the worker — the worker is asked what it holds of it",
-		"task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", workerID)
+		"task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", assigned.ID)
 	if h.intents != nil {
 		u.AfterCommit(func() { workerintents.Notify(h.intents, h.logger, worker, workerconn.IntentKindClaim) })
 	}
@@ -206,7 +206,7 @@ func (h *TaskDispatchHandler) acceptFenced(ctx context.Context, u uow.UnitOfWork
 			return err
 		}
 		if hasWorker {
-			return h.askWorkerToStop(ctx, u, evt.RunID, model.NewStoppingOnWorker(cmd, procID, worker, now))
+			return h.askWorkerToStop(ctx, u, evt.RunID, model.NewStoppingOnWorker(cmd, procID, worker.ID, now))
 		}
 	}
 	h.logger.Info("A dispatch of a cancelled run is stored stopped and creates no Job",

@@ -12,6 +12,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/warehouse"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,6 +37,29 @@ func goldenValidation(t *testing.T) deploy.ValidationJobSpec {
 		CandidateTables:      [][2]string{{"analytics", "stg_orders"}},
 		ValidationOp:         "build_from_sql",
 	}
+}
+
+// goldenEmptyRun is the request of the golden files of an empty run: the dbt
+// model of goldenValidation, built with no rows by the project's own dbt, for a
+// worker that runs the empty SQL step. Its dbt name, which --select takes, is
+// not its table's, which its alias names.
+func goldenEmptyRun(t *testing.T) deploy.ValidationJobSpec {
+	s := goldenValidation(t)
+	s.TableName, s.DbtName = "fct_orders", "orders_fact"
+	s.ManifestUniqueID, s.OriginalFilePath = "model.sales.orders_fact", "models/marts/orders_fact.sql"
+	s.ImageDigest = "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
+	s.WorkerProtocol = workerprotocol.EmptyRunVersion
+	return s
+}
+
+// goldenSnapshotRun is goldenEmptyRun of a snapshot.
+func goldenSnapshotRun(t *testing.T) deploy.ValidationJobSpec {
+	s := goldenEmptyRun(t)
+	s.JobName, s.NodeID, s.NodeType = "validate-sales-orders-hist-669e6eb5", "sales.history.orders_hist", "dbt-snapshot"
+	s.SchemaName, s.TableName, s.DbtName = "history", "orders_hist", "orders_hist"
+	s.ManifestUniqueID, s.OriginalFilePath = "snapshot.sales.orders_hist", "snapshots/orders_hist.sql"
+	s.CandidateArtifactURI = goldenLegFolder + "/compiled/snapshot.sales.orders_hist.sql"
+	return s
 }
 
 // goldenSeedBuild is the request of the seed-build golden files: the seed
@@ -79,7 +103,25 @@ var goldenLegs = []struct {
 	mode model.Mode
 	spec func(*testing.T) deploy.ValidationJobSpec
 }{
+	// A worker of protocol 20 gets a dbt node's validation that the runtime does
+	// alone, from the node's compiled SQL.
 	{"validation-dbt", model.ModeValidation, goldenValidation},
+	// The project's own dbt builds a changed model with no rows, with the memory
+	// the model asks for.
+	{"empty-run-model", model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
+		s := goldenEmptyRun(t)
+		s.Asked = pkgmodel.JobAmounts{MemoryBytes: 2 << 30}
+		return s
+	}},
+	// A changed snapshot starts from an empty copy of production's table.
+	{"empty-run-snapshot", model.ModeValidation, goldenSnapshotRun},
+	// A model a fix changed is built from the project with the fix's overlay laid
+	// over it, with the project's verify login.
+	{"empty-run-fix", model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
+		s := goldenEmptyRun(t)
+		s.SourceOverlayURI, s.Fix, s.ChangedByFix = goldenFixOverlay, true, true
+		return s
+	}},
 	// A Python node's validation reads its spec; a python-csv node's runtime
 	// also reads its CSV file's header, with the Job storage keys.
 	{"validation-python-csv", model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
@@ -156,6 +198,15 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 		"validation-python-csv": {model.CandidateInput: {
 			Location: "s3://continuo-artifacts/candidate-sql/rel-669e6eb5/fx_csv.json"}},
 		"validation-from-prod": nil,
+		"empty-run-model": {
+			model.CandidateInput:  {Location: goldenLegFolder + "/compiled/model.sales.fct_orders.sql"},
+			model.ParseCacheInput: {Location: goldenLegFolder + "/partial_parse.candidate.msgpack"},
+		},
+		"empty-run-fix": {
+			model.CandidateInput:  {Location: goldenLegFolder + "/compiled/model.sales.fct_orders.sql"},
+			model.ParseCacheInput: {Location: goldenLegFolder + "/partial_parse.candidate.msgpack"},
+			model.OverlayInput:    {Location: goldenFixOverlay},
+		},
 		"validation-seed-check": {model.CandidateInput: {
 			Location: "s3://continuo-artifacts/tenants/default/seed-checks/rel-669e6eb5/sales/seed.sales.fx_rates.json"}},
 		"table-check": nil,
@@ -198,7 +249,8 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 // member of its compiled code archive under the name the node's validation
 // reads its compiled SQL by. A file continuo's side wrote, a Python node's
 // spec or a fix's overlay, names no stamp. The legs that lay a fix's code over
-// the project, its compile and seed build, are marked as running a fix's code;
+// the project, its compile, seed build and empty run, are marked as running a
+// fix's code;
 // no other leg is.
 func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 	plans := map[string]workerconn.RunPlan{}
@@ -206,7 +258,7 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 		plan, err := goldenBuilder().LegRecipe(c.mode, c.spec(t))
 		require.NoError(t, err)
 		plans[c.name] = plan
-		assert.Equal(t, c.name == "seed-build-fix" || c.name == "compile-fix", plan.Recipe.Job.Fix, c.name)
+		assert.Equal(t, c.name == "seed-build-fix" || c.name == "compile-fix" || c.name == "empty-run-fix", plan.Recipe.Job.Fix, c.name)
 	}
 	files := func(list []recipe.File) map[string]recipe.File {
 		out := map[string]recipe.File{}
@@ -231,6 +283,9 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 	assert.Equal(t, compiled[model.CompiledCodeOutput].StampName.Member("model.sales.fct_orders.sql"), validation[model.CandidateInput].StampName)
 	assert.Equal(t, compiled[model.ParseCacheCandidateOutput].StampName,
 		files(plans["seed-build"].Recipe.Inputs)[model.ParseCacheInput].StampName)
+	emptyRun := files(plans["empty-run-model"].Recipe.Inputs)
+	assert.Equal(t, validation[model.CandidateInput].StampName, emptyRun[model.CandidateInput].StampName)
+	assert.Equal(t, compiled[model.ParseCacheCandidateOutput].StampName, emptyRun[model.ParseCacheInput].StampName)
 
 	task, err := goldenBuilder().TaskRecipe(goldenDbtRun(t))
 	require.NoError(t, err)
@@ -440,12 +495,12 @@ func TestATableChecksJobAsksWithItsProjectsLogin(t *testing.T) {
 	}
 }
 
-// In a fix's release check, a seed the fix did not change (a seed of another
-// project that production lacks) lays no overlay and runs no fix's code: its
-// Job signs in with its own project's warehouse login, as its production
-// load does. A seed the fix changed lays the overlay and signs in with the
-// releasing project's verify login.
-func TestAFixsSeedBuildRunsTheFixsLoginOnlyForASeedTheFixChanged(t *testing.T) {
+// In a fix's release check, the seed build of another project (a seed that
+// production lacks) lays no overlay and runs no fix's code: its Job signs in
+// with its own project's warehouse login, as its production load does. The
+// seed build of the project the fix changes lays the overlay and signs in with
+// that project's verify login.
+func TestAFixsSeedBuildRunsTheFixsLoginOnlyWithTheFixsOverlay(t *testing.T) {
 	other := goldenSeedBuild(t)
 	other.ProjectName, other.Fix = "finance", true
 	plan, err := goldenBuilder().LegRecipe(model.ModeSeedBuild, other)
@@ -469,14 +524,14 @@ func TestAFixsSeedBuildRunsTheFixsLoginOnlyForASeedTheFixChanged(t *testing.T) {
 }
 
 // In a fix's release check the project's candidate parse cache was written
-// by the fix's compile, from the fix's code. A seed the fix did not change
-// runs with its project's warehouse login, so its Job never reads that cache
-// (dbt parses the project itself); a seed the fix changed reads it, with the
-// verify login.
-func TestAFixsUnchangedSeedReadsNoParseCacheTheFixsCompileWrote(t *testing.T) {
-	unchanged := goldenSeedBuild(t)
-	unchanged.Fix = true
-	plan, err := goldenBuilder().LegRecipe(model.ModeSeedBuild, unchanged)
+// by the fix's compile, from the fix's code. The seed build of another project
+// runs with that project's warehouse login, so its Job never reads that cache
+// (dbt parses the project itself); the seed build of the project the fix
+// changes reads it, with the verify login.
+func TestASeedBuildWithoutTheFixsOverlayReadsNoParseCacheTheFixsCompileWrote(t *testing.T) {
+	other := goldenSeedBuild(t)
+	other.ProjectName, other.Fix = "finance", true
+	plan, err := goldenBuilder().LegRecipe(model.ModeSeedBuild, other)
 	require.NoError(t, err)
 	assert.NotContains(t, plan.Files, model.ParseCacheInput)
 	for _, in := range plan.Recipe.Inputs {

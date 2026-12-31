@@ -43,7 +43,7 @@ type ReceiveFixInput struct {
 	Round int
 	Try   int
 	// SourceOverlayURI is the tarball of proposed source a dbt project's
-	// compile and seed-build Jobs lay over the project. A python
+	// compile, seed builds and empty runs lay over the project. A python
 	// project is verified by its packaged bundle instead and carries none.
 	SourceOverlayURI string
 }

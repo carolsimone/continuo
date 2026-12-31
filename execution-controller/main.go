@@ -524,7 +524,7 @@ func main() {
 	workerCheckRequests := postgres.NewWorkerCheckRequests(pgDB)
 	workerConnections := postgres.NewWorkerConnectionRepository(pgDB)
 	workerSessions := workerconn.NewSessions(workerConnections, postgres.NewDatabaseClock(pgDB),
-		domainworkerconn.NewJudge(cfg.Version, workerprotocol.ProtocolVersion), instance, logger,
+		domainworkerconn.NewJudge(cfg.Version, workerprotocol.AcceptedVersions()...), instance, logger,
 		workerconn.WithRemovalSignal(removalWaker),
 		workerconn.WithIntents(postgres.NewWorkerIntentSender(pgDB), intentWaker),
 		workerconn.WithCheckRequests(workerCheckRequests, checkRequestWaker))

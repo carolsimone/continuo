@@ -16,15 +16,16 @@ import (
 // in the "payload" field of a validation.requested:v1 message. Per-node
 // identity arrives under the "unique_id" key.
 type validationRequestedDTO struct {
-	ReleaseID       string                    `json:"release_id"`
-	Project         string                    `json:"project"`
-	Fix             bool                      `json:"fix"`
-	Mode            string                    `json:"mode"`
-	Nodes           []validationRequestedNode `json:"nodes"`
-	NodeIDsInOrder  []string                  `json:"node_ids_in_order"`
-	ImageTags       map[string]string         `json:"image_tags"`
-	CandidateSchema string                    `json:"candidate_schema"`
-	DBTFlags        []string                  `json:"dbt_flags"`
+	ReleaseID        string                    `json:"release_id"`
+	Project          string                    `json:"project"`
+	Fix              bool                      `json:"fix"`
+	Mode             string                    `json:"mode"`
+	Nodes            []validationRequestedNode `json:"nodes"`
+	NodeIDsInOrder   []string                  `json:"node_ids_in_order"`
+	ImageTags        map[string]string         `json:"image_tags"`
+	CandidateSchema  string                    `json:"candidate_schema"`
+	DBTFlags         []string                  `json:"dbt_flags"`
+	SourceOverlayURI string                    `json:"source_overlay_uri"`
 }
 
 type validationRequestedNode struct {
@@ -35,6 +36,7 @@ type validationRequestedNode struct {
 	TableName            string   `json:"table_name"`
 	RelationName         string   `json:"relation_name"`
 	ImageTag             string   `json:"image_tag"`
+	ImageDigest          string   `json:"image_digest"`
 	UpstreamNodeIDs      []string `json:"upstream_node_ids"`
 	CandidateArtifactURI string   `json:"candidate_artifact_uri"`
 	// CandidateTables is each [schema, relation] pair of the node's upstream
@@ -44,6 +46,14 @@ type validationRequestedNode struct {
 	ProdSchema      string      `json:"prod_schema"`
 	// ChangedByFix marks a node of a fix's release check that the fix changed.
 	ChangedByFix bool `json:"changed_by_fix"`
+	// ManifestUniqueID and OriginalFilePath are dbt's own unique id of a model
+	// or snapshot the project's own dbt builds and the path of its file;
+	// MemoryBytes and CPUMillicores are the memory and the CPU it asks for.
+	// Absent for every other node.
+	ManifestUniqueID string `json:"manifest_unique_id"`
+	OriginalFilePath string `json:"original_file_path"`
+	MemoryBytes      int64  `json:"memory_bytes"`
+	CPUMillicores    int64  `json:"cpu_millicores"`
 }
 
 // ParseValidationRequested translates a validation.requested:v1 XMessage into
@@ -94,19 +104,23 @@ func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested,
 			return events.ValidationRequested{}, fmt.Errorf("node[%d] (%s) missing table_name", i, n.UniqueID)
 		case n.ImageTag == "":
 			return events.ValidationRequested{}, fmt.Errorf("node[%d] (%s) missing image_tag", i, n.UniqueID)
+		case pkg_model.JobAmounts{MemoryBytes: n.MemoryBytes, CPUMillicores: n.CPUMillicores}.BelowZero():
+			return events.ValidationRequested{}, fmt.Errorf("node[%d] (%s) asks for a size below zero", i, n.UniqueID)
+		}
+		if err := pkg_model.ValidateImageDigest(n.ImageDigest); err != nil {
+			return events.ValidationRequested{}, fmt.Errorf("node[%d] (%s): %w", i, n.UniqueID, err)
 		}
 		nodeType, err := pkg_model.ParseNodeType(n.NodeType)
 		if err != nil {
 			return events.ValidationRequested{},
 				fmt.Errorf("node[%d] (%s) invalid node_type: %w", i, n.UniqueID, err)
 		}
-		nodes = append(nodes, events.ValidationNode{
+		node := events.ValidationNode{
 			NodeID:      n.UniqueID,
 			ProjectName: n.ProjectName,
 			SchemaName:  n.SchemaName,
-			// The validation Job builds the relation dbt writes, from code or from production,
-			// while the seed-build Job and production tasks keep
-			// `dbt --select <table_name>`.
+			// The validation Job builds and reads the relation dbt writes,
+			// while every dbt command selects the node by the name dbt knows.
 			TableName:            cmp.Or(n.RelationName, n.TableName),
 			NodeType:             nodeType,
 			ImageTag:             n.ImageTag,
@@ -116,7 +130,15 @@ func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested,
 			ValidationOp:         n.ValidationOp,
 			ProdSchema:           n.ProdSchema,
 			ChangedByFix:         n.ChangedByFix,
-		})
+			ImageDigest:          n.ImageDigest,
+			ManifestUniqueID:     n.ManifestUniqueID,
+			OriginalFilePath:     n.OriginalFilePath,
+			Asked:                pkg_model.JobAmounts{MemoryBytes: n.MemoryBytes, CPUMillicores: n.CPUMillicores},
+		}
+		if node.ManifestUniqueID != "" {
+			node.DbtName = n.TableName
+		}
+		nodes = append(nodes, node)
 		nodeIDSet[n.UniqueID] = struct{}{}
 	}
 
@@ -138,17 +160,18 @@ func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested,
 	}
 
 	return events.ValidationRequested{
-		TenantID:        tenantID,
-		OutboxEntryID:   outboxEntryID,
-		ReleaseID:       dto.ReleaseID,
-		Project:         dto.Project,
-		Fix:             dto.Fix,
-		Mode:            dto.Mode,
-		Nodes:           nodes,
-		NodeIDsInOrder:  dto.NodeIDsInOrder,
-		ImageTags:       dto.ImageTags,
-		CandidateSchema: dto.CandidateSchema,
-		DBTFlags:        dto.DBTFlags,
+		TenantID:         tenantID,
+		OutboxEntryID:    outboxEntryID,
+		ReleaseID:        dto.ReleaseID,
+		Project:          dto.Project,
+		Fix:              dto.Fix,
+		Mode:             dto.Mode,
+		Nodes:            nodes,
+		NodeIDsInOrder:   dto.NodeIDsInOrder,
+		ImageTags:        dto.ImageTags,
+		CandidateSchema:  dto.CandidateSchema,
+		DBTFlags:         dto.DBTFlags,
+		SourceOverlayURI: dto.SourceOverlayURI,
 	}, nil
 }
 

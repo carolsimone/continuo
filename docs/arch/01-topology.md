@@ -415,7 +415,7 @@ A stored release check or production pointer may still hold a tag alone, with no
 The digest travels wherever the tag does, and the two always travel together: `release-controller` holds each project's image as one value (`release.Image{Tag, Digest}`) on the release check (`image_tags`, `image_digests`), on the production pointer and in the set it assembles at activation; a fix's release check that assembles the rejected release's project from that release's candidate takes its image whole, so production's digest never names the candidate's tag.
 `release.requested:v1` carries `image_digests`, and `topology-controller` joins each project's digest onto its nodes as `image_digest` in the artifact, a key it leaves out when empty (so a release without digests writes the same bytes as before).
 `run-controller` stores it in `topology_nodes.image_digest` and every `task.dispatch:v1` of the node carries it.
-`execution-controller` then names the image by digest: a dbt project's `<DOCKERHUB_USERNAME>/<project>@sha256:…` in task, compile and seed-build Jobs, and a Python node's repository of its `image_tag` reference with `@sha256:…`.
+`execution-controller` then names the image by digest: a dbt project's `<DOCKERHUB_USERNAME>/<project>@sha256:…` in tasks, compiles, seed builds and empty runs, and a Python node's repository of its `image_tag` reference with `@sha256:…`.
 A node without a digest (one of a stored release that names none) runs its image by tag.
 A dispatch whose `image_digest` is not a digest is refused as `invalid` / `malformed_dispatch`, before any Job.
 

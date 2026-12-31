@@ -98,7 +98,7 @@ const (
 	RejectReasonNothingToValidate RejectReason = "nothing_to_validate"
 	// RejectReasonSeedBuildFailed — building the release's candidate seeds failed.
 	RejectReasonSeedBuildFailed RejectReason = "seed_build_failed"
-	// RejectReasonValidationFailed — at least one node failed the candidate's dbt --empty validation run.
+	// RejectReasonValidationFailed — at least one node of the candidate failed its validation in the candidate schema.
 	RejectReasonValidationFailed RejectReason = "validation_failed"
 	// RejectReasonUpgradeInterrupted — the release check was in `parsing` when release-controller moved to topology artifacts; its parse result was published on a stream the new version no longer reads. Submit the release again.
 	RejectReasonUpgradeInterrupted RejectReason = "upgrade_interrupted"
@@ -213,7 +213,7 @@ func (v RejectReason) Healable() bool {
 type ValidationOp string
 
 const (
-	// ValidationOpBuildFromSQL — a dbt model or snapshot built from its own candidate code; the runner builds its compiled SQL, with no data, in the candidate schema.
+	// ValidationOpBuildFromSQL — a dbt model or snapshot built from its own candidate code, with no data, in the candidate schema; the project's own dbt builds it, or the runner from its compiled SQL when its materialization is one the project's dbt does not build in a check.
 	ValidationOpBuildFromSQL ValidationOp = "build_from_sql"
 	// ValidationOpBuildFromColumns — a python node built from its own candidate code; the runner bind-checks its declared reads and creates its empty typed table from its validation spec.
 	ValidationOpBuildFromColumns ValidationOp = "build_from_columns"
@@ -915,7 +915,7 @@ func (v SecretRole) IsValid() bool {
 type SizeGroup string
 
 const (
-	// SizeGroupDbt — a Job that builds, tests or loads one node with dbt - every dbt task, whatever its operation, and a release check's seed build.
+	// SizeGroupDbt — a Job that builds, tests or loads one node with dbt - every dbt task, whatever its operation, and a release check's seed build and empty run.
 	SizeGroupDbt SizeGroup = "dbt"
 	// SizeGroupCompile — a release check's compile, which parses and compiles the whole project with dbt.
 	SizeGroupCompile SizeGroup = "compile"
@@ -1791,6 +1791,8 @@ const (
 	FailureReasonWarehouseUnreachable FailureReason = "warehouse_unreachable"
 	// FailureReasonCompiledCodeUnwritten — continuo-dbt, in the compile Job's compile container, could not write the compiled code archive (an earlier archive at its place cannot be removed before dbt runs, or, once dbt compiled the release's project, the manifest dbt wrote cannot be read or names a node whose unique_id cannot name a file, or the archive cannot be written); continuo's own failure, which release-controller rejects as artifact_upload_failed.
 	FailureReasonCompiledCodeUnwritten FailureReason = "compiled_code_unwritten"
+	// FailureReasonEmptyRunRefused — a release check runs the project's own dbt on a changed model or snapshot with no rows, and continuo-dbt refused it on a condition no retry clears - before dbt ran, the project defines its own run_hooks or apply_grants macro, a hook lies in a file continuo-dbt cannot change, a macro path or the package folder is written as Jinja or leaves the image's working directory, the node is a dbt Python model, or the image's project holds no such node; or, once dbt ran, the project's command had run it on another project than the copy continuo made, or had not selected the node.
+	FailureReasonEmptyRunRefused FailureReason = "empty_run_refused"
 )
 
 // FailureReasons returns every value in contract.yaml declaration order.
@@ -1835,6 +1837,7 @@ func FailureReasons() []FailureReason {
 		FailureReasonFullRefreshUndefined,
 		FailureReasonWarehouseUnreachable,
 		FailureReasonCompiledCodeUnwritten,
+		FailureReasonEmptyRunRefused,
 	}
 }
 
@@ -1918,6 +1921,8 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonWarehouseUnreachable:
 		return true
 	case FailureReasonCompiledCodeUnwritten:
+		return true
+	case FailureReasonEmptyRunRefused:
 		return true
 	}
 	return false
@@ -2004,6 +2009,8 @@ func (v FailureReason) Class() FailureClass {
 		return FailureClassInfra
 	case FailureReasonCompiledCodeUnwritten:
 		return FailureClassInfra
+	case FailureReasonEmptyRunRefused:
+		return FailureClassInvalid
 	}
 	return ""
 }

@@ -152,13 +152,20 @@ type ValidationDeployTaskDTO struct {
 	ParseProdS3URI      string      `json:"parse_prod_s3_uri,omitempty"`
 	ParseCandidateS3URI string      `json:"parse_candidate_s3_uri,omitempty"`
 	SourceOverlayURI    string      `json:"source_overlay_uri,omitempty"`
+	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own names of a
+	// model or snapshot the project's own dbt builds; omitted for every other
+	// node and leg.
+	ManifestUniqueID string `json:"manifest_unique_id,omitempty"`
+	OriginalFilePath string `json:"original_file_path,omitempty"`
+	DbtName          string `json:"dbt_name,omitempty"`
 	// DependentsCheck is stored in the shape the request carried it, so a
 	// seed-build Job created after a restart runs the same dependents check.
 	DependentsCheck *pkgevents.DependentsCheck `json:"dependents_check,omitempty"`
 	// Tables are a table check's tables; omitted for every other leg.
 	Tables []string `json:"tables,omitempty"`
 	// MemoryBytes and CPUMillicores are the memory and the CPU the seed of a
-	// seed build asks for; omitted for every other leg.
+	// seed build, or the dbt model or snapshot of a validation, asks for;
+	// omitted for every other leg.
 	MemoryBytes   int64 `json:"memory_bytes,omitempty"`
 	CPUMillicores int64 `json:"cpu_millicores,omitempty"`
 }
@@ -188,6 +195,9 @@ func ValidationDeployTaskFromDomain(c command.ValidationDeployTask) ValidationDe
 		ParseProdS3URI:       c.ParseProdS3URI,
 		ParseCandidateS3URI:  c.ParseCandidateS3URI,
 		SourceOverlayURI:     c.SourceOverlayURI,
+		ManifestUniqueID:     c.ManifestUniqueID,
+		OriginalFilePath:     c.OriginalFilePath,
+		DbtName:              c.DbtName,
 		DependentsCheck:      pkgevents.DependentsCheckOf(c.DependentsCheck),
 		Tables:               c.Tables,
 		MemoryBytes:          c.Asked.MemoryBytes,
@@ -220,6 +230,9 @@ func (d ValidationDeployTaskDTO) ToDomain() command.ValidationDeployTask {
 		ParseProdS3URI:       d.ParseProdS3URI,
 		ParseCandidateS3URI:  d.ParseCandidateS3URI,
 		SourceOverlayURI:     d.SourceOverlayURI,
+		ManifestUniqueID:     d.ManifestUniqueID,
+		OriginalFilePath:     d.OriginalFilePath,
+		DbtName:              d.DbtName,
 		DependentsCheck:      d.DependentsCheck.ToDomain(),
 		Tables:               d.Tables,
 		Asked:                pkgmodel.JobAmounts{MemoryBytes: d.MemoryBytes, CPUMillicores: d.CPUMillicores},

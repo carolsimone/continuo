@@ -14,8 +14,9 @@ import (
 type WorkerIntentRepository interface {
 	// WorkerOf names the worker that runs the tenant's attempts: the
 	// tenant's worker that is not removed, the one whose lease is held first,
-	// then the one connected last. found is false when the tenant has none.
-	WorkerOf(ctx context.Context, tenantID string) (workerID string, found bool, err error)
+	// then the one connected last, with the protocol version spoken on its
+	// current or last connection. found is false when the tenant has none.
+	WorkerOf(ctx context.Context, tenantID string) (worker workerconn.TenantWorker, found bool, err error)
 	// AddRun writes a Run intent, with no number, and where
 	// execution-controller keeps each file its recipe names.
 	AddRun(ctx context.Context, in workerconn.RunIntent) error

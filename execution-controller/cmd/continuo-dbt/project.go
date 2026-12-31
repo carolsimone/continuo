@@ -42,7 +42,7 @@ func copyTree(src, dst string) error {
 			return err
 		}
 	}
-	if err := os.Chmod(dst, permissions(info.Mode())); err != nil {
+	if err := os.Chmod(dst, permissions(info.Mode())); err != nil { //nolint:gosec // G703: a folder of the copy
 		return err
 	}
 	return os.Chtimes(dst, info.ModTime(), info.ModTime())
@@ -101,7 +101,7 @@ func writeFileFrom(from, to string, mode fs.FileMode) error {
 	if err := out.Close(); err != nil {
 		return err
 	}
-	return os.Chmod(to, mode)
+	return os.Chmod(to, mode) //nolint:gosec // G703: a file of the copy
 }
 
 // permissions are the bits of mode a copy keeps: the permissions and the
@@ -111,7 +111,7 @@ func permissions(mode fs.FileMode) fs.FileMode {
 }
 
 func removeIfPresent(p string) error {
-	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: a path of the copy, or of dbt's target folder
 		return err
 	}
 	return nil

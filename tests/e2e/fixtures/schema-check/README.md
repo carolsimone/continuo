@@ -20,7 +20,9 @@ This one runs the whole stack.
    schedule `schema-check` runs, and every node must be green. The dbt models in
    `models/tables` are on that schedule. Those in `models/views` are on
    `schema-check-views`, which the test never runs: they are views below a Python
-   node's table, so each run that builds that table new builds them again.
+   node's table, so each run that builds that table new builds them again. No run
+   has a task for a model in `models/inlined`: it is `ephemeral`, so dbt puts its
+   SQL into the models that read it and builds nothing for it.
 4. It goes through the cases below, in order. Each is one release of one project:
    the live files with the files of `releases/<case>` on top, in an image of its
    own.
@@ -37,9 +39,9 @@ the test sees no warning.
 
 | Case (`releases/<case>`) | The release | Expected result | Waits for |
 |---|---|---|---|
-| `enforced-contract` | A model with an enforced contract, and a model that reads it | goes live | #1436 |
-| `snapshot` | A changed snapshot, and a model that reads `dbt_valid_to` | goes live | #1436 |
-| `hooks` | The project gets hooks | goes live, and no hook ran in the check | #1436 |
+| `enforced-contract` | A model with an enforced contract, and a model that reads it through an `ephemeral` model | goes live | — |
+| `snapshot` | A changed snapshot, and a model that reads `dbt_valid_to` | goes live | — |
+| `hooks` | The project gets hooks | goes live, and no hook ran in the check | — |
 | `contract-too-small` | The SQL gives a larger size than the contract | rejected; the message names the column and both sizes | #1437 |
 | `text-without-size` | Text with no size, and the contract has a size | Postgres: goes live with a warning. The other two engines keep no size of a text, so the case is skipped there. | #1437 |
 | `sum-in-a-small-number` | A `sum()`, and the contract says `decimal(7,2)` | Postgres and Trino: goes live with a warning. DuckDB: rejected. The message says to write `decimal(38,2)`. | #1437 |

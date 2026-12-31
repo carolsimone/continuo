@@ -540,6 +540,26 @@ func TestAPodWhoseAddressShowsLateIsWaitedFor(t *testing.T) {
 	assert.Less(t, waited, 3*time.Second, "a pod that is no pod of the Job is refused once the wait is over")
 }
 
+// Kubernetes can show a pod's address many seconds after its first container
+// started, as when 50 Jobs start at once on one machine, so a worker with no
+// PodWait set still serves a pod whose address shows 20 seconds late.
+func TestAPodWhoseAddressShowsManySecondsLateIsServed(t *testing.T) {
+	f := newFixture(t, files.Config{})
+	f.store.put("parse-cache", []byte("cache"), "v1")
+	// Each look at the clock is 5 seconds later, and the third read of the
+	// pods, the first that shows the address, comes after 15 to 20 seconds.
+	now := time.Now()
+	clock := func() time.Time { now = now.Add(5 * time.Second); return now }
+	f.svc = files.New(context.Background(), files.Config{}, f.links, &lateAddress{}, f.store, f.cache, f.spool, f.buffers,
+		f.stamps, slog.New(slog.DiscardHandler))
+	files.SetClock(f.svc, clock)
+
+	body, err := f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
+
+	require.NoError(t, err)
+	assert.Equal(t, []byte("cache"), read(t, body))
+}
+
 // At start-up the worker releases the outputs it held for attempts whose Job
 // is gone, which no exit record will hand on.
 func TestPruneOutputsReleasesTheOutputsOfAttemptsNoLongerHeld(t *testing.T) {

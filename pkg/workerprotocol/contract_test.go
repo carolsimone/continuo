@@ -60,6 +60,9 @@ var contractDigests = map[uint32]string{
 	// that hears of no limit reports none, and one that does not know the field
 	// drops it.
 	20: "sha256:1428670ce9f84e3502ab5e58bc7e4127f8acd983de93efdb6a2fc354c15c239e",
+	// Version 21 keeps version 20's messages: what changed is a recipe the
+	// worker takes, one with the empty SQL step (workerprotocol.EmptyRunVersion).
+	21: "sha256:1428670ce9f84e3502ab5e58bc7e4127f8acd983de93efdb6a2fc354c15c239e",
 }
 
 // A change to the worker protocol's messages or service comes with a new

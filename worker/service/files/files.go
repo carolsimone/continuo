@@ -46,8 +46,9 @@ type Config struct {
 	Streams int
 	// PodWait is how long a request waits for Kubernetes to show the address
 	// of the pod it came from before its link is refused: a pod's first
-	// container can start a moment before the API shows the pod's address.
-	// Default 5 seconds.
+	// container starts before the API shows the pod's address, by a moment, or
+	// by many seconds when many Jobs start at once on one machine. Default 30
+	// seconds.
 	PodWait time.Duration
 	// InputLimit is the largest input the worker buffers to check its stamp
 	// before it serves it; a larger one is refused (ports.ErrTooLarge).
@@ -135,7 +136,7 @@ func New(stop context.Context, cfg Config, links filelink.Signer, pods ports.Pod
 		cfg.Streams = 8
 	}
 	if cfg.PodWait <= 0 {
-		cfg.PodWait = 5 * time.Second
+		cfg.PodWait = 30 * time.Second
 	}
 	if cfg.InputLimit <= 0 {
 		cfg.InputLimit = MaxInputBytes
