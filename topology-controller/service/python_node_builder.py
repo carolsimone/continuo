@@ -19,13 +19,10 @@ from continuo_contracts.errors import ContractsError
 from continuo_contracts.hashing import fold3
 from continuo_contracts.python import PythonNode, code_projection, projection_hash
 
-from domain.contract_vocabulary import NodeType
+from domain.contract_vocabulary import ModeType, NodeType
 from domain.exceptions import MalformedContractError
 from domain.model import ManifestNode, Runtime
 from service.python_kind_rules import RULES
-
-DEFAULT_MODE_TYPE = "replace"
-"""The write mode a Python node declares when it names none."""
 
 
 @dataclass(frozen=True)
@@ -132,7 +129,7 @@ def build_python_node(
         raw_entry["script"] = fields.script
     if fields.secret_ref:
         raw_entry["secret_ref"] = fields.secret_ref
-    if fields.mode_type != DEFAULT_MODE_TYPE:
+    if fields.mode_type != ModeType.REPLACE:
         raw_entry["mode_type"] = fields.mode_type
     if primary_key:
         raw_entry["primary_key"] = primary_key
@@ -170,6 +167,7 @@ def build_python_node(
         timeout_seconds=fields.timeout_seconds,
         memory_bytes=fields.memory_bytes,
         cpu_millicores=fields.cpu_millicores,
+        mode_type=fields.mode_type,
         declared_columns=len(columns),
         projection=projection,
     )

@@ -129,6 +129,27 @@ func changedNode(table string, downstream int) runplan.ChangedNode {
 	return runplan.ChangedNode{Key: key(table), ProjectName: "service-1", SchemaName: e2eSchema, TableName: table, Downstream: downstream}
 }
 
+// A rebuild the source finished keeps its operation, reason and node when the
+// rebase runs it again because the live release changed it. A materialized view
+// on Trino needs that full refresh: a plain run only refreshes it under its old
+// definition.
+func TestRebase_AFinishedRebuildThatChangedKeepsItsOperation(t *testing.T) {
+	const reason = "rebuild: may be stale on Trino after the run of x"
+	src := sourceRun(model.OperationRun, []string{"x", "y", "p", "q"}, []string{"z"})
+	for i := range src.Tasks {
+		if src.Tasks[i].Key == key("y") {
+			src.Tasks[i].Operation, src.Tasks[i].RebuildOf, src.Tasks[i].Reason = model.OperationFullRefresh, key("x"), reason
+		}
+	}
+
+	pv, err := runplan.Rebase{Source: src, SourceGraphs: onSource(twoBranches()), IncludeChangedUpstream: true}.Preview(rehashed(twoBranches(), "y"))
+
+	require.NoError(t, err)
+	fullRefresh := model.OperationFullRefresh
+	assert.Contains(t, pv.Plan.Tasks, runplan.PlannedTask{Key: key("y"), Operation: &fullRefresh, Reason: reason, RebuildOf: key("x")})
+	assert.Equal(t, []string{"y", "z"}, executedTables(pv.Plan))
+}
+
 // Two branches, x → y → z and p → q: z failed because y wrote a wrong column.
 // The live release fixes y and changes q on the other branch. With the option
 // the rebase rebuilds y and then z; without it z alone. Either way q, on a

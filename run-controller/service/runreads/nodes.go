@@ -60,8 +60,8 @@ func NewNodes(nodes repository.NodeReader, outages repository.ViewOutageReader, 
 }
 
 // ViewOutage returns the open outage of tenantID's node that builds
-// schemaName.tableName, a view a seed load left missing or stale; found is
-// false when the node has none.
+// schemaName.tableName, a view left missing or stale since the table it reads
+// was created again; found is false when the node has none.
 func (n *Nodes) ViewOutage(ctx context.Context, tenantID, schemaName, tableName string) (seeds.ViewOutage, bool, error) {
 	return n.outages.Get(ctx, tenantID, topology.KeyOf(schemaName, tableName))
 }

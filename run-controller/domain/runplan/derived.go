@@ -55,10 +55,10 @@ func withDescendants(g topology.Graph, keys []topology.NodeKey) map[topology.Nod
 
 // carryRebuilds returns p with each pending task that re-executes a source
 // rebuild given the rebuild's operation (when the run's operation does not
-// already apply it), reason and seed, when that seed is an inherited task of
-// p: the seed's load already dropped the relation, so the rebuild is still
-// owed, and no seed reload of the new run plans it again. A rebuild whose seed
-// the new run loads again is planned by that load.
+// already apply it), reason and RebuildOf, when the seed or Python node RebuildOf
+// names is an inherited task of p: its table was already created again, and no
+// task of the new run plans the rebuild again. A rebuild whose seed or Python
+// node the new run executes again is planned by that task.
 func carryRebuilds(p Plan, tasks []SourceTask, runOperation model.Operation) Plan {
 	inherited := make(map[topology.NodeKey]bool)
 	for _, t := range p.Tasks {

@@ -48,6 +48,8 @@ type Node struct {
 	// Materialized is the dbt materialization of a dbt node; empty when it
 	// declares none.
 	Materialized string
+	// ModeType is how a Python node writes its table; empty for every other node.
+	ModeType pkg_model.ModeType
 	// FullRefresh is a dbt node's declared `full_refresh` config; nil when it
 	// declares none.
 	FullRefresh *bool

@@ -1,33 +1,30 @@
 python
-code start at 173.53ms
-runtime start 2.37ms
-warehouse time 211.42ms
-runtime work 23.91ms
-ATTACH: 1 queries, 68.43ms
-BEGIN: 2 queries, 240µs
-COMMIT: 2 queries, 3.7ms
-CREATE: 2 queries, 2.52ms
-DELETE: 1 queries, 17.9ms, 0 rows
-INSERT: 1 queries, 1.91ms, 3 rows
-LOAD: 3 queries, 78.59ms
-SELECT: 3 queries, 14.01ms, 3 rows
-SET: 2 queries, 990µs
-USE: 1 queries, 23.14ms
-1 SET at 0s for 810µs, before the code start
-2 SET at 1.26ms for 180µs, before the code start
-3 LOAD at 1.62ms for 32.16ms, before the code start
-4 LOAD at 34.06ms for 31.89ms, before the code start
-5 LOAD at 66.2ms for 14.54ms, before the code start
-6 ATTACH at 80.98ms for 68.43ms, before the code start
-7 USE at 149.7ms for 23.14ms, before the code start
-8 SELECT at 173.61ms for 1.36ms, failed
-9 SELECT at 195.61ms for 840µs, 3 rows
-10 CREATE at 197.14ms for 2.26ms
-11 BEGIN at 199.57ms for 130µs
-12 SELECT at 199.83ms for 11.8ms, 0 rows
-13 CREATE analytics.orders at 211.95ms for 260µs
-14 COMMIT at 212.42ms for 1.8ms
-15 BEGIN at 214.39ms for 100µs
-16 DELETE analytics.orders at 214.62ms for 17.9ms, 0 rows
-17 INSERT analytics.orders at 233.46ms for 1.91ms, 3 rows
-18 COMMIT at 235.8ms for 1.9ms
+code start at 202.89ms
+runtime start 2.86ms
+warehouse time 225.04ms
+runtime work 24.47ms
+ATTACH: 1 queries, 88.41ms
+BEGIN: 1 queries, 210µs
+COMMIT: 1 queries, 2.41ms
+CREATE: 2 queries, 3.45ms
+DROP: 1 queries, 15.48ms
+INSERT: 1 queries, 900µs, 3 rows
+LOAD: 3 queries, 83.51ms
+SELECT: 2 queries, 2.56ms, 3 rows
+SET: 2 queries, 1.31ms
+USE: 1 queries, 26.8ms
+1 SET at 0s for 1.15ms, before the code start
+2 SET at 1.68ms for 160µs, before the code start
+3 LOAD at 2.02ms for 31.03ms, before the code start
+4 LOAD at 33.29ms for 30.45ms, before the code start
+5 LOAD at 64.08ms for 22.02ms, before the code start
+6 ATTACH at 86.44ms for 88.41ms, before the code start
+7 USE at 175.27ms for 26.8ms, before the code start
+8 SELECT at 202.99ms for 1.47ms, failed
+9 SELECT at 225.54ms for 1.08ms, 3 rows
+10 CREATE at 227.46ms for 3.18ms
+11 BEGIN at 231.01ms for 210µs
+12 DROP analytics.orders at 231.48ms for 15.48ms
+13 CREATE analytics.orders at 247.25ms for 270µs
+14 INSERT analytics.orders at 248.57ms for 900µs, 3 rows
+15 COMMIT at 249.96ms for 2.41ms

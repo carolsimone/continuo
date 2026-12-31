@@ -19,7 +19,7 @@ sequenceDiagram
   Cron->>ST: cronloop Pass(now) — ListDue: the due rows of schedules that are not paused, of every tenant, oldest next fire first, up to 100, no lock kept
   ST->>PG: begin transaction (one per due schedule, bounded by 30 s, under the row's tenant)
   Note over ST,PG: LoadForUpdate — lock the schedule's row<br/>Schedule.Due(now) → the latest due slot and the number of older slots it leaves unfired<br/>maintenance mode → the slot is consumed with no run (skipped_maintenance)<br/>StartRunHandler.HandleCronFire — the row authorises the fire, EnsureNoActiveRun (an active run → skipped_active, no run written)
-  Note over ST,PG: Planner.Schedule — LiveStamp: topology advisory lock, read live_release (release_id, promotion_seq)<br/>ScheduleGraph: the schedule's nodes in that release, their one-hop dbt-seed upstreams, the edges among them (an unknown-external node and a dormant node have no schedule and are no seed, so neither is in this graph)<br/>runplan.WholeSchedule{Operation}.Select → Plan{Tasks, Ready}<br/>withSeedReloads (every operation but test, a seed task to load): ViewClosure reads the views below each seed, whatever their schedule<br/>a load that creates the seed's table again adds each view and materialized view below it, a dormant one included, as a rebuild task (Flow 14)
+  Note over ST,PG: Planner.Schedule — LiveStamp: topology advisory lock, read live_release (release_id, promotion_seq)<br/>ScheduleGraph: the schedule's nodes in that release, their one-hop dbt-seed upstreams, the edges among them (an unknown-external node and a dormant node have no schedule and are no seed, so neither is in this graph)<br/>runplan.WholeSchedule{Operation}.Select → Plan{Tasks, Ready}<br/>withReloads (every operation but test, a seed task to load or a Python node that replaces its table): ViewClosure reads the views below each such node, whatever their schedule<br/>a task that creates its table again adds each view and materialized view below it, a dormant one included, as a rebuild task (Flow 14)
   alt selection refused — ErrEmptySelection (no live release, or no node of the schedule in it), ErrInvalidNodeType, ErrNoTests (operation=test)
     Note over ST,PG: NewPendingRun + SaveRun — runs INSERT stamped with the live release and scheduled_for = the slot<br/>Run.MarkDispatchTerminal → status=skipped (ErrNoTests) or status=failed with failure_reason empty_selection / invalid_node_type, refusal logged at WARN<br/>no task rows, no outbox row
   else selection planned
@@ -49,7 +49,7 @@ Step by step, for a planned run:
 1. A pass of the cron loop finds the schedule due and fires it in a transaction of its own, which locks the schedule's row and reads its latest due slot; `StartRunHandler.HandleCronFire` checks the active-run guard.
    (`StartRun` instead runs `StartInTransaction` in the transaction of `commands.Once`, which refuses a schedule name longer than 50 characters, the longest a run carries, with `INVALID_ARGUMENT` before it reads any schedule or the topology, then takes the topology lock and checks that a model of the live release carries the schedule's tag or the schedule has a row in `schedules`, then the active-run guard.)
 2. `Planner.Schedule` takes the topology lock, reads the live release and the schedule's graph in it, and `runplan.WholeSchedule` chooses the tasks and the ready ones.
-   `Planner.withSeedReloads` then applies the seed reload rules to a run that loads a seed (every operation but `test`): `TopologyRepository.ViewClosure` reads the views, materialized views and ephemeral nodes below each seed whatever their schedule, and a load that creates the seed's table again adds each view and materialized view among them, a dormant one included, as a rebuild task that waits for the seed (Flow 14).
+   `Planner.withReloads` then plans the views below the tables the run creates again (every operation but `test`): `TopologyRepository.ViewClosure` reads the views, materialized views and ephemeral nodes below each seed and each Python node that replaces its table, whatever their schedule, and a task that creates its table again adds each view and materialized view among them, a dormant one included, as a rebuild task that waits for it (Flow 14).
 3. `Run.Start` stores every task with the install's retry budget.
    On a run that writes its nodes each ready task claims its node's write lease, and one that gets none stays `pending` and waits (Flow 9a).
    `Run.Start` makes each other ready task `dispatched`, adds its attempt 0 (`dispatched`, first check due in 5 minutes) and records its `TaskDispatched`; the run becomes `running` with `planned_at` set, and one `task.dispatch:v1` row per task dispatched goes to `run_controller_outbox`.
@@ -571,7 +571,7 @@ The 5 minutes and the windows are fixed, not operator settings.
 
 An ad-hoc, one-task run for a single dbt node.
 Its synthesised schedule name is neither the schedule tag of a model of the live release nor a row of `schedules`, so `ListSchedules` does not list it.
-No schedule's run executes a dormant node (a node continuo builds that belongs to no schedule), except to rebuild a dormant view or materialized view below a seed: a run whose load of that seed creates the seed's table again rebuilds it, and a rerun or rebase of that run rebuilds it again if the rebuild did not finish (Flow 14).
+No schedule's run executes a dormant node (a node continuo builds that belongs to no schedule), except to rebuild a dormant view or materialized view below a seed or a Python node: a run whose task creates that node's table again rebuilds it, and a rerun or rebase of that run rebuilds it again if the rebuild did not finish (Flow 14).
 Otherwise only a run started by hand executes it, and a single-node run does: the ui starts one from the node's page or from the ▶ on the dormant node in a schedule's graph, and a rerun of such a run runs the node again.
 
 ```mermaid
@@ -616,7 +616,7 @@ sequenceDiagram
 > A rerun of a full-refresh run (Flow 4) inherits `operation=full_refresh` and re-dispatches what did not succeed: the one node, or, for a seed, the seed's load and the rebuilds below it that did not succeed, a rebuild keeping its own operation and reason while the seed's success is carried over.
 > The rerun plans the seed again with the same rules, so the task of a `+full_refresh: false` seed carries the mark `overrides_full_refresh_setting` again.
 > A rebase of a single-node run (Flow 10) is refused with `ErrNothingToRerun` (`FailedPrecondition`): its synthesised `schedule_name` names no schedule of the live release, so its live graph is empty and a rebase never widens one node's run into a schedule's.
-> The one exception is a seed's load whose rebuilds did not all succeed: the rebase widens its graph with those rebuilds, and with the seed when the source ran it (`withOwedRebuilds`), and re-executes what did not succeed on the live release.
+> The one exception is a run of a seed or a Python node whose rebuilds did not all succeed: the rebase widens its graph with those rebuilds, and with that node when the source ran it (`withOwedRebuilds`), and re-executes what did not succeed on the live release.
 
 ### ListNodeTasks read path
 
@@ -693,6 +693,9 @@ When a wait is on a node whose holder is in flight, or behind an older waiter of
 
 A new run on the source's schedule that restarts the source from its failure on the live release: it re-executes the source's tasks that did not succeed, the live schedule's nodes the source never ran, every node below those and, with `include_changed_upstream`, every changed node upstream of what it re-executes, while inheriting every other success.
 A node is changed when its `content_hash`, `node_type`, `secret_ref` or upstream nodes differ between the live release and the release the source's result for the node was built on — the source's release for a node the source ran, the release of the run that ran it for a success the source inherited; `image_tag` alone is not a change.
+A view of another schedule that the source rebuilt below a seed or a Python node is looked up in both releases, so a node that reads it is not changed for it.
+Such a view is a task of the rebase only when the source did not finish its rebuild or the rebase creates the table above it again.
+The changed nodes upstream are looked for among the tasks of the rebase, so one that is upstream only through a view of another schedule whose rebuild finished is neither listed nor executed.
 The ui previews the selection before it confirms, and the trigger names the release it previewed.
 The source run is never mutated; the schedule's run history grows by one row per rebase trigger.
 
@@ -712,7 +715,7 @@ sequenceDiagram
   U->>UI: POST /api/runs/{src_run_id}/rebase { request_id, include_changed_upstream, expected_release_id }
   UI->>ST: StartRebase(request_id, source_run_id, include_changed_upstream, expected_release_id)
   Note over ST: RunCommands.StartRebase → commands.Once (claim the request id) → StartRebaseHandler.HandleInTransaction<br/>GetRun(source) — absent → NotFound<br/>Run.CanBeRebaseSource — terminal FAILED|CANCELLED, ≥1 non-SUCCEEDED task, else FailedPrecondition<br/>EnsureNoActiveRun — no active run on the source's schedule_name, else FailedPrecondition
-  Note over ST: one transaction — Planner.Rebase: LiveStamp (topology lock), a non-empty expected_release_id other than the live release → ErrLiveReleaseMoved before anything else is read<br/>the source must name a release and each source task a node_key (else ErrSourceHasNoRelease)<br/>TaskCollection.RunReleasesOf(root tasks of the inherited source tasks) → each source task's BuiltOn release<br/>Graph(each BuiltOn release, source task keys) + ScheduleGraph(live release, source's schedule_name) → runplan.Rebase{Source, SourceGraphs, IncludeChangedUpstream}.Preview (the plan it confirms is the one a preview shows)
+  Note over ST: one transaction — Planner.Rebase: LiveStamp (topology lock), a non-empty expected_release_id other than the live release → ErrLiveReleaseMoved before anything else is read<br/>the source must name a release and each source task a node_key (else ErrSourceHasNoRelease)<br/>TaskCollection.RunReleasesOf(root tasks of the inherited source tasks) → each source task's BuiltOn release<br/>Graph(each BuiltOn release, source task keys) + ScheduleGraph(live release, source's schedule_name) + Graph(live release, that schedule's nodes and the nodes the source held beyond it) → runplan.Rebase{Source, SourceGraphs, LiveUpstreams, IncludeChangedUpstream}.Preview (the plan it confirms is the one a preview shows)
   Note over ST: an unknown-external node of a graph is left out first (never a task, never a new arrival, and its edge changes no node's upstreams)<br/>seed = source tasks that did not succeed and whose node the live graph holds ∪ nodes of the live graph the source never ran<br/>executed = seed ∪ every descendant of it<br/>with include_changed_upstream also every changed ancestor of an executed node and its descendants, repeated until none is left out<br/>inherited = every other source success the live graph still holds — stored SUCCEEDED with inherited_from_task_id (root-resolved, chain depth ≤ 1)<br/>dropped = source tasks whose node the live graph no longer holds (left out of the run)
   Note over ST: NewDerivedRun(kind=rebase, source_run_id, live release stamp, source's operation) + SaveRun<br/>Planner.Start — tasks stored, each executed task with no pending upstream in the plan takes its node's write lease (or waits for it, Flow 9a) and, holding it, is dispatched → attempt 0 + task.dispatch:v1 in run_controller_outbox<br/>source row left untouched
   alt live release is not expected_release_id (ErrLiveReleaseMoved)
@@ -1688,7 +1691,7 @@ sequenceDiagram
   UI->>RC: GET /releases/{id} returns notices, the release page shows one warning strip
   Note over RC: 4. validation checks the seed (its table holds no row, each CSV value fits its column's type)<br/>and builds both views against the new columns, the release is promoted
   RC->>ST: release.promoted:v1
-  Note over ST: 5. the seed reconcile decides build, Planner.Seeds plans a promote_seed run<br/>withSeedReloads: recorded and live seed_columns_hash differ, so the change is columns<br/>+full_refresh: true keeps the seed's task on run (reason: columns changed, +full_refresh: true re-creates the table on every load)<br/>ViewClosure adds fx_rates_current and fx_rates_latest_eur, each waiting for what it reads<br/>only the seed is ready: one task.dispatch:v1 with dependents_check mode check, allowed both views
+  Note over ST: 5. the seed reconcile decides build, Planner.Seeds plans a promote_seed run<br/>withReloads: recorded and live seed_columns_hash differ, so the change is columns<br/>+full_refresh: true keeps the seed's task on run (reason: columns changed, +full_refresh: true re-creates the table on every load)<br/>ViewClosure adds fx_rates_current and fx_rates_latest_eur, each waiting for what it reads<br/>only the seed is ready: one task.dispatch:v1 with dependents_check mode check, allowed both views
   ST->>EC: task.dispatch:v1 (seed, operation run, plan_reason, dependents_check)
   Note over EC: 6. the seed's Job, which the tenant's worker creates (Flow 17): mask-setup, then stage-in (the parse cache), then the dependents-check init container, then the team container running the block's seed command
   EC->>WH: 7. dependents-check (check mode) lists every object that depends on the seed's table
@@ -1724,6 +1727,8 @@ sequenceDiagram
 > A dependents check that cannot reach the warehouse fails the attempt `infra` / `warehouse_unreachable`, which `run-controller` retries within the task's budget, nothing dropped.
 > A load that fails on Postgres rolls back with its views intact, and a rebuild that fails leaves its view's outage open, so the view's node page shows "Missing in production since …" until a task of the view succeeds.
 > A rebuild waits for its view's write lease like any writing task.
+>
+> Every run of a Python node whose mode is `replace` has steps 8 to 11 too, with no notice, no seed build and no dependents check before them: the runtime builds the node's table new, loads it and puts it in the place of the old one, which on Postgres is dropped with `cascade`, and the same run then creates the views below it again, each with its own project's image and login (reason `rebuild: dropped by the run of <node>`).
 
 ## 15. A Worker Connects to execution-controller
 

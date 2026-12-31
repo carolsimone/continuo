@@ -911,6 +911,25 @@ vocabularies:
         runtime: external
         description: a table a node reads that no node builds, never run, built, validated or fixed.
 
+  - name: mode_type
+    const: ModeType
+    description: >-
+      How a Python node writes its rows into its table, from the contract's
+      modeType. The values are those of the library continuo-contracts. Travels
+      as `mode_type` on a Python node of the topology artifact and is stored in
+      topology_nodes.mode_type, where run-controller reads whether a run of the
+      node rebuilds the views below it.
+    values:
+      - value: replace
+        const: Replace
+        description: every run builds a new table and puts it in the place of the old one, so the views below it are dropped with the old table or may be stale until they are built again. A contract that names no mode has this one.
+      - value: append
+        const: Append
+        description: a run adds its rows to the table, which stays.
+      - value: upsert
+        const: Upsert
+        description: a run writes its rows over those with the same key and adds the rest; the table stays.
+
   - name: run_status
     const: RunStatus
     list_func: RunStatusValues

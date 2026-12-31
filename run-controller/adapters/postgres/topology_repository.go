@@ -22,7 +22,7 @@ const topologyLockKey int64 = 0x544F_504F // "TOPO"
 // copyTopologyNodes and copyTopologyEdges stream a release's rows with COPY …
 // FROM STDIN, one round trip per table.
 const (
-	copyTopologyNodes = `COPY topology_nodes (tenant_id, release_id, node_key, unique_id, project_name, schema_name, table_name, node_type, test_count, content_hash, seed_columns_hash, materialized, full_refresh, resolved_relation_id, image_tag, image_digest, secret_ref, schedule_name, timeout_seconds, memory_bytes, cpu_millicores) FROM STDIN`
+	copyTopologyNodes = `COPY topology_nodes (tenant_id, release_id, node_key, unique_id, project_name, schema_name, table_name, node_type, test_count, content_hash, seed_columns_hash, materialized, mode_type, full_refresh, resolved_relation_id, image_tag, image_digest, secret_ref, schedule_name, timeout_seconds, memory_bytes, cpu_millicores) FROM STDIN`
 	copyTopologyEdges = `COPY topology_edges (tenant_id, release_id, upstream_key, downstream_key) FROM STDIN`
 )
 
@@ -153,7 +153,7 @@ func nodeRows(rel topology.Release) [][]any {
 		}
 		rows = append(rows, []any{
 			rel.TenantID, rel.ReleaseID, string(n.Key), n.UniqueID, n.ProjectName, n.SchemaName, n.TableName,
-			n.NodeType, testCount, n.ContentHash, n.SeedColumnsHash, n.Materialized, fullRefresh, n.ResolvedRelationID, n.ImageTag, n.ImageDigest, n.SecretRef, n.ScheduleName, timeout,
+			n.NodeType, testCount, n.ContentHash, n.SeedColumnsHash, n.Materialized, string(n.ModeType), fullRefresh, n.ResolvedRelationID, n.ImageTag, n.ImageDigest, n.SecretRef, n.ScheduleName, timeout,
 			nullIfZero(n.Asked.MemoryBytes), nullIfZero(n.Asked.CPUMillicores),
 		})
 	}
@@ -262,6 +262,7 @@ type topologyNodeRow struct {
 	ContentHash        string        `db:"content_hash"`
 	SeedColumnsHash    string        `db:"seed_columns_hash"`
 	Materialized       string        `db:"materialized"`
+	ModeType           string        `db:"mode_type"`
 	FullRefresh        sql.NullBool  `db:"full_refresh"`
 	ResolvedRelationID string        `db:"resolved_relation_id"`
 	ImageTag           string        `db:"image_tag"`
@@ -301,6 +302,7 @@ func (row topologyNodeRow) toDomain() topology.Node {
 		ContentHash:        row.ContentHash,
 		SeedColumnsHash:    row.SeedColumnsHash,
 		Materialized:       row.Materialized,
+		ModeType:           model.ModeType(row.ModeType),
 		FullRefresh:        fullRefresh,
 		ResolvedRelationID: row.ResolvedRelationID,
 		ImageTag:           row.ImageTag,
@@ -331,7 +333,7 @@ func (r *TopologyRepository) ReleaseNodes(ctx context.Context, tenantID, release
 
 // topologyNodeColumns lists the topology_nodes columns topologyNodeRow scans.
 const topologyNodeColumns = `node_key, unique_id, project_name, schema_name, table_name, node_type, test_count,
-		       content_hash, seed_columns_hash, materialized, full_refresh, resolved_relation_id, image_tag, image_digest, secret_ref,
+		       content_hash, seed_columns_hash, materialized, mode_type, full_refresh, resolved_relation_id, image_tag, image_digest, secret_ref,
 		       schedule_name, timeout_seconds, memory_bytes, cpu_millicores`
 
 // ScheduleGraph reads the schedule's nodes through idx_topology_nodes_schedule
@@ -407,15 +409,15 @@ func (r *TopologyRepository) Graph(ctx context.Context, tenantID, releaseID stri
 	return graphOf(rows, edges), nil
 }
 
-// ViewClosure reads the seeds and every node reachable from them through nodes
-// whose materialization is view, materialized_view or ephemeral, with one
+// ViewClosure reads the nodes of from and every node reachable from them through
+// nodes whose materialization is view, materialized_view or ephemeral, with one
 // recursive query, then the edges into those nodes.
-func (r *TopologyRepository) ViewClosure(ctx context.Context, tenantID, releaseID string, seeds []topology.NodeKey) (topology.Graph, error) {
-	if len(seeds) == 0 {
+func (r *TopologyRepository) ViewClosure(ctx context.Context, tenantID, releaseID string, from []topology.NodeKey) (topology.Graph, error) {
+	if len(from) == 0 {
 		return topology.Graph{}, nil
 	}
-	wanted := make([]string, 0, len(seeds))
-	for _, k := range seeds {
+	wanted := make([]string, 0, len(from))
+	for _, k := range from {
 		wanted = append(wanted, string(k))
 	}
 	var rows []topologyNodeRow
@@ -432,7 +434,7 @@ func (r *TopologyRepository) ViewClosure(ctx context.Context, tenantID, releaseI
 		FROM topology_nodes
 		WHERE tenant_id = $1 AND release_id = $2 AND node_key IN (SELECT node_key FROM closure)`,
 		tenantID, releaseID, pq.Array(wanted)); err != nil {
-		return topology.Graph{}, fmt.Errorf("read the view closure of %d seeds in release %s: %w", len(wanted), releaseID, err)
+		return topology.Graph{}, fmt.Errorf("read the view closure of %d nodes in release %s: %w", len(wanted), releaseID, err)
 	}
 	if len(rows) == 0 {
 		return topology.Graph{}, nil
@@ -521,22 +523,24 @@ func graphOf(rows []topologyNodeRow, edges []topology.Edge) topology.Graph {
 	return topology.NewGraph(nodes, edges)
 }
 
-// NodeHashes reads one node's content hash and seed column fingerprint.
-func (r *TopologyRepository) NodeHashes(ctx context.Context, tenantID, releaseID string, key topology.NodeKey) (topology.NodeHashes, bool, error) {
+// LoadedNode reads one node's content hash, seed column fingerprint and mode
+// type.
+func (r *TopologyRepository) LoadedNode(ctx context.Context, tenantID, releaseID string, key topology.NodeKey) (topology.LoadedNode, bool, error) {
 	var row struct {
 		ContentHash     string `db:"content_hash"`
 		SeedColumnsHash string `db:"seed_columns_hash"`
+		ModeType        string `db:"mode_type"`
 	}
 	err := sqlx.GetContext(ctx, r.conn(), &row, `
-		SELECT content_hash, seed_columns_hash FROM topology_nodes
+		SELECT content_hash, seed_columns_hash, mode_type FROM topology_nodes
 		WHERE tenant_id = $1 AND release_id = $2 AND node_key = $3`, tenantID, releaseID, string(key))
 	if errors.Is(err, sql.ErrNoRows) {
-		return topology.NodeHashes{}, false, nil
+		return topology.LoadedNode{}, false, nil
 	}
 	if err != nil {
-		return topology.NodeHashes{}, false, fmt.Errorf("read the hashes of %s in release %s: %w", key, releaseID, err)
+		return topology.LoadedNode{}, false, fmt.Errorf("read %s in release %s: %w", key, releaseID, err)
 	}
-	return topology.NodeHashes{ContentHash: row.ContentHash, SeedColumnsHash: row.SeedColumnsHash}, true, nil
+	return topology.LoadedNode{ContentHash: row.ContentHash, SeedColumnsHash: row.SeedColumnsHash, ModeType: model.ModeType(row.ModeType)}, true, nil
 }
 
 // PruneReleases deletes old releases that are neither live nor named by any

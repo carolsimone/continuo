@@ -44,7 +44,7 @@ Output (stdout, JSON):
   node is "<project>.<schema>.<table>". operation is the task's own operation,
   one of run|test|build|full_refresh. plan_reason says why the planner chose the
   task for this run (for example a seed's load reason, or a view rebuilt because
-  a seed's reload drops it) and is an empty string when none was recorded.
+  a seed's load or a Python node's run drops it) and is an empty string when none was recorded.
   attempt is the 0-based number of the task's current attempt.
   status is one of: pending|dispatched|queued|running|stopping|succeeded|failed|cancelled|skipped.
   dispatched: an attempt was sent and not yet accepted; queued: the attempt

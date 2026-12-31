@@ -34,10 +34,10 @@ type RebaseOptions struct {
 // opts.ExpectedReleaseID is ErrLiveReleaseMoved before anything else is read.
 // The selection carries the live release even when it is refused. Every
 // release it reads is source's tenant's. Each rebuild source did not finish is
-// executed again, with the seed it rebuilds for, though they are in no
+// executed again, with the node it rebuilds for, though they are in no
 // schedule (withOwedRebuilds). The seed reload rules apply to the seeds it
-// loads; the preview's plan is the selection's, and counts each task they add
-// under Downstream.
+// loads, and the views below the tables it replaces are rebuilt; the preview's
+// plan is the selection's, and counts each task these add under Downstream.
 func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, opts RebaseOptions) (Selection, runplan.Preview, error) {
 	tenantID := source.TenantID()
 	stamp, err := p.LiveStamp(ctx, u, tenantID)
@@ -65,14 +65,18 @@ func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, 
 	if sel.Graph, err = withOwedRebuilds(ctx, u, tenantID, stamp.ReleaseID, sel.Graph, src); err != nil {
 		return sel, runplan.Preview{}, fmt.Errorf("read the rebuilds run %s owes: %w", source.RunID(), err)
 	}
+	upstreams, err := liveUpstreams(ctx, u, tenantID, stamp.ReleaseID, source.ScheduleName(), sel.Graph, src, sourceGraphs)
+	if err != nil {
+		return sel, runplan.Preview{}, fmt.Errorf("read the nodes run %s held beyond its schedule: %w", source.RunID(), err)
+	}
 	pv, err := runplan.Rebase{
-		Source: src, SourceGraphs: sourceGraphs, IncludeChangedUpstream: opts.IncludeChangedUpstream,
+		Source: src, SourceGraphs: sourceGraphs, LiveUpstreams: upstreams, IncludeChangedUpstream: opts.IncludeChangedUpstream,
 	}.Preview(sel.Graph)
 	sel.Plan = pv.Plan
 	if err != nil {
 		return sel, pv, err
 	}
-	sel, err = p.withSeedReloads(ctx, u, tenantID, sel, seedLoads{op: source.Operation()})
+	sel, err = p.withReloads(ctx, u, tenantID, sel, seedLoads{op: source.Operation()})
 	if err != nil {
 		return sel, pv, err
 	}
@@ -80,10 +84,10 @@ func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, 
 }
 
 // withOwedRebuilds returns g, the source schedule's graph on release, read
-// again with every rebuild of src that did not succeed and the seed it
-// rebuilt for, when src ran that seed. Such a view is often in no schedule,
-// and its seed's load already dropped it, so the rebase executes it again. g
-// is returned as it is when it already holds them all.
+// again with every rebuild of src that did not succeed and the seed or the
+// Python node it rebuilt for, when src ran that node. Such a view is often in
+// no schedule, and the node's task already dropped it, so the rebase executes it
+// again. g is returned as it is when it already holds them all.
 func withOwedRebuilds(ctx context.Context, u uow.UnitOfWork, tenantID, release string, g topology.Graph, src runplan.Source) (topology.Graph, error) {
 	ran := make(map[topology.NodeKey]bool, len(src.Tasks))
 	for _, t := range src.Tasks {
@@ -109,6 +113,30 @@ func withOwedRebuilds(ctx context.Context, u uow.UnitOfWork, tenantID, release s
 		return g, nil
 	}
 	return u.Topology().Graph(ctx, tenantID, release, append(g.Keys(), owed...))
+}
+
+// liveUpstreams returns the graph the rebase reads a node's upstream nodes on
+// release from: release restricted to the nodes of g, the rebase's graph, and to
+// every task of src whose node was not of schedule on the release the task was
+// built on. Those are the views src's run rebuilt beyond its schedule and the
+// seeds and Python nodes it ran for them, so a node that reads such a view does
+// not count as changed for it. built holds the releases src's tasks were built
+// on. g is returned as it is when it already holds them all.
+func liveUpstreams(ctx context.Context, u uow.UnitOfWork, tenantID, release, schedule string, g topology.Graph,
+	src runplan.Source, built map[string]topology.Graph) (topology.Graph, error) {
+	var beyond []topology.NodeKey
+	for _, t := range src.Tasks {
+		if n, ok := built[t.BuiltOn].Node(t.Key); !ok || n.ScheduleName == schedule {
+			continue
+		}
+		if _, ok := g.Node(t.Key); !ok {
+			beyond = append(beyond, t.Key)
+		}
+	}
+	if len(beyond) == 0 {
+		return g, nil
+	}
+	return u.Topology().Graph(ctx, tenantID, release, append(g.Keys(), beyond...))
 }
 
 // builtOnRootReleases sets the BuiltOn of each inherited task of src to the

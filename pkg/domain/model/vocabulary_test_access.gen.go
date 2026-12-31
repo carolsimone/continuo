@@ -28,6 +28,7 @@ func VocabularyValuesForTest() map[string][]string {
 		"WorkerFileState": {"staged", "absent", "failed", "refused", "stored", "missing"},
 		"NodeRuntime": {"dbt", "python", "external"},
 		"NodeType": {"dbt-model", "dbt-seed", "dbt-snapshot", "python-node", "python-csv", "python-api", "dbt-test", "unknown-external"},
+		"ModeType": {"replace", "append", "upsert"},
 		"RunStatus": {"pending", "running", "cancelling", "succeeded", "failed", "cancelled", "skipped"},
 		"TaskStatus": {"pending", "dispatched", "queued", "running", "stopping", "succeeded", "failed", "cancelled", "skipped"},
 		"Operation": {"run", "test", "build", "full_refresh"},

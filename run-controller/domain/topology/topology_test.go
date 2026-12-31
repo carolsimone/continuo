@@ -72,6 +72,28 @@ func TestNewRelease_KeepsTheSizeEachNodeAsksFor(t *testing.T) {
 	assert.Equal(t, asked, rel.Nodes[1].Asked)
 }
 
+// A Python node keeps how it writes its table, and only the mode replace says
+// that a run of it replaces the table.
+func TestNewRelease_KeepsEachPythonNodesModeType(t *testing.T) {
+	inMode := func(table string, mode model.ModeType) topology.NodeSpec {
+		s := spec("ml", table, "python-node")
+		s.ModeType = mode
+		return s
+	}
+	rel, err := topology.NewRelease("default", "rel-1", 1, "u", "s", []topology.NodeSpec{
+		inMode("a_replace", model.ModeTypeReplace), inMode("b_append", model.ModeTypeAppend), inMode("c_upsert", model.ModeTypeUpsert),
+		inMode("d_unstated", ""), spec("stg", "orders", "dbt-model"),
+	})
+	require.NoError(t, err)
+	var modes []model.ModeType
+	var replaced []bool
+	for _, n := range rel.Nodes {
+		modes, replaced = append(modes, n.ModeType), append(replaced, n.ModeType.ReplacesTable())
+	}
+	assert.Equal(t, []model.ModeType{model.ModeTypeReplace, model.ModeTypeAppend, model.ModeTypeUpsert, "", ""}, modes)
+	assert.Equal(t, []bool{true, false, false, false, false}, replaced)
+}
+
 // An upstream that names a dbt test or a node the release does not hold yields
 // no edge, and a repeated upstream yields one.
 func TestNewRelease_DerivesEdgesBetweenNonTestNodes(t *testing.T) {

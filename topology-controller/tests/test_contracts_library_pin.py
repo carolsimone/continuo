@@ -3,8 +3,9 @@ import runpy
 from pathlib import Path
 
 import pytest
-from continuo_contracts import dbt
+from continuo_contracts import dbt, python
 
+from domain.contract_vocabulary import ModeType
 from domain.model import ExclusionReason
 from service import contracts_library
 
@@ -21,6 +22,10 @@ def test_installed_library_is_the_pinned_version():
 
 def test_the_domain_exclusion_reasons_are_the_librarys():
     assert tuple(reason.value for reason in ExclusionReason) == dbt.SKIP_REASONS
+
+
+def test_the_mode_types_are_the_librarys():
+    assert tuple(mode.value for mode in ModeType) == python.MODE_TYPES
 
 
 @pytest.mark.parametrize("text, triple", [

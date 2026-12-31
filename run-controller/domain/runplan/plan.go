@@ -28,9 +28,10 @@ type PlannedTask struct {
 	// DependentsCheck is the check a seed's load runs before it creates its table again;
 	// nil on every other task.
 	DependentsCheck *seedreload.DependentsCheck
-	// RebuildOf is the seed whose load creates its table again, so this task
-	// rebuilds its relation, the smallest seed key when the run loads several seeds above
-	// it; empty on every other task.
+	// RebuildOf is the seed, or the Python node that replaces its table, whose
+	// task creates its table again, so this task rebuilds its relation: the
+	// smallest key when the run has several of them above it; empty on every
+	// other task.
 	RebuildOf topology.NodeKey
 	// OverridesFullRefreshSetting is true on the task of a seed whose load
 	// creates its table again although its +full_refresh: false keeps it on every
@@ -83,8 +84,8 @@ type SourceTask struct {
 	// Reason is the source task's plan reason; empty when its plan stated
 	// none.
 	Reason string
-	// RebuildOf is the seed whose load dropped the relation the source task
-	// rebuilt; empty on every other task.
+	// RebuildOf is the seed or the Python node whose task created its table
+	// again, so the source task rebuilt its relation; empty on every other task.
 	RebuildOf topology.NodeKey
 }
 

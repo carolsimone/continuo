@@ -108,7 +108,7 @@ The same file may also carry these, when the node needs them:
 |---|---|
 | `timeoutMinutes` | How long a task of the node may run, a whole number from 1 to 10,080. Without it, the install's `runs.taskTimeoutHours` applies. |
 | `memory`, `cpu` | The memory and the CPU of each Job of the node, such as `8Gi` and `2`. Without them, the size your platform team set applies. See [Memory and CPU for one node](#memory-and-cpu-for-one-node). |
-| `modeType` | `replace` (the default), `append` or `upsert`. A `python-csv` node allows only `replace`. |
+| `modeType` | `replace` (the default), `append` or `upsert`. A `python-csv` node allows only `replace`. Every run of a `replace` node builds the table new from this contract, and continuo then builds the views below it again. See [Views on a Python node's table](#views-on-a-python-nodes-table). |
 | `primaryKey: true` on columns, with `primaryKeyPosition` | The key of an `upsert` node. Each key column is `required: true` and is not `DOUBLE PRECISION`. On a `replace` or `append` node the key only describes the data. |
 | `extraColumns` | `raise` (the default) or `warn`: what happens when the script returns a column the contract does not declare. |
 | `assets` | The paths of files the script reads besides its own code. Your Dockerfile copies each one into the image at the same path. |
@@ -116,6 +116,29 @@ The same file may also carry these, when the node needs them:
 
 The runtime's README describes how each setting changes a run:
 [continuo-python-runtime](https://github.com/carolsimone/continuo-python-runtime).
+
+## Views on a Python node's table
+
+Every run of a `replace` node builds a new table from the contract, loads the
+rows and puts the table in the place of the old one. So a changed contract, such
+as a bigger number or a new column, is in the table after the next run. This
+needs an image built on `continuo-python-runtime` 0.26.0 or later. An older one
+keeps the table and replaces only its rows.
+
+dbt views on such a table keep working:
+
+- The run of the node also builds the views and materialized views below it, and
+  the views on those views. It does this whatever their schedule. Each view is
+  built with the image and the login of its own project, so `select *` shows a
+  new column.
+- On Postgres these views do not exist from the moment the new table is in place
+  until they are built again. Until then the page of a view says
+  "Missing in production". On Trino and DuckDB the views stay, and can be stale
+  until they are built again.
+- On Postgres a view that is no node in continuo, such as one made by hand, is
+  deleted with the old table. The log of the run names it. On Trino and DuckDB it
+  stays.
+- An `append` or `upsert` node keeps its table, so its runs build no view.
 
 ## Memory and CPU for one node
 
@@ -139,7 +162,7 @@ customProperties:
 
 The project's Dockerfile must then build on the image base of
 `continuo-python-runtime` 0.25.0 or later
-(`FROM ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.25.0`). An older
+(`FROM ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.26.0`). An older
 one does not know the two properties, and every run of the project fails when it
 loads its contracts.
 
@@ -354,7 +377,7 @@ Your pipeline does these steps, in this order.
    checked against it with `--project <name> --ontology <file>` (see
    [the company ontology](ontology.md#checking-bindings-in-ci)).
 2. **Build the image** and push it. The image base is
-   `ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.25.0`.
+   `ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.26.0`.
 3. **Pack the contracts.** `pack` checks the files again, lints the scripts and
    writes one bundle:
 
@@ -417,7 +440,7 @@ install's. Three places tell you the version:
   another version. continuo's own CI fails a change of that version that has
   no such line.
 - The runtime's own CHANGELOG names the library version each runtime release
-  carries. `continuo-python-runtime` 0.25.0 carries `continuo-contracts` 0.6.0.
+  carries. `continuo-python-runtime` 0.26.0 carries `continuo-contracts` 0.6.0.
 - `GET /api/v1/releases/<id>` has the field `continuo_contracts`: the version
   that read this release's contracts. It is `""` until the parse ends. It is set
   for a rejected release too, so a rejection tells you which version said no.
@@ -894,6 +917,8 @@ is an invalid contract that names the node.
   [Seeds that change](run-projects-in-continuo.md#seeds-that-change) has the
   details, and it covers a seed's `full_refresh` setting, which continuo also
   reads.
+  The same holds below a Python node whose `modeType` is `replace`, after each
+  of its runs: see [Views on a Python node's table](#views-on-a-python-nodes-table).
 - Every materialization is part of the node's config, so changing it changes
   the node's code version.
 

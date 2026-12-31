@@ -27,7 +27,10 @@ import (
 const (
 	schemaCheckDbtProject    = "schema-check-dbt"
 	schemaCheckPythonProject = "schema-check-python"
-	// schemaCheckSchedule is the schedule of every node of both projects.
+	// schemaCheckSchedule is the schedule of every node of both projects but the
+	// dbt project's views. Those are on the schedule schema-check-views, which the
+	// test never runs: the runs that build the Python table they read again also
+	// build them.
 	schemaCheckSchedule = "schema-check"
 	// schemaCheckFixtures is the folder of the test's files, in
 	// schemaCheckRepo and on disk. Its README.md describes them.
@@ -182,15 +185,30 @@ func schemaCheckCases() []schemaCheckCase {
 			outcome:  goesLiveWithWarning("sc_events", "amount", "backfill"),
 		},
 		{
-			name:     "python-replace",
-			waitsFor: 1438,
-			outcome:  goesLive(),
+			name:    "views-on-a-python-table",
+			outcome: goesLive(),
+			afterRun: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
+				s.requireRows(t, ctx, `SELECT id, rate FROM e2e_schema.sc_rate_values`, []string{"1", "1.25"})
+				s.load(t, ctx, `INSERT INTO e2e_raw.schema_check_rates VALUES (3, 3.75, 'CHF')`)
+				s.runSchedule(t, ctx)
+				for _, view := range []string{"sc_rate_list", "sc_rate_values"} {
+					s.requireRows(t, ctx, `SELECT id, rate FROM e2e_schema.`+view, []string{"1", "1.25"}, []string{"3", "3.75"})
+				}
+			},
+		},
+		{
+			name:    "python-replace",
+			outcome: goesLive(),
 			before: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
 				s.load(t, ctx, `INSERT INTO e2e_raw.schema_check_rates VALUES (2, 1234567.89, 'USD')`)
 			},
 			afterRun: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
-				s.requireRows(t, ctx, `SELECT id, rate, currency FROM e2e_schema.sc_rates`,
-					[]string{"1", "1.25", "EUR"}, []string{"2", "1234567.89", "USD"})
+				for _, relation := range []string{"sc_rates", "sc_rate_list"} {
+					s.requireRows(t, ctx, `SELECT id, rate, currency FROM e2e_schema.`+relation,
+						[]string{"1", "1.25", "EUR"}, []string{"2", "1234567.89", "USD"}, []string{"3", "3.75", "CHF"})
+				}
+				s.requireRows(t, ctx, `SELECT id, rate FROM e2e_schema.sc_rate_values`,
+					[]string{"1", "1.25"}, []string{"2", "1234567.89"}, []string{"3", "3.75"})
 				s.requireRows(t, ctx, schemaCheckColumnsOf(s.engine, "sc_rates"), map[string][][]string{
 					"postgres": {{"id", "integer"}, {"rate", "numeric(12,2)"}, {"currency", "character varying(3)"}},
 					"trino":    {{"id", "integer"}, {"rate", "decimal(12,2)"}, {"currency", "varchar"}},
@@ -260,7 +278,9 @@ func schemaCheckColumnsOf(engine, table string) string {
 // stack: Postgres, Trino over Iceberg, or DuckDB over DuckLake.
 //
 // A dbt project and a Python project start live, both through a release check,
-// and their whole schedule runs green. Each case then releases one of the two
+// and their whole schedule runs green. Each run of it also builds the views below
+// the Python project's table, which are on another schedule and which another
+// login owns. Each case then releases one of the two
 // projects with a few files changed. After each release that goes live without
 // a warning the whole schedule runs again, and every node is green. A rejected
 // release leaves the live files as they were. Each release builds on the ones
@@ -451,22 +471,27 @@ func (s *schemaCheckStack) filesOf(t *testing.T, name string) (fstest.MapFS, str
 	return files, part
 }
 
-// schemaCheckTables lists the tables the nodes of files build, sorted.
-func schemaCheckTables(files fstest.MapFS) []string {
-	var tables []string
+// schemaCheckRelations lists the tables and the views the nodes of files build,
+// each sorted.
+func schemaCheckRelations(files fstest.MapFS) (tables, views []string) {
 	for name := range files {
 		folder, file := path.Split(name)
 		switch folder {
-		case "dbt/models/", "dbt/snapshots/":
+		case "dbt/models/tables/", "dbt/snapshots/":
 			if table, isSQL := strings.CutSuffix(file, ".sql"); isSQL {
 				tables = append(tables, table)
+			}
+		case "dbt/models/views/":
+			if view, isSQL := strings.CutSuffix(file, ".sql"); isSQL {
+				views = append(views, view)
 			}
 		case "python/contracts/":
 			tables = append(tables, strings.TrimSuffix(file, ".odcs.yaml"))
 		}
 	}
 	slices.Sort(tables)
-	return tables
+	slices.Sort(views)
+	return tables, views
 }
 
 // schemaCheckRelease is how one release ended. message says why it was
@@ -553,13 +578,17 @@ func (s *schemaCheckStack) startSchedule(t *testing.T) uuid.UUID {
 
 // waitForGreenRun waits until every task of the run succeeded and the run has
 // ended, since continuo starts no second run of a schedule while one is active.
-// It requires that the run has one task for each node of the live projects.
+// It requires that the run has one task for each node of the live projects: the
+// tables are on its schedule, and every view is below a Python table the run
+// builds new, so the run builds the view again.
 func (s *schemaCheckStack) waitForGreenRun(t *testing.T, ctx context.Context, runID uuid.UUID) {
 	t.Helper()
-	waitForTasksToSucceed(t, ctx, s.clients, runID, schemaCheckTables(s.live), schemaCheckScheduleWait)
+	tables, views := schemaCheckRelations(s.live)
+	nodes := slices.Concat(tables, views)
+	waitForTasksToSucceed(t, ctx, s.clients, runID, nodes, schemaCheckScheduleWait)
 	var ran []string
 	require.NoError(t, s.clients.runControllerDB.SelectContext(ctx, &ran, `SELECT table_name FROM tasks WHERE run_id = $1`, runID))
-	require.ElementsMatch(t, schemaCheckTables(s.live), ran, "the nodes run %s ran", runID)
+	require.ElementsMatch(t, nodes, ran, "the nodes run %s ran", runID)
 	var status string
 	pollUntilDescribed(t, ctx, time.Minute, 500*time.Millisecond, func() (bool, error) {
 		err := s.clients.runControllerDB.GetContext(ctx, &status, `SELECT status FROM runs WHERE run_id = $1`, runID)
@@ -648,7 +677,8 @@ func (s *schemaCheckStack) sql(t *testing.T, ctx context.Context, role string, s
 }
 
 // dropTables drops every table and view the test, or an earlier run of it, may
-// have made. A view goes before the table it reads.
+// have made. A view goes before the table it reads. On Postgres, which keeps a
+// view while another one reads it, it takes the views above it along.
 func (s *schemaCheckStack) dropTables(t *testing.T, ctx context.Context) {
 	t.Helper()
 	all := maps.Clone(s.live)
@@ -656,8 +686,16 @@ func (s *schemaCheckStack) dropTables(t *testing.T, ctx context.Context) {
 		files, _ := s.filesOf(t, c.name)
 		maps.Copy(all, files)
 	}
-	statements := []string{`DROP VIEW IF EXISTS e2e_schema.sc_fees_by_hand`}
-	for _, table := range schemaCheckTables(all) {
+	tables, views := schemaCheckRelations(all)
+	cascade := ""
+	if s.engine == "postgres" {
+		cascade = " CASCADE"
+	}
+	var statements []string
+	for _, view := range append(views, "sc_fees_by_hand") {
+		statements = append(statements, `DROP VIEW IF EXISTS e2e_schema.`+view+cascade)
+	}
+	for _, table := range tables {
 		statements = append(statements, `DROP TABLE IF EXISTS e2e_schema.`+table)
 	}
 	for _, table := range []string{"orders", "prices", "hook_calls", "payments", "pause", "rates", "fees"} {
