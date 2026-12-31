@@ -4,8 +4,8 @@
 // without a word, as when a machine is lost or a firewall forgets the
 // connection: a Proxy stands between the code under test and the real Postgres.
 //
-// It is built on Linux only, because it uses a socket filter of Linux, and so
-// are the tests that use it. On a Mac, build a package's tests for Linux and run
+// It is built on Linux only, because it uses socket options of Linux, and so are
+// the tests that use it. On a Mac, build a package's tests for Linux and run
 // them in a container on the network of the test Postgres:
 //
 //	CGO_ENABLED=0 GOOS=linux go test -c -tags integration -o db.test ./db
@@ -60,7 +60,7 @@ func NewProxy(t testing.TB, cfg pkgconfig.PostgresConfig) (*Proxy, pkgconfig.Pos
 	// The proxy's own sockets send no keep-alive probes: the probes of a cut
 	// connection would still reach the other side and break the silence. Go
 	// listens with multipath TCP unless told not to, and Linux refuses the
-	// filter on such a socket.
+	// option that silences a socket on such a one.
 	listen := net.ListenConfig{KeepAlive: -1}
 	listen.SetMultipathTCP(false)
 	l, err := listen.Listen(context.Background(), "tcp4", "127.0.0.1:0")
@@ -135,9 +135,7 @@ func (p *Proxy) DropNewConnections() {
 // TakeNewConnections ends DropNewConnections.
 func (p *Proxy) TakeNewConnections() {
 	p.t.Helper()
-	onSocket(p.t, p.listener, func(fd int) error {
-		return unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_DETACH_FILTER, 0)
-	})
+	dropBelow(p.t, p.listener, 0)
 }
 
 // serve takes connections until the proxy stops.
@@ -196,13 +194,21 @@ func unacknowledged(t testing.TB, s *net.TCPConn) int {
 	return bytes
 }
 
-// dropIncoming makes Linux drop every packet that reaches s before it
-// acknowledges it, with a filter that accepts nothing.
+// dropIncoming makes Linux drop every packet that reaches s, before it
+// acknowledges it and without a word to the sender.
 func dropIncoming(t testing.TB, s syscall.Conn) {
 	t.Helper()
-	acceptNothing := unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: 0}
+	// Linux sends a packet with a time to live of 64 unless told otherwise, so
+	// none reaches s with the highest one there is.
+	dropBelow(t, s, 255)
+}
+
+// dropBelow makes Linux drop every packet that reaches s with a time to live
+// below ttl. Unlike a filter on the socket, it needs no rights on any Linux.
+func dropBelow(t testing.TB, s syscall.Conn, ttl int) {
+	t.Helper()
 	onSocket(t, s, func(fd int) error {
-		return unix.SetsockoptSockFprog(fd, unix.SOL_SOCKET, unix.SO_ATTACH_FILTER, &unix.SockFprog{Len: 1, Filter: &acceptNothing})
+		return unix.SetsockoptInt(fd, unix.IPPROTO_IP, unix.IP_MINTTL, ttl)
 	})
 }
 
