@@ -19,7 +19,7 @@ sequenceDiagram
   Cron->>ST: cronloop Pass(now) — ListDue: the due rows of schedules that are not paused, of every tenant, oldest next fire first, up to 100, no lock kept
   ST->>PG: begin transaction (one per due schedule, bounded by 30 s, under the row's tenant)
   Note over ST,PG: LoadForUpdate — lock the schedule's row<br/>Schedule.Due(now) → the latest due slot and the number of older slots it leaves unfired<br/>maintenance mode → the slot is consumed with no run (skipped_maintenance)<br/>StartRunHandler.HandleCronFire — the row authorises the fire, EnsureNoActiveRun (an active run → skipped_active, no run written)
-  Note over ST,PG: Planner.Schedule — LiveStamp: topology advisory lock, read live_release (release_id, promotion_seq)<br/>ScheduleGraph: the schedule's nodes in that release, their one-hop dbt-seed upstreams, the edges among them (an unknown-external node and a dormant node have no schedule and are no seed, so neither is in this graph)<br/>runplan.WholeSchedule{Operation}.Select → Plan{Tasks, Ready}<br/>withSeedReloads (every operation but test, a seed task to load): ViewClosure reads the views below each seed, whatever their schedule<br/>a load that creates the seed's table again adds each view and materialized view below it, a dormant one included, as a rebuild task (Flow 14)
+  Note over ST,PG: Planner.Schedule — LiveStamp: topology advisory lock, read live_release (release_id, promotion_seq)<br/>ScheduleGraph: the schedule's nodes in that release, their one-hop dbt-seed upstreams, the edges among them (an unknown-external node and a dormant node have no schedule and are no seed, so neither is in this graph)<br/>runplan.WholeSchedule{Operation}.Select → Plan{Tasks, Ready}<br/>withReloads (every operation but test, a seed task to load or a Python node that replaces its table): ViewClosure reads the views below each such node, whatever their schedule<br/>a task that creates its table again adds each view and materialized view below it, a dormant one included, as a rebuild task (Flow 14)
   alt selection refused — ErrEmptySelection (no live release, or no node of the schedule in it), ErrInvalidNodeType, ErrNoTests (operation=test)
     Note over ST,PG: NewPendingRun + SaveRun — runs INSERT stamped with the live release and scheduled_for = the slot<br/>Run.MarkDispatchTerminal → status=skipped (ErrNoTests) or status=failed with failure_reason empty_selection / invalid_node_type, refusal logged at WARN<br/>no task rows, no outbox row
   else selection planned
@@ -49,7 +49,7 @@ Step by step, for a planned run:
 1. A pass of the cron loop finds the schedule due and fires it in a transaction of its own, which locks the schedule's row and reads its latest due slot; `StartRunHandler.HandleCronFire` checks the active-run guard.
    (`StartRun` instead runs `StartInTransaction` in the transaction of `commands.Once`, which refuses a schedule name longer than 50 characters, the longest a run carries, with `INVALID_ARGUMENT` before it reads any schedule or the topology, then takes the topology lock and checks that a model of the live release carries the schedule's tag or the schedule has a row in `schedules`, then the active-run guard.)
 2. `Planner.Schedule` takes the topology lock, reads the live release and the schedule's graph in it, and `runplan.WholeSchedule` chooses the tasks and the ready ones.
-   `Planner.withSeedReloads` then applies the seed reload rules to a run that loads a seed (every operation but `test`): `TopologyRepository.ViewClosure` reads the views, materialized views and ephemeral nodes below each seed whatever their schedule, and a load that creates the seed's table again adds each view and materialized view among them, a dormant one included, as a rebuild task that waits for the seed (Flow 14).
+   `Planner.withReloads` then plans the views below the tables the run creates again (every operation but `test`): `TopologyRepository.ViewClosure` reads the views, materialized views and ephemeral nodes below each seed and each Python node that replaces its table, whatever their schedule, and a task that creates its table again adds each view and materialized view among them, a dormant one included, as a rebuild task that waits for it (Flow 14).
 3. `Run.Start` stores every task with the install's retry budget.
    On a run that writes its nodes each ready task claims its node's write lease, and one that gets none stays `pending` and waits (Flow 9a).
    `Run.Start` makes each other ready task `dispatched`, adds its attempt 0 (`dispatched`, first check due in 5 minutes) and records its `TaskDispatched`; the run becomes `running` with `planned_at` set, and one `task.dispatch:v1` row per task dispatched goes to `run_controller_outbox`.
@@ -571,7 +571,7 @@ The 5 minutes and the windows are fixed, not operator settings.
 
 An ad-hoc, one-task run for a single dbt node.
 Its synthesised schedule name is neither the schedule tag of a model of the live release nor a row of `schedules`, so `ListSchedules` does not list it.
-No schedule's run executes a dormant node (a node continuo builds that belongs to no schedule), except to rebuild a dormant view or materialized view below a seed: a run whose load of that seed creates the seed's table again rebuilds it, and a rerun or rebase of that run rebuilds it again if the rebuild did not finish (Flow 14).
+No schedule's run executes a dormant node (a node continuo builds that belongs to no schedule), except to rebuild a dormant view or materialized view below a seed or a Python node: a run whose task creates that node's table again rebuilds it, and a rerun or rebase of that run rebuilds it again if the rebuild did not finish (Flow 14).
 Otherwise only a run started by hand executes it, and a single-node run does: the ui starts one from the node's page or from the ▶ on the dormant node in a schedule's graph, and a rerun of such a run runs the node again.
 
 ```mermaid
@@ -1688,7 +1688,7 @@ sequenceDiagram
   UI->>RC: GET /releases/{id} returns notices, the release page shows one warning strip
   Note over RC: 4. validation checks the seed (its table holds no row, each CSV value fits its column's type)<br/>and builds both views against the new columns, the release is promoted
   RC->>ST: release.promoted:v1
-  Note over ST: 5. the seed reconcile decides build, Planner.Seeds plans a promote_seed run<br/>withSeedReloads: recorded and live seed_columns_hash differ, so the change is columns<br/>+full_refresh: true keeps the seed's task on run (reason: columns changed, +full_refresh: true re-creates the table on every load)<br/>ViewClosure adds fx_rates_current and fx_rates_latest_eur, each waiting for what it reads<br/>only the seed is ready: one task.dispatch:v1 with dependents_check mode check, allowed both views
+  Note over ST: 5. the seed reconcile decides build, Planner.Seeds plans a promote_seed run<br/>withReloads: recorded and live seed_columns_hash differ, so the change is columns<br/>+full_refresh: true keeps the seed's task on run (reason: columns changed, +full_refresh: true re-creates the table on every load)<br/>ViewClosure adds fx_rates_current and fx_rates_latest_eur, each waiting for what it reads<br/>only the seed is ready: one task.dispatch:v1 with dependents_check mode check, allowed both views
   ST->>EC: task.dispatch:v1 (seed, operation run, plan_reason, dependents_check)
   Note over EC: 6. the seed's Job, which the tenant's worker creates (Flow 17): mask-setup, then stage-in (the parse cache), then the dependents-check init container, then the team container running the block's seed command
   EC->>WH: 7. dependents-check (check mode) lists every object that depends on the seed's table
@@ -1724,6 +1724,8 @@ sequenceDiagram
 > A dependents check that cannot reach the warehouse fails the attempt `infra` / `warehouse_unreachable`, which `run-controller` retries within the task's budget, nothing dropped.
 > A load that fails on Postgres rolls back with its views intact, and a rebuild that fails leaves its view's outage open, so the view's node page shows "Missing in production since …" until a task of the view succeeds.
 > A rebuild waits for its view's write lease like any writing task.
+>
+> Every run of a Python node whose mode is `replace` has steps 8 to 11 too, with no notice, no seed build and no dependents check before them: the runtime builds the node's table new, loads it and puts it in the place of the old one, which on Postgres is dropped with `cascade`, and the same run then creates the views below it again, each with its own project's image and login (reason `rebuild: dropped by the run of <node>`).
 
 ## 15. A Worker Connects to execution-controller
 

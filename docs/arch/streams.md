@@ -529,6 +529,11 @@ The
 runtime `external` means nothing in continuo builds the node, and
 `unknown-external` is its only type: a table that nodes read and no node
 builds.
+The vocabulary `mode_type` (`model.ModeType`: `replace`, `append`, `upsert`)
+says how a Python node writes its table, as its contract's `modeType` does.
+Every run of a `replace` node builds the table new.
+topology-controller writes the value and run-controller reads it, to rebuild
+the views below such a node.
 `NodeType.IsExternal()` reports `Runtime() == external`, and the Go
 components ask it that way rather than comparing the string; the UI reads the
 same fact from `NODE_TYPE_RUNTIME`.

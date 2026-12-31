@@ -92,7 +92,7 @@ A pull request that stores a new field updates this list in the same pull reques
 
 | Field | What it is | How long it is kept | Who can read it | How it is deleted |
 |---|---|---|---|---|
-| `tenant_id`, `release_id`, `node_key`, `unique_id`, `project_name`, `schema_name`, `table_name`, `node_type`, `schedule_name`, `materialized`, `resolved_relation_id` | One node of a stored release: its name, project, type, schedule and the warehouse relation it builds | Like its release | run-controller. People: the UI's schedule graph, Topology and Nodes tabs, `continuo schedule graph`, `continuo node list`, the chat | With its release, by run-controller's retention sweeper |
+| `tenant_id`, `release_id`, `node_key`, `unique_id`, `project_name`, `schema_name`, `table_name`, `node_type`, `schedule_name`, `materialized`, `mode_type`, `resolved_relation_id` | One node of a stored release: its name, project, type, schedule, how it writes its table and the warehouse relation it builds | Like its release | run-controller. People: the UI's schedule graph, Topology and Nodes tabs, `continuo schedule graph`, `continuo node list`, the chat | With its release, by run-controller's retention sweeper |
 | `content_hash`, `seed_columns_hash`, `image_tag`, `image_digest`, `test_count`, `timeout_seconds`, `memory_bytes`, `cpu_millicores`, `full_refresh` | The node's code hash, its seed columns' hash, its image (its tag, and its digest when the release named one), how many tests it has, its task timeout, the memory and the CPU its contract asks for and its full refresh setting | Like its release | As above | As above |
 | `secret_ref` | The name of the Secret a Python API node's pod receives (the name only, never its value) | Like its release | As above | As above |
 
@@ -124,7 +124,7 @@ A pull request that stores a new field updates this list in the same pull reques
 
 | Field | What it is | How long it is kept | Who can read it | How it is deleted |
 |---|---|---|---|---|
-| `tenant_id`, `node_key`, `state`, `since`, `seed_key`, `run_id` | A view a seed's load dropped or left stale, since when, and the run that did it | Until a task of the view succeeds, or a promoted release no longer has the view | run-controller. People: the UI's node page, `continuo node history` | run-controller, when the view's task succeeds or when it applies a promotion that drops the view |
+| `tenant_id`, `node_key`, `state`, `since`, `seed_key`, `run_id` | A view that a seed's load, or the run of a Python node that replaces its table, dropped or left stale, since when, and the node and the run that did it | Until a task of the view succeeds, or a promoted release no longer has the view | run-controller. People: the UI's node page, `continuo node history` | run-controller, when the view's task succeeds or when it applies a promotion that drops the view |
 
 #### `command_requests`
 

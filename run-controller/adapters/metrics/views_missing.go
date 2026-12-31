@@ -34,7 +34,7 @@ func NewViewsMissingCollector(reg *pkgmetrics.Registry, counts ViewOutageCounter
 		counts: counts,
 		logger: logger,
 		desc: prometheus.NewDesc("continuo_views_missing",
-			"Views a seed load dropped (missing) or left stale (stale) whose rebuild has not yet succeeded, of every tenant, read when scraped.",
+			"Views that a seed's load, or the run of a Python node that replaces its table, dropped (missing) or left stale (stale) and whose rebuild has not yet succeeded, of every tenant, read when scraped.",
 			[]string{"state"}, nil),
 	})
 }

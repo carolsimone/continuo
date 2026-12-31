@@ -135,6 +135,27 @@ func TestTopologyArtifactStore_RoundTripKeepsWhatEveryNodeAsksFor(t *testing.T) 
 	assert.Zero(t, byID["svc.plain"].Asked)
 }
 
+// How a Python node writes its table survives the write and the read, and a dbt
+// node reads back with none.
+func TestTopologyArtifactStore_RoundTripKeepsAPythonNodesModeType(t *testing.T) {
+	topo := release.Topology{
+		{UniqueID: "ml.churn_score", SchemaName: "ml", TableName: "churn_score", ProjectName: "ml", NodeType: "python-node",
+			ImageTag: "img:1", UpstreamUniqueIDs: []string{}, Schedule: "daily", ModeType: pkg_model.ModeTypeReplace},
+		{UniqueID: "svc.plain", SchemaName: "svc", TableName: "plain", ProjectName: "svc", NodeType: "dbt-model",
+			ImageTag: "img:1", UpstreamUniqueIDs: []string{}, Schedule: "daily"},
+	}
+	mem := objectstoretest.NewMemory(bucket)
+	ref, err := NewTopologyArtifactStore(mem, bucket, 4).Write(context.Background(), "r1", topo)
+	require.NoError(t, err)
+
+	// A second store has an empty cache, so this decodes the stored object.
+	got, err := NewTopologyArtifactStore(mem, bucket, 4).Load(context.Background(), ref)
+	require.NoError(t, err)
+	byID := byUniqueID(got)
+	assert.Equal(t, pkg_model.ModeTypeReplace, byID["ml.churn_score"].ModeType)
+	assert.Empty(t, byID["svc.plain"].ModeType)
+}
+
 // A write repeated for the same topology produces the same object and
 // reference, so a retry after a crash between writing an artifact and
 // recording its reference leaves the stored bytes and checksum unchanged.

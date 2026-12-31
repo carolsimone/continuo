@@ -122,7 +122,8 @@ def _artifact_entry(node: ManifestNode) -> dict:
     stands for, the project and image that run it, its schedule and the
     unique_ids it reads. An optional key is present only when the node sets
     it: `image_digest` (a node whose project's image has a digest),
-    `materialized` (every dbt node but a test), `full_refresh` (a seed that
+    `materialized` (every dbt node but a test), `mode_type` (every Python
+    node), `full_refresh` (a seed that
     configures one), `seed_columns` (a seed whose compile extras list its
     header), `manifest_unique_id` (every dbt node: its id in its manifest) and
     `manifest_release_id` (every dbt node whose source names the release whose
@@ -164,6 +165,8 @@ def _artifact_entry(node: ManifestNode) -> dict:
         entry["seed_columns_hash"] = node.seed_columns_hash
     if node.materialized:
         entry["materialized"] = node.materialized
+    if node.mode_type:
+        entry["mode_type"] = node.mode_type
     if node.full_refresh is not None:
         entry["full_refresh"] = node.full_refresh
     if node.seed_columns:

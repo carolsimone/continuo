@@ -43,7 +43,7 @@ release-controller never reads the bundle: it carries the reference on `release.
 `Load(ref)` fetches the object, verifies its SHA-256 against the reference, gunzips and decodes it, and distinguishes a missing object (`ErrTopologyArtifactNotFound`) from an object that fails the checksum, decode or size check, or sits outside the install's bucket (`ErrTopologyArtifactCorrupt`); any other error means the object store was unreachable.
 `Write(release_id, topology)` stores the canonical gzipped artifact and returns its reference.
 The S3 adapter keeps a small LRU of decoded topologies keyed by reference; artifacts are immutable, so a cached entry never goes stale, and `Write` primes the cache with what a reader of the stored bytes would decode.
-Both directions carry every node's declared `timeout_seconds` (`release.Node.TimeoutSeconds`, 0 when the node declares none) and the `memory_bytes` and `cpu_millicores` it asks for (`release.Node.Asked`, 0 for one it does not ask for), so a topology written and read back keeps them.
+Both directions carry every node's declared `timeout_seconds` (`release.Node.TimeoutSeconds`, 0 when the node declares none) and the `memory_bytes` and `cpu_millicores` it asks for (`release.Node.Asked`, 0 for one it does not ask for), and a Python node's `mode_type` (`release.Node.ModeType`, empty on a dbt node), so a topology written and read back keeps them.
 
 E2E production fixtures written by `seedLiveRelease` carry each node's `unique_id`, `content_hash`, and `project_name`.
 The helper requires a nonempty project in its input.
@@ -83,7 +83,7 @@ A command (`release-controller/cmd/announce-topology`, shipped in the component 
 `--release-id <id> --topology <path|->` writes the supplied nodes as that release's artifact, takes the next seq and queues a `release.promoted:v1` row for it; the live release does not move, so the next real promotion is still diffed against the production release and, carrying a higher seq, replaces the announced topology everywhere.
 The release id must match the public release API's id pattern and must not already name a release check or the live release; an empty topology is refused.
 `--reannounce-live` announces the live release's own artifact again under a fresh seq (moving every consumer back to it); `--print-live` writes the live release's nodes to stdout and announces nothing. stdout carries one JSON object `{release_id, promotion_seq, topology_uri, topology_sha256}` (or the node array for `--print-live`); diagnostics go to stderr.
-A node of the supplied topology, of `--print-live`'s output and of the re-announced artifact keeps its `timeout_seconds`, `memory_bytes` and `cpu_millicores`, so a re-announce never drops a declared timeout or an asked size.
+A node of the supplied topology, of `--print-live`'s output and of the re-announced artifact keeps its `timeout_seconds`, `memory_bytes`, `cpu_millicores` and `mode_type`, so a re-announce never drops a declared timeout, an asked size or a Python node's mode.
 Exit codes: 0 ok, 1 error, 2 usage, 3 nothing promoted yet.
 The command writes only the artifact and the outbox row; the running release-controller publishes it.
 The benchmark and e2e harnesses use it to load a topology and to restore the live one.

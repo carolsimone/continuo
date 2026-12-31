@@ -114,11 +114,11 @@ func NewRunMetrics(reg *pkgmetrics.Registry) *RunMetrics {
 		}, []string{"action", "outcome"}),
 		seedReloadStops: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "continuo_seed_reload_stops_total",
-			Help: "Tasks of a seed reload, a seed's load or a view's rebuild, that a seed rule stopped before they changed the warehouse, by failure reason: unowned_dependents, engine_mismatch, seed_full_refresh_disabled, seed_full_refresh_undefined, full_refresh_undefined, seed_full_refresh_macro_conflict, seed_load_macro_conflict, seed_table_replace_unsupported or seed_load_refused.",
+			Help: "Seed loads, and rebuilds of a view after a seed's load or the run of a Python node, that a seed rule stopped before they changed the warehouse, by failure reason: unowned_dependents, engine_mismatch, seed_full_refresh_disabled, seed_full_refresh_undefined, full_refresh_undefined, seed_full_refresh_macro_conflict, seed_load_macro_conflict, seed_table_replace_unsupported or seed_load_refused.",
 		}, []string{"reason"}),
 		viewOutageSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "continuo_view_outage_seconds",
-			Help:    "Seconds a view a seed load dropped (missing) or left stale stayed so, from the commit of that load until a task of the view succeeded.",
+			Help:    "Seconds a view stayed missing or stale, from the commit of the seed's load, or of the run of the Python node, that created the table it reads again until a task of the view succeeded.",
 			Buckets: []float64{5, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600, 86400},
 		}),
 	}

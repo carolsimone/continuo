@@ -1,0 +1,6 @@
+# The Python project's table, which another login owns.
+sources:
+  - name: python
+    schema: e2e_schema
+    tables:
+      - name: sc_rates

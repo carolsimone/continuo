@@ -125,6 +125,7 @@ func TestTopologyRoundTrip(t *testing.T) {
 		NodeType: "python-api", ContentHash: "h", TestCount: 2, ImageTag: "img", ImageDigest: "sha256:9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a",
 		UpstreamUniqueIDs: []string{"b"}, Schedule: "daily", OriginalFilePath: "p.py", SecretRef: "continuo-api-x",
 		TimeoutSeconds: 7200, Asked: pkg_model.JobAmounts{MemoryBytes: 8 << 30, CPUMillicores: 2000}, RelationName: "T_Rel", SeedColumnsHash: "sha256:e5a0",
+		ModeType:         pkg_model.ModeTypeAppend,
 		ManifestUniqueID: "model.svc.t", ManifestReleaseID: "rel-0",
 	}}
 	raw, err := json.Marshal(fromTopology(topo))

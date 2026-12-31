@@ -25,7 +25,7 @@ _STRING_FIELDS = (
 )
 
 _OPTIONAL_STRING_FIELDS = (
-    "secret_ref", "image_digest", "relation_name", "seed_columns_hash", "materialized",
+    "secret_ref", "image_digest", "relation_name", "seed_columns_hash", "materialized", "mode_type",
     "manifest_unique_id", "manifest_release_id",
 )
 
@@ -42,7 +42,7 @@ def _artifact_node(node: Mapping) -> dict:
     document's zero values are: a key outside the artifact's node shape is
     dropped, a missing string is "", a missing test_count 0, missing or null
     upstreams an empty list (upstreams sorted), and an empty secret_ref,
-    image_digest, relation_name, seed_columns_hash, materialized,
+    image_digest, relation_name, seed_columns_hash, materialized, mode_type,
     manifest_unique_id or manifest_release_id, an unset full_refresh
     (anything but a bool), an empty seed_columns, or a timeout_seconds,
     memory_bytes or cpu_millicores that is not above 0, is left out."""

@@ -49,8 +49,9 @@ type Load struct {
 	OverridesFullRefreshSetting bool
 }
 
-// Rebuild is a node the run rebuilds because the load creates the seed's
-// table again.
+// Rebuild is a node the run rebuilds because one of its tasks creates the table
+// above it again: the load of a seed, or the run of a Python node that replaces
+// its table.
 type Rebuild struct {
 	Key, Materialized, Schedule, Relation string
 	// Operation is the operation of the rebuild's task; an empty one is the run's operation.
@@ -88,8 +89,27 @@ func PlanSeed(req Request, g Graph) Plan {
 	if !p.Load.DropsTable || p.Load.Refusal != "" {
 		return p
 	}
-	p.Rebuilds, p.RefreshOnSchedule = walk(req, g)
+	p.Rebuilds, p.RefreshOnSchedule = walk(newTable{
+		key: req.Seed.Key, task: "the load of " + req.Seed.Key, family: req.Family, engine: req.Engine,
+	}, g)
 	return p
+}
+
+// RebuildsBelow walks down the graph from node, a Python node whose run
+// replaces its table, and returns the views that run rebuilds, each after the
+// rebuilds it reads. A seed's load that creates its table again rebuilds the
+// same ones by the same walk. family and engine are the install's.
+func RebuildsBelow(node Node, family warehouse.Family, engine string, g Graph) []Rebuild {
+	rebuilds, _ := walk(newTable{key: node.Key, task: "the run of " + node.Key, family: family, engine: engine}, g)
+	return rebuilds
+}
+
+// newTable is a table one task of a run creates again: the node that writes it,
+// that task as a rebuild's reason names it, and the install's warehouse.
+type newTable struct {
+	key, task string
+	family    warehouse.Family
+	engine    string
 }
 
 // planLoad applies the load rules, which are the same on every engine:
@@ -178,15 +198,15 @@ func unvalidated(req Request) string {
 	return ""
 }
 
-// walk goes down from the seed. A view or materialized view is a rebuild and
+// walk goes down from the node of t. A view or materialized view is a rebuild and
 // the walk goes on below it, an ephemeral node is walked through without a
 // rebuild, a dbt test ends the walk and builds no relation, and any other node
 // is a boundary where the walk stops.
-func walk(req Request, g Graph) ([]Rebuild, []Boundary) {
+func walk(t newTable, g Graph) ([]Rebuild, []Boundary) {
 	rebuilds := map[string]Node{}
 	boundaries := []Boundary{}
-	visited := map[string]bool{req.Seed.Key: true}
-	queue := slices.Clone(g.Downstreams(req.Seed.Key))
+	visited := map[string]bool{t.key: true}
+	queue := slices.Clone(g.Downstreams(t.key))
 	for len(queue) > 0 {
 		key := queue[0]
 		queue = queue[1:]
@@ -226,8 +246,8 @@ func walk(req Request, g Graph) ([]Rebuild, []Boundary) {
 			Materialized: n.Materialized,
 			Schedule:     n.Schedule,
 			Relation:     n.Relation,
-			Operation:    rebuildOperation(n, req.Family),
-			Reason:       rebuildReason(req, throughOf(key, rebuilds, g)),
+			Operation:    rebuildOperation(n, t.family),
+			Reason:       rebuildReason(t, throughOf(key, rebuilds, g)),
 		})
 	}
 	return out, boundaries
@@ -242,12 +262,12 @@ func rebuildOperation(n Node, family warehouse.Family) model.Operation {
 	return model.OperationRun
 }
 
-func rebuildReason(req Request, through string) string {
+func rebuildReason(t newTable, through string) string {
 	var reason string
-	if req.Family == warehouse.LateBinding {
-		reason = "rebuild: may be stale on " + warehouse.DisplayName(req.Engine) + " after the load of " + req.Seed.Key
+	if t.family == warehouse.LateBinding {
+		reason = "rebuild: may be stale on " + warehouse.DisplayName(t.engine) + " after " + t.task
 	} else {
-		reason = "rebuild: dropped by the load of " + req.Seed.Key
+		reason = "rebuild: dropped by " + t.task
 	}
 	if through != "" {
 		reason += ", through " + through

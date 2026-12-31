@@ -214,7 +214,7 @@ type Task struct {
 	// reload can give a task an operation other than its run's.
 	Operation string `protobuf:"bytes,16,opt,name=operation,proto3" json:"operation,omitempty"`
 	// plan_reason is why the planner gave the task its operation or added it to the
-	// run, for example a seed's load reason or the seed a view rebuilds after. It
+	// run, for example a seed's load reason or the node a view rebuilds after. It
 	// is empty for an ordinary task.
 	PlanReason    string `protobuf:"bytes,17,opt,name=plan_reason,json=planReason,proto3" json:"plan_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1810,9 +1810,9 @@ type PlannedTask struct {
 	// plan_reason is why the planner gave the task its operation or added it to
 	// the run, as Task.plan_reason; empty for an ordinary task.
 	PlanReason string `protobuf:"bytes,6,opt,name=plan_reason,json=planReason,proto3" json:"plan_reason,omitempty"`
-	// rebuild_seed_key is the "<schema>.<table>" of the seed whose load creates
-	// its table again, so this task rebuilds its relation; empty on every other
-	// task.
+	// rebuild_seed_key is the "<schema>.<table>" of the seed, or of the Python
+	// node that replaces its table, whose task creates its table again, so this
+	// task rebuilds its relation; empty on every other task.
 	RebuildSeedKey string `protobuf:"bytes,7,opt,name=rebuild_seed_key,json=rebuildSeedKey,proto3" json:"rebuild_seed_key,omitempty"`
 	// overrides_full_refresh_setting is true on the task of a seed whose
 	// +full_refresh: false the operator's full refresh overrides for this run,
@@ -3894,8 +3894,8 @@ func (x *ListNodeTasksRequest) GetOperation() string {
 type ListNodeTasksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Tasks []*NodeTask            `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
-	// outage is the open outage of the node, a view a seed load left missing or
-	// stale; unset when the node has none.
+	// outage is the open outage of the node, a view left missing or stale since
+	// the table it reads was created again; unset when the node has none.
 	Outage *ViewOutage `protobuf:"bytes,2,opt,name=outage,proto3" json:"outage,omitempty"`
 	// medians are what the node's last succeeded runs took and used. They are the
 	// same whatever limit asks for.
@@ -4144,14 +4144,14 @@ func (x *Median) GetRuns() int32 {
 	return 0
 }
 
-// ViewOutage is a view a seed load left missing or stale, until a task of the
-// view succeeds.
+// ViewOutage is a view left missing or stale by a seed's load, or by the run of a
+// Python node that replaces its table, until a task of the view succeeds.
 type ViewOutage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	State         string                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`                               // missing | stale
-	Since         string                 `protobuf:"bytes,2,opt,name=since,proto3" json:"since,omitempty"`                               // RFC3339, when the load left the view so
-	SeedNodeId    string                 `protobuf:"bytes,3,opt,name=seed_node_id,json=seedNodeId,proto3" json:"seed_node_id,omitempty"` // the seed whose load did it, "schema.table" in lowercase
-	RunId         string                 `protobuf:"bytes,4,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`                  // the run of that load
+	Since         string                 `protobuf:"bytes,2,opt,name=since,proto3" json:"since,omitempty"`                               // RFC3339, when that task left the view so
+	SeedNodeId    string                 `protobuf:"bytes,3,opt,name=seed_node_id,json=seedNodeId,proto3" json:"seed_node_id,omitempty"` // the seed or the Python node whose task did it, "schema.table" in lowercase
+	RunId         string                 `protobuf:"bytes,4,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`                  // the run of that task
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4602,7 +4602,7 @@ type NodeSummary struct {
 	TimeoutSeconds    int32                  `protobuf:"varint,12,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`           // the task timeout the tasks of the node get: its declared timeout in the live release, else the install default
 	TimeoutDeclared   bool                   `protobuf:"varint,13,opt,name=timeout_declared,json=timeoutDeclared,proto3" json:"timeout_declared,omitempty"`        // true when the live release declares the timeout of the node; false when its tasks get the install default
 	NodeType          string                 `protobuf:"bytes,14,opt,name=node_type,json=nodeType,proto3" json:"node_type,omitempty"`                              // the type of the node in the live release, such as dbt-model
-	Dormant           bool                   `protobuf:"varint,15,opt,name=dormant,proto3" json:"dormant,omitempty"`                                               // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose load of a seed creates the seed's table again includes it only to rebuild it, as a view or materialized view below that seed. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
+	Dormant           bool                   `protobuf:"varint,15,opt,name=dormant,proto3" json:"dormant,omitempty"`                                               // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose task creates the table of a seed or of a Python node again includes it only to rebuild it, as a view or materialized view below that node. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -5522,7 +5522,7 @@ type ScheduleGraphNode struct {
 	TableName     string                 `protobuf:"bytes,3,opt,name=table_name,json=tableName,proto3" json:"table_name,omitempty"`
 	NodeType      string                 `protobuf:"bytes,4,opt,name=node_type,json=nodeType,proto3" json:"node_type,omitempty"`
 	ScheduleName  string                 `protobuf:"bytes,5,opt,name=schedule_name,json=scheduleName,proto3" json:"schedule_name,omitempty"` // the schedule the node belongs to, which differs from the requested one for an upstream node
-	Dormant       bool                   `protobuf:"varint,6,opt,name=dormant,proto3" json:"dormant,omitempty"`                              // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose load of a seed creates the seed's table again includes it only to rebuild it, as a view or materialized view below that seed. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
+	Dormant       bool                   `protobuf:"varint,6,opt,name=dormant,proto3" json:"dormant,omitempty"`                              // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose task creates the table of a seed or of a Python node again includes it only to rebuild it, as a view or materialized view below that node. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
 	LastRunAt     string                 `protobuf:"bytes,7,opt,name=last_run_at,json=lastRunAt,proto3" json:"last_run_at,omitempty"`        // RFC3339, when the latest run with a run or full_refresh task of the node was created, the last run ListNodes reports for operation run; empty when the node has no such task or is not dormant
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

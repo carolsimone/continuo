@@ -18,26 +18,33 @@ type SeedReload struct {
 	DependentsCheck *seedreload.DependentsCheck
 }
 
-// ApplySeedReloads returns p with each reload merged in. g holds every node of
-// p and every rebuild. The reloads apply in seed-key order. A seed's task
-// takes the load's reason, dependents check, refusal and whether it overrides
-// the seed's full refresh setting, and its operation when that
-// differs from runOperation. Each rebuild becomes a pending task, an
-// inherited one pending again, with its operation under the same rule; the
-// first reload that names a rebuild sets its reason and the seed it rebuilds
-// for, so a view below two seeds is one task that waits for both. A reload
-// whose seed is not a task of p changes nothing.
+// ReplacedTable is a Python node of a run that replaces its table, with the
+// rebuilds of the views below it.
+type ReplacedTable struct {
+	Node     topology.NodeKey
+	Rebuilds []seedreload.Rebuild
+}
+
+// ApplyReloads returns p with the plan of each seed's load and the rebuilds
+// after each replaced table merged in. g holds every node of p and every
+// rebuild. A seed's task takes the load's reason, dependents check, refusal and
+// whether it overrides the seed's full refresh setting, and its operation when
+// that differs from runOperation; the task of a replaced table stays as it is.
+// Each rebuild becomes a pending task, an inherited one pending again, with its
+// operation under the same rule. The seeds and the replaced tables apply in key
+// order together, and the first that names a rebuild sets its reason and the
+// node it rebuilds for, so a view below two of them is one task that waits for
+// both. A seed or a replaced table that is not a task of p changes nothing.
 //
 // Ready is every pending task that no pending upstream in g holds back,
 // except a refused task and every task below one.
-func ApplySeedReloads(p Plan, g topology.Graph, runOperation model.Operation, reloads []SeedReload) Plan {
+func ApplyReloads(p Plan, g topology.Graph, runOperation model.Operation, reloads []SeedReload, replaced []ReplacedTable) Plan {
 	byKey := make(map[topology.NodeKey]PlannedTask, len(p.Tasks))
 	for _, t := range p.Tasks {
 		byKey[t.Key] = t
 	}
-	ordered := slices.Clone(reloads)
-	slices.SortStableFunc(ordered, func(a, b SeedReload) int { return cmp.Compare(a.Seed, b.Seed) })
-	for _, r := range ordered {
+	above := slices.Clone(replaced)
+	for _, r := range reloads {
 		task, ok := byKey[r.Seed]
 		if !ok {
 			continue
@@ -48,7 +55,14 @@ func ApplySeedReloads(p Plan, g topology.Graph, runOperation model.Operation, re
 		task.Refusal = r.Plan.Load.Refusal
 		task.OverridesFullRefreshSetting = r.Plan.Load.OverridesFullRefreshSetting
 		byKey[r.Seed] = task
-		for _, rb := range r.Plan.Rebuilds {
+		above = append(above, ReplacedTable{Node: r.Seed, Rebuilds: r.Plan.Rebuilds})
+	}
+	slices.SortStableFunc(above, func(a, b ReplacedTable) int { return cmp.Compare(a.Node, b.Node) })
+	for _, r := range above {
+		if _, ok := byKey[r.Node]; !ok {
+			continue
+		}
+		for _, rb := range r.Rebuilds {
 			key := topology.NodeKey(rb.Key)
 			task := byKey[key]
 			task.Key = key
@@ -57,7 +71,7 @@ func ApplySeedReloads(p Plan, g topology.Graph, runOperation model.Operation, re
 			if task.RebuildOf == "" {
 				task.Operation = ownOperation(rb.Operation, runOperation)
 				task.Reason = rb.Reason
-				task.RebuildOf = r.Seed
+				task.RebuildOf = r.Node
 			}
 			byKey[key] = task
 		}

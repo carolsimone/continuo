@@ -72,6 +72,10 @@ type Node struct {
 	// Materialized is the dbt materialization of a dbt node (`seed`, `view`,
 	// `table`, ...); empty for a node that declares none.
 	Materialized string `json:"materialized,omitempty"`
+	// ModeType is how a Python node writes its table (a model.ModeType:
+	// `replace`, `append` or `upsert`); empty for a node that is not a Python
+	// node, and in a document an earlier version wrote.
+	ModeType string `json:"mode_type,omitempty"`
 	// FullRefresh is a dbt node's declared `full_refresh` config; nil when it
 	// declares none.
 	FullRefresh *bool `json:"full_refresh,omitempty"`
@@ -123,7 +127,7 @@ func Key(tenantID, releaseID string) string {
 // ordered by unique_id (a stable sort, so equal ids keep their input order),
 // each node's upstream ids sorted, object keys sorted, compact separators,
 // UTF-8 text without HTML escaping, secret_ref, image_digest, relation_name,
-// seed_columns_hash and materialized omitted when empty, seed_columns omitted
+// seed_columns_hash, materialized and mode_type omitted when empty, seed_columns omitted
 // when it holds no column, full_refresh omitted when nil, timeout_seconds,
 // memory_bytes and cpu_millicores omitted when not above 0, schema_version set to SchemaVersion, no trailing newline.
 // encoding/json writes the line and paragraph separators U+2028 and U+2029 as
@@ -173,6 +177,9 @@ func CanonicalJSON(d Document) ([]byte, error) {
 		}
 		if n.Materialized != "" {
 			node["materialized"] = n.Materialized
+		}
+		if n.ModeType != "" {
+			node["mode_type"] = n.ModeType
 		}
 		if n.FullRefresh != nil {
 			node["full_refresh"] = *n.FullRefresh

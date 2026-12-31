@@ -82,7 +82,8 @@ type ChangedNode struct {
 }
 
 // Replan returns p with plan, a plan that executes every task p.Plan executes
-// and may execute more, such as the rebuilds of the seeds it loads: each task
+// and may execute more, such as the rebuilds of the views below the tables it
+// creates again: each task
 // plan executes that p.Plan does not is counted under Downstream, and
 // Inherited is what plan carries over.
 func (p Preview) Replan(plan Plan) Preview {

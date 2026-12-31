@@ -142,6 +142,11 @@ func TestEncode_IsDeterministicAndDecodesBack(t *testing.T) {
 			assert.Zero(t, n.MemoryBytes, n.UniqueID)
 			assert.Zero(t, n.CPUMillicores, n.UniqueID)
 		}
+		if n.UniqueID == "analytics.weather" {
+			assert.Equal(t, "append", n.ModeType)
+		} else {
+			assert.Empty(t, n.ModeType, n.UniqueID)
+		}
 	}
 }
 

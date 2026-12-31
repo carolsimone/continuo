@@ -22,23 +22,23 @@ func recordsBuiltVersions(r *run.Run) bool {
 // recordLoadedVersion records the version task, a succeeded task of a run
 // that names a release, loaded into the warehouse: its node's content hash and
 // seed column fingerprint in that release, the image the task ran, and the run
-// and task. A task whose node the release lacks or holds without a content
-// hash records nothing.
-func recordLoadedVersion(ctx context.Context, u uow.UnitOfWork, tenantID string, logger *slog.Logger, r *run.Run, task run.Task) error {
+// and task. It returns what the release states of the node. A task whose node
+// the release lacks or holds without a content hash records nothing.
+func recordLoadedVersion(ctx context.Context, u uow.UnitOfWork, tenantID string, logger *slog.Logger, r *run.Run, task run.Task) (topology.LoadedNode, error) {
 	key := topology.KeyOf(task.SchemaName, task.TableName)
-	hashes, found, err := u.Topology().NodeHashes(ctx, tenantID, r.ReleaseID(), key)
+	node, found, err := u.Topology().LoadedNode(ctx, tenantID, r.ReleaseID(), key)
 	if err != nil {
-		return fmt.Errorf("read the hashes of %s in release %s: %w", key, r.ReleaseID(), err)
+		return topology.LoadedNode{}, fmt.Errorf("read %s in release %s: %w", key, r.ReleaseID(), err)
 	}
-	if !found || hashes.ContentHash == "" {
+	if !found || node.ContentHash == "" {
 		logger.Info("task status: node has no content hash in the run's release; no loaded version recorded",
 			"task_id", task.TaskID, "node_key", key, "release_id", r.ReleaseID(), "in_release", found)
-		return nil
+		return node, nil
 	}
 	if err := u.Materializations().RecordBuilt(ctx, tenantID, seeds.Built{
 		Key:             key,
-		ContentHash:     hashes.ContentHash,
-		SeedColumnsHash: hashes.SeedColumnsHash,
+		ContentHash:     node.ContentHash,
+		SeedColumnsHash: node.SeedColumnsHash,
 		ImageTag:        task.ImageTag,
 		ReleaseID:       r.ReleaseID(),
 		RunID:           r.RunID(),
@@ -46,9 +46,9 @@ func recordLoadedVersion(ctx context.Context, u uow.UnitOfWork, tenantID string,
 		At:              u.Clock().Now(),
 		Source:          seeds.SourceBuild,
 	}); err != nil {
-		return fmt.Errorf("record the loaded version of %s: %w", key, err)
+		return topology.LoadedNode{}, fmt.Errorf("record the loaded version of %s: %w", key, err)
 	}
 	logger.Info("task status: loaded version recorded",
-		"task_id", task.TaskID, "node_key", key, "release_id", r.ReleaseID(), "content_hash", hashes.ContentHash)
-	return nil
+		"task_id", task.TaskID, "node_key", key, "release_id", r.ReleaseID(), "content_hash", node.ContentHash)
+	return node, nil
 }

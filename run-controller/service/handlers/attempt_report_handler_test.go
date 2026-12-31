@@ -705,21 +705,21 @@ func TestAttemptReport_AppendErrorPropagates(t *testing.T) {
 	assert.True(t, runRepo.saveCalled, "SaveRun is called before the outbox append")
 }
 
-// hashTopology answers NodeHashes from hashes, keyed
+// loadedTopology answers LoadedNode from nodes, keyed
 // "<release>/<node key>", and records each lookup as
 // "<tenant>/<release>/<node key>".
-type hashTopology struct {
+type loadedTopology struct {
 	fakeTopologyRepo
-	hashes map[string]topology.NodeHashes
-	asked  []string
+	nodes map[string]topology.LoadedNode
+	asked []string
 }
 
-var _ repository.TopologyRepository = (*hashTopology)(nil)
+var _ repository.TopologyRepository = (*loadedTopology)(nil)
 
-func (f *hashTopology) NodeHashes(_ context.Context, tenantID, releaseID string, key topology.NodeKey) (topology.NodeHashes, bool, error) {
+func (f *loadedTopology) LoadedNode(_ context.Context, tenantID, releaseID string, key topology.NodeKey) (topology.LoadedNode, bool, error) {
 	f.asked = append(f.asked, tenantID+"/"+releaseID+"/"+string(key))
-	h, ok := f.hashes[releaseID+"/"+string(key)]
-	return h, ok, nil
+	n, ok := f.nodes[releaseID+"/"+string(key)]
+	return n, ok, nil
 }
 
 // builtRecorder captures the versions recorded as loaded and their tenants.
@@ -779,7 +779,7 @@ func TestAttemptReport_RecordsTheVersionAPlannedRunLoaded(t *testing.T) {
 		prevStatus: run.TaskStatusRunning, prevExists: true, updateAffected: 1,
 		task: run.Task{TaskID: taskID, ScheduleID: scheduleID, ProjectName: "svc", SchemaName: "RAW", TableName: "Orders", ImageTag: "svc:7"},
 	}).held(taskID, 0, run.AttemptRunning)
-	topo := &hashTopology{hashes: map[string]topology.NodeHashes{"rel-1/raw.orders": {ContentHash: "h-orders"}}}
+	topo := &loadedTopology{nodes: map[string]topology.LoadedNode{"rel-1/raw.orders": {ContentHash: "h-orders"}}}
 	mats := &builtRecorder{}
 	u := newTaskStatusHandlerUoW(runRepo, &fakeTaskStatusOutboxPub{}, taskColl)
 	u.TopologyRepo, u.MaterializationRepo = topo, mats
@@ -821,7 +821,7 @@ func TestAttemptReport_RecordsBuiltVersionsForPlannedWritingRuns(t *testing.T) {
 			taskColl := (&fakeTaskStatusTaskCollection{
 				prevStatus: run.TaskStatusRunning, prevExists: true, updateAffected: 1, task: orders,
 			}).held(taskID, 0, run.AttemptRunning)
-			topo := &hashTopology{hashes: map[string]topology.NodeHashes{"rel-1/raw.orders": {ContentHash: "h-orders"}}}
+			topo := &loadedTopology{nodes: map[string]topology.LoadedNode{"rel-1/raw.orders": {ContentHash: "h-orders"}}}
 			mats := &builtRecorder{}
 			u := newTaskStatusHandlerUoW(&fakeTaskStatusRunRepo{stored: tc.run}, &fakeTaskStatusOutboxPub{}, taskColl)
 			u.TopologyRepo, u.MaterializationRepo = topo, mats
@@ -849,19 +849,19 @@ func TestAttemptReport_RecordsNothingWithoutAVersion(t *testing.T) {
 		run     *run.Run
 		status  run.AttemptStatus
 		getErr  error
-		hashes  map[string]topology.NodeHashes
+		nodes   map[string]topology.LoadedNode
 		lookups int
 	}{
 		{"a run without a release", newRunningTaskStatusRun(scheduleID, "daily", 1, 0), run.AttemptSucceeded, nil,
-			map[string]topology.NodeHashes{"rel-1/raw.orders": {ContentHash: "h-orders"}}, 0},
+			map[string]topology.LoadedNode{"rel-1/raw.orders": {ContentHash: "h-orders"}}, 0},
 		{"a failed task", newReleaseTaskStatusRun(scheduleID, "rel-1"), run.AttemptFailed, nil,
-			map[string]topology.NodeHashes{"rel-1/raw.orders": {ContentHash: "h-orders"}}, 0},
+			map[string]topology.LoadedNode{"rel-1/raw.orders": {ContentHash: "h-orders"}}, 0},
 		{"a task row that is gone", newReleaseTaskStatusRun(scheduleID, "rel-1"), run.AttemptSucceeded, run.ErrTaskNotFound,
-			map[string]topology.NodeHashes{"rel-1/raw.orders": {ContentHash: "h-orders"}}, 0},
+			map[string]topology.LoadedNode{"rel-1/raw.orders": {ContentHash: "h-orders"}}, 0},
 		{"a node the release lacks", newReleaseTaskStatusRun(scheduleID, "rel-1"), run.AttemptSucceeded, nil,
-			map[string]topology.NodeHashes{}, 1},
+			map[string]topology.LoadedNode{}, 1},
 		{"a node without a content hash", newReleaseTaskStatusRun(scheduleID, "rel-1"), run.AttemptSucceeded, nil,
-			map[string]topology.NodeHashes{"rel-1/raw.orders": {ContentHash: ""}}, 1},
+			map[string]topology.LoadedNode{"rel-1/raw.orders": {ContentHash: ""}}, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -870,7 +870,7 @@ func TestAttemptReport_RecordsNothingWithoutAVersion(t *testing.T) {
 				prevStatus: run.TaskStatusRunning, prevExists: true, updateAffected: 1, hasFailed: tc.status == run.AttemptFailed,
 				task: orders, getErr: tc.getErr,
 			}).held(taskID, 0, run.AttemptRunning)
-			topo := &hashTopology{hashes: tc.hashes}
+			topo := &loadedTopology{nodes: tc.nodes}
 			mats := &builtRecorder{}
 			u := newTaskStatusHandlerUoW(runRepo, &fakeTaskStatusOutboxPub{}, taskColl)
 			u.TopologyRepo, u.MaterializationRepo = topo, mats
@@ -927,7 +927,7 @@ func TestAttemptReport_RecordsAVersionOnlyForAnAppliedSuccess(t *testing.T) {
 				prevStatus: run.TaskStatusRunning, prevAttempt: tc.prevAttempt, prevExists: true,
 				updateAffected: 1, task: orders,
 			}).held(taskID, tc.attempt, tc.held)
-			topo := &hashTopology{hashes: map[string]topology.NodeHashes{"rel-1/raw.orders": {ContentHash: "h-orders"}}}
+			topo := &loadedTopology{nodes: map[string]topology.LoadedNode{"rel-1/raw.orders": {ContentHash: "h-orders"}}}
 			mats := &builtRecorder{}
 			u := newTaskStatusHandlerUoW(&fakeTaskStatusRunRepo{stored: tc.run()}, &fakeTaskStatusOutboxPub{}, taskColl)
 			u.TopologyRepo, u.MaterializationRepo = topo, mats
@@ -953,7 +953,7 @@ func TestAttemptReport_TaskReadFailureFailsTheMessage(t *testing.T) {
 		&fakeTaskStatusOutboxPub{}, (&fakeTaskStatusTaskCollection{
 			prevStatus: run.TaskStatusRunning, prevExists: true, updateAffected: 1, getErr: boom,
 		}).held(taskID, 0, run.AttemptRunning))
-	u.TopologyRepo, u.MaterializationRepo = &hashTopology{}, &builtRecorder{}
+	u.TopologyRepo, u.MaterializationRepo = &loadedTopology{}, &builtRecorder{}
 
 	err := newAttemptReportHandler().Handle(context.Background(), u, report(scheduleID, taskID, 0, run.AttemptSucceeded), uuid.New())
 	require.Error(t, err)
@@ -967,7 +967,7 @@ func TestAttemptReport_RecordsTheSeedColumnsHashOfTheLoadedVersion(t *testing.T)
 		prevStatus: run.TaskStatusRunning, prevExists: true, updateAffected: 1,
 		task: run.Task{TaskID: taskID, ScheduleID: scheduleID, ProjectName: "svc", SchemaName: "raw", TableName: "countries", ImageTag: "svc:7"},
 	}).held(taskID, 0, run.AttemptRunning)
-	topo := &hashTopology{hashes: map[string]topology.NodeHashes{
+	topo := &loadedTopology{nodes: map[string]topology.LoadedNode{
 		"rel-1/raw.countries": {ContentHash: "h-countries", SeedColumnsHash: "sha256:e5a0"}}}
 	mats := &builtRecorder{}
 	u := newTaskStatusHandlerUoW(&fakeTaskStatusRunRepo{stored: newReleaseTaskStatusRun(scheduleID, "rel-1")}, &fakeTaskStatusOutboxPub{}, taskColl)
@@ -1020,7 +1020,7 @@ func seedReloadCase(task run.Task, status run.AttemptStatus, reason model.Failur
 	u := newTaskStatusHandlerUoW(&fakeTaskStatusRunRepo{stored: plannedRun(runID, "rel-1", model.OperationRun, 2)},
 		&fakeTaskStatusOutboxPub{}, coll)
 	u.Graph = nodeGraph{node: topology.Node{Key: task.NodeKey, ProjectName: "svc", SchemaName: task.SchemaName, TableName: task.TableName}}
-	u.TopologyRepo, u.MaterializationRepo = &hashTopology{}, &builtRecorder{}
+	u.TopologyRepo, u.MaterializationRepo = &loadedTopology{}, &builtRecorder{}
 	u.SetClock(taskStatusClock{at: reloadNow})
 	rep := report(runID, task.TaskID, 0, status)
 	if reason != "" {
@@ -1062,6 +1062,54 @@ func TestAttemptReportHandler_ASeedLoadThatDropsOpensAnOutageForEachRebuild(t *t
 		require.NoError(t, newAttemptReportHandler().Handle(context.Background(), u, rep, uuid.New()))
 
 		assert.Empty(t, outages.opened)
+	})
+}
+
+// The success of a Python node that replaces its table opens an outage for each
+// view the run rebuilds after it, as a seed load that creates its table again
+// does. It is no seed load, so it counts as none. A node that appends or upserts
+// keeps its table and the views on it, so its success opens nothing.
+func TestAttemptReportHandler_APythonNodeThatReplacesItsTableOpensTheOutagesOfItsRebuilds(t *testing.T) {
+	scores := run.Task{ProjectName: "ml", SchemaName: "ml", TableName: "scores", NodeKey: "ml.scores", ImageTag: "ml:7"}
+	inMode := func(u *uow.FakeUnitOfWork, mode model.ModeType) {
+		u.TopologyRepo = &loadedTopology{nodes: map[string]topology.LoadedNode{"rel-1/ml.scores": {ContentHash: "h", ModeType: mode}}}
+	}
+	for family, state := range map[warehouse.Family]seeds.OutageState{
+		warehouse.SchemaBound: seeds.OutageMissing,
+		warehouse.LateBinding: seeds.OutageStale,
+	} {
+		t.Run("replace, "+string(family), func(t *testing.T) {
+			u, outages, rep := seedReloadCase(scores, run.AttemptSucceeded, "", 0)
+			inMode(u, model.ModeTypeReplace)
+			reloads := &fakeSeedReloads{}
+			require.NoError(t, u.Begin(context.Background()))
+
+			require.NoError(t, newSeedReloadHandler(&fakeRunMetrics{}, reloads, family).Handle(context.Background(), u, rep, uuid.New()))
+			require.NoError(t, u.Commit())
+
+			assert.Equal(t, []openCall{{tenantID: pkgevents.DefaultTenantID, runID: rep.RunID, seedKey: "ml.scores", state: state, since: reloadNow}},
+				outages.opened)
+			assert.Empty(t, reloads.ended)
+			assert.Empty(t, reloads.stopped)
+		})
+	}
+	for _, mode := range []model.ModeType{model.ModeTypeAppend, model.ModeTypeUpsert, ""} {
+		t.Run("mode "+string(mode), func(t *testing.T) {
+			u, outages, rep := seedReloadCase(scores, run.AttemptSucceeded, "", 0)
+			inMode(u, mode)
+
+			require.NoError(t, newAttemptReportHandler().Handle(context.Background(), u, rep, uuid.New()))
+
+			assert.Empty(t, outages.opened)
+		})
+	}
+	t.Run("replace, a run that failed", func(t *testing.T) {
+		u, outages, rep := seedReloadCase(scores, run.AttemptFailed, model.FailureReasonExitCode, 0)
+		inMode(u, model.ModeTypeReplace)
+
+		require.NoError(t, newAttemptReportHandler().Handle(context.Background(), u, rep, uuid.New()))
+
+		assert.Empty(t, outages.opened, "the runtime keeps the old table when a run fails")
 	})
 }
 

@@ -39,9 +39,10 @@ type Task struct {
 	// creates its table again although its +full_refresh: false keeps it on every
 	// other load: an operator's full refresh. False on every other task.
 	OverridesFullRefreshSetting bool
-	// RebuildOf is the seed whose load creates its table again, so this task
-	// rebuilds its relation, the smallest seed key when the run loads several seeds above
-	// it; empty on every other task.
+	// RebuildOf is the seed, or the Python node that replaces its table, whose
+	// task creates its table again, so this task rebuilds its relation: the
+	// smallest key when the run has several of them above it; empty on every
+	// other task.
 	RebuildOf topology.NodeKey
 	// DispatchedAt is when the task's dispatch was written; nil until then,
 	// and always nil on an inherited task, which is never dispatched.

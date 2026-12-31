@@ -5,7 +5,10 @@
 // engines) or may turn stale (late_binding engines), so the plan names the
 // views the run rebuilds and the nodes below them that wait for their
 // schedule, and the dependents check stops the load on any other object that
-// reads the table. The package is pure: it reads a Graph and returns a Plan.
+// reads the table. A run of a Python node that replaces its table does the same
+// to the views below it, so the same walk names the views that run rebuilds
+// (RebuildsBelow); it plans no load and has no dependents check. The package is
+// pure: it reads a Graph and returns a Plan or its rebuilds.
 package seedreload
 
 import (

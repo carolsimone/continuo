@@ -65,9 +65,9 @@ export interface GraphNode {
   node_type: string;   // a NodeType from src/server/generated/vocabulary.gen.ts, or "" when unknown
   schedule_name: string;
   // True for a node continuo builds that belongs to no schedule: a run started
-  // by hand executes it, and any run whose load of a seed creates the seed's table again
-  // includes it only to rebuild it, as a view or materialized view below that
-  // seed. A rerun or rebase of that run rebuilds it again if the rebuild did not
+  // by hand executes it, and any run whose task creates the table of a seed or of
+  // a Python node again includes it only to rebuild it, as a view or materialized
+  // view below that node. A rerun or rebase of that run rebuilds it again if the rebuild did not
   // finish. False on a run graph.
   dormant: boolean;
   // When the latest run with a run or full_refresh task of a dormant node was
@@ -277,9 +277,11 @@ export interface NodeRun {
   attempts?: TaskAttempt[];
 }
 
-// A view the load of a seed took out of production: missing (dropped) or stale
-// (still readable, built on the seed's earlier content). `since` is when the
-// outage began, null when the server does not know.
+// A view out of production since the table it reads was created again, by the
+// load of a seed or the run of a Python node that replaces its table: missing
+// (dropped) or stale (still there, defined over the old table). `since` is when
+// the outage began, null when the server does not know. `seed_node_id` is that
+// seed or Python node.
 export interface NodeOutage {
   state: 'missing' | 'stale';
   since: string | null;

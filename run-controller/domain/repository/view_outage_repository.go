@@ -15,15 +15,15 @@ type ViewOutageReader interface {
 	Get(ctx context.Context, tenantID string, key topology.NodeKey) (seeds.ViewOutage, bool, error)
 }
 
-// ViewOutageRepository records, per tenant and node, the views a seed load
-// left missing or stale, from the commit of that load until a task of the view
-// succeeds.
+// ViewOutageRepository records, per tenant and node, the views that a seed's load,
+// or the run of a Python node that replaces its table, left missing or stale,
+// from the commit of that success until a task of the view succeeds.
 type ViewOutageRepository interface {
 	// OpenForRebuilds opens an outage in state, since since, naming seedKey,
-	// for each task of run runID that rebuilds a view the load of seedKey
-	// drops, whichever seed the task is stamped for, and returns how many it
-	// opened or updated. An outage already open keeps its since and takes
-	// the new state, seed and run.
+	// for each task of run runID that rebuilds a view below seedKey, the seed or
+	// the Python node whose table was created again, whichever node the task is
+	// stamped for, and returns how many it opened or updated. An outage already
+	// open keeps its since and takes the new state, node and run.
 	OpenForRebuilds(ctx context.Context, tenantID string, runID uuid.UUID, seedKey topology.NodeKey,
 		state seeds.OutageState, since time.Time) (int, error)
 

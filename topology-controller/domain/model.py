@@ -283,6 +283,8 @@ class ManifestNode:
     # for a dbt node
     materialized: str = ""  # a dbt node's config.materialized ("table",
     # "view", "incremental", "ephemeral", ...); "" for a python node
+    mode_type: str = ""  # how a python node writes its table (a ModeType:
+    # "replace", "append" or "upsert"); "" for a dbt node
     full_refresh: bool | None = None  # a dbt seed's config.full_refresh when it is
     # a bool; None for a seed that does not set one and for every other node
     contract: NodeContract | None = None  # the node's ODCS contract; None for a

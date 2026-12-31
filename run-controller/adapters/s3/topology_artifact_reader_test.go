@@ -75,6 +75,8 @@ func artifactDoc(releaseID string) topologyartifact.Document {
 				TestCount: 2, ContentHash: "sha256:model", ImageTag: "svc:1", Schedule: "hourly",
 				ImageDigest:    "sha256:ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11",
 				TimeoutSeconds: 7200, MemoryBytes: 8 << 30, CPUMillicores: 2500, UpstreamUniqueIDs: []string{"raw.orders"}},
+			{UniqueID: "stg.scores", SchemaName: "stg", TableName: "scores", ProjectName: "ml", NodeType: "python-node",
+				ContentHash: "sha256:py", ImageTag: "ml:1", Schedule: "hourly", ModeType: "replace", UpstreamUniqueIDs: []string{"stg.orders"}},
 		},
 	}
 }
@@ -99,7 +101,7 @@ func TestTopologyArtifactReader_ReturnsTheArtifactAsNodeSpecs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "default", art.TenantID)
 	assert.Equal(t, "rel-1", art.ReleaseID)
-	require.Len(t, art.Nodes, 2)
+	require.Len(t, art.Nodes, 3)
 	two, timeout := 2, 7200
 	assert.Equal(t, topology.NodeSpec{
 		UniqueID: "stg.orders", ProjectName: "svc", SchemaName: "stg", TableName: "orders", NodeType: "dbt-model",
@@ -109,6 +111,7 @@ func TestTopologyArtifactReader_ReturnsTheArtifactAsNodeSpecs(t *testing.T) {
 	}, art.Nodes[1])
 	assert.Nil(t, art.Nodes[0].TimeoutSeconds, "a node that declares no timeout has none")
 	assert.Zero(t, art.Nodes[0].Asked, "a node that asks for no size has none")
+	assert.Equal(t, model.ModeTypeReplace, art.Nodes[2].ModeType, "how a Python node writes its table")
 	require.NotNil(t, art.Nodes[0].TestCount, "the artifact always states a test count")
 	assert.Equal(t, int64(topologyartifact.MaxObjectBytes), objects.maxBytes, "the read is capped at the artifact size limit")
 }
@@ -291,7 +294,7 @@ func TestArtifactOf_MapsMaterializedFullRefreshAndRelation(t *testing.T) {
 	art, err := newTopologyArtifactReader(objects, 8).Load(context.Background(), uri, sum)
 	require.NoError(t, err)
 
-	require.Len(t, art.Nodes, 2)
+	require.Len(t, art.Nodes, 3)
 	assert.Equal(t, "seed", art.Nodes[0].Materialized)
 	assert.Equal(t, &yes, art.Nodes[0].FullRefresh)
 	assert.Equal(t, "view", art.Nodes[1].Materialized)

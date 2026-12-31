@@ -34,10 +34,10 @@ type RebaseOptions struct {
 // opts.ExpectedReleaseID is ErrLiveReleaseMoved before anything else is read.
 // The selection carries the live release even when it is refused. Every
 // release it reads is source's tenant's. Each rebuild source did not finish is
-// executed again, with the seed it rebuilds for, though they are in no
+// executed again, with the node it rebuilds for, though they are in no
 // schedule (withOwedRebuilds). The seed reload rules apply to the seeds it
-// loads; the preview's plan is the selection's, and counts each task they add
-// under Downstream.
+// loads, and the views below the tables it replaces are rebuilt; the preview's
+// plan is the selection's, and counts each task these add under Downstream.
 func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, opts RebaseOptions) (Selection, runplan.Preview, error) {
 	tenantID := source.TenantID()
 	stamp, err := p.LiveStamp(ctx, u, tenantID)
@@ -72,7 +72,7 @@ func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, 
 	if err != nil {
 		return sel, pv, err
 	}
-	sel, err = p.withSeedReloads(ctx, u, tenantID, sel, seedLoads{op: source.Operation()})
+	sel, err = p.withReloads(ctx, u, tenantID, sel, seedLoads{op: source.Operation()})
 	if err != nil {
 		return sel, pv, err
 	}
@@ -80,10 +80,10 @@ func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, 
 }
 
 // withOwedRebuilds returns g, the source schedule's graph on release, read
-// again with every rebuild of src that did not succeed and the seed it
-// rebuilt for, when src ran that seed. Such a view is often in no schedule,
-// and its seed's load already dropped it, so the rebase executes it again. g
-// is returned as it is when it already holds them all.
+// again with every rebuild of src that did not succeed and the seed or the
+// Python node it rebuilt for, when src ran that node. Such a view is often in
+// no schedule, and the node's task already dropped it, so the rebase executes it
+// again. g is returned as it is when it already holds them all.
 func withOwedRebuilds(ctx context.Context, u uow.UnitOfWork, tenantID, release string, g topology.Graph, src runplan.Source) (topology.Graph, error) {
 	ran := make(map[topology.NodeKey]bool, len(src.Tasks))
 	for _, t := range src.Tasks {

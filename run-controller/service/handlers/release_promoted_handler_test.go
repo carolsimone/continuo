@@ -89,8 +89,8 @@ func (f *fakeTopologyRepo) NodesBelow(context.Context, string, string, []topolog
 func (f *fakeTopologyRepo) IsBootstrapRelease(context.Context, string, string) (bool, error) {
 	return false, nil
 }
-func (f *fakeTopologyRepo) NodeHashes(context.Context, string, string, topology.NodeKey) (topology.NodeHashes, bool, error) {
-	return topology.NodeHashes{}, false, nil
+func (f *fakeTopologyRepo) LoadedNode(context.Context, string, string, topology.NodeKey) (topology.LoadedNode, bool, error) {
+	return topology.LoadedNode{}, false, nil
 }
 
 func (f *fakeTopologyRepo) PruneReleases(context.Context, time.Time) (int64, error) { return 0, nil }

@@ -1039,6 +1039,16 @@ def test_a_node_that_asks_for_neither_publishes_neither_key(tmp_path):
     assert not {"memory_bytes", "cpu_millicores"} & set(node)
 
 
+@pytest.mark.parametrize("declared, published", [
+    (None, "replace"), ("replace", "replace"), ("append", "append"), ("upsert", "upsert"),
+])
+def test_a_python_nodes_mode_type_is_published_on_its_topology_entry(tmp_path, declared, published):
+    """A node that declares none has the default, and its entry names it: run-controller
+    rebuilds the views below a node only when the entry says the node replaces its table."""
+    (node,) = _published_python_topology(tmp_path, python_node(kind="python-api", mode_type=declared))
+    assert node["mode_type"] == published
+
+
 def test_two_python_projects_each_publish_their_nodes_in_one_release(tmp_path):
     """The table both projects' nodes read is built by no node of the release, so it is one
     unknown-external node."""

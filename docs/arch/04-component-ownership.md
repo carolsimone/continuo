@@ -456,7 +456,7 @@ The image owns no runtime state; it is only the packaging and entrypoint for tho
 - **A dormant node runs by hand, or as a rebuild below a seed.**
   A dormant node (`topology.Node.IsDormant`, which asks `model.IsDormant`: a node of a type a release builds whose `schedule_name` is empty) belongs to no schedule.
   The graph a cron fire, a `StartRun` or a rebase plans over (`TopologyRepository.ScheduleGraph`) holds the schedule's own nodes and the dbt-seed upstreams they read, so it never holds one, and a rerun repeats only its source run's tasks.
-  The one exception is a dormant view or materialized view below a seed: a run whose load of that seed creates the seed's table again rebuilds it, since `Planner.withSeedReloads` reads the views below the seed through `TopologyRepository.ViewClosure` whatever their schedule.
+  The one exception is a dormant view or materialized view below a seed or a Python node: a run whose task creates that node's table again rebuilds it, since `Planner.withReloads` reads the views below the node through `TopologyRepository.ViewClosure` whatever their schedule.
   A rerun or rebase of that run rebuilds it again if the rebuild did not finish, even while the seed's load is inherited (`runplan.carryRebuilds`, `withOwedRebuilds`).
   Otherwise only a run started by hand executes it: `StartSingleNodeRun` runs a dormant node like any node, and a rerun of that run runs it again.
 - **A command that starts or cancels a run runs once per request id.**
@@ -493,6 +493,7 @@ The image owns no runtime state; it is only the packaging and entrypoint for tho
   An automatic load no command can apply (a change of the columns of a seed set to `+full_refresh: false`) is refused before any container starts (`seed_full_refresh_disabled`), and a single-node run of such a seed fails its RPC with `InvalidArgument` and creates no run.
   An operator's full refresh of such a seed overrides the setting for its run instead: its task runs the plain `seed` command with the mark `tasks.overrides_full_refresh_setting`, which every dispatch carries, and execution-controller makes dbt drop and create the table with its full refresh macro.
   A seed load's success opens a `view_outages` row for each rebuild of the run that the seed reaches through views, materialized views and ephemeral nodes; the view's next success closes it.
+  A Python node whose mode is `replace` builds its table new on every run, so its run rebuilds the views below it, and its success opens their outages, by the same rule ("Views below a Python node that replaces its table" in `docs/arch/components/run-controller.md`).
 - **Seed loads follow content.**
   The seed reconcile creates one promote-seed run for the dbt seeds of the live release whose `content_hash` differs from the version recorded in `node_materializations`.
   A rebaseline promotion records every seed of the release as loaded at the release's `content_hash` and `seed_columns_hash` first, so it starts none.

@@ -73,8 +73,9 @@ Output (stdout, JSON):
   hand executes it
   ("continuo node run <project> <schema> <table>"). No cron or schedule run
   includes it, except to rebuild a dormant view or materialized view below a
-  seed: a run whose load of that seed creates the seed's table again rebuilds it, and a
-  rerun or rebase of that run rebuilds it again if the rebuild did not finish.
+  seed or a Python node: a run whose task creates that node's table again rebuilds
+  it, and a rerun or rebase of that run rebuilds it again if the rebuild did not
+  finish.
   It is false for every other node, an "unknown-external" one included.
 
 A schedule the live release does not hold returns {"nodes":[],"edges":[]}, not

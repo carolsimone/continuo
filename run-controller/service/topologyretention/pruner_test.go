@@ -79,8 +79,8 @@ func (f *pruneTopology) NodesBelow(context.Context, string, string, []topology.N
 func (f *pruneTopology) IsBootstrapRelease(context.Context, string, string) (bool, error) {
 	return false, errors.New("IsBootstrapRelease is not used by the pruner")
 }
-func (f *pruneTopology) NodeHashes(context.Context, string, string, topology.NodeKey) (topology.NodeHashes, bool, error) {
-	return topology.NodeHashes{}, false, errors.New("NodeHashes is not used by the pruner")
+func (f *pruneTopology) LoadedNode(context.Context, string, string, topology.NodeKey) (topology.LoadedNode, bool, error) {
+	return topology.LoadedNode{}, false, errors.New("LoadedNode is not used by the pruner")
 }
 
 func newPruner(topo *pruneTopology) (*topologyretention.Pruner, *uow.FakeUnitOfWork) {

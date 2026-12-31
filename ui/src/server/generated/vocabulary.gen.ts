@@ -67,6 +67,9 @@ export const NODE_TYPES_SUPPORTING_FULL_REFRESH: readonly NodeType[] = ['dbt-mod
 export const NODE_TYPES_WITH_SECRET_REF: readonly NodeType[] = ['python-api'];
 export const NODE_TYPE_RUNTIME: Readonly<Record<NodeType, NodeRuntime>> = { 'dbt-model': 'dbt', 'dbt-seed': 'dbt', 'dbt-snapshot': 'dbt', 'python-node': 'python', 'python-csv': 'python', 'python-api': 'python', 'dbt-test': 'dbt', 'unknown-external': 'external' };
 
+export type ModeType = 'replace' | 'append' | 'upsert';
+export const MODE_TYPES: readonly ModeType[] = ['replace', 'append', 'upsert'];
+
 export type RunStatus = 'pending' | 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'skipped';
 export const RUN_STATUSES: readonly RunStatus[] = ['pending', 'running', 'cancelling', 'succeeded', 'failed', 'cancelled', 'skipped'];
 

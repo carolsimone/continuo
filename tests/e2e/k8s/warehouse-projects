@@ -29,5 +29,5 @@ svc-py-e2e-loop python schema:public
 svc-py-e2e-parse python schema:public
 svc-py-mismatch-e2e python -
 svc-py-named-user-e2e python -
-schema-check-dbt dbt schema:e2e_raw every-engine
+schema-check-dbt dbt schema:e2e_raw,schema-check-python every-engine
 schema-check-python python schema:e2e_raw every-engine

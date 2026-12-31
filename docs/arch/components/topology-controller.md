@@ -78,7 +78,7 @@ On success: `{release_id, status: "ok", topology_uri, topology_sha256, node_coun
 `contracts_by_family` (on `ok` only) is the contract bundle's count by family, `{"dbt": n, "python": n}`, with a family that has no contract left out and `{}` for a release with none.
 The message carries no node list and no contract.
 The artifact is immutable and is the release's one topology document for its whole life: release-controller validates against it, points the live release at it on promotion, and catalog loads the same object from the URI and SHA-256 on `release.promoted:v1`.
-The artifact's document is `{schema_version, tenant_id, release_id, nodes}`, where each node has `unique_id`, `schema_name`, `table_name`, `resolved_relation_id`, `project_name`, `node_type`, `test_count`, `content_hash`, `image_tag`, `original_file_path`, `upstream_unique_ids`, `schedule`, and, when set, `secret_ref`, `timeout_seconds`, `memory_bytes`, `cpu_millicores`, `relation_name` and `seed_columns_hash`; it holds no candidate-artifact URI.
+The artifact's document is `{schema_version, tenant_id, release_id, nodes}`, where each node has `unique_id`, `schema_name`, `table_name`, `resolved_relation_id`, `project_name`, `node_type`, `test_count`, `content_hash`, `image_tag`, `original_file_path`, `upstream_unique_ids`, `schedule`, and, when set, `secret_ref`, `timeout_seconds`, `memory_bytes`, `cpu_millicores`, `relation_name`, `seed_columns_hash` and `mode_type` (how a Python node writes its table); it holds no candidate-artifact URI.
 `relation_name` is the relation a node's build writes, in its declared spelling, when it differs from `table_name` (an alias, or a versioned model's `<name>_v<version>`).
 `seed_columns_hash` is a dbt seed's column fingerprint, set when its project's compile extras name the seed (see "Compile extras").
 A versioned dbt model is one node per version: its `table_name` is `<name>.v<version>`, which is also dbt's selector of that version, so its `unique_id` is `<schema>.<name>.v<version>`, and its relation is its alias, which dbt defaults to `<name>_v<version>`.
@@ -646,7 +646,8 @@ Pass 4 — Upload each python node's validation spec to S3, and shape the topolo
       pauses and runs it again (the release is not rejected)
     → any other upload error: publish status=failed, failure_kind=internal, failed_nodes=[], ACK
   Shape each node as {unique_id, schema_name, table_name, resolved_relation_id, project_name, node_type, test_count, content_hash, image_tag, image_digest when set, original_file_path, upstream_unique_ids, schedule, secret_ref when set, timeout_seconds when declared, memory_bytes and cpu_millicores when asked for, relation_name when the relation differs from table_name, seed_columns_hash when set,
-    materialized when the dbt node has one (its config.materialized), full_refresh when a seed's
+    materialized when the dbt node has one (its config.materialized), mode_type on a Python node
+    (its modeType: replace, append or upsert), full_refresh when a seed's
     config.full_refresh is a boolean, seed_columns when a seed's extras list its header:
     [{name, type}] in file order, type "" where column_types declares none,
     manifest_unique_id and manifest_release_id on a dbt node}
