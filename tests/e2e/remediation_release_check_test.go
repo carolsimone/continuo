@@ -145,14 +145,12 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 		"the changed upstream is rebuilt from the candidate, not built from production; per-node=%v", perNode)
 	require.Equal(t, "failed", perNode[ybreakDownUniqueID],
 		"the consumer that still reads the dropped column must fail; per-node=%v", perNode)
-	// The validation of the node the fix changed builds it from the fix's
-	// compiled code, so it runs with the verify login too, and reads the
-	// table service-2's own login built in the candidate schema: the
-	// rejected release's change, rebuilt for context, which the fix did not
-	// touch.
+	// dbt loads the whole project, with the fix's files, to build one of its
+	// models, so the verify login builds each of them: the node the fix changed,
+	// and the one the rejected release changed and the fix did not touch.
 	assertValidationLogins(t, ctx, checkID, map[string]string{
 		ybreakDownUniqueID: "continuo-warehouse-verify-" + changedProject,
-		ybreakUpUniqueID:   "continuo-warehouse-" + changedProject,
+		ybreakUpUniqueID:   "continuo-warehouse-verify-" + changedProject,
 	}, batchVerifyBudget)
 
 	// 5. The try records the verdict.

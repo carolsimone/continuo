@@ -169,35 +169,43 @@ func (r emptyRun) prepare(project, projectCopy string, command []string) ([]stri
 // selectOptions are the options of dbt that take a selection.
 var selectOptions = []string{"--select", "-s", "--models", "--model", "-m"}
 
-// narrowed is command with each part of its selections cut down to the node: the
-// part must also match the node's name and file, the file that defines the node.
-// A name alone can select more, since every node of a folder, or of a package, of
-// that name matches it too. dbt renders the text of every node it selects, with
-// the queries in it, before hooksAndGrantsOff can stop it, and skips a node that
-// reads a stopped one. A selection a script holds, or a file whose name dbt would
-// read as more than a name, stays as it is.
+// narrowed is command with each part of dbt's selections cut down to the node:
+// the part must also match the node's name, its package and file, the file that
+// defines it. A name alone can select more, since every node of a folder, or of a
+// package, of that name matches it too. dbt renders the text of every node it
+// selects, with the queries in it, before hooksAndGrantsOff can stop it, and skips
+// a node that reads a stopped one.
+//
+// The options before dbt are those of the program that starts it, such as python
+// -m dbt.cli.main. In a command that names no dbt, only a selection that is the
+// node's name alone is known to be one. A selection a script holds, or a file
+// whose name dbt would read as more than a name, stays as it is.
 func (r emptyRun) narrowed(command []string, file string) []string {
 	name := filepath.Base(file)
 	if strings.ContainsAny(name, " ,*?[]") {
 		return command
 	}
+	var isDbt bool
 	onlyTheNode := func(selection string) string {
+		if !isDbt && selection != r.name {
+			return selection
+		}
 		parts := strings.Fields(selection)
 		for i, part := range parts {
 			if part != r.name {
 				part += "," + r.name
 			}
-			parts[i] = part + ",file:" + name
+			parts[i] = part + ",package:" + r.packageName + ",file:" + name
 		}
 		return strings.Join(parts, " ")
 	}
 	out := slices.Clone(command)
-	// dbt reads every argument up to the next option as one more value of the
-	// option. Another program may not, so there only the first one is a selection.
-	var isDbt, isSelection bool
+	isSelection := false
 	for i, arg := range out {
 		option, value, joined := strings.Cut(arg, "=")
 		switch selects := slices.Contains(selectOptions, option); {
+		case !isDbt && (path.Base(arg) == "dbt" || arg == "dbt.cli.main"):
+			isDbt, isSelection = true, false
 		case selects && joined:
 			out[i] = option + "=" + onlyTheNode(value)
 			isSelection = isDbt
@@ -205,9 +213,8 @@ func (r emptyRun) narrowed(command []string, file string) []string {
 			isSelection = selects
 		case isSelection:
 			out[i] = onlyTheNode(arg)
+			// dbt reads every argument up to the next option as one more value.
 			isSelection = isDbt
-		case path.Base(arg) == "dbt":
-			isDbt = true
 		}
 	}
 	return out
@@ -258,13 +265,15 @@ func (r emptyRun) ended(project string, command []string, status int) (int, erro
 				" for the release check, so " + r.node + " was built with its rows and its hooks; the command must run dbt in the" +
 				" directory it starts in, or name a relative --project-dir (" + strings.Join(command, " ") + ")"}
 		}
-		switch {
-		case result.Status == "success":
+		if result.Status == "success" {
 			return 0, nil
-		case status == 0 || result.Message == "":
-			return status, nil
 		}
-		return 0, nodeFailure{status, result.Message}
+		// A script can end with 0 after a dbt that failed.
+		failed := max(status, 1)
+		if result.Message == "" {
+			return failed, nil
+		}
+		return 0, nodeFailure{failed, result.Message}
 	}
 	if status == 0 {
 		return 0, refusal{emptyRunRefused, "dbt ran without an error and did not build " + r.node +

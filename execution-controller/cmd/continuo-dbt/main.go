@@ -68,9 +68,11 @@
 //	              puts it in another schema, and before it builds any other
 //	              node COMMAND selects whose materialization calls run_hooks,
 //	              as dbt's own do. A generate_database_name macro puts the node
-//	              in the database of the project's profile. Where COMMAND selects the node by its
-//	              name alone, the selection also names its file, since dbt
-//	              selects by a name each node of a folder of that name too.
+//	              in the database of the project's profile. Each part of a
+//	              selection COMMAND gives dbt must also match the node's name,
+//	              package and file, since dbt renders the text of every node it
+//	              selects, and selects by a name each node of a folder of that
+//	              name too. A selection inside a script stays as it is.
 //	command       runs COMMAND in the copy, with PWD naming the copy, or,
 //	              without --workdir, where the program starts, passing SIGTERM
 //	              and SIGINT on to it. A COMMAND named without a folder is found
@@ -83,8 +85,8 @@
 //	              load macro requires its mark on every seed dbt loaded.
 //	              --empty-run ends as the node's own result says: it succeeds
 //	              when dbt built the node, whatever became of another one, and
-//	              refuses when dbt succeeded and ran no node named UNIQUE_ID,
-//	              or ran other SQL than FILE's for it.
+//	              refuses when dbt succeeded and ran no node named UNIQUE_ID or
+//	              left no results to read, or ran other SQL than FILE's for it.
 //	              When it refuses, or dbt says why the node failed, it prints
 //	              that message as a result block (pkg/validationresult), which
 //	              execution-controller reports as the node's failure.

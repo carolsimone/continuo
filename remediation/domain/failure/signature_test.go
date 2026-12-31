@@ -113,3 +113,81 @@ func TestNormalizeSignatureGroupsTheSameTrinoFaultAcrossNodes(t *testing.T) {
 		t.Fatal("the same Trino fault at two positions must share one signature")
 	}
 }
+
+// dbt opens its message with the node that failed and closes it with that
+// node's compiled file. Two sibling models broken by one upstream change differ
+// in both, and must still sign identically: the names say which node failed, not
+// why.
+//
+// The Trino and DuckDB messages have no "LINE n:" marker on a line of its own
+// ahead of the closing line, so nothing else cuts that line.
+func TestNormalizeSignatureIgnoresTheNodeDbtNames(t *testing.T) {
+	for name, diagnosis := range map[string]string{
+		"postgres": "  column u.amount does not exist\n" +
+			"  LINE 13: SELECT u.id, u.amount FROM \"continuo\".\"_candidate_b9c41909\".\"ftable_u\" u\n" +
+			"                        ^\n",
+		"trino": "  TrinoUserError(type=USER_ERROR, name=COLUMN_NOT_FOUND, message=\"line 14:8: " +
+			"Column 'u.amount' cannot be resolved\", query_id=20261231_115103_00023_abcde)\n",
+		"duckdb": "  Binder Error: Table \"u\" does not have a column named \"amount\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			messageOf := func(node string) string {
+				return "Database Error in model " + node + " (models/" + node + ".sql)\n" + diagnosis +
+					"  compiled code at /work/project/target/run/service_2/models/" + node + ".sql"
+			}
+			if NormalizeSignature(CategoryLogic, messageOf("ftable_v")) != NormalizeSignature(CategoryLogic, messageOf("ftable_w")) {
+				t.Fatal("two nodes that failed for the same reason must share one signature")
+			}
+		})
+	}
+}
+
+// dbt lists the node and the macros a failure came through under the message.
+// The node is dropped there too, and the macros stay: they are part of the
+// reason.
+func TestNormalizeSignatureIgnoresTheNodeInDbtsCallStack(t *testing.T) {
+	messageOf := func(node, macro string) string {
+		path := "(models/" + node + ".sql)"
+		return "Compilation Error in model " + node + " " + path + "\n" +
+			"  'cents' is undefined\n" +
+			"  \n" +
+			"  > in macro " + macro + " (macros/" + macro + ".sql)\n" +
+			"  > called by model " + node + " " + path
+	}
+
+	v := NormalizeSignature(CategoryLogic, messageOf("ftable_v", "to_cents"))
+	if v != NormalizeSignature(CategoryLogic, messageOf("ftable_w", "to_cents")) {
+		t.Fatal("two nodes that failed in the same macro must share one signature")
+	}
+	if v == NormalizeSignature(CategoryLogic, messageOf("ftable_v", "to_euros")) {
+		t.Fatal("two failing macros must not collapse onto one signature")
+	}
+}
+
+// A heading alone says nothing but the node's name, so the name stays: without
+// it, every failure whose log ends at the heading would share one signature.
+func TestNormalizeSignatureKeepsTheNodeOfAHeadingWithNoMessage(t *testing.T) {
+	v := NormalizeSignature(CategoryLogic, "Database Error in model ftable_v (models/ftable_v.sql)")
+	w := NormalizeSignature(CategoryLogic, "Database Error in model ftable_w (models/ftable_w.sql)")
+	if v == w {
+		t.Fatal("two headings with no message must not collapse onto one signature")
+	}
+}
+
+// Dropping what dbt says about the node must keep the kind of error and the
+// diagnosis.
+func TestNormalizeSignatureKeepsTheErrorUnderDbtsHeading(t *testing.T) {
+	const tail = "\n  compiled code at /work/project/target/run/service_2/models/ftable_v.sql"
+	signatures := map[string]string{}
+	for _, message := range []string{
+		"Database Error in model ftable_v (models/ftable_v.sql)\n  column u.amount does not exist" + tail,
+		"Database Error in model ftable_v (models/ftable_v.sql)\n  column u.price does not exist" + tail,
+		"Runtime Error in model ftable_v (models/ftable_v.sql)\n  column u.amount does not exist" + tail,
+	} {
+		signature := NormalizeSignature(CategoryLogic, message)
+		if other, taken := signatures[signature]; taken {
+			t.Fatalf("different errors share one signature:\n%s\n%s", other, message)
+		}
+		signatures[signature] = message
+	}
+}

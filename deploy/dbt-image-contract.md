@@ -101,6 +101,13 @@ or `dbt_project.yml` sets: its target (`DBT_TARGET_PATH`, the directory of your
 project's `partial_parse.msgpack`, where continuo puts the release's parse
 cache, or the copy's under `continuo-dbt`) and its log (`DBT_LOG_PATH`). Your
 container also gets a `/tmp` of its own, an empty folder for temporary files.
+
+Install dbt with its Python files compiled. Python compiles a file the first time
+it loads it, and on a read-only filesystem it cannot keep the result, so an image
+without the compiled files compiles all of dbt again in every pod. dbt then takes
+more than twice as long to load. `pip install` compiles them unless you pass
+`--no-compile`. `uv` does not, so set `UV_COMPILE_BYTECODE=1` in the Dockerfile.
+
 A command in the dbt-commands file that names `--target-path` or `--log-path`
 would send dbt's writes elsewhere, and one that names
 `--partial-parse-file-path` would make dbt read another parse cache than the
@@ -338,9 +345,9 @@ What this asks of your project:
 When dbt cannot create the table, the release is rejected with dbt's own message,
 for example the one of an enforced contract that does not match the SQL.
 
-The check builds one node at a time. continuo cuts the `--select` of your command down
-to that node. It cannot do so inside a script of your own. When the script selects more
-nodes, the others are stopped before they create anything, and the check does not count
+The check builds one node at a time. continuo cuts the `--select` you give `dbt` down
+to that node. It cannot do so inside a script or a program of your own. When that selects
+more nodes, the others are stopped before they create anything, and the check does not count
 them, but dbt runs the queries in their Jinja first, as the compile of the release does.
 A materialization of dbt's that you replaced must call dbt's `run_hooks` to be stopped
 so, as dbt's own do.

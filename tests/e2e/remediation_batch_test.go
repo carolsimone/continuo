@@ -451,12 +451,12 @@ func TestE2E_BatchedRemediation_SharedUpstreamFixedOnce(t *testing.T) {
 	assertNotListedAsRelease(t, ctx, clients, releaseChecks[0].CheckID)
 	t.Logf("✅ release check %s passed for the upstream fix", releaseChecks[0].CheckID)
 
-	// The node the fix changed runs the fix's code with service-2's verify
-	// login; every other node of the fix's check is built by its own
+	// Each model of the fixed project is built with the fix's files, so with
+	// service-2's verify login; a node of another project is built by its own
 	// project's login.
 	assertValidationLogins(t, ctx, releaseChecks[0].CheckID, map[string]string{
 		ftableUUniqueID:       "continuo-warehouse-verify-service-2",
-		ftableVUniqueID:       "continuo-warehouse-service-2",
+		ftableVUniqueID:       "continuo-warehouse-verify-service-2",
 		"e2e_schema.ftable_c": "continuo-warehouse-service-3",
 	}, batchVerifyBudget)
 

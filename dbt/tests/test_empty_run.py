@@ -283,6 +283,42 @@ def test_the_empty_run_builds_only_its_node_when_a_folder_has_the_nodes_name(lab
 
 
 @pytest.mark.integration
+def test_the_empty_run_builds_only_its_node_when_a_package_has_one_of_its_name(lab):
+    lab.write({"packages/audit/models/shared.sql": f"""{{{{ config(alias='audit_shared') }}}}{{% if execute %}}
+                                                       {{% do run_query("insert into {lab.prod}.trace values ('package'); commit") %}}{{% endif %}}select 1 as id""",
+               "models/shared.sql": "select id from {{ ref('audit', 'shared') }}"})
+
+    code, msg, out = lab.empty_run("model.finance.shared", "models/shared.sql", "select 1 as id")
+
+    assert code == 0, out + msg
+    assert lab.tables(lab.candidate) == ["shared"]
+    assert lab.trace() == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("command", [["python", "-m", "dbt.cli.main"], ["env", "-u", "dbt", "dbt"]])
+def test_the_empty_run_starts_dbt_through_another_program(lab, command):
+    lab.write({"models/other.sql": "select 1 as id"})
+
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS, [*command, "run", "-m", "payments", "other"])
+
+    assert code == 0, out + msg
+    assert "finance.other" not in out
+    assert lab.tables(lab.candidate) == ["payments"]
+
+
+@pytest.mark.integration
+def test_a_snapshot_whose_failure_a_script_hides_fails(lab):
+    query(f'CREATE TABLE "{lab.candidate}".payments_snap (id bigint)')
+
+    code, msg, out = lab.empty_run("snapshot.finance.payments_snap", "snapshots/payments_snap.sql", "select no_such_column as id",
+                                   ["sh", "-c", 'dbt snapshot --select payments_snap "$@"; echo done', "sh"])
+
+    assert code == 1, out + msg
+    assert "no_such_column" in out
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("selection", [["payments other"], ["payments", "other"], ["payments+"]])
 def test_the_empty_run_runs_no_sql_of_another_node_the_command_selects(lab, selection):
     # It commits, since Postgres takes back what a stopped node wrote and the

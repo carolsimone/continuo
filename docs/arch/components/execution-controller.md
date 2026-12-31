@@ -958,13 +958,14 @@ In a release check, the project's own dbt creates the table of a model or snapsh
    A project, or the package of the node, that defines `run_hooks` or `apply_grants` itself is refused, naming the file, since dbt would run the project's.
    What else the project has dbt do while it creates the table runs as in production, with the project's login: a node's `sql_header`, and a materialization or a macro of dbt that the project replaces under dbt's own name.
 3. **This node alone.**
-   `emptyRun.narrowed` cuts each selection of the command (`--select`, `-s`, `--models`, `--model`, `-m`) down to the node: each part must also match the node's name and the file that defines it, so `--select +orders` becomes `--select +orders,orders,file:orders.sql`.
-   A name alone is not enough, since dbt selects by it every node of a folder or package of that name too.
-   A selection continuo cannot see, inside a script the command starts, stays as it is, and so does one whose node has a file name dbt would read as more than a name (a space, `,`, `*`, `?`, `[` or `]`).
+   `emptyRun.narrowed` cuts each selection the command gives dbt (`--select`, `-s`, `--models`, `--model`, `-m`) down to the node: each part must also match the node's name, its package and the file that defines it, so `--select +orders` of the package `finance` becomes `--select +orders,orders,package:finance,file:orders.sql`.
+   A name alone is not enough, since dbt selects by it every node of a folder or package of that name too, and the model of that name in each package.
+   In a command that does not name `dbt`, so one of the team's own program, only a selection that is the node's name alone is cut down.
+   A selection inside a script the command starts stays as it is, and so does one whose node has a file name dbt would read as more than a name (a space, `,`, `*`, `?`, `[` or `]`).
    Any other node such a command selects is stopped before it builds, and its failure does not count: `run_hooks` raises for it, which every materialization of dbt calls first, and one the project replaced may not.
    dbt has rendered the text of that node by then, with the queries in it, as the release's compile did.
 4. **Result.**
-   dbt's run results decide (`emptyRun.ended`): the node's `success` ends the container with 0, whatever other nodes did.
+   dbt's run results decide (`emptyRun.ended`): the node's `success` ends the container with 0, whatever other nodes did, and any other status of the node fails it, also when a script ends with 0 after a dbt that failed.
    When they hold a message of the failed node, continuo-dbt prints it as a result block (`validationresult.Block`), which becomes the node's message.
    When dbt succeeded and its results do not hold the node, the project's command did not select it, and the run is refused.
    It is refused too when dbt succeeded and left no results continuo-dbt can read, as with `--no-write-json`: nothing then says that dbt ran the node, and a snapshot's table is there without dbt, as the copy of production's.

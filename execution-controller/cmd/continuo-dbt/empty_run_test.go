@@ -104,7 +104,7 @@ func TestRun_AnEmptyRunKeepsTheModelsTextForParsingAndRunsTheGivenSQL(t *testing
 	code, msg, out := b.emptyRun(t, "model.finance.fct_payments", "models/marts/fct_payments.sql")
 
 	require.Equal(t, 0, code, out+msg)
-	assert.Equal(t, "run --select fct_payments,file:fct_payments.sql", strings.TrimSpace(readFile(t, filepath.Join(b.out, "args"))))
+	assert.Equal(t, "run --select fct_payments,package:finance,file:fct_payments.sql", strings.TrimSpace(readFile(t, filepath.Join(b.out, "args"))))
 	model := b.inCopy(t, "models/marts/fct_payments.sql")
 	assert.True(t, strings.HasPrefix(model, "{% if not execute %}"+text+"\n"), model)
 	assert.True(t, strings.HasSuffix(model,
@@ -441,31 +441,39 @@ func TestRun_AnEmptyRunSelectsOnlyTheFileOfItsNode(t *testing.T) {
 	}{
 		"--select": {"model.finance.customers", "models/customers/customers.sql",
 			[]string{"dbt", "run", "--select", "customers", "--vars", "customers"},
-			[]string{"run", "--select", "customers,file:customers.sql", "--vars", "customers"}},
+			[]string{"run", "--select", "customers,package:finance,file:customers.sql", "--vars", "customers"}},
 		"--select=": {"model.finance.customers", "models/customers/customers.sql",
-			[]string{"dbt", "run", "--select=customers"}, []string{"run", "--select=customers,file:customers.sql"}},
+			[]string{"dbt", "run", "--select=customers"}, []string{"run", "--select=customers,package:finance,file:customers.sql"}},
 		"-s": {"model.finance.dim.v2", "models/dim/dim_v2.sql",
-			[]string{"dbt", "run", "-s", "dim.v2"}, []string{"run", "-s", "dim.v2,file:dim_v2.sql"}},
+			[]string{"dbt", "run", "-s", "dim.v2"}, []string{"run", "-s", "dim.v2,package:finance,file:dim_v2.sql"}},
 		"a snapshot declared in YAML": {"snapshot.finance.customers", "snapshots/customers/snapshots.yml",
-			[]string{"dbt", "snapshot", "--select", "customers"}, []string{"snapshot", "--select", "customers,file:customers.sql"}},
+			[]string{"dbt", "snapshot", "--select", "customers"}, []string{"snapshot", "--select", "customers,package:finance,file:customers.sql"}},
 		"the node and what it reads": {"model.finance.customers", "models/customers/customers.sql",
-			[]string{"dbt", "run", "--select", "+customers"}, []string{"run", "--select", "+customers,customers,file:customers.sql"}},
+			[]string{"dbt", "run", "--select", "+customers"}, []string{"run", "--select", "+customers,customers,package:finance,file:customers.sql"}},
 		"several selections in one": {"model.finance.customers", "models/customers/customers.sql",
 			[]string{"dbt", "run", "--select=customers tag:daily"},
-			[]string{"run", "--select=customers,file:customers.sql tag:daily,customers,file:customers.sql"}},
+			[]string{"run", "--select=customers,package:finance,file:customers.sql tag:daily,customers,package:finance,file:customers.sql"}},
 		"several selections after one option": {"model.finance.customers", "models/customers/customers.sql",
 			[]string{"dbt", "run", "-s", "customers", "path:models/customers", "--threads", "customers"},
-			[]string{"run", "-s", "customers,file:customers.sql", "path:models/customers,customers,file:customers.sql", "--threads", "customers"}},
+			[]string{"run", "-s", "customers,package:finance,file:customers.sql", "path:models/customers,customers,package:finance,file:customers.sql", "--threads", "customers"}},
 		"an exclusion": {"model.finance.customers", "models/customers/customers.sql",
 			[]string{"dbt", "run", "--exclude", "tag:slow", "--select", "customers"},
-			[]string{"run", "--exclude", "tag:slow", "--select", "customers,file:customers.sql"}},
+			[]string{"run", "--exclude", "tag:slow", "--select", "customers,package:finance,file:customers.sql"}},
 		"a team's own command": {"model.finance.customers", "models/customers/customers.sql",
 			[]string{"dbt", "run-model", "customers"}, []string{"run-model", "customers"}},
+		"options of the program that starts dbt": {"model.finance.customers", "models/customers/customers.sql",
+			[]string{"env", "-s", "KILL", "-m", "dbt.cli.main", "run", "--select", "+customers", "-m", "x"},
+			[]string{"-s", "KILL", "-m", "dbt.cli.main", "run", "--select", "+customers,customers,package:finance,file:customers.sql",
+				"-m", "x,customers,package:finance,file:customers.sql"}},
+		"another program's selection of the node": {"model.finance.customers", "models/customers/customers.sql",
+			[]string{"env", "--select", "customers", "prod", "-s=customers", "--select=+customers"},
+			[]string{"--select", "customers,package:finance,file:customers.sql", "prod", "-s=customers,package:finance,file:customers.sql", "--select=+customers"}},
 		"a file name a selection cannot hold": {"model.finance.customers", "models/customers, new/customers, new.sql",
 			[]string{"dbt", "run", "--select", "customers"}, []string{"run", "--select", "customers"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBox(t)
+			require.NoError(t, os.WriteFile(filepath.Join(b.bin, "env"), []byte(fakeDbt), 0o700)) //nolint:gosec // G306: the fake program must be runnable
 			writeFiles(t, b.project, map[string]string{tc.file: "select 1 as id"})
 			if strings.HasSuffix(tc.file, ".yml") {
 				writeFiles(t, b.project, map[string]string{tc.file: "snapshots:\n  - name: customers\n    relation: ref('stg_customers')\n"})
@@ -502,6 +510,8 @@ func TestRun_AnEmptyRunEndsAsTheNodeDid(t *testing.T) {
 		"the node failed":                      {"1", failed, 1},
 		"the node failed, and another stopped": {"1", failed + ", " + other, 1},
 		"dbt failed before it reached a node":  {"2", "", 2},
+		"a script hides that the node failed":  {"0", failed, 1},
+		"a script hides that dbt skipped it":   {"0", `{"unique_id": "model.finance.fct_payments", "status": "skipped"}`, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBox(t)
@@ -529,9 +539,11 @@ func TestRun_AFailedEmptyRunPrintsWhyAsAResultBlock(t *testing.T) {
 		"the node was built": {"0", `{"unique_id": "` + node + `", "status": "success", "message": "SELECT 0"}`, 0, nil},
 		"the node failed": {"1", `{"unique_id": "` + node + `", "status": "error", "message": "Database Error\\n  no column <x>"}`, 1,
 			&validationresult.Result{SchemaVersion: 1, Status: "error", Message: "Database Error\n  no column <x>", Failures: 1, UniqueID: node}},
+		"a script hides that the node failed": {"0", `{"unique_id": "` + node + `", "status": "error", "message": "no column <x>"}`, 1,
+			&validationresult.Result{SchemaVersion: 1, Status: "error", Message: "no column <x>", Failures: 1, UniqueID: node}},
 		"dbt ran no node": {"0", "", refusedExit,
 			&validationresult.Result{SchemaVersion: 1, Status: "error", Message: "dbt ran without an error and did not build " + node +
-				": the project's command does not select it (dbt run --select fct_payments,file:fct_payments.sql)", Failures: 1, UniqueID: node,
+				": the project's command does not select it (dbt run --select fct_payments,package:finance,file:fct_payments.sql)", Failures: 1, UniqueID: node,
 				Reason: "empty_run_refused"}},
 		"dbt failed before it reached a node": {"2", "", 2, nil},
 	} {
@@ -565,7 +577,7 @@ func TestRun_AnEmptyRunInWhichDbtRanNoNodeIsRefused(t *testing.T) {
 
 	require.Equal(t, refusedExit, code, out)
 	assert.Equal(t, "empty_run_refused: dbt ran without an error and did not build model.finance.fct_payments: the project's"+
-		" command does not select it (dbt run --select fct_payments,file:fct_payments.sql)", msg)
+		" command does not select it (dbt run --select fct_payments,package:finance,file:fct_payments.sql)", msg)
 }
 
 // A dbt that exits with 0 and leaves no results it can read does not say whether

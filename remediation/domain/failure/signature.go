@@ -25,6 +25,18 @@ var (
 	// "Query failed: line 5:8: <diagnosis>" — keep their whole message, and the
 	// position itself is normalized later by reLineCol like any other one.
 	reEchoedStatement = regexp.MustCompile(`(?is)\n\s*line\s+\d+:.*$`)
+	// What dbt says about the node around the message of the database: the
+	// heading "Database Error in model <name> (<path>)", the closing line
+	// "compiled code at <path>", and the node's own line in the list of what the
+	// failure came through ("> called by model <name> (<path>)"). They name the
+	// node that failed, not the reason, so two nodes broken by one cause differ
+	// in them. A macro in that list stays, because it is part of the reason.
+	//
+	// The heading loses the node only when a message follows it on the next line:
+	// a heading alone holds nothing else that tells two failures apart.
+	reDbtHeading       = regexp.MustCompile(`^([a-z ]*error) in (?:model|snapshot|seed|test) [^\n]*\n(\s*\S)`)
+	reDbtCompiledCode  = regexp.MustCompile(`(?m)^\s*compiled code at .*$`)
+	reDbtNodeInTheList = regexp.MustCompile(`(?m)^\s*> (?:in|called by) (?:model|snapshot|seed|test) .*$`)
 	// candidate_<hex|digits> — the per-release validation schema name.
 	reCandidateSchema = regexp.MustCompile(`candidate_[a-z0-9]+`)
 	// UUIDs / invocation ids.
@@ -43,17 +55,21 @@ var (
 
 // NormalizeSignature produces a stable dedup key for a failed node. It folds
 // the category together with the error text after stripping the parts that do
-// not identify the failure itself: the database's echoed statement, and the
-// volatile tokens that differ release-to-release (candidate schema name, UUIDs,
-// timestamps, row counts, line/column numbers, leftover digits). The same
+// not identify the failure itself: the database's echoed statement, the node
+// dbt names around the message, and the volatile tokens that differ
+// release-to-release (candidate schema name, UUIDs, timestamps, row counts,
+// line/column numbers, leftover digits). The same
 // underlying error yields the same signature in two different releases, and
 // also across two different nodes that failed for the same reason.
 func NormalizeSignature(category Category, rawErrorLine string) string {
 	s := strings.ToLower(rawErrorLine)
-	// Cut the echoed statement first: it carries the failing node's own name,
-	// so leaving it in would key the signature on the victim rather than on
-	// the fault.
+	// Cut the echoed statement and dbt's own lines first: they carry the failing
+	// node's name, so leaving them in would key the signature on the victim
+	// rather than on the fault.
 	s = reEchoedStatement.ReplaceAllString(s, "")
+	s = reDbtCompiledCode.ReplaceAllString(s, "")
+	s = reDbtNodeInTheList.ReplaceAllString(s, "")
+	s = reDbtHeading.ReplaceAllString(strings.TrimSpace(s), "$1\n$2")
 	s = reCandidateSchema.ReplaceAllString(s, "candidate_schema")
 	s = reUUID.ReplaceAllString(s, "uuid")
 	s = reTimestamp.ReplaceAllString(s, "ts")
