@@ -150,6 +150,18 @@ func RunTimedRunContract(t *testing.T, newStore func(t *testing.T) TimedRunStore
 		assert.Empty(t, list(t, store, mine, "hourly", 30), "a schedule that never ran has none")
 	})
 
+	t.Run("of two runs of the same moment, the one with the lower id is first", func(t *testing.T) {
+		store, tenantID := newStore(t), tenant()
+		one, other := completed("daily", 0, orders(succeeded)), completed("daily", 0, orders(succeeded))
+		plant(t, store, tenantID, one, other)
+		if one.RunID.String() > other.RunID.String() {
+			one, other = other, one
+		}
+
+		assert.Equal(t, each(end{one}, end{other}), idsOf(list(t, store, tenantID, "daily", 30)))
+		assert.Equal(t, each(end{one}), idsOf(list(t, store, tenantID, "daily", 1)))
+	})
+
 	t.Run("a run that tests or builds takes no place among the runs", func(t *testing.T) {
 		store, tenantID := newStore(t), tenant()
 		older, newer := completed("daily", 0, orders(succeeded)), completed("daily", 3*hour, orders(succeeded))
@@ -234,6 +246,22 @@ func RunTimedRunContract(t *testing.T, newStore func(t *testing.T) TimedRunStore
 		plant(t, store, tenantID, first, unused, last)
 
 		assert.Equal(t, each(end{first, last}), idsOf(list(t, store, tenantID, "daily", 30)))
+	})
+
+	t.Run("of two reruns of one failed run that both got to the end, each has the failed run with its tasks", func(t *testing.T) {
+		store, tenantID := newStore(t), tenant()
+		first := completed("daily", 0, orders(failed))
+		second := from(first, run.KindRerun, completed("daily", hour, orders(succeeded)))
+		third := from(first, run.KindRerun, completed("daily", 2*hour, orders(succeeded)))
+		plant(t, store, tenantID, first, second, third)
+
+		got := list(t, store, tenantID, "daily", 30)
+
+		require.Equal(t, each(end{first, third}, end{first, second}), idsOf(got))
+		for _, end := range got {
+			assert.Len(t, end.Tasks, 1)
+			assert.Len(t, end.Earlier[0].Tasks, 1)
+		}
 	})
 
 	t.Run("a run that came from one no longer stored stands alone", func(t *testing.T) {

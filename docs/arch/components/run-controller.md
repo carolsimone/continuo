@@ -863,7 +863,7 @@ Error contract: an empty or non-matching filter set yields an empty `nodes` list
     `node_time` is unset when no attempt that counts was dispatched.
   - `length_milliseconds` is how long the schedule took: of each run of the entry, the time from its creation to the end of its last attempt that counts, added up.
     The time between two runs is not in it, and neither is a node outside the schedule that is built last.
-    The time a node of the schedule waits for such a view is in it.
+    The time a node of the schedule waits for a node outside it, such as a view it reads, is in it.
   - `nodes` holds each node that has a task that counts in one of these runs (`NodeSystemMedians`), the one with the longest median whole time first, the ones with none last, and then by name.
     Its medians are of the entries in which an attempt of it succeeded (`runs` says in how many), each with the times of the newest attempt that did: the whole time, each system, and the runtime and the warehouse together where nobody told the split.
     So a node that failed in the first run of an entry and succeeded in the rerun has one time in it, the one that succeeded.
@@ -871,7 +871,8 @@ Error contract: an empty or non-matching filter set yields an empty `nodes` list
     `node_type` is the node's type in the newest of the runs it has a task in, empty when that run's release is not stored.
   - Two SQL statements read the entries (`postgres.TimedRunReadRepository`): the first their runs, and the second the tasks that count of these runs, with every attempt of theirs, so the medians are of the runs returned.
     The first looks at the completed runs of the schedule from the newest one back until it has as many entries as asked for, so a failed run in between costs the look at its tasks and takes no place.
-    Both take the tasks run by run through `LATERAL` joins, and `run-controller` adds the times up on each read and stores none.
+    The second looks the attempts up in the order of their key and leaves the order of the rows to `run-controller`, which takes them in while Postgres looks the next ones up.
+    `run-controller` adds the times up on each read and stores none.
   - A schedule that never got to its end returns no run and no node, and an empty `schedule_name` is `INVALID_ARGUMENT`.
   - The ui adds up the attempts of the run page itself (`splitTime`): `run-controller/domain/stages/testdata/time_split.json` holds cases of attempts and their split, and a test of each side reads them, so the two add up the same way.
 

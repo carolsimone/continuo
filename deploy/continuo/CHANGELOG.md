@@ -48,7 +48,7 @@ shipped in those.
 - The worker protocol moves to version 21. A worker of the release before keeps working: until you upgrade it, a release check builds a changed model or snapshot the way it did before. No value changes. PATCH.
 - The node time at the top of the run page says each system's share first, and its time after it: `Kubernetes 31% · 19m 46s`. The times there, and the length of the run, are to the second. All other times stay to the millisecond. No value changes. PATCH.
 - One attempt sends the cluster's API server about 15 requests instead of about 12: the worker reads each log again after its container ended, most often once. With short Jobs, keep `worker.kubeClientQPS` at least 2 times `worker.jobCapacity`, as the defaults do (100 and 50); it was 1.5 times. No value changes. PATCH.
-- Every component tells Postgres not to compile its statements before it runs them (`jit = off`, on each of its pooled connections, which any login may set). Postgres does so by default when it expects a statement to cost much, and it can expect far too much: the compilation then takes longer than the statement. No value changes. PATCH.
+- The seven components with a Postgres pool tell Postgres not to compile their statements before it runs them (`jit = off`, on each of its pooled connections, which any login may set). Postgres does so by default when it expects a statement to cost much, and it can expect far too much: the compilation then takes longer than the statement. No value changes. PATCH.
 
 ### Fixed
 

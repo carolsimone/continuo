@@ -435,7 +435,7 @@ The time of every attempt of every node of a run, added up. Nodes run in paralle
 _Avoid_: total time, run time, compute time
 
 **Schedule performance**:
-How long a schedule takes each time it gets to its end, over its own nodes and the seeds they read. A schedule gets to its end when all of these have succeeded, in one run or in a failed run and the reruns and rebases that finished it. The ui calls each such time a complete run. A view outside the schedule that a run builds again does not count.
+How long a schedule takes each time it gets to its end, over its own nodes and the seeds they read. A schedule gets to its end when all of these have succeeded, in one run or in a failed run and the reruns and rebases that finished it. The ui calls each such time a complete run. A node outside the schedule that a run builds, such as a view it builds again, does not count.
 _Avoid_: run performance (a run does more than its schedule), schedule duration
 
 **Node telemetry**:

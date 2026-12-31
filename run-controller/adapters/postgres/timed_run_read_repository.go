@@ -79,10 +79,9 @@ func (r *timedTaskRow) moments() (stages.Moments, error) {
 const countsForSchedule = `(n.node_key IS NULL OR n.schedule_name = $2 OR n.node_type = '` + string(model.NodeTypeDbtSeed) + `')`
 
 // countingTasks is the FROM and WHERE of the tasks t of the run called runAlias in the
-// statement that count for its schedule. The OFFSET 0 in it and after it keep the planner
-// from any other way than to take the tasks of one run and look the node of each up by its
-// key. It does not know that a run's tasks lie together, nor that the first one mostly
-// counts, so it would read every task or every node.
+// statement that count for its schedule. Its OFFSET 0 makes the planner look the node of
+// each task up by its key, where it would else read every node of the release for each run:
+// it does not know that the first task mostly counts.
 func countingTasks(runAlias string) string {
 	return `
 		FROM tasks t
@@ -94,8 +93,10 @@ func countingTasks(runAlias string) string {
 }
 
 // gotToTheEnd is the condition that the schedule got to its end in the run called
-// runAlias in the statement. Every task of a run that succeeded did, so only those of
-// another run are looked at.
+// runAlias in the statement. Every task of a run that succeeded did too, so only in another
+// run the status of its tasks is looked at. The OFFSET 0 of each subquery makes the planner
+// take the tasks of one run after the other, where it would else read every task: it does
+// not know that the tasks of a run lie together.
 func gotToTheEnd(runAlias string) string {
 	return `EXISTS (SELECT 1 ` + countingTasks(runAlias) + ` OFFSET 0)
 		AND (` + runAlias + `.status = '` + string(run.RunStatusSucceeded) + `'
@@ -104,9 +105,10 @@ func gotToTheEnd(runAlias string) string {
 
 // endRunsQuery reads the runs of the last $3 times the schedule $2 of the tenant $1 got to
 // its end: the newest time first, and of each time the oldest run first. ends are the runs
-// in which it did, and continued are these and the runs they continue, place counting back
-// from the last one. The runs of a schedule are looked at from the newest one until there
-// are $3, so a failed run between them costs the look at its tasks and no more.
+// in which it did, and continued are these and the runs they continue, each with how many
+// runs it is before the last one (runs_before). The runs of a schedule are looked at from
+// the newest one until there are $3, so a failed run between them costs the look at its
+// tasks and no more.
 var endRunsQuery = `
 	WITH RECURSIVE ends AS (
 		SELECT ` + runSummaryColumns + `, source_run_id
@@ -126,10 +128,10 @@ var endRunsQuery = `
 		ORDER BY r.created_at DESC, r.run_id
 		LIMIT $3
 	), continued AS (
-		SELECT ends.run_id AS last_run_id, ends.created_at AS last_created_at, 0 AS place, ends.*
+		SELECT ends.run_id AS last_run_id, ends.created_at AS last_created_at, 0 AS runs_before, ends.*
 		FROM ends
 		UNION ALL
-		SELECT c.last_run_id, c.last_created_at, c.place + 1, e.*
+		SELECT c.last_run_id, c.last_created_at, c.runs_before + 1, e.*
 		FROM continued c
 		JOIN LATERAL (
 			SELECT ` + runSummaryColumns + `, source_run_id
@@ -138,15 +140,15 @@ var endRunsQuery = `
 	)
 	SELECT last_run_id, ` + runSummaryColumns + `
 	FROM continued
-	ORDER BY last_created_at DESC, last_run_id, place DESC`
+	ORDER BY last_created_at DESC, last_run_id, runs_before DESC`
 
 // timedTasksQuery reads the tasks that count for the schedule $2 of the runs $3 of the
 // tenant $1, whose releases are $4, with their attempts. It looks the attempts up in the
 // order of their key, as the next one is then often on the page it has just read. The
 // order of the rows is left to the reader: Postgres would sort them all before it sends the
 // first one, and so the reader takes them in while Postgres looks the next ones up. The
-// inner OFFSET 0 keeps the planner from reading every task, as in countingTasks, and the
-// outer one from another order of the lookups.
+// inner OFFSET 0 keeps the planner from reading every task, as in gotToTheEnd, and the
+// outer one keeps the order of the lookups.
 const timedTasksQuery = `
 	SELECT t.place, t.task_id, t.project_name, t.schema_name, t.table_name, t.node_type, t.refused,
 	       a.attempt, a.status, a.failure_reason, a.dispatched_at, a.started_at, a.finished_at, a.last_report_at,

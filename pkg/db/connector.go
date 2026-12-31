@@ -32,10 +32,11 @@ var _ driver.Connector = connector{}
 // DeadConnectionLimit, or once the statement it still runs for that client ends.
 // Without them Postgres first checks a silent client after two hours.
 //
-// jit = off keeps Postgres from compiling a statement before it runs it, as it does
-// when it expects the statement to cost much. That pays off for a statement that
-// computes for seconds. continuo's look few rows up by their keys, so one whose cost
-// Postgres expects too high would take far longer to compile than to run.
+// jit = off keeps Postgres from compiling a statement before it runs it. Postgres
+// compiles when it expects a statement to cost much, and compiling pays off for a
+// statement that computes for seconds. The statements of continuo end in less than
+// that, and Postgres can expect far too high a cost of one: compiling it then takes
+// longer than running it.
 //
 // They are statements, not connection parameters, because PgBouncer refuses a
 // connection with a parameter it does not know. One message carries them all, so
