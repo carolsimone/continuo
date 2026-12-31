@@ -37,7 +37,7 @@ func TestReleaseCheckTime(t *testing.T) {
 	defer s.restore(t)
 
 	model := func(files fstest.MapFS, n, version int) {
-		files[fmt.Sprintf("dbt/models/sc_time_%02d.sql", n)] = &fstest.MapFile{
+		files[fmt.Sprintf("dbt/models/tables/sc_time_%02d.sql", n)] = &fstest.MapFile{
 			Data: []byte(fmt.Sprintf("select cast(%d as integer) as id, cast('v%d' as varchar(10)) as version", n, version))}
 	}
 	project := fstest.MapFS{}

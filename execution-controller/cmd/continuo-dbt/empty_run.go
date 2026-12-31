@@ -24,7 +24,8 @@ const emptyRunRefused = pkgmodel.FailureReasonEmptyRunRefused
 // materializations run a node's hooks through run_hooks and its grants through
 // apply_grants, and both do nothing here. A materialization calls run_hooks
 // before it builds, so run_hooks also stops every node but r's: a project's
-// command can select more (narrowed), and those would run their own SQL.
+// command can select more (narrowed), and those would run their own SQL. One the
+// project put in the place of dbt's may not call it.
 func (r emptyRun) hooksAndGrantsOff() string {
 	return `{#- continuo's empty run. continuo-dbt adds this file to a copy of the
     project for one release check, in which no hook and no grant runs. -#}
@@ -49,16 +50,34 @@ func (r emptyRun) onlyTheCandidateSchema() string {
 `
 }
 
-// databaseMacro is the name of the macro dbt asks for the database of each
-// node, whatever names one: the node's settings, by any name the adapter has for
-// a database, those of the project, or a dbt catalog.
-const databaseMacro = "generate_database_name"
+const (
+	// databaseMacro is the name of the macro dbt asks for the database of each
+	// node, whatever names one: the node's settings, by any name the adapter has
+	// for a database, those of the project, or a dbt catalog.
+	databaseMacro = "generate_database_name"
+	// ownDatabaseMacro is the name the databaseMacro of a project or a package
+	// gets in the copy.
+	ownDatabaseMacro = "continuo_own_" + databaseMacro
+	// defaultDatabaseMacro is the version of databaseMacro that dbt's own asks
+	// when the project has none for its adapter.
+	defaultDatabaseMacro = "default__" + databaseMacro
+)
 
-// inTheProfilesDatabase is databaseMacro with r's node in the database the
-// project's profile names, where the candidate schema lies. For every other node
-// it asks others, a Jinja expression that is the macro it takes the place of.
-func (r emptyRun) inTheProfilesDatabase(others string) string {
-	return `{% macro ` + databaseMacro + `(custom_database_name=none, node=none) %}{% if node and node.unique_id == ` + jinjaString(r.node) +
+// databaseMacroVersions are the versions of databaseMacro that dbt's own can ask
+// in a project.
+var databaseMacroVersions = map[definition]bool{
+	{macroKind, defaultDatabaseMacro, ""}:         true,
+	{macroKind, "postgres__" + databaseMacro, ""}: true,
+	{macroKind, "trino__" + databaseMacro, ""}:    true,
+	{macroKind, "duckdb__" + databaseMacro, ""}:   true,
+}
+
+// inTheProfilesDatabase is a macro named name that dbt asks for the database of
+// a node. It puts r's node in the one the project's profile names, where the
+// candidate schema lies. For every other node it asks others, a Jinja expression
+// that is the macro it takes the place of.
+func (r emptyRun) inTheProfilesDatabase(name, others string) string {
+	return `{% macro ` + name + `(custom_database_name=none, node=none) %}{% if node and node.unique_id == ` + jinjaString(r.node) +
 		` %}{{ return(target.database) }}{% endif %}{{ return(` + others + `(custom_database_name, node)) }}{% endmacro %}
 `
 }
@@ -132,7 +151,7 @@ func (r emptyRun) prepare(project, projectCopy string, command []string) ([]stri
 	if err := bringIntoCopy(projectCopy, file); err != nil {
 		return nil, err
 	}
-	if err := r.turnMacrosOff(project, folder, projectCopy); err != nil {
+	if err := r.replaceMacros(project, folder, projectCopy); err != nil {
 		return nil, err
 	}
 	for _, p := range append([]dbtPackage{{folder: project}}, packages...) {
@@ -245,12 +264,13 @@ func (r emptyRun) packageFolder(project string, packages []dbtPackage) (string, 
 		r.packageName + ", which declares " + r.node}
 }
 
-// turnMacrosOff adds hooksAndGrantsOff and inTheProfilesDatabase to project, and
-// onlyTheCandidateSchema unless project has a create_schema macro itself. dbt
-// looks a macro up in the node's own package, then in the project, so it refuses
-// when either defines one of the first two itself, and inTheProfilesDatabase goes
-// into the package when that defines the macro.
-func (r emptyRun) turnMacrosOff(project, folder, projectCopy string) error {
+// replaceMacros puts continuo's macros in the place of dbt's: hooksAndGrantsOff,
+// inTheProfilesDatabase, and onlyTheCandidateSchema unless project has a
+// create_schema macro itself. dbt looks a macro up in the node's own package,
+// folder, then in project. So replaceMacros refuses when either defines a macro
+// of hooksAndGrantsOff, and inTheProfilesDatabase goes into the package too when
+// that has a databaseMacro of its own, which dbt asks from version 1.6 on.
+func (r emptyRun) replaceMacros(project, folder, projectCopy string) error {
 	paths, err := checkedMacroPaths(project, projectCopy)
 	if err != nil {
 		return err
@@ -258,7 +278,6 @@ func (r emptyRun) turnMacrosOff(project, folder, projectCopy string) error {
 	if err := r.refuseOwnMacros("the project", project, project, paths); err != nil {
 		return err
 	}
-	inPackage := false
 	if folder != project {
 		own, err := checkedMacroPaths(folder, projectCopy)
 		if err != nil {
@@ -267,25 +286,19 @@ func (r emptyRun) turnMacrosOff(project, folder, projectCopy string) error {
 		if err := r.refuseOwnMacros("the package "+r.packageName, project, folder, own); err != nil {
 			return err
 		}
-		if inPackage, err = renameMacro(projectCopy, folder, own, databaseMacro, ownDatabaseMacro); err != nil {
+		if renamed, err := renameDatabaseMacro(projectCopy, folder, own); err != nil {
 			return err
-		}
-		if inPackage {
-			if err := addEmptyRunMacros(folder, own, r.inTheProfilesDatabase(ownDatabaseMacro)); err != nil {
+		} else if renamed {
+			if err := addEmptyRunMacros(folder, own, r.inTheProfilesDatabase(databaseMacro, ownDatabaseMacro)); err != nil {
 				return err
 			}
 		}
 	}
-	macros := r.hooksAndGrantsOff()
-	if !inPackage {
-		others := `adapter.dispatch("` + databaseMacro + `", "dbt")`
-		if renamed, err := renameMacro(projectCopy, project, paths, databaseMacro, ownDatabaseMacro); err != nil {
-			return err
-		} else if renamed {
-			others = ownDatabaseMacro
-		}
-		macros += r.inTheProfilesDatabase(others)
+	database, err := r.projectsDatabaseMacro(project, projectCopy, paths)
+	if err != nil {
+		return err
 	}
+	macros := r.hooksAndGrantsOff() + database
 	_, own, err := firstDefined(project, paths, r.onlyTheCandidateSchema())
 	if err != nil {
 		return err
@@ -306,17 +319,29 @@ func addEmptyRunMacros(folder string, paths []string, macros string) error {
 	return writeMacro(dir, emptyRunFileStem, macros)
 }
 
-// ownDatabaseMacro is the name the project's own databaseMacro gets in the copy.
-const ownDatabaseMacro = "continuo_own_" + databaseMacro
+// projectsDatabaseMacro is the inTheProfilesDatabase of project. dbt parses the
+// whole project again when a databaseMacro joins it or changes, so only a project
+// that has one itself, or a version of one, gets that.
+func (r emptyRun) projectsDatabaseMacro(project, projectCopy string, paths []string) (string, error) {
+	if renamed, err := renameDatabaseMacro(projectCopy, project, paths); err != nil || renamed {
+		return r.inTheProfilesDatabase(databaseMacro, ownDatabaseMacro), err
+	}
+	versions, err := filesDefining(project, paths, databaseMacroVersions)
+	if err != nil || len(versions) > 0 {
+		return r.inTheProfilesDatabase(databaseMacro, `adapter.dispatch("`+databaseMacro+`", "dbt")`), err
+	}
+	return r.inTheProfilesDatabase(defaultDatabaseMacro, "dbt."+defaultDatabaseMacro), nil
+}
 
-// renameMacro gives the macro name another name, to, in each file below paths of
-// folder that defines it, and reports whether one does.
-func renameMacro(projectCopy, folder string, paths []string, name, to string) (bool, error) {
-	wanted := definition{macroKind, name, ""}
+// renameDatabaseMacro names each databaseMacro that a file below paths of folder
+// defines ownDatabaseMacro, and reports whether there is one.
+func renameDatabaseMacro(projectCopy, folder string, paths []string) (bool, error) {
+	wanted := definition{macroKind, databaseMacro, ""}
 	found, err := filesDefining(folder, paths, map[definition]bool{wanted: true})
 	if err != nil {
 		return false, err
 	}
+	renamed := false
 	for _, f := range found[wanted] {
 		file := filepath.Join(folder, filepath.FromSlash(f))
 		if err := bringIntoCopy(projectCopy, file); err != nil {
@@ -328,15 +353,16 @@ func renameMacro(projectCopy, folder string, paths []string, name, to string) (b
 		}
 		text := string(body)
 		for _, tag := range slices.Backward(jinjaTags(text)) {
-			if tag.word == "macro" && tag.name == name {
-				text = text[:tag.start] + strings.Replace(text[tag.start:tag.end], name, to, 1) + text[tag.end:]
+			if tag.word == "macro" && tag.name == databaseMacro {
+				text = text[:tag.start] + strings.Replace(text[tag.start:tag.end], databaseMacro, ownDatabaseMacro, 1) + text[tag.end:]
+				renamed = true
 			}
 		}
 		if err := replaceFile(file, text); err != nil {
 			return false, err
 		}
 	}
-	return len(found[wanted]) > 0, nil
+	return renamed, nil
 }
 
 // refuseOwnMacros refuses when a file below paths of folder, the folder of
@@ -496,7 +522,7 @@ func (r emptyRun) withSQL(text, settings string) string {
 		jinjaString("continuo stopped this release check before it built "+r.node+": the project puts it in ") +
 		" ~ this.database ~ " + jinjaString(".") + " ~ this.schema ~ " + jinjaString(", not in ") + " ~ target.database ~ " +
 		jinjaString("."+r.schema+", the candidate schema; the project's generate_schema_name macro must use DBT_TARGET_SCHEMA"+
-			" when it is set") + ") }}{% endif %}" +
+			" when it is set, and its dbt_project.yml must name no target_schema or target_database for a snapshot of a package") + ") }}{% endif %}" +
 		settingsLeftOut + "{% endif %}{{ " + jinjaString(r.sql) + " }}"
 }
 

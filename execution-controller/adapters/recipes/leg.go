@@ -731,14 +731,15 @@ const overlayDeleteList = "/shared/overlay-delete-paths"
 
 // overlayInput is the recipe's input of a fix's overlay, which the worker
 // stages into the shared folder: required, and kept once on the worker for
-// every Job of the release (the compile and each seed build).
+// every Job of the release that lays it (the compile, each seed build and each
+// empty run of the project the fix changes).
 func overlayInput(p legParams) recipe.File {
 	return recipe.File{ID: model.OverlayInput, Scratch: sharedScratch, Name: overlayArchiveName,
 		CacheKey: "overlay/" + p.ProjectName + "/" + p.ReleaseID}
 }
 
-// overlayContainer is the "overlay" initContainer of a fix's compile and seed
-// build: the s3-sidecar image, with no storage keys, reads the overlay the
+// overlayContainer is the "overlay" initContainer of a fix's compile, seed build
+// and empty run: the s3-sidecar image, with no storage keys, reads the overlay the
 // worker staged (OVERLAY_ARCHIVE), lays the proposed files out in overlayDir
 // and writes the paths the fix removes to overlayDeleteList.
 func overlayContainer() recipe.Container {

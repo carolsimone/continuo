@@ -125,6 +125,11 @@ class Lab:
         r = subprocess.run(["dbt", *command, *self._vars()], cwd=self.root, env=self._env(), capture_output=True, text=True)
         assert r.returncode == 0, r.stdout + r.stderr
 
+    def parse_for_the_check(self):
+        """Leaves dbt's parse of the project for the candidate schema in the
+        target folder, as the compile of a release does."""
+        subprocess.run(["dbt", "parse", *self._vars()], cwd=self.root, env=self._env(DBT_TARGET_SCHEMA=self.candidate), check=True, capture_output=True)
+
     def empty_run(self, node, file, sql, command=None):
         """Builds node, which file declares, as a release check does, from sql.
         Returns (exit status, termination message, output)."""
@@ -368,6 +373,32 @@ def test_the_empty_run_builds_a_node_of_another_database_in_the_projects_own(lab
 
     assert code == 0, out + msg
     assert lab.tables(lab.candidate) == ["moved"]
+
+
+@pytest.mark.integration
+def test_the_empty_run_builds_a_node_of_another_database_when_the_project_has_the_adapters_version_of_the_macro(lab):
+    """dbt asks an adapter's version of generate_database_name before the default one."""
+    lab.write({"models/moved.sql": "select 1 as id",
+               "macros/databases.sql": OWN_DATABASES.replace("generate_database_name", "postgres__generate_database_name")})
+
+    code, msg, out = lab.empty_run("model.finance.moved", "models/moved.sql", "select 1 as id")
+
+    assert code == 0, out + msg
+    assert lab.tables(lab.candidate) == ["moved"]
+
+
+@pytest.mark.integration
+def test_the_empty_run_keeps_the_saved_parse_of_the_project(lab):
+    """A release check gives each Job the parse of the release's compile. dbt parses
+    a large project again for every node of the check when it cannot use it."""
+    lab.write({name: "".join(line for line in PROJECT[name].splitlines(keepends=True) if not re.match(r"on-run|  - ", line))
+               for name in ("dbt_project.yml", "packages/audit/dbt_project.yml")})
+    lab.parse_for_the_check()
+
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS)
+
+    assert code == 0, out + msg
+    assert "Unable to do partial parsing" not in out, out
 
 
 @pytest.mark.integration

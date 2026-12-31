@@ -940,26 +940,30 @@ In a release check, the project's own dbt creates the table of a model or snapsh
    In the copy, the node's file keeps the team's text for the time dbt parses the project, which reads its settings and references from it, and gives that select when dbt runs the node (`{% if not execute %}<the team's text>{% endif %}<the select>`), so no query of the team's text reaches the warehouse.
    A snapshot gets the same inside its own block; one a YAML file declares over a relation becomes a snapshot block of the same name beside that file, or in the first snapshot path when dbt reads no snapshot block there.
    A snapshot's `target_schema` is set to the candidate schema, and a microbatch model's `begin` to the present hour, so dbt runs one batch.
-   The node is built in the database of the project's profile, where the candidate schema lies, whichever database the node, the project, its macro or a dbt catalog names for it: the copy answers dbt's `generate_database_name` for this node, and sets a snapshot's `target_database`.
-   Every other node keeps its database, since the macro asks the project's own for it, or the one of the node's package, which the copy renames `continuo_own_generate_database_name`, or dbt's when neither has one.
-   When dbt still puts the node in another place than the candidate schema, the text stops dbt before it builds the node, naming both places and saying that the project's `generate_schema_name` macro must use `DBT_TARGET_SCHEMA`.
+   The node is built in the database of the project's profile, where the candidate schema lies, whichever database the node, the project, its macro or a dbt catalog names for it: the copy answers dbt's `generate_database_name` for this node (`inTheProfilesDatabase`), and sets a snapshot's `target_database`.
+   Every other node keeps its database, since that macro asks the one it takes the place of.
+   A project with no such macro gets a `default__generate_database_name`, which dbt's own asks.
+   One that has the macro, or a version of it for an adapter, gets a `generate_database_name`, and its own is renamed `continuo_own_generate_database_name` in the copy, as is that of the node's package.
+   dbt parses the whole project again when a `generate_database_name` joins it or changes, so only a project that has one pays for that; every other one keeps the parse of the release's compile.
+   When dbt still puts the node in another place than the candidate schema, the text stops dbt before it builds the node, naming both places and saying that the project's `generate_schema_name` macro must use `DBT_TARGET_SCHEMA`, and that `dbt_project.yml` must name no `target_schema` or `target_database` for a snapshot of a package, since dbt puts the project's settings over a package's own.
    When dbt runs the node, the text also takes out of its settings what reaches further than its own table (`settingsLeftOut`): its hooks and grants, each foreign key of an enforced contract, which would need a key the empty copy of an unchanged table has not, and on Trino the settings that name the place of the table's rows (`storage_uri`, and `location`, `external_location` and `storage_schema` of `properties`), which is production's.
    None of them changes a column.
 2. **No hook, no grant.**
-   `continuo_empty_run.sql`, added to the first macro path, holds two macros: `run_hooks`, through which dbt runs a node's `pre-hook` and `post-hook`, and `apply_grants`, and neither does anything.
-   When the project has no `create_schema` macro of its own, the file holds one more, which creates the candidate schema alone: dbt creates the schema of every node a command selects before it runs any, so a node another schema was set for would leave that schema behind.
+   `continuo_empty_run.sql`, added to the first macro path, holds `run_hooks`, through which dbt runs a node's `pre-hook` and `post-hook`, and `apply_grants`, and neither does anything.
+   It also holds the database macro of step 1, and a file of the same name in the node's package holds one too when that package has its own.
+   When the project has no `create_schema` macro of its own, the file holds one too, which creates the candidate schema alone: dbt creates the schema of every node a command selects before it runs any, so a node another schema was set for would leave that schema behind.
    The node's own list of hooks and of grants is empty too (step 1), so a materialization of the project that runs them itself finds none.
    `on-run-start` and `on-run-end` leave the `dbt_project.yml` of the project and of each installed package.
-   A project, or the package of the node, that defines one of the two macros itself is refused, naming the file, since dbt would run the project's.
+   A project, or the package of the node, that defines `run_hooks` or `apply_grants` itself is refused, naming the file, since dbt would run the project's.
    What else the project has dbt do while it creates the table runs as in production, with the project's login: a node's `sql_header`, and a materialization or a macro of dbt that the project replaces under dbt's own name.
 3. **This node alone.**
    A selection that is the node's name alone also names the file that defines the node, since dbt selects by a name every node of a folder or package of that name too.
-   Any other node the command still selects is stopped before it builds (`run_hooks` raises for it), and its failure does not count.
+   Any other node the command still selects is stopped before it builds, and its failure does not count: `run_hooks` raises for it, which every materialization of dbt calls first, and one the project replaced may not.
 4. **Result.**
    dbt's run results decide (`emptyRun.ended`): the node's `success` ends the container with 0, whatever other nodes did.
    When they hold a message of the failed node, continuo-dbt prints it as a result block (`validationresult.Block`), which becomes the node's message.
    When dbt succeeded and its results do not hold the node, the project's command did not select it, and the run is refused.
-   It is refused too when the results say dbt ran other SQL than the select (`compiled_code`): the project's command ran dbt on another project than the copy.
+   It is refused too when the results say dbt ran other SQL than the select (`compiled_code`, which dbt writes from version 1.7 on): the project's command ran dbt on another project than the copy.
    `DBT_PROJECT_DIR` names the copy, so a command that changes its folder before it starts dbt still runs the copy.
 
 A refusal prints a result block with the reason `empty_run_refused` and its message, writes both on the termination message, and exits 3.
@@ -1001,7 +1005,7 @@ execution-controller reads no warehouse or storage Secret name, so an install se
 - A compile's Job, a validation of a node the fix changed (`changed_by_fix`) and each seed build and empty run that lays the fix's overlay (every one of the project the fix changes) name the releasing project (`ReleaseProject`, the request's `project`), as does a node that names no project; a Job left with no project is refused for good.
 - In a fix's release check (the request's `fix`), the containers that run the fix's code name `warehouse_verify` instead of `warehouse`: the compile's dbt containers (`compile`, `parse-<ctx>` and `parse-<ctx>-rehearsal`, `loginRole`), the `dbt-job` of each seed build and the containers with a login of each empty run of the project the fix changes, and the validation of each other node the fix changed (`changed_by_fix`).
 - Every other validation of a fix's release check names `warehouse` of its node's project, as in any release check: a node below the fix's change, a context rebuild of the rejected release's change and a table copied from production.
-- Every other seed build of a fix's release check (a seed the rejected release changed, or a seed production lacks, of any project) names `warehouse` of its seed's project, lays no overlay and reads no candidate parse cache, which the fix's compile wrote from the fix's code.
+- Every other seed build of a fix's release check (a seed of another project, which production lacks) names `warehouse` of its seed's project, lays no overlay and reads no candidate parse cache, which the fix's compile wrote from the fix's code.
 - The schema Jobs (the release's or the dropped schema's project, `CandidateSchemaOwner` for a drop), the dependents check and the dependents drop (the seed's project) name `warehouse`: they run continuo's own runner, never the fix's code.
 - A table check's Job names the project whose tables it asks about (`tableCheckParamsOf`: the row's `project_name` is both the project of the Job and the project whose roles its container runs with) and that project's `warehouse`, never the releasing project's login and never `warehouse_verify`, in a fix's release check too: a login sees only the tables it may use, and the Job runs continuo's own runner.
 - A `python-csv` node's validation names `csv_source` beside its login role, to read its CSV source's header.

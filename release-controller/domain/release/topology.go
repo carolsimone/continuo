@@ -90,7 +90,7 @@ var oneTableMaterializations = map[string]bool{
 // own dbt can build it in a release check. An ephemeral model makes no table,
 // an external one (DuckDB) also writes its rows to a file, a table_function
 // (DuckDB) is no table, and continuo cannot tell what a materialization a team
-// wrote does.
+// wrote under a name of its own does.
 func (n Node) DbtBuildsOneTable() bool { return oneTableMaterializations[n.Materialized] }
 
 // WithoutTests returns a copy of the topology without dbt-test nodes. A test

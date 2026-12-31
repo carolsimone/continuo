@@ -89,8 +89,8 @@ type DeployTask struct {
 
 func (DeployTask) isCommand() {}
 
-// ValidationDeployTask is the command to deploy one validation node's dbt
-// --empty job. Parallel to DeployTask: production fields stay on DeployTask;
+// ValidationDeployTask is the command to deploy one validation node's Job.
+// Parallel to DeployTask: production fields stay on DeployTask;
 // validation-only fields (ReleaseID, NodeID, CandidateSchema, UpstreamNodeIDs)
 // live here. The dispatcher branches on which command sits behind the
 // deployments row's mode column.

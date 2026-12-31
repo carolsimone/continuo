@@ -155,56 +155,64 @@ func TestRun_AnEmptyRunTurnsHooksAndGrantsOff(t *testing.T) {
 	assert.Contains(t, macros, "{% macro apply_grants(relation, grant_config, should_revoke=True) %}{% endmacro %}")
 }
 
-// dbt asks one macro for the database of each node, the package's own for a node
-// of a package that has one, else the project's: that one puts the node in the
-// profile's database, and answers as before for every other node.
+// dbt asks one macro for the database of each node: the project's, or its own,
+// which asks a version of it. The one continuo adds puts the node in the
+// profile's database and asks the macro it takes the place of for every other
+// node. dbt parses the whole project again when a generate_database_name joins
+// it, so a project with none gets the default version alone.
 func TestRun_AnEmptyRunPutsItsNodeInTheProfilesDatabase(t *testing.T) {
 	const (
 		own     = "{%- macro generate_database_name(name=none, node=none) -%}{{ 'lake' }}{%- endmacro -%}\n{# generate_database_name #}"
 		renamed = "{%- macro continuo_own_generate_database_name(name=none, node=none) -%}{{ 'lake' }}{%- endmacro -%}\n{# generate_database_name #}"
-		dbts    = `adapter.dispatch("generate_database_name", "dbt")`
-		theirs  = "continuo_own_generate_database_name"
+		version = "{% macro trino__generate_database_name(name, node) %}lake{% endmacro %}"
+		noMacro = "{% raw %}{% macro generate_database_name(name, node) %}{% endraw %}"
 	)
-	added := func(others string) string {
-		return `{% macro generate_database_name(custom_database_name=none, node=none) %}{% if node and node.unique_id == "model.audit.a" %}` +
+	added := func(name, others string) string {
+		return `{% macro ` + name + `(custom_database_name=none, node=none) %}{% if node and node.unique_id == "model.audit.a" %}` +
 			`{{ return(target.database) }}{% endif %}{{ return(` + others + `(custom_database_name, node)) }}{% endmacro %}`
 	}
-	// The package's first macro path holds no file, so dbt has not made it.
-	const inProject, inPackage, addedInPackage = "macros/", "dbt_packages/audit/names/", "dbt_packages/audit/macros/"
+	var (
+		dbts   = added("default__generate_database_name", "dbt.default__generate_database_name")
+		theirs = added("generate_database_name", "continuo_own_generate_database_name")
+		asks   = added("generate_database_name", `adapter.dispatch("generate_database_name", "dbt")`)
+	)
 	for name, tc := range map[string]struct {
-		own   []string
-		where string
-		asks  string
+		inProject, inPackage       string
+		addedToProject, addedToPkg string
 	}{
-		"with dbt's own macro":                {nil, inProject, dbts},
-		"with one of the project":             {[]string{inProject}, inProject, theirs},
-		"with one of the package":             {[]string{inPackage}, addedInPackage, theirs},
-		"with one of the project and package": {[]string{inProject, inPackage}, addedInPackage, theirs},
+		"with dbt's own macro":                {"", "", dbts, ""},
+		"with one in a raw block":             {noMacro, "", dbts, ""},
+		"with a version for the adapter":      {version, "", asks, ""},
+		"with one of the project":             {own, "", theirs, ""},
+		"with one of the package":             {"", own, dbts, theirs},
+		"with one of the project and package": {own, own, theirs, theirs},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBox(t)
+			// The package's first macro path holds no file, so nothing has made it.
+			const ofProject, ofPackage = "macros/names.sql", "dbt_packages/audit/names/names.sql"
 			writeFiles(t, b.project, map[string]string{
 				"dbt_packages/audit/dbt_project.yml": "name: audit\nmacro-paths: [macros, names]\n",
 				"dbt_packages/audit/models/a.sql":    "select 1 as id",
+				ofProject:                            tc.inProject,
+				ofPackage:                            tc.inPackage,
 			})
-			for _, folder := range tc.own {
-				writeFiles(t, b.project, map[string]string{folder + "names.sql": own})
-			}
 
 			code, msg, out := b.emptyRun(t, "model.audit.a", "models/a.sql")
 
 			require.Equal(t, 0, code, out+msg)
-			assert.Contains(t, b.inCopy(t, tc.where+"continuo_empty_run.sql"), added(tc.asks))
-			for _, folder := range tc.own {
-				want := own
-				if folder == inPackage || tc.where == inProject {
-					want = renamed
-				}
-				assert.Equal(t, want, b.inCopy(t, folder+"names.sql"))
-				assert.Equal(t, own, readFile(t, filepath.Join(b.project, folder+"names.sql")), "the image's own file is left untouched")
+			inProject := b.inCopy(t, "macros/continuo_empty_run.sql")
+			assert.Contains(t, inProject, tc.addedToProject)
+			assert.Equal(t, 1, strings.Count(inProject, "generate_database_name(custom_database_name=none"))
+			added := filepath.Join(b.copyOf(), "dbt_packages/audit/macros/continuo_empty_run.sql")
+			if tc.addedToPkg == "" {
+				assert.NoFileExists(t, added)
+			} else {
+				assert.Equal(t, tc.addedToPkg+"\n", readFile(t, added))
 			}
-			if tc.where == addedInPackage {
-				assert.NotContains(t, b.inCopy(t, "macros/continuo_empty_run.sql"), "generate_database_name")
+			for file, text := range map[string]string{ofProject: tc.inProject, ofPackage: tc.inPackage} {
+				assert.Equal(t, strings.Replace(text, own, renamed, 1), b.inCopy(t, file))
+				assert.Equal(t, text, readFile(t, filepath.Join(b.project, file)), "the image's own file is left untouched")
 			}
 		})
 	}

@@ -1122,7 +1122,7 @@ func TestHandleParseOK_RejectsUnbuildableCrossProjectUpstream(t *testing.T) {
 // covers the WHOLE validation build set, not just the changed seeds. A
 // non-changed downstream node dragged into the closure, whose own upstream is
 // absent from the candidate topology, must reject the release early rather than
-// fail its dbt --empty job at runtime on a missing relation.
+// fail its validation Job on a missing relation.
 func TestHandleParseOK_RejectsUnbuildableUpstreamOnDownstreamNode(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"svc-a": "sha-a"})
 

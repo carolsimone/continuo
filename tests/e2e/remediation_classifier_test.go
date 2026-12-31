@@ -26,7 +26,7 @@ const ftableEUniqueID = "e2e_schema.ftable_e"
 // classifier end-to-end through the realistic emit path:
 //
 //	POST /releases (service-2, ftable_e as changed node)
-//	→ validation.requested:v1 → execution-controller runs a real dbt --empty job
+//	→ validation.requested:v1 → execution-controller has the project's dbt build each node with no row
 //	→ ftable_e fails (references public.wrong_name which does not exist)
 //	→ validation.result:v1 terminal (kind=complete, release rejected)
 //	→ release.rejected:v1 → remediation classifier classifies the node

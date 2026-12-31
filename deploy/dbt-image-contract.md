@@ -316,6 +316,9 @@ What this asks of your project:
   before anything is created there. A snapshot's own `target_schema` is replaced for
   the check. When your project has a `create_schema` macro of its own, dbt can create
   that other schema, empty, before the check stops.
+- Your `dbt_project.yml` must set no `target_schema` or `target_database` for a snapshot
+  of a package. dbt puts your settings over the package's, and over the ones of the
+  check, so the check stops before it builds that snapshot.
 - Write `macro-paths` and `packages-install-path` in `dbt_project.yml` as plain
   paths, not as Jinja, and keep both folders inside your image's working folder.
 - What your project has dbt do besides, while it creates a table, it does in the check
@@ -325,7 +328,8 @@ What this asks of your project:
 - Your `run` and `snapshot` commands must run dbt on the project in the folder they
   start in, or on a relative `--project-dir` inside it. continuo refuses an absolute
   one before it starts the command, and a command of your own that runs dbt on another
-  copy of the project fails the check.
+  copy of the project fails the check. continuo sees that with dbt 1.7 or later; with an
+  older one the node is built from your own code, in the candidate schema.
 - A changed model must be written in SQL. A dbt model written in Python cannot be
   checked, and its release is rejected.
 
@@ -334,7 +338,8 @@ for example the one of an enforced contract that does not match the SQL.
 
 The check builds one node at a time. When your command selects more nodes than the
 one it names, the others are stopped before they create anything, and the check
-does not count them.
+does not count them. A materialization of dbt's that you replaced must call dbt's
+`run_hooks` for that, as dbt's own do.
 
 ## The `generate_schema_name` macro required for validation/releases
 

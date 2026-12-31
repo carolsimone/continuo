@@ -53,7 +53,7 @@ const probeUniqueID = "e2e_schema.rel_probe"
 //
 //	POST /releases → release.requested:v1 → topology-controller candidate parse
 //	→ topology artifact in S3 + release.parsed:v1 → release-controller derives the changed-node
-//	set → validation.requested:v1 → execution-controller runs a real dbt --empty job →
+//	set → validation.requested:v1 → execution-controller has the project's dbt build each node with no row →
 //	validation.result:v1 terminal (kind=complete) → release-controller promotes
 //	→ release.promoted:v1 → catalog loads the artifact and swaps the Neo4j topology.
 //

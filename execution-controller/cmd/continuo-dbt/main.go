@@ -66,7 +66,9 @@
 //	              when the project, or the node's package, defines either macro
 //	              itself. dbt stops before it builds the node when the project
 //	              puts it in another schema, and before it builds any other
-//	              node COMMAND selects. Where COMMAND selects the node by its
+//	              node COMMAND selects whose materialization calls run_hooks,
+//	              as dbt's own do. A generate_database_name macro puts the node
+//	              in the database of the project's profile. Where COMMAND selects the node by its
 //	              name alone, the selection also names its file, since dbt
 //	              selects by a name each node of a folder of that name too.
 //	command       runs COMMAND in the copy, with PWD naming the copy, or,
@@ -81,7 +83,8 @@
 //	              load macro requires its mark on every seed dbt loaded.
 //	              --empty-run ends as the node's own result says: it succeeds
 //	              when dbt built the node, whatever became of another one, and
-//	              refuses when dbt succeeded and ran no node named UNIQUE_ID.
+//	              refuses when dbt succeeded and ran no node named UNIQUE_ID,
+//	              or ran other SQL than FILE's for it.
 //	              When it refuses, or dbt says why the node failed, it prints
 //	              that message as a result block (pkg/validationresult), which
 //	              execution-controller reports as the node's failure.

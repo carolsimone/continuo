@@ -42,7 +42,7 @@ func copyTree(src, dst string) error {
 			return err
 		}
 	}
-	if err := os.Chmod(dst, permissions(info.Mode())); err != nil {
+	if err := os.Chmod(dst, permissions(info.Mode())); err != nil { //nolint:gosec // G703: a folder of the copy
 		return err
 	}
 	return os.Chtimes(dst, info.ModTime(), info.ModTime())
