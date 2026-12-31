@@ -1,6 +1,8 @@
 package repositorytest
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"slices"
 	"testing"
@@ -79,7 +81,9 @@ func (f *FakeTimedRuns) ListTimedRuns(_ context.Context, tenantID, scheduleName 
 		}
 		ends = append(ends, end)
 	}
-	slices.SortFunc(ends, func(a, b projection.TimedRun) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	slices.SortFunc(ends, func(a, b projection.TimedRun) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), bytes.Compare(a.RunID[:], b.RunID[:]))
+	})
 	return ends[:min(limit, len(ends))], nil
 }
 

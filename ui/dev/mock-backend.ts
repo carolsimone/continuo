@@ -321,6 +321,8 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
         const latest = new Map(time.flatMap(ownTasks).filter(hasSucceededAttempt).map((t) => [t.node_id, t]));
         for (const [nodeId, task] of latest) tasksByNode.set(nodeId, [...(tasksByNode.get(nodeId) ?? []), task]);
       }
+      // A mock run does not say when its last task ended, so the length of the run stands for
+      // the length of the schedule.
       const lengthOf = (r: MockRun) => r.completed_at!.getTime() - r.created_at.getTime();
       callback(null, {
         runs: last.map((time) => ({

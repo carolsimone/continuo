@@ -23,7 +23,7 @@ function chartedRun({ task_id: id, created_at: createdAt, kind, task_status: sta
   const runtime = runtimeName(node_type);
   const newest = latestAttempt(attempts);
   const split = splitTime(attempts);
-  const run = { id, createdAt, kind: [kindLabel(kind)], status, runtime, split };
+  const run = { id, createdAt, kinds: [kindLabel(kind)], status, runtime, split };
   if (!split || !newest) {
     const why = status === 'succeeded' ? 'inherited from an earlier run'
       : isTerminalStatus(status as RunStatus) ? 'never started' : 'not started yet';

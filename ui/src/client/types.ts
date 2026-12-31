@@ -324,7 +324,8 @@ export interface RunSystemTime {
   unknown: boolean;
 }
 
-// The time of every attempt of every node of a run, added up and split by system.
+// The time of every attempt of the schedule's nodes in the runs of a TimedRun, added up and
+// split by system.
 export interface RunNodeTime {
   whole_milliseconds: number;
   continuo: RunSystemTime;
@@ -344,7 +345,8 @@ export interface RunNodeTime {
 // succeeded, with the earlier runs it continues.
 export interface TimedRun extends RunSummary {
   kind: string;
-  // The failed runs that this one, a rerun or a rebase, continues, the oldest first.
+  // The failed or cancelled runs that this one, a rerun or a rebase, continues, the oldest
+  // first.
   earlier_runs?: (RunSummary & { kind: string })[];
   // How long the schedule took in all these runs, without the time between them; null or
   // absent when the server does not say.

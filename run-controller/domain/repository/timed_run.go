@@ -15,9 +15,10 @@ type TimedRunReader interface {
 	//
 	// A task counts for the schedule when its node belongs to the schedule in the
 	// release of the run, or when its node is a dbt seed, which the nodes of the
-	// schedule read. Every other task builds a view outside the schedule again, and is
-	// left out. When the release of the run is not stored, nothing says which schedule
-	// a node belongs to, and every task counts.
+	// schedule read. Every other task builds a node outside the schedule, such as a view
+	// below a table the run created again, and is left out. When the release of the run
+	// is not stored, nothing says which schedule a node belongs to, and every task
+	// counts.
 	//
 	// The schedule got to its end in a completed run when every task that counts for it
 	// succeeded, one the run inherited included, and there is at least one. So the run

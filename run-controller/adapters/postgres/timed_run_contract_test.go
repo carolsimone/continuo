@@ -37,7 +37,7 @@ func (p plantedTimedRuns) PlantRun(t *testing.T, tenantID string, r repositoryte
 	}
 	exec(`INSERT INTO runs (tenant_id, run_id, schedule_name, kind, status, operation, release_id, failure_reason, source_run_id, created_at, completed_at)
 	      VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, $10, $11)`,
-		tenantID, r.RunID, r.ScheduleName, r.Kind, r.Status, string(r.Operation), r.ReleaseID, string(r.FailureReason),
+		tenantID, r.RunID, r.ScheduleName, r.Kind, r.Status, cmp.Or(string(r.Operation), "run"), r.ReleaseID, string(r.FailureReason),
 		uuid.NullUUID{UUID: r.SourceRunID, Valid: r.SourceRunID != uuid.Nil}, r.CreatedAt, r.CompletedAt)
 	for _, task := range r.Tasks {
 		taskID, key := uuid.New(), topology.KeyOf(task.SchemaName, task.TableName)

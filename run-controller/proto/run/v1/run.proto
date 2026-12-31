@@ -413,13 +413,13 @@ service RunService {
       returns (ListScheduleTopologiesResponse);
 
   // GetSchedulePerformance tells how long a schedule takes when it runs to its end:
-  // the node time and the length of each of the last times it did, split by system,
-  // and the medians of each node over them.
+  // the length of each of the last times it did, its node time split by system, and
+  // the medians of each node over them.
   //
   // Only the tasks that count for the schedule are told of: those of its own nodes,
-  // and of the dbt seeds, which its nodes read. A run also builds views again that
-  // are not in the schedule, below a table it creates again, and their tasks count
-  // nowhere here. Every task of a run whose release is not stored counts, as nothing
+  // and of the dbt seeds, which its nodes read. A run also builds nodes that are not
+  // in the schedule, such as the views below a table it creates again, and their tasks
+  // count nowhere here. Every task of a run whose release is not stored counts, as nothing
   // says which schedule its node belongs to.
   //
   // The schedule got to its end in a completed run when every task that counts

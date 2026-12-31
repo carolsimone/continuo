@@ -102,6 +102,20 @@ describe('ScheduleRunChart', () => {
     expect(places().map(place => place.querySelector('.run-chart__when')!.textContent)).toEqual([dayOf(22), dayOf(25)]);
   });
 
+  it('orders the bars by the date under them, also when a rerun finished an old run after a newer one', () => {
+    const { container } = render(<ScheduleRunChart runs={[
+      timedRun(27, 60_000, { kind: 'rerun', earlier_runs: [timedRun(24, 60_000, { status: 'failed' })] }),
+      timedRun(26, 60_000),
+      timedRun(25, 60_000),
+    ]} />);
+    const dates = places().map(place => {
+      fireEvent.pointerEnter(place);
+      return words(container)!.split(' · ')[0];
+    });
+
+    expect(dates).toEqual([24, 25, 26].map(atText));
+  });
+
   it('counts the reruns and the rebases of a bar apart', () => {
     const { container } = render(<ScheduleRunChart runs={[timedRun(26, 60_000, {
       kind: 'rerun', length_milliseconds: 90_000,

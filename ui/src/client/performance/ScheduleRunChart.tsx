@@ -6,10 +6,12 @@ import type { RunNodeTime, TimedRun } from '../types';
 // ScheduleRunChart draws where the time of a schedule went: a bar for each time it got to its
 // end, with the node time split by system, and a line at how long that took. A bar can hold more
 // than one run: it has the date and the kind of the first, and how many reruns and rebases came
-// after it. runs is not empty and has the newest first. The keyboard reaches each bar, as its
-// numbers stand nowhere else on the page.
+// after it. The bars stand in the order of these dates, which is not the order the server sends
+// when a rerun finished an old run after a newer one. runs is not empty. The keyboard reaches each
+// bar, as its numbers stand nowhere else on the page.
 export default function ScheduleRunChart({ runs }: { runs: TimedRun[] }) {
-  return <RunBars runs={runs.map(chartedRun)} label="Node time and length of each run, the oldest first" focusable tall />;
+  const newestFirst = runs.map(chartedRun).sort((a, b) => timeOf(b.createdAt) - timeOf(a.createdAt));
+  return <RunBars runs={newestFirst} label="Node time and length of each run, the oldest first" focusable tall />;
 }
 
 function chartedRun(run: TimedRun): ChartRun {
@@ -19,7 +21,7 @@ function chartedRun(run: TimedRun): ChartRun {
   return {
     id, split,
     createdAt: first.created_at,
-    kind: [kindLabel(first.kind), ...countsOf(later, 'rerun'), ...countsOf(later, 'rebase')],
+    kinds: [kindLabel(first.kind), ...countsOf(later, 'rerun'), ...countsOf(later, 'rebase')],
     // The runtimes of the nodes of a run are one system.
     runtime: 'runtime',
     took: [split ? `node time ${wholeTimeText(split, false)}` : 'no node started'],
@@ -27,6 +29,10 @@ function chartedRun(run: TimedRun): ChartRun {
     // A server that sends no length sends no earlier runs either.
     length: length_milliseconds ?? (created_at && completed_at ? Date.parse(completed_at) - Date.parse(created_at) : null),
   };
+}
+
+function timeOf(moment: string | null): number {
+  return moment ? Date.parse(moment) : 0;
 }
 
 // countsOf says how many of runs are of the given kind, such as "2 reruns", and nothing when

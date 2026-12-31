@@ -901,7 +901,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
     A `Show` select chooses the last 7, 14 or 30 runs; 14 is the default, and another choice is kept in the page's address (`runs=30`).
     The times are read when the tab opens, on another choice, and when a run the page holds starts or ends while the tab is open; they stay on screen while a newer read is under way or fails, and the page keeps them while another tab is open.
     After another choice, a line beside the select says which choice the times on screen are of (`Still shown: last 14 runs.`) until the read of the new one lands.
-    The card `Node time per run` draws one bar for each time the schedule got to its end (`ScheduleRunChart`), the oldest at the left: the node time split by system, and a dark line at the length on the same scale.
+    The card `Node time per run` draws one bar for each time the schedule got to its end (`ScheduleRunChart`), the one whose first run is the oldest at the left: the node time split by system, and a dark line at the length on the same scale.
     A bar has no status dot, since the schedule got to its end in each.
     A failed run and the reruns and rebases that finished it are one bar, with their node times and their lengths added up; a failed run that nobody finished has none, and stays under Past runs.
     The length is `length_milliseconds`, or the time from the run's start to its end when the answer has none.

@@ -221,6 +221,11 @@ Behind a pooler they hold for the pooler's own connection to Postgres, so the po
 The limit is a constant and not a setting: it stays below the 15 seconds between two renewals of the workers' leases (`workerprotocol.HeartbeatInterval`), so a renewal that fails on a dead connection ends before the next one is due, and a lower limit would fail statements during a short pause of the network.
 It does not help when Postgres itself hangs while its machine still answers: a statement then waits until Postgres goes on.
 
+**No compiled statements.**
+On each connection of the pool `pkg/db` also sets `jit = off`, with the limits above and in the same message, so Postgres never compiles a statement before it runs it (just-in-time compilation).
+Postgres does so by default when it expects a statement to cost much, which pays off for one that computes for seconds.
+The components look few rows up by their keys, and Postgres can expect far too high a cost of such a statement: it then compiles for longer than the statement runs.
+
 **Connection budget.**
 Each limit is a cap per pod, and the sum of the caps is the worst case: with the defaults and one replica of each component, 117 pooled connections plus the nine `LISTEN` connections described below, 126 in all.
 Consumers handle one message at a time, so steady-state use is far lower.

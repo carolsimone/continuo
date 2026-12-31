@@ -845,7 +845,7 @@ Error contract: an empty or non-matching filter set yields an empty `nodes` list
   It is of the last times the schedule got to its end, the newest first.
   `runs` is of how many: 0 or less means 14 (`DefaultPerformanceRuns`), and more than 30 means 30 (`MaxPerformanceRuns`).
   - A task counts for the schedule when its node's `schedule_name` in the run's release is the schedule of the run, or when its node is a dbt seed, which the schedule's nodes read.
-    Every other task builds a view outside the schedule again ("Seed reloads" and "Views below a Python node that replaces its table" below), and is in no number of the answer.
+    Every other task builds a node outside the schedule, such as a view below a table the run created again ("Seed reloads" and "Views below a Python node that replaces its table" below), and is in no number of the answer.
     When the run's release is not stored, nothing says which schedule a node belongs to, and every task of the run counts.
     The rule reads the node's schedule and not `tasks.rebuild_seed_key`, because a task that a rerun inherits does not keep that key.
   - The schedule got to its end in a completed run of operation `run` in which at least one task counts and every task that counts is `succeeded`, one the run inherited included.
@@ -855,23 +855,23 @@ Error contract: an empty or non-matching filter set yields an empty `nodes` list
     A rerun and a rebase continue the run `runs.source_run_id` names, so the read goes back from run to run until one came from none, or from one that is not stored.
     A failed or cancelled run and the reruns and rebases that finished it are therefore one entry, and one that nobody finished is in none.
     Of two reruns of one run, only the one in which the schedule got to its end is in the entry.
-    A rerun or a rebase that continues a run in which the schedule had already got to its end, straight or through others, has no entry: it only builds views outside the schedule again.
+    A rerun or a rebase that continues a run in which the schedule had already got to its end, straight or through others, has no entry.
   - `node_time` (`NodeTime`) is the time of every attempt of every task that counts, over `run` and `earlier_runs`, added up (`whole_milliseconds`) and split by system, each stage counted for the system it is named after (`stages.Split`).
     The time of a `runtime` stage, which nobody split between the runtime and the warehouse, stands apart in `no_breakdown_milliseconds`, and the time that went to stages of unknown length in `unknown_milliseconds`.
     A system (`SystemTime`) with no stage of known length has no `milliseconds`, and `unknown` says that a stage of its has no known length; an unknown `runtime` stage makes both the runtime and the warehouse unknown.
     `whole_incomplete` says that the whole leaves out a time nobody recorded: a `continuo_lease_wait` or the end of an attempt.
     `node_time` is unset when no attempt that counts was dispatched.
   - `length_milliseconds` is how long the schedule took: of each run of the entry, the time from its creation to the end of its last attempt that counts, added up.
-    The time between two runs is not in it, and neither is a view outside the schedule that is built last.
+    The time between two runs is not in it, and neither is a node outside the schedule that is built last.
     The time a node of the schedule waits for such a view is in it.
   - `nodes` holds each node that has a task that counts in one of these runs (`NodeSystemMedians`), the one with the longest median whole time first, the ones with none last, and then by name.
     Its medians are of the entries in which an attempt of it succeeded (`runs` says in how many), each with the times of the newest attempt that did: the whole time, each system, and the runtime and the warehouse together where nobody told the split.
     So a node that failed in the first run of an entry and succeeded in the rerun has one time in it, the one that succeeded.
     A time the attempt does not have, a system with a stage of unknown length included, takes no place in its median, and each median says how many entries it is of, as in `ListNodeTasks`.
     `node_type` is the node's type in the newest of the runs it has a task in, empty when that run's release is not stored.
-  - One SQL statement reads the runs, their tasks and every attempt of theirs (`postgres.TimedRunReadRepository`), so the medians are of the runs returned.
-    It looks at the completed runs of the schedule from the newest one back until it has as many entries as asked for, so a failed run in between costs the look at its tasks and takes no place.
-    It reads the tasks run by run through `LATERAL` joins, and `run-controller` adds the times up on each read and stores none.
+  - Two SQL statements read the entries (`postgres.TimedRunReadRepository`): the first their runs, and the second the tasks that count of these runs, with every attempt of theirs, so the medians are of the runs returned.
+    The first looks at the completed runs of the schedule from the newest one back until it has as many entries as asked for, so a failed run in between costs the look at its tasks and takes no place.
+    Both take the tasks run by run through `LATERAL` joins, and `run-controller` adds the times up on each read and stores none.
   - A schedule that never got to its end returns no run and no node, and an empty `schedule_name` is `INVALID_ARGUMENT`.
   - The ui adds up the attempts of the run page itself (`splitTime`): `run-controller/domain/stages/testdata/time_split.json` holds cases of attempts and their split, and a test of each side reads them, so the two add up the same way.
 

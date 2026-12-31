@@ -11,8 +11,8 @@ const FEWEST_PLACES = 5;
 export interface ChartRun {
   id: string;
   createdAt: string | null;
-  // What kind of run it is, in words, such as "Cron run" and "2 reruns".
-  kind: string[];
+  // What kinds of run the bar is of, in words, such as "Cron run" and "2 reruns".
+  kinds: string[];
   // The status of the dot under the bar. A run with none has no dot.
   status?: string;
   // What stands after these, such as how long the run took in words.
@@ -53,7 +53,7 @@ export default function RunBars({ runs, label, median, focusable = false, tall =
     <div className={className}>
       <div className="run-chart__shown">
         <span className="run-chart__run">
-          <b>{formatDate(shown.createdAt)}</b>{` · ${[...shown.kind, ...(shown.status ? [shown.status] : []), ...shown.took].join(' · ')}`}
+          <b>{formatDate(shown.createdAt)}</b>{` · ${[...shown.kinds, ...(shown.status ? [shown.status] : []), ...shown.took].join(' · ')}`}
           {shown.length != null && (
             <>{' · '}<span className="run-chart__length-key" aria-hidden="true" />{lengthText(shown.length)}</>
           )}
@@ -74,8 +74,8 @@ export default function RunBars({ runs, label, median, focusable = false, tall =
           // A finger leaves a bar as soon as it is lifted, so what it pointed at stays.
           onPointerLeave={e => e.pointerType !== 'touch' && setPointed(null)}
         >
-          {oldestFirst.map(({ id, createdAt, kind, status, took, split, parts, length }, i) => {
-            const inWords = `${formatDate(createdAt)}: ${[...(status ? [status] : kind), ...took, ...(length != null ? [lengthText(length)] : [])].join(', ')}`;
+          {oldestFirst.map(({ id, createdAt, kinds, status, took, split, parts, length }, i) => {
+            const inWords = `${formatDate(createdAt)}: ${[...(status ? [status] : kinds), ...took, ...(length != null ? [lengthText(length)] : [])].join(', ')}`;
             return (
               <li
                 key={id}

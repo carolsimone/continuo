@@ -12,8 +12,8 @@ import (
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 )
 
-// GetSchedulePerformance returns the node time and the length of each of the last times a
-// schedule got to its end, split by system, and the medians of each node over them.
+// GetSchedulePerformance returns the length of each of the last times a schedule got to its
+// end, its node time split by system, and the medians of each node over them.
 func (s *Server) GetSchedulePerformance(ctx context.Context, req *runv1.GetSchedulePerformanceRequest) (*runv1.GetSchedulePerformanceResponse, error) {
 	tenantID, err := requestTenant(ctx)
 	if err != nil {

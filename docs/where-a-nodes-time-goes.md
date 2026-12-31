@@ -59,7 +59,7 @@ before. The date of a row opens that run on its run page. Beside each number of 
 attempt stands the node's median: see [is this a usual time?](#is-this-a-usual-time)
 
 A run can build a view again that is not in its schedule, because it created the
-table below the view again. Such a row says so under the name of the schedule, for
+table the view reads again. Such a row says so under the name of the schedule, for
 example `rebuild: dropped by the run of analytics.demo_orders_csv`.
 
 **The Performance tab.** Open a schedule and click **Performance**: it shows how long
