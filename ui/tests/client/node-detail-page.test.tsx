@@ -204,6 +204,23 @@ describe('NodeDetailPage', () => {
     expect(await screen.findByText(/50% succeeded/i)).toBeInTheDocument();
   });
 
+  it('says under the schedule of a row why the run built the node, and nothing in a row with no reason', async () => {
+    const reason = 'rebuild: dropped by the run of analytics.demo_orders_csv';
+    mockFetch.mockImplementation(() => jsonResp({
+      tasks: [
+        mkRun({ run_id: 'r1', task_id: 't1', schedule_name: 'daily', plan_reason: reason }),
+        mkRun({ run_id: 'r2', task_id: 't2', schedule_name: 'hourly', plan_reason: null }),
+        mkRun({ run_id: 'r3', task_id: 't3', schedule_name: 'weekly' }),
+      ],
+    }));
+    renderPage();
+    const cellOf = (schedule: string) => screen.getByText(schedule).closest('td')!;
+    expect(await screen.findByText(reason)).toHaveClass('task-reason');
+    expect(cellOf('daily')).toHaveTextContent(`daily${reason}`);
+    expect(cellOf('hourly').querySelector('.task-reason')).toBeNull();
+    expect(cellOf('weekly').querySelector('.task-reason')).toBeNull();
+  });
+
   it('"Run on an older release" opens the picker dialog', async () => {
     mockFetch.mockImplementation(() => jsonResp({
       tasks: [mkRun({ run_id: 'pick-me' })],

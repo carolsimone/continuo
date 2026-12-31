@@ -304,11 +304,12 @@ describe('the mock of the ui API', () => {
     expect(medians.memory_peak_bytes.value).toBeGreaterThan(0);
   });
 
-  it('serves the performance of a schedule: its last completed runs with their node time, and its nodes, the slowest first', async () => {
+  it('serves the performance of a schedule: the last times it got to its end with their node time, and its nodes, the slowest first', async () => {
     const { runs, nodes } = (await request(app).get('/api/schedules/daily/performance')).body;
-    expect(runs).toHaveLength(12);
-    expect(new Set(runs.map((r: any) => r.status))).toEqual(new Set(['succeeded', 'failed', 'cancelled']));
-    expect(new Set(runs.map((r: any) => Date.parse(r.completed_at) - Date.parse(r.created_at))).size).toBeGreaterThan(5);
+    // Of its 12 past runs nobody finished the failed one and the cancelled one.
+    expect(runs).toHaveLength(10);
+    expect(new Set(runs.map((r: any) => [r.kind, r.status, r.earlier_runs.length].join()))).toEqual(new Set(['cron,succeeded,0']));
+    expect(new Set(runs.map((r: any) => r.length_milliseconds)).size).toBeGreaterThan(5);
     for (const { node_time: time } of runs) {
       const known = [time.continuo, time.kubernetes, time.runtime, time.warehouse].map((s: any) => s.milliseconds ?? 0);
       expect(known.reduce((a: number, b: number) => a + b, 0) + (time.no_breakdown_milliseconds ?? 0) + time.unknown_milliseconds)
@@ -319,16 +320,39 @@ describe('the mock of the ui API', () => {
     expect(medians).toEqual([...medians].sort((a, b) => b - a));
     expect(nodes.some((n: any) => n.no_breakdown_milliseconds)).toBe(true);
     // Of the oldest run nobody told the first stages, so it has no whole time.
-    expect(nodes[0].whole_milliseconds.runs).toBeLessThan(nodes[0].runs);
+    expect(runs.map((r: any) => r.node_time.whole_incomplete)).toEqual([...Array(9).fill(false), true]);
+    expect([nodes[0].whole_milliseconds.runs, nodes[0].runs]).toEqual([9, 10]);
 
-    const billing = (await request(app).get('/api/schedules/billing/performance?runs=30')).body;
-    expect(billing.runs).toHaveLength(30);
+    // The live run of hourly has not ended, and nobody finished its failed one.
     const hourly = (await request(app).get('/api/schedules/hourly/performance')).body;
-    // The live run is not one of them, and of the oldest nobody told the first stages.
-    expect(hourly.runs.map((r: any) => r.status)).toEqual(['succeeded', 'succeeded', 'failed']);
-    expect(hourly.runs[2].node_time.whole_incomplete).toBe(true);
+    expect(hourly.runs.map((r: any) => r.status)).toEqual(['succeeded', 'succeeded']);
 
     expect((await request(app).get('/api/schedules/ad-hoc/performance')).body).toEqual({ runs: [], nodes: [] });
+  });
+
+  it('serves a failed run and the reruns and rebases that finished it as one, without the view outside the schedule they build again', async () => {
+    const { runs, nodes } = (await request(app).get('/api/schedules/billing/performance?runs=30')).body;
+    expect(runs).toHaveLength(30);
+    const finishedLater = runs.filter((r: any) => r.earlier_runs.length > 0);
+    expect(finishedLater.map((r: any) => [...r.earlier_runs, r].map((one: any) => `${one.kind} ${one.status}`))).toEqual([
+      ['cron failed', 'rerun succeeded'],
+      ['cron failed', 'rerun failed', 'rebase succeeded'],
+    ]);
+    const lengthOf = (r: any) => Date.parse(r.completed_at) - Date.parse(r.created_at);
+    for (const r of finishedLater) {
+      expect(r.length_milliseconds).toBe([...r.earlier_runs, r].reduce((sum: number, one: any) => sum + lengthOf(one), 0));
+    }
+    expect(nodes.map((n: any) => n.table_name).sort()).toEqual(['invoices', 'mrr_daily', 'seed_plans', 'subscriptions']);
+    // A node has one time in each, though it ran in one of the runs only or in all of them.
+    expect(new Set(nodes.map((n: any) => n.runs))).toEqual(new Set([30]));
+
+    const graph = (await request(app).get(`/api/runs/${runs[0].run_id}/graph`)).body;
+    const reason = 'rebuild: dropped by the load of analytics.seed_plans';
+    expect(graph.nodes.filter((n: any) => n.plan_reason).map((n: any) => [n.node_id, n.schedule_name, n.plan_reason]))
+      .toEqual([['exports.analytics.partner_export', 'ad-hoc', reason]]);
+    const history = (await request(app).get('/api/nodes/exports/analytics/partner_export/runs')).body.tasks;
+    expect(new Set(history.map((t: any) => `${t.schedule_name}: ${t.plan_reason}`))).toEqual(new Set([`billing: ${reason}`]));
+    expect(new Set(history.map((t: any) => t.kind))).toEqual(new Set(['cron', 'rerun', 'rebase']));
   });
 
   it('serves the tag of an image, and of one Python node the whole reference its author gave', async () => {

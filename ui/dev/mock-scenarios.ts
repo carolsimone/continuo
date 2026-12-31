@@ -64,13 +64,21 @@ export interface MockTask {
   task_id: string;
   node_id: string;
   node_type: NodeType;
+  // The schedule of the node, which is not the run's for a view the run builds again.
+  schedule_name: string;
   status: TaskStatus;
+  // Why the run builds the node, '' when it says nothing about it.
+  plan_reason: string;
+  // None for a node that never started, and for one a rerun or a rebase took over.
   attempts: MockAttempt[];
 }
 
 export interface MockRun {
   run_id: string;
   schedule_name: string;
+  kind: 'cron' | 'rerun' | 'rebase';
+  // The run a rerun or a rebase continues.
+  source: MockRun | null;
   status: RunStatus;
   created_at: Date;
   completed_at: Date | null;
@@ -150,7 +158,9 @@ export interface MockState {
 }
 
 // The plan of one run: its status, how long ago it started and how long it
-// took (null while it runs). buildRun gives each task its status from it:
+// took (null while it runs). One with a kind continues the run before it: the nodes that
+// succeeded there succeeded here too, with no attempt. buildRun gives each other task its
+// status from the plan:
 // - succeeded: every task succeeded.
 // - failed: the node halfway through the order failed, every node downstream
 //   of it was skipped, and the rest succeeded.
@@ -167,6 +177,7 @@ interface RunPlan {
   status: 'succeeded' | 'failed' | 'cancelled' | 'running';
   ageMs: number;
   durationMs: number | null;
+  kind?: 'rerun' | 'rebase';
 }
 
 // Runs that succeeded took 8 to 10 minutes, each its own.
@@ -387,9 +398,12 @@ function mockUuid(kind: 'run' | 'task', scheduleIndex: number, runNumber: number
 }
 
 function buildRun(
-  scheduleName: string, scheduleIndex: number, runNumber: number, graph: ScheduleGraph, plan: RunPlan, oldest: boolean, now: number,
+  spec: ScheduleSpec, scheduleIndex: number, runNumber: number, graph: ScheduleGraph, plan: RunPlan, before: MockRun | null, now: number,
 ): MockRun {
   const { order, types, edges } = builtOrder(graph);
+  const oldest = before === null && spec.plans.length > 1;
+  const source = plan.kind ? before : null;
+  const inherited = new Set(source?.tasks.filter((t) => t.status === 'succeeded').map((t) => t.node_id));
   const runId = mockUuid('run', scheduleIndex, runNumber);
   const created = new Date(now - plan.ageMs);
   const half = Math.floor(order.length / 2);
@@ -397,9 +411,11 @@ function buildRun(
   const skipped = failing ? downstreamOf(failing, edges) : new Set<string>();
   const liveDone = Math.floor(order.length * 0.4);
 
-  const tasks = order.map((nodeId, i): MockTask => {
+  const buildTask = (nodeId: string, i: number): MockTask => {
+    const nodeType = types.get(nodeId) ?? 'dbt-model';
     let status: TaskStatus;
-    if (plan.status === 'running') status = i < liveDone ? 'succeeded' : i < liveDone + 2 ? 'running' : i === liveDone + 2 ? 'queued' : 'pending';
+    if (inherited.has(nodeId)) status = 'succeeded';
+    else if (plan.status === 'running') status = i < liveDone ? 'succeeded' : i < liveDone + 2 ? 'running' : i === liveDone + 2 ? 'queued' : 'pending';
     else if (plan.status === 'cancelled') status = i < half ? 'succeeded' : 'cancelled';
     else if (nodeId === failing) status = 'failed';
     else status = skipped.has(nodeId) ? 'skipped' : 'succeeded';
@@ -409,9 +425,9 @@ function buildRun(
       const last = attempts[attempts.length - 1];
       const readyAt = last ? endOf(last) : created.getTime() + i * 5_000;
       const memoryKills = attempts.filter((a) => a.failure_reason === 'oom_killed').length;
-      attempts.push(buildAttempt(runId, nodeId, types.get(nodeId)!, attempts.length, memoryKills, readyAt, now, how));
+      attempts.push(buildAttempt(runId, nodeId, nodeType, attempts.length, memoryKills, readyAt, now, how));
     };
-    if (status === 'succeeded') {
+    if (status === 'succeeded' && !inherited.has(nodeId)) {
       next({ status: 'succeeded', unknown: oldest ? NOTHING_KEPT : undefined });
     } else if (status === 'failed') {
       next({
@@ -428,12 +444,25 @@ function buildRun(
     } else if (status === 'queued') {
       next({ status: 'queued', current: 'kubernetes_wait' });
     }
-    return { task_id: mockUuid('task', scheduleIndex, runNumber, i), node_id: nodeId, node_type: types.get(nodeId)!, status, attempts };
-  });
+    return {
+      task_id: mockUuid('task', scheduleIndex, runNumber, i),
+      node_id: nodeId,
+      node_type: nodeType,
+      schedule_name: spec.name,
+      status,
+      plan_reason: '',
+      attempts,
+    };
+  };
+  const tasks = order.map(buildTask);
+  const { rebuilt } = spec;
+  if (rebuilt) tasks.push({ ...buildTask(rebuilt.view, order.length), schedule_name: rebuilt.schedule, plan_reason: rebuilt.reason });
 
   return {
     run_id: runId,
-    schedule_name: scheduleName,
+    schedule_name: spec.name,
+    kind: plan.kind ?? 'cron',
+    source,
     status: plan.status,
     created_at: created,
     completed_at: plan.durationMs === null ? null : new Date(created.getTime() + plan.durationMs),
@@ -456,11 +485,15 @@ interface ScheduleSpec {
   timezone: string;
   description: string;
   graph: ScheduleGraph;
+  // The view of another schedule that every run builds again, as it creates the table of the
+  // view again.
+  rebuilt?: { view: string; schedule: string; reason: string };
+  // Newest first.
   plans: RunPlan[];
 }
 
 // A schedule with no cron that never ran: its runs list, its cron and its last
-// run are the empty answers.
+// run are the empty answers. The runs of billing build one of its views again.
 const AD_HOC_GRAPH: ScheduleGraph = {
   nodes: [graphNode('exports.analytics.partner_export'), graphNode('exports.analytics.partner_export_checks')],
   edges: [edge('exports.analytics.partner_export', 'exports.analytics.partner_export_checks')],
@@ -500,9 +533,17 @@ const SPECS: ScheduleSpec[] = [
   },
   {
     name: 'billing', cron: '15 * * * *', cron_words: 'At minute 15', timezone: 'UTC',
-    description: 'A graph of one box, with more than 30 past runs',
+    description: 'A graph of one box, with more than 30 past runs. Two of its failed runs were finished later',
     graph: ONE_BOX_GRAPH,
-    plans: Array.from({ length: 34 }, (_, k) => (k % 9 === 4 ? failed((k + 1) * HOUR) : succeeded((k + 1) * HOUR))),
+    rebuilt: { view: 'exports.analytics.partner_export', schedule: 'ad-hoc', reason: 'rebuild: dropped by the load of analytics.seed_plans' },
+    plans: Array.from({ length: 34 }, (_, k): RunPlan[] => {
+      const hours = k + 1;
+      if (k % 9 !== 4) return [succeeded(hours * HOUR)];
+      const first = failed(hours * HOUR);
+      if (k === 4) return [{ ...succeeded((hours - 0.5) * HOUR), kind: 'rerun' }, first];
+      if (k === 13) return [{ ...succeeded((hours - 0.6) * HOUR), kind: 'rebase' }, { ...failed((hours - 0.3) * HOUR), kind: 'rerun' }, first];
+      return [first];
+    }).flat(),
   },
   {
     name: 'large', cron: '0 2 * * *', cron_words: 'At 02:00', timezone: 'Europe/Berlin',
@@ -521,12 +562,12 @@ export function buildMockState(now: number = Date.now()): MockState {
   const runs = new Map<string, MockRun>();
   const schedules = SPECS.map((spec, scheduleIndex): MockSchedule => {
     const graph = ownedBy(spec.name, spec.graph);
-    const scheduleRuns = spec.plans.map((plan, k) => {
-      const oldest = k > 0 && k === spec.plans.length - 1;
-      const run = buildRun(spec.name, scheduleIndex, spec.plans.length - k, graph, plan, oldest, now);
+    const scheduleRuns: MockRun[] = [];
+    for (const plan of [...spec.plans].reverse()) {
+      const run = buildRun(spec, scheduleIndex, scheduleRuns.length + 1, graph, plan, scheduleRuns[0] ?? null, now);
       runs.set(run.run_id, run);
-      return run;
-    });
+      scheduleRuns.unshift(run);
+    }
     return {
       schedule_name: spec.name,
       cron: spec.cron,

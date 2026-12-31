@@ -3,9 +3,9 @@ import NodeTimesTable from './NodeTimesTable';
 import ScheduleRunChart from './ScheduleRunChart';
 import { RUN_CHOICES } from './useSchedulePerformance';
 
-// PerformanceView is the Performance tab of a schedule's page: where the time of its last runs
-// went, one bar per run, and the median time of each node over the same runs. performance is
-// null until it is read.
+// PerformanceView is the Performance tab of a schedule's page: where its time went the last
+// times it got to its end, one bar for each time, and the median time of each of its nodes over
+// them. On the page, such a time is a complete run. performance is null until it is read.
 export default function PerformanceView({ schedule, performance, performanceOf, runs, setRuns, readFailed }: {
   schedule: string;
   performance: SchedulePerformance | null;
@@ -35,7 +35,10 @@ export default function PerformanceView({ schedule, performance, performanceOf, 
           copy={readFailed ? 'This page updates once the server answers.' : 'Fetching the times of the last runs…'}
         />
       ) : performance.runs.length === 0 ? (
-        <EmptyState title="No completed run yet." copy="Runs that only test or build are left out." />
+        <EmptyState
+          title="No complete run yet."
+          copy="A run is complete once every node of the schedule has succeeded, in the run or in a rerun of it. Runs that only test or build are left out."
+        />
       ) : (
         <Times schedule={schedule} performance={performance} />
       )}
@@ -53,8 +56,9 @@ function Times({ schedule, performance: { runs, nodes } }: { schedule: string; p
             <span className="section-header__count">{runs.length}</span>
           </div>
           <div className="section-header__sub">
-            A bar is the node time of a run by system, and the dark line is how long the run took. Runs that only test or build
-            are left out.
+            A bar is the node time by system of one complete run of the schedule, and the dark line is how long it took. A failed
+            run is one bar with the reruns and rebases that finished it, and has no bar until they do. Runs that only test or
+            build are left out.
           </div>
         </div>
         <ScheduleRunChart runs={runs} />
@@ -70,8 +74,7 @@ function Times({ schedule, performance: { runs, nodes } }: { schedule: string; p
               <span className="section-header__count">{nodes.length}</span>
             </div>
             <div className="section-header__sub">
-              The medians of a node are of the runs above in which an attempt of it succeeded, each with that attempt. A rerun
-              or a rebase that took over a node's success has no attempt of it.
+              The medians of a node are of the bars above in which an attempt of it succeeded, each with the latest such attempt.
             </div>
           </div>
           <NodeTimesTable schedule={schedule} nodes={nodes} runs={runs.length} />

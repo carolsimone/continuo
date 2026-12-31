@@ -430,6 +430,7 @@ func TestListNodeTasks_MapsTheTaskAndItsLatestAttempt(t *testing.T) {
 	store.nodeTasks = []*projection.NodeRun{{
 		ScheduleID: runID, ScheduleName: "daily", Kind: "cron", TerminalStatus: "failed",
 		TaskID: taskID, TaskStatus: run.TaskStatusFailed, Attempt: 1, ImageTag: "v1", CreatedAt: base, Operation: "run", ContentHash: "abc", NodeType: "dbt-model",
+		PlanReason: "rebuild: dropped by the load of sch.rates",
 		WaitReason: run.WaitReasonNodeLease, WaitingSince: ptr(base.Add(time.Second)), WaitingOnRunID: &holder,
 		Attempts: []projection.TaskAttempt{
 			{TaskID: taskID, Status: "failed", DispatchedAt: base, StartedAt: ptr(base.Add(5 * time.Second)), ErrorMessage: ptr("first try")},
@@ -455,6 +456,7 @@ func TestListNodeTasks_MapsTheTaskAndItsLatestAttempt(t *testing.T) {
 	assert.Equal(t, "failed", n.GetRunStatus())
 	assert.Equal(t, taskID.String(), n.GetTaskId())
 	assert.Equal(t, "failed", n.GetTaskStatus())
+	assert.Equal(t, "rebuild: dropped by the load of sch.rates", n.GetPlanReason())
 	assert.Equal(t, int32(1), n.GetAttempt())
 	assert.Equal(t, "v1", n.GetImageTag())
 	assert.Equal(t, "2026-10-27T08:00:00Z", n.GetCreatedAt())

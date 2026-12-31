@@ -434,6 +434,10 @@ _Avoid_: wrap-up, teardown, reporting time
 The time of every attempt of every node of a run, added up. Nodes run in parallel, so it can be longer than the run.
 _Avoid_: total time, run time, compute time
 
+**Schedule performance**:
+How long a schedule takes each time it gets to its end, over its own nodes and the seeds they read. A schedule gets to its end when all of these have succeeded, in one run or in a failed run and the reruns and rebases that finished it. The ui calls each such time a complete run. A node outside the schedule that a run builds, such as a view it builds again, does not count.
+_Avoid_: run performance (a run does more than its schedule), schedule duration
+
 **Node telemetry**:
 What continuo learns about a node's attempt while it runs: the time of each of its stages, its queries' kinds, tables, times and rows, and its pod's CPU and memory. Part of it comes from inside the pod, and the worker adds what it sees in Kubernetes. It is the tenant's data.
 _Avoid_: node metrics (continuo's metrics are continuo telemetry), attempt metrics, node trace

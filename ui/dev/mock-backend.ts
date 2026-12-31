@@ -83,13 +83,16 @@ function medianOf(told: (number | null | undefined)[]): { value: number; runs: n
   return { value: Math.round((values[Math.ceil(middle) - 1] + values[Math.floor(middle)]) / 2), runs: values.length };
 }
 
+// Whether an attempt of the task succeeded: a task a rerun or a rebase took over has none.
+const hasSucceededAttempt = (t: MockTask) => t.status === 'succeeded' && t.attempts.length > 0;
+
 // The attempt of a task that succeeded, which is its last one.
 const succeededAttemptOf = (t: MockTask) => t.attempts[t.attempts.length - 1].telemetry;
 
 // The medians of a node's last 10 tasks that succeeded, given all its tasks, the newest
 // first.
 function mediansOf(tasks: MockTask[]) {
-  const attempts = tasks.filter((t) => t.status === 'succeeded').slice(0, 10).map(succeededAttemptOf);
+  const attempts = tasks.filter(hasSucceededAttempt).slice(0, 10).map(succeededAttemptOf);
   const endedIn = (t: MockAttempt['telemetry'], stage: AttemptStage) =>
     t.stages.find((s) => s.stage === stage && s.state === 'ended')?.milliseconds;
   return {
@@ -132,10 +135,23 @@ function nodeTimeOf(attempts: MockAttempt['telemetry'][]) {
   };
 }
 
-// The medians of one node over some runs, given its tasks in them, the newest first: a
+// The tasks of the schedule in a run of it: those of its own nodes and of the seeds they read.
+const ownTasks = (run: MockRun) => run.tasks.filter((t) => t.schedule_name === run.schedule_name || t.node_type === 'dbt-seed');
+
+const gotToItsEnd = (run: MockRun) => ownTasks(run).every((t) => t.status === 'succeeded');
+
+// The runs a run continues, the oldest first, and the run itself.
+const withEarlier = (run: MockRun): MockRun[] => [...(run.source ? withEarlier(run.source) : []), run];
+
+// The times a schedule got to its end, the newest first, each as the runs it took.
+function timesToTheEnd(runs: MockRun[]): MockRun[][] {
+  return runs.filter((r) => !isActive(r)).map(withEarlier).filter((time) => time.findIndex(gotToItsEnd) === time.length - 1);
+}
+
+// The medians of one node, given its tasks with an attempt that succeeded, the newest first: a
 // run-controller NodeSystemMedians.
 function nodeSystemMediansOf(tasks: MockTask[]) {
-  const times = tasks.filter((t) => t.status === 'succeeded').map((t) => nodeTimeOf([succeededAttemptOf(t)])!);
+  const times = tasks.map((t) => nodeTimeOf([succeededAttemptOf(t)])!);
   const medianOfSystem = (system: 'continuo' | 'kubernetes' | 'runtime' | 'warehouse') =>
     medianOf(times.map((t) => (t[system].unknown ? null : t[system].milliseconds)));
   return {
@@ -211,7 +227,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
   const toRun = (run: MockRun) => ({
     run_id: run.run_id,
     schedule_name: run.schedule_name,
-    kind: 'cron',
+    kind: run.kind,
     operation: 'run',
     status: run.status,
     failure_reason: '',
@@ -234,7 +250,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
     created_at: run.created_at.toISOString(),
     completed_at: run.completed_at?.toISOString() ?? '',
     failure_reason: '',
-    kind: 'cron',
+    kind: run.kind,
     release_id: MOCK_RELEASE_ID,
   });
 
@@ -298,15 +314,22 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
     GetSchedulePerformance: (call, callback) => {
       const { schedule_name, runs } = call.request;
       const schedule = state.schedules.find((s) => s.schedule_name === schedule_name);
-      const last = (schedule?.runs ?? []).filter((r) => !isActive(r)).slice(0, runs || 14);
+      const last = timesToTheEnd(schedule?.runs ?? []).slice(0, runs || 14);
+      // Each time gives a node one task: the latest with an attempt that succeeded.
       const tasksByNode = new Map<string, MockTask[]>();
-      for (const task of last.flatMap((r) => r.tasks)) {
-        tasksByNode.set(task.node_id, [...(tasksByNode.get(task.node_id) ?? []), task]);
+      for (const time of last) {
+        const latest = new Map(time.flatMap(ownTasks).filter(hasSucceededAttempt).map((t) => [t.node_id, t]));
+        for (const [nodeId, task] of latest) tasksByNode.set(nodeId, [...(tasksByNode.get(nodeId) ?? []), task]);
       }
+      // A mock run does not say when its last task ended, so the length of the run stands for
+      // the length of the schedule.
+      const lengthOf = (r: MockRun) => r.completed_at!.getTime() - r.created_at.getTime();
       callback(null, {
-        runs: last.map((r) => ({
-          run: toRunSummary(r),
-          node_time: nodeTimeOf(r.tasks.flatMap((t) => t.attempts.map((a) => a.telemetry))),
+        runs: last.map((time) => ({
+          run: toRunSummary(time.at(-1)!),
+          earlier_runs: time.slice(0, -1).map(toRunSummary),
+          length_milliseconds: time.reduce((sum, r) => sum + lengthOf(r), 0),
+          node_time: nodeTimeOf(time.flatMap(ownTasks).flatMap((t) => t.attempts.map((a) => a.telemetry))),
         })),
         nodes: [...tasksByNode.values()].map(nodeSystemMediansOf)
           .sort((a, b) => (b.whole_milliseconds?.value ?? -1) - (a.whole_milliseconds?.value ?? -1)),
@@ -324,7 +347,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
       callback(null, {
         nodes: (run?.tasks ?? []).map((t) => ({
           ...splitNodeId(t.node_id),
-          schedule_name: run!.schedule_name,
+          schedule_name: t.schedule_name,
           node_type: t.node_type,
           status: t.status,
           task_id: t.task_id,
@@ -332,7 +355,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
           waiting_on_run_id: '',
           waiting_since: '',
           operation: 'run',
-          plan_reason: '',
+          plan_reason: t.plan_reason,
         })),
         edges: dependencyEdges(run?.edges ?? []),
         run_promotion_seq: String(run ? PROMOTION_SEQ : 0),
@@ -362,7 +385,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
           waiting_on_run_id: '',
           waiting_since: null,
           operation: 'run',
-          plan_reason: '',
+          plan_reason: t.plan_reason,
         })),
         total_count: tasks.length,
       });
@@ -472,7 +495,8 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
           return {
             run_id: run.run_id,
             schedule_name: run.schedule_name,
-            kind: 'cron',
+            kind: run.kind,
+            plan_reason: task.plan_reason,
             run_status: run.status,
             task_id: task.task_id,
             node_type: task.node_type,

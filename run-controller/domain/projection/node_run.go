@@ -27,6 +27,9 @@ type NodeRun struct {
 	ImageTag  string
 	CreatedAt time.Time
 	Operation string
+	// PlanReason is why the planner added the task or chose its operation; empty for an
+	// ordinary task.
+	PlanReason string
 	// ContentHash and NodeType are the node's content hash and type in the run's
 	// release; both are empty when the run names no release.
 	ContentHash string

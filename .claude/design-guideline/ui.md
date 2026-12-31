@@ -1246,7 +1246,9 @@ Rules:
 - A link from a schedule's page to a node is a `ScheduleNodeLink`, which passes on
   the page's address so that `← Back to <schedule>` returns to the same view.
 - A date that is a link has the schedule's name under it in the grey second line
-  (`.nodes-node-schema`), which says where the click leads.
+  (`.nodes-node-schema`), which says where the click leads. In a node's history the
+  reason why the run built the node stands on the line below (`.task-reason`), as it
+  does under a node's name in the run's list. A row without one has no such line.
 
 ### Nested child rows
 
@@ -1984,7 +1986,7 @@ Rules:
 - **A table whose rows hold the time of each system is as narrow as it can be**
   (`.times-table`: the history of a node and the nodes of the Performance tab), so that
   its last column, such as `Logs`, the eleventh of a node's history, is in sight in a
-  window of 1,440px with the assistant open. Three rules hold in these two tables alone:
+  window of 1,440px with the assistant open. Four rules hold in these two tables alone:
   - The time of a system breaks before `(no breakdown)` and `+ unknown`, never
     inside one of them: `SystemCells` gives each part a `.nodes-ts__part`. Every other
     table keeps such a time on one line.
@@ -1992,6 +1994,8 @@ Rules:
     28px, under the words of its first cell.
   - `Image tag` shows the tag alone, with the whole reference as its `title`. A tag
     alone, and a reference without a tag, show as they are.
+  - The reason why a run built the node (`.task-reason`) is at most 280px wide and
+    breaks anywhere, so it makes no column wider than its date does.
 
 ### The chart of a node's runs
 
@@ -2024,17 +2028,22 @@ Rules:
 ### The Performance tab of a schedule
 
 `PerformanceView` (`.performance-view`) stands under the third tab of the schedule
-page. It answers two questions, one card each, 16px apart: where did the time of the
-last runs go, and which nodes took it. A `Show` select above both cards (`last 7
+page. It answers two questions, one card each, 16px apart: how long does the schedule
+take when it runs to its end, and which of its nodes take that time. A `Show` select above both cards (`last 7
 runs`, `last 14 runs`, `last 30 runs`) sets the runs of both. The numbers on screen
 stay until those of a new choice are read, and a muted line beside the select says so
 (`Still shown: last 14 runs.`), after 0.3s, so that a quick read shows none. Its
 `role="status"` element stands in the tab also while the line has no words.
 
-- **The chart** (`ScheduleRunChart`) is `RunBars`, with four differences from the
+- **The chart** (`ScheduleRunChart`) is `RunBars`, with five differences from the
   chart of a node:
-  - The dot is the status of the whole run. A run in which no node started has its dot,
-    its line and no bar, and reads `no node started`.
+  - **A bar is one complete run of the schedule**: a run in which every node of the
+    schedule succeeded, or a failed run with the reruns and rebases that finished it.
+    The words above the bars name the first run and count the others, `Cron run ·
+    2 reruns`.
+  - A bar has no dot, since the schedule got to its end in each, and the dates stand
+    right under the bars. One in which no node started has its line and no bar, and
+    reads `no node started`.
   - **A dark line across each bar is the length of the run** (`.run-chart__length`), on
     the scale of the bars. It is 3px high, in the ink of the text and never in the colour
     of a system, with a white edge that keeps it apart from the bar. The same line stands
