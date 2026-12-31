@@ -179,19 +179,20 @@ const (
 	nodeTelemetryLogReason = "no node command may set, since continuo reads a task's queries from dbt's log file (it sets DBT_LOG_LEVEL_FILE, DBT_LOG_FORMAT_FILE and DBT_LOG_FILE_MAX_BYTES in the task's pod)"
 )
 
-// ReservedTargetDirs are the directories manifest_path may not sit in. A run or
-// seed-build pod mounts its dbt container's target folder, an emptyDir, at the
-// directory of manifest_path, and these are the root filesystem itself and the
-// folders the recipe already mounts in that container: its /tmp, dbt's log
-// folder, which is the telemetry folder /continuo/telemetry in a run pod and
-// /dbt-logs in a seed-build pod, continuo-dbt's workdir /work and its program
-// folder /continuo-bin, and the shared folder /shared of a fix's overlay. The recipe
-// builder's tests pin the set to the mounts of every recipe it builds. Kubernetes
-// refuses a pod that mounts two volumes at one path. manifest_path may not sit
-// where the worker itself mounts files either (recipe.InWorkerFolder): the
-// worker refuses a recipe that mounts a folder there.
+// ReservedTargetDirs are the directories manifest_path may not sit in. A run,
+// seed-build or empty-run pod mounts its dbt container's target folder, an
+// emptyDir, at the directory of manifest_path, and these are the root filesystem
+// itself and the folders the recipe already mounts in that container: its /tmp,
+// dbt's log folder, which is the telemetry folder /continuo/telemetry in a run
+// pod and /dbt-logs in the other two, continuo-dbt's workdir /work and its
+// program folder /continuo-bin, the folder /empty-run of an empty run's SQL, and
+// the shared folder /shared of a fix's overlay. The recipe builder's tests pin the
+// set to the mounts of every recipe it builds. Kubernetes refuses a pod that
+// mounts two volumes at one path. manifest_path may not sit where the worker
+// itself mounts files either (recipe.InWorkerFolder): the worker refuses a recipe
+// that mounts a folder there.
 var ReservedTargetDirs = map[string]bool{
-	"/": true, "/tmp": true, "/continuo/telemetry": true, "/dbt-logs": true, "/work": true, "/continuo-bin": true, "/shared": true,
+	"/": true, "/tmp": true, "/continuo/telemetry": true, "/dbt-logs": true, "/work": true, "/continuo-bin": true, "/empty-run": true, "/shared": true,
 }
 
 // reservedMountDirs lists the folders of ReservedTargetDirs, without the root,
@@ -314,7 +315,7 @@ func validateOpSet(path string, ops *opSet) error {
 			return fmt.Errorf("%s.compile.manifest_path: must be an absolute path, got %q", path, mp)
 		case ReservedTargetDirs[stdpath.Dir(mp)] || recipe.InWorkerFolder(stdpath.Dir(mp)):
 			return fmt.Errorf("%s.compile.manifest_path: its directory %q is the root, or at or under a folder the pod of a "+
-				"run or seed build already mounts (%s), where it cannot mount dbt's target "+
+				"run, seed build or empty run already mounts (%s), where it cannot mount dbt's target "+
 				"folder; keep the manifest in a target directory of its own, such as /project/target/manifest.json",
 				path, stdpath.Dir(mp), reservedMountDirs())
 		}

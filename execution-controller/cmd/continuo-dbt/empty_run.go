@@ -169,23 +169,45 @@ func (r emptyRun) prepare(project, projectCopy string, command []string) ([]stri
 // selectOptions are the options of dbt that take a selection.
 var selectOptions = []string{"--select", "-s", "--models", "--model", "-m"}
 
-// narrowed is command with each selection that is the node's name alone also
-// naming file, the file that defines the node: dbt selects by a name every node
-// of a folder, or of a package, of that name too. One of those the node reads
-// would run first and stop (hooksAndGrantsOff), and dbt would skip the node. A
-// command that selects in another way, or a file whose name dbt would read as
-// more than a name, stays as it is.
+// narrowed is command with each part of its selections cut down to the node: the
+// part must also match the node's name and file, the file that defines the node.
+// A name alone can select more, since every node of a folder, or of a package, of
+// that name matches it too. dbt renders the text of every node it selects, with
+// the queries in it, before hooksAndGrantsOff can stop it, and skips a node that
+// reads a stopped one. A selection a script holds, or a file whose name dbt would
+// read as more than a name, stays as it is.
 func (r emptyRun) narrowed(command []string, file string) []string {
 	name := filepath.Base(file)
 	if strings.ContainsAny(name, " ,*?[]") {
 		return command
 	}
+	onlyTheNode := func(selection string) string {
+		parts := strings.Fields(selection)
+		for i, part := range parts {
+			if part != r.name {
+				part += "," + r.name
+			}
+			parts[i] = part + ",file:" + name
+		}
+		return strings.Join(parts, " ")
+	}
 	out := slices.Clone(command)
+	// dbt reads every argument up to the next option as one more value of the
+	// option. Another program may not, so there only the first one is a selection.
+	var isDbt, isSelection bool
 	for i, arg := range out {
 		option, value, joined := strings.Cut(arg, "=")
-		if (joined && value == r.name && slices.Contains(selectOptions, option)) ||
-			(i > 0 && arg == r.name && slices.Contains(selectOptions, out[i-1])) {
-			out[i] = arg + ",file:" + name
+		switch selects := slices.Contains(selectOptions, option); {
+		case selects && joined:
+			out[i] = option + "=" + onlyTheNode(value)
+			isSelection = isDbt
+		case strings.HasPrefix(arg, "-"):
+			isSelection = selects
+		case isSelection:
+			out[i] = onlyTheNode(arg)
+			isSelection = isDbt
+		case path.Base(arg) == "dbt":
+			isDbt = true
 		}
 	}
 	return out
@@ -213,10 +235,16 @@ func printFailure(node string, reason pkgmodel.FailureReason, message string) {
 // when dbt failed for a node hooksAndGrantsOff stopped, else status, with a
 // nodeFailure when dbt says why the node failed. It refuses when dbt ran other
 // SQL than r's for the node, so on another project than the copy, and when dbt
-// exited with 0 and its results do not hold the node: the command selected none.
-// A dbt that left no results it can read decides by its status.
+// exited with 0 and does not say that it built the node: its results do not hold
+// it, so the command selected none, or dbt left no results it can read. A dbt that
+// failed and left none decides by its status.
 func (r emptyRun) ended(project string, command []string, status int) (int, error) {
 	results, _, err := loadRunResults(project)
+	if err != nil && status == 0 {
+		return 0, refusal{emptyRunRefused, "dbt ran without an error, and continuo cannot tell whether it built " + r.node + ": " +
+			err.Error() + "; the project's command must let dbt write its run results in the DBT_TARGET_PATH it is given, so it must not name" +
+			" --no-write-json (" + strings.Join(command, " ") + ")"}
+	}
 	if err != nil {
 		logger.Warn("cannot read dbt's run results, so dbt's exit status decides", "error", err)
 		return status, nil

@@ -283,10 +283,26 @@ def test_the_empty_run_builds_only_its_node_when_a_folder_has_the_nodes_name(lab
 
 
 @pytest.mark.integration
-def test_the_empty_run_stops_any_other_node_the_command_selects(lab):
+@pytest.mark.parametrize("selection", [["payments other"], ["payments", "other"], ["payments+"]])
+def test_the_empty_run_runs_no_sql_of_another_node_the_command_selects(lab, selection):
+    # It commits, since Postgres takes back what a stopped node wrote and the
+    # other engines do not.
+    lab.write({"models/other.sql": f"""{{% if execute %}}{{% do run_query("insert into {lab.prod}.trace values ('other'); commit") %}}{{% endif %}}
+                                       select * from {{{{ ref('payments') }}}}"""})
+
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS, ["dbt", "run", "--select", *selection])
+
+    assert code == 0, out + msg
+    assert lab.tables(lab.candidate) == ["payments"]
+    assert lab.trace() == [], "dbt never rendered the other node"
+
+
+@pytest.mark.integration
+def test_the_empty_run_stops_any_other_node_a_script_selects(lab):
     lab.write({"models/other.sql": "select 1 as id"})
 
-    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS, ["dbt", "run", "--select", "payments other"])
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS,
+                                   ["sh", "-c", 'exec dbt run --select "payments other" "$@"', "sh"])
 
     assert code == 0, out + msg
     assert "continuo stopped model.finance.other before dbt built it" in out
@@ -311,6 +327,18 @@ def test_a_command_that_selects_no_node_is_refused(lab):
 
     assert code == REFUSED_EXIT, out
     assert msg.startswith("empty_run_refused: dbt ran without an error and did not build model.finance.payments"), msg
+
+
+@pytest.mark.integration
+def test_a_snapshot_no_dbt_ran_is_refused_when_dbt_writes_no_results(lab):
+    # The step before this one made the table the last one reads.
+    query(f'CREATE TABLE "{lab.candidate}".payments_snap (id bigint)')
+
+    code, msg, out = lab.empty_run("snapshot.finance.payments_snap", "snapshots/payments_snap.sql", "select 1 as id, 'EUR' as code",
+                                   ["dbt", "--no-write-json", "snapshot", "--select", "tag:daily"])
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("empty_run_refused: dbt ran without an error, and continuo cannot tell whether it built snapshot.finance.payments_snap"), msg
 
 
 @pytest.mark.integration

@@ -330,16 +330,20 @@ What this asks of your project:
   one before it starts the command, and a command of your own that runs dbt on another
   copy of the project fails the check. continuo sees that with dbt 1.7 or later; with an
   older one the node is built from your own code, in the candidate schema.
+- They must let dbt write its run results, so they must not name `--no-write-json`.
+  Without them continuo cannot tell whether dbt built the node, and rejects the release.
 - A changed model must be written in SQL. A dbt model written in Python cannot be
   checked, and its release is rejected.
 
 When dbt cannot create the table, the release is rejected with dbt's own message,
 for example the one of an enforced contract that does not match the SQL.
 
-The check builds one node at a time. When your command selects more nodes than the
-one it names, the others are stopped before they create anything, and the check
-does not count them. A materialization of dbt's that you replaced must call dbt's
-`run_hooks` for that, as dbt's own do.
+The check builds one node at a time. continuo cuts the `--select` of your command down
+to that node. It cannot do so inside a script of your own. When the script selects more
+nodes, the others are stopped before they create anything, and the check does not count
+them, but dbt runs the queries in their Jinja first, as the compile of the release does.
+A materialization of dbt's that you replaced must call dbt's `run_hooks` to be stopped
+so, as dbt's own do.
 
 ## The `generate_schema_name` macro required for validation/releases
 

@@ -63,6 +63,17 @@ func recipeKinds(t *testing.T) map[string]recipe.Recipe {
 		add("validation "+string(op), r, err)
 	}
 
+	for name, node := range map[string]pkg_model.NodeType{"model": pkg_model.NodeTypeDbtModel, "snapshot": pkg_model.NodeTypeDbtSnapshot} {
+		emptyRun := validationParams()
+		emptyRun.NodeType = node
+		emptyRun.ManifestUniqueID, emptyRun.OriginalFilePath = name+".service_1.orders", name+"s/orders.sql"
+		r, err = emptyRunRecipe(emptyRun, node.Command("orders"), "/project/target/partial_parse.msgpack")
+		add("empty run of a "+name, r, err)
+		emptyRun.SourceOverlayURI, emptyRun.Fix, emptyRun.ChangedByFix = "s3://continuo-artifacts/overlay.tar.gz", true, true
+		r, err = emptyRunRecipe(emptyRun, node.Command("orders"), "/project/target/partial_parse.msgpack")
+		add("empty run of a "+name+" in a fix's release check", r, err)
+	}
+
 	seedBuild := seedOverlayParams()
 	seedBuild.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound,
 		Relation: "analytics.fx"}

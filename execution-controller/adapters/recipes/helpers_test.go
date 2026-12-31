@@ -57,6 +57,11 @@ func validationRecipe(p legParams) (recipe.Recipe, error) {
 	return plan.pod.recipe(), err
 }
 
+func emptyRunRecipe(p legParams, command []string, partialParsePath string) (recipe.Recipe, error) {
+	plan, err := emptyRunPod(p, command, partialParsePath)
+	return plan.pod.recipe(), err
+}
+
 func seedBuildRecipe(p legParams, command []string, partialParsePath string) (recipe.Recipe, error) {
 	plan, err := seedBuildPod(p, command, partialParsePath, "postgres")
 	return plan.pod.recipe(), err

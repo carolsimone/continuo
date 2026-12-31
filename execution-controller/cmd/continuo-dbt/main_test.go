@@ -42,14 +42,15 @@ func TestMain(m *testing.M) {
 }
 
 // fakeDbt records the directory it runs in, its arguments and the variables
-// continuo-dbt gives it, then runs FAKE_SCRIPT and exits FAKE_EXIT, or becomes
-// FAKE_EXEC.
+// continuo-dbt gives it, leaves the run results a test put in its output folder,
+// then runs FAKE_SCRIPT and exits FAKE_EXIT, or becomes FAKE_EXEC.
 const fakeDbt = `#!/bin/sh
 pwd > "$FAKE_OUT/cwd"
 echo "${CONTINUO_FULL_REFRESH_RELATION-unset}" > "$FAKE_OUT/relation"
 echo "${DBT_WRITE_JSON-unset}" > "$FAKE_OUT/write_json"
 echo "${CONTINUO_SEED_LOAD_ROWS-unset}" > "$FAKE_OUT/seed_rows"
 echo "$*" > "$FAKE_OUT/args"
+[ ! -f "$FAKE_OUT/results" ] || { mkdir -p "${DBT_TARGET_PATH:-target}" && cp "$FAKE_OUT/results" "${DBT_TARGET_PATH:-target}/run_results.json"; }
 [ -z "$FAKE_EXEC" ] || exec sh -c "$FAKE_EXEC"
 [ -z "$FAKE_SCRIPT" ] || sh -c "$FAKE_SCRIPT"
 exit "${FAKE_EXIT:-0}"

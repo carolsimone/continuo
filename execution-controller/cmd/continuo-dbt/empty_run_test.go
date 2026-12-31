@@ -34,8 +34,11 @@ func (b box) emptyRunWith(t *testing.T, uniqueID, file string, env ...string) (i
 	return b.run(t, b.emptyRunOptions(t, uniqueID, file), runModel, append(env, "DBT_TARGET_SCHEMA=_candidate_abc")...)
 }
 
+// emptyRunOptions are the options of an empty run of uniqueID, whose dbt reports
+// that it built the node.
 func (b box) emptyRunOptions(t *testing.T, uniqueID, file string) []string {
 	t.Helper()
+	writeFiles(t, b.out, map[string]string{"results": `{"results": [{"unique_id": "` + uniqueID + `", "status": "success"}]}`})
 	sql := filepath.Join(b.root, "empty.sql")
 	require.NoError(t, os.WriteFile(sql, []byte(emptySQL), 0o600))
 	return []string{"--empty-run=" + sql, "--node=" + uniqueID, "--node-file=" + file}
@@ -243,7 +246,7 @@ func TestRun_AnEmptyRunNamesTheCopyToDbt(t *testing.T) {
 	writeFiles(t, b.project, map[string]string{"dbt/dbt_project.yml": "name: finance\n", "dbt/models/fct_payments.sql": "select 1 as id"})
 
 	code, msg, out := b.run(t, append(b.emptyRunOptions(t, "model.finance.fct_payments", "models/fct_payments.sql"), "--project-dir=dbt"),
-		[]string{"env"}, "DBT_TARGET_SCHEMA=_candidate_abc")
+		runModel, "FAKE_SCRIPT=env", "DBT_TARGET_SCHEMA=_candidate_abc", "DBT_TARGET_PATH="+filepath.Join(b.copyOf(), "dbt", "target"))
 
 	require.Equal(t, 0, code, out+msg)
 	assert.Contains(t, strings.Split(out, "\n"), "DBT_PROJECT_DIR="+filepath.Join(b.copyOf(), "dbt"))
@@ -445,8 +448,17 @@ func TestRun_AnEmptyRunSelectsOnlyTheFileOfItsNode(t *testing.T) {
 			[]string{"dbt", "run", "-s", "dim.v2"}, []string{"run", "-s", "dim.v2,file:dim_v2.sql"}},
 		"a snapshot declared in YAML": {"snapshot.finance.customers", "snapshots/customers/snapshots.yml",
 			[]string{"dbt", "snapshot", "--select", "customers"}, []string{"snapshot", "--select", "customers,file:customers.sql"}},
-		"another selection": {"model.finance.customers", "models/customers/customers.sql",
-			[]string{"dbt", "run", "--select", "customers,tag:daily"}, []string{"run", "--select", "customers,tag:daily"}},
+		"the node and what it reads": {"model.finance.customers", "models/customers/customers.sql",
+			[]string{"dbt", "run", "--select", "+customers"}, []string{"run", "--select", "+customers,customers,file:customers.sql"}},
+		"several selections in one": {"model.finance.customers", "models/customers/customers.sql",
+			[]string{"dbt", "run", "--select=customers tag:daily"},
+			[]string{"run", "--select=customers,file:customers.sql tag:daily,customers,file:customers.sql"}},
+		"several selections after one option": {"model.finance.customers", "models/customers/customers.sql",
+			[]string{"dbt", "run", "-s", "customers", "path:models/customers", "--threads", "customers"},
+			[]string{"run", "-s", "customers,file:customers.sql", "path:models/customers,customers,file:customers.sql", "--threads", "customers"}},
+		"an exclusion": {"model.finance.customers", "models/customers/customers.sql",
+			[]string{"dbt", "run", "--exclude", "tag:slow", "--select", "customers"},
+			[]string{"run", "--exclude", "tag:slow", "--select", "customers,file:customers.sql"}},
 		"a team's own command": {"model.finance.customers", "models/customers/customers.sql",
 			[]string{"dbt", "run-model", "customers"}, []string{"run-model", "customers"}},
 		"a file name a selection cannot hold": {"model.finance.customers", "models/customers, new/customers, new.sql",
@@ -554,6 +566,38 @@ func TestRun_AnEmptyRunInWhichDbtRanNoNodeIsRefused(t *testing.T) {
 	require.Equal(t, refusedExit, code, out)
 	assert.Equal(t, "empty_run_refused: dbt ran without an error and did not build model.finance.fct_payments: the project's"+
 		" command does not select it (dbt run --select fct_payments,file:fct_payments.sql)", msg)
+}
+
+// A dbt that exits with 0 and leaves no results it can read does not say whether
+// it built the node, so a snapshot could pass on the copy of production's table.
+func TestRun_AnEmptyRunWithNoResultsToReadIsRefusedUnlessDbtFailed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		script, status string
+		code           int
+		says           string
+	}{
+		"dbt wrote none":              {"rm target/run_results.json", "0", refusedExit, "dbt wrote no run_results.json"},
+		"dbt wrote what is no JSON":   {"echo dbt > target/run_results.json", "0", refusedExit, "invalid character"},
+		"dbt failed and wrote none":   {"rm target/run_results.json", "2", 2, ""},
+		"dbt failed, and wrote a mix": {"echo dbt > target/run_results.json", "2", 2, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBox(t)
+			writeFiles(t, b.project, map[string]string{"snapshots/payments_snap.sql": "{% snapshot payments_snap %}select 1 as id{% endsnapshot %}"})
+
+			code, msg, out := b.emptyRunWith(t, "snapshot.finance.payments_snap", "snapshots/payments_snap.sql",
+				"FAKE_SCRIPT="+tc.script, "FAKE_EXIT="+tc.status)
+
+			require.Equal(t, tc.code, code, out+msg)
+			if tc.says == "" {
+				assert.Empty(t, msg)
+				return
+			}
+			assert.Contains(t, msg, "empty_run_refused: dbt ran without an error, and continuo cannot tell whether it built snapshot.finance.payments_snap: ")
+			assert.Contains(t, msg, tc.says)
+			assert.Contains(t, msg, "--no-write-json")
+		})
+	}
 }
 
 // The SQL dbt says it ran for the node tells whether it ran the copy: a script
