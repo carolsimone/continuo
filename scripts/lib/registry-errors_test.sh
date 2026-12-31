@@ -35,6 +35,9 @@ kind other "$BASE" "ERROR: failed to build: failed to solve: golang:9.99: failed
 kind other "$BASE" "ERROR: failed to build: failed to solve: ghcr.io/acme/tool:v2: failed to resolve source metadata for ghcr.io/acme/tool:v2: manifest unknown" "a build on another image whose manifest is unknown"
 kind missing "$UI" "Error response from daemon: manifest for ${UI} not found: manifest unknown: manifest unknown" "a pull that names the image it does not find"
 kind other "$BASE" 'ERROR: failed to build: failed to solve: process "/bin/sh -c go build" did not complete successfully: exit code: 1' "a build step that fails"
+kind other "ghcr.io/acme/timeout-guard@sha256:a1b2" "Error response from daemon: denied: ghcr.io/acme/timeout-guard" "a denied pull by digest of an image whose name holds the word timeout"
+kind missing "ghcr.io/acme/timeout-guard@sha256:a1b2" "ERROR: ghcr.io/acme/timeout-guard@sha256:a1b2: not found" "a digest that is not found"
+kind missing "localhost:5000/guard" "ERROR: localhost:5000/guard: not found" "an image with a port and no tag that is not found"
 kind other "" "ERROR: ${UI}: not found" "an image not found that nobody asked for"
 kind other "$UI" "Error response from daemon: denied: denied" "a denied pull"
 

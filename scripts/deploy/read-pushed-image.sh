@@ -24,7 +24,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/registry-errors.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/image-platforms.sh"
 
 usage() {
-  echo "usage: read-pushed-image.sh platforms <image> | pull <image> <platform> | whole <image> <digest>" >&2
+  echo "usage: read-pushed-image.sh platforms <image> | pull <image> <platform> | whole <image> <digest, sha256:...>" >&2
   exit 2
 }
 

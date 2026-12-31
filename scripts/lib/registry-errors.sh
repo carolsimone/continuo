@@ -12,7 +12,7 @@
 # registry_error_kind <image> <error>: prints the kind of <error>, which docker,
 # buildx or read-pushed-image.sh printed when it pushed, read or built on <image>
 # (empty when no image is to be found). It reads the error with <image>, its
-# repository and its tag taken out, so a name such as ui-timeout-fix or
+# repository and its tag or digest taken out, so a name such as ui-timeout-fix or
 # ui-run-512 matches no kind. An error that fits more than one kind is of the
 # first of them here:
 #   - lag: the registry does not know a part of what it accepted. It refuses a
@@ -32,12 +32,13 @@
 #   - other: any other error, such as a denied pull, a build step that fails or
 #     another image that is not found.
 registry_error_kind() {
-  local image="$1" msg="$2"
-  if [ -n "$image" ]; then
-    msg="${msg//"$image"/}"
-    msg="${msg//"${image%:*}"/}"
-    msg="${msg//"${image##*:}"/}"
-  fi
+  local image="$1" msg="$2" name part
+  # A colon before the last slash belongs to the registry's port, not to a tag.
+  name="${image%@*}"
+  [[ "${name##*/}" != *:* ]] || name="${name%:*}"
+  for part in "$image" "${image%@*}" "$name" "${image#"$name"?}"; do
+    [ -z "$part" ] || msg="${msg//"$part"/}"
+  done
   if grep -qiE 'blob unknown to registry|unknown blob|failed to copy: .*: not found|still names an earlier push' <<<"$msg"; then
     echo lag
   elif grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded|: (unexpected )?EOF$' <<<"$msg" ||
