@@ -137,7 +137,7 @@ app.kubernetes.io/name: {{ .name }}
 {{- fail (printf "validation.imageTag=%q predates the ops around a team's own dbt (added in v0.27.0): in a release check the project's own dbt builds the table of each changed model and snapshot, between the ops write_empty_sql, copy_if_exists and read_columns, and this runner knows none of them, so every release check of a changed model or snapshot would fail. Re-pin validation.imageTag to \"v0.27.0\" or later, or drop the override to track the chart's default." $tag) -}}
 {{- end -}}
 {{- else -}}
-{{- $tag = "v0.27.0" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
+{{- $tag = "v0.28.0" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
 {{- end -}}
 {{- include "continuo.pinnedImage" (dict "root" . "name" (printf "python-runtime-%s" $eng) "tag" $tag) -}}
 {{- end -}}

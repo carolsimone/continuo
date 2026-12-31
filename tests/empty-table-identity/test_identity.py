@@ -7,6 +7,7 @@ them empty with the images and commands a release check uses.
 known_differences.yaml lists where the tables built from the nodes' own code
 differ, and a test below where the ones built from their production shape do."""
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ import yaml
 
 import python_project
 from check import ReleaseCheck
+from commands import CommandFailed
 from comparison import differences, judge
 from production import PRODUCTION_SCHEMA, Production
 from warehouse import warehouse_of
@@ -24,7 +26,10 @@ KNOWN = yaml.safe_load((Path(__file__).parent / "known_differences.yaml").read_t
 DBT_TABLES = {
     "v_orders", "t_plain", "t_expr", "t_agg", "t_union", "t_contract", "v_contract", "i_plain", "i_key", "i_contract",
     "i_located", "mv_agg", "snap", "countries", "r_snap", "r_seed", "r_contract", "pivot", "r_pivot",
+    "t_own_text", "t_by_table", "v_semicolon",
 }
+# The models that no engine creates.
+REFUSED = {"t_semicolon"}
 PYTHON_TABLES = {
     "python_node_replace", "python_node_append", "python_node_upsert",
     "python_api_replace", "python_api_append", "python_api_upsert", "python_csv_replace",
@@ -77,8 +82,15 @@ def test_the_empty_tables_are_productions_but_for_the_known_differences(warehous
                                  *(f"the check could not build {table}: {why}" for table, why in check.failed.items())])
 
 
-def test_the_check_builds_every_table(check):
-    assert check.failed == {}
+def test_the_check_builds_every_table_that_production_creates(check):
+    assert {table: why for table, why in check.failed.items() if table not in REFUSED} == {}
+
+
+def test_a_table_whose_sql_ends_in_a_semicolon_fails_in_production_and_in_the_check(production, check):
+    at_the_semicolon = r"""at or near ";"|mismatched input ';'"""
+    with pytest.raises(CommandFailed, match=at_the_semicolon):
+        production.run_model("t_semicolon")
+    assert re.search(at_the_semicolon, check.failed.get("t_semicolon", "the check built it"))
 
 
 def test_a_table_built_from_its_production_shape_differs_only_in_its_required_columns(warehouse, production, tmp_path):
