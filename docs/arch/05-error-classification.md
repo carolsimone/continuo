@@ -446,8 +446,9 @@ The tick exists because a retry
 coming due is an `UPDATE` and sends no notification, and because
 notifications sent while the listener was disconnected are lost: after a
 reconnect the waker signals once.
+A `LISTEN` connection whose network dies without a word is noticed within about 10 seconds (see `docs/arch/04-component-ownership.md`, "Postgres Connection Convention", "Dead connections") and re-established.
 A listener that hears nothing for 90 seconds
-pings its connection, so a dead one is re-established.
+also pings its connection.
 The listener retries a
 lost or refused connection with a backoff of 1 s doubling to 5 s, the fallback
 tick, so wake-ups resume within about 5 seconds of Postgres answering again.

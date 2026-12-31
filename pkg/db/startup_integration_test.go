@@ -39,14 +39,14 @@ func (c *warningCounter) Handle(_ context.Context, r slog.Record) error {
 	return nil
 }
 
-func loadStartupTestPostgres(t *testing.T) pkgconfig.PostgresConfig {
+// testPostgres is the test Postgres, with the pool limits left to the caller.
+func testPostgres(t testing.TB) pkgconfig.PostgresConfig {
 	t.Helper()
-	t.Setenv("DB_MAX_OPEN_CONNS", "")
-	t.Setenv("DB_MAX_IDLE_CONNS", "")
 	cfg := pkgconfig.LoadPostgres(&pkgconfig.Validator{})
 	if cfg.Host == "" {
 		testdeps.Unavailable(t, "POSTGRES_HOST not set; run `make test-go COMPONENT=pkg`")
 	}
+	cfg.Pool = pkgconfig.PoolConfig{}
 	return cfg
 }
 
@@ -84,7 +84,7 @@ func forward(t *testing.T, addr, upstream string) {
 // until the NetworkPolicy in front of Postgres admits its IP, and returns a
 // working pool once the real server can be reached.
 func TestConnect_WaitsForARealPostgresThatBecomesReachable(t *testing.T) {
-	cfg := loadStartupTestPostgres(t)
+	cfg := testPostgres(t)
 	upstream := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 
 	free, err := net.Listen("tcp", "127.0.0.1:0")
@@ -150,7 +150,7 @@ func TestConnect_FailsAtOnceOnARealServersRejection(t *testing.T) {
 			if tc.env == "POSTGRES_PASSWORD" {
 				t.Setenv("POSTGRES_PASSWORD_FILE", "")
 			}
-			cfg := loadStartupTestPostgres(t)
+			cfg := testPostgres(t)
 
 			logs := &warningCounter{}
 			policy := startupwait.Policy{Timeout: time.Minute, InitialDelay: 50 * time.Millisecond, MaxDelay: 200 * time.Millisecond}

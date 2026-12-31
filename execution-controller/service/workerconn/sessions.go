@@ -411,8 +411,9 @@ const clockReadLimit = time.Second
 // lease is held all the same, and the next renewal reads again. The limit keeps a
 // read that waits for a free connection, or for a database that is slow to answer,
 // from holding up the renewals and the signals Run handles, and a worker's
-// Welcome. On a connection whose other end is gone the driver waits on past it, as
-// it does for the renewal itself.
+// Welcome. On a connection whose other side is gone the driver waits on past it, as
+// it does for the renewal itself, until the connection counts as dead after about
+// 10 seconds (pkg/db.DeadConnectionLimit).
 func (s *Sessions) readClock(ctx context.Context) {
 	limited, cancel := context.WithTimeout(ctx, clockReadLimit)
 	defer cancel()
