@@ -656,8 +656,9 @@ test-topology:
 # which leaves dev on the commit; a skipped deploy; the newer of a failed and
 # a skipped deploy deciding; failed image jobs of the commit, named, which end
 # the wait while other jobs still run, but not while the deploy workflow of a
-# later commit can still start a deploy; a cancelled deploy, which waits and
-# names it; a run whose title names no full sha, left out; a deployed sha GitHub does not
+# later commit can still start a deploy; a cancelled deploy workflow, which
+# ends the wait only when an image job had failed before; a cancelled deploy,
+# which waits and names it; a run whose title names no full sha, left out; a deployed sha GitHub does not
 # know, which includes nothing; a run with no start time, which starts when
 # it was created; an earlier successful attempt of a re-run run, counted at
 # the time it started on every poll, and GitHub asked once for each attempt,

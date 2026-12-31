@@ -8,9 +8,9 @@
 # ends the script at once, such as a build step that fails or an image no
 # registry holds.
 #
-# A build that names its base image with the build argument BASE_IMAGE is tried
-# again when the registry does not find that image by its name either, since
-# deploy.yml can have pushed it a moment before.
+# A build that names its base image (--build-arg BASE_IMAGE=<image>, as two
+# arguments) is tried again when the registry does not find that image by its
+# name either, since deploy.yml can have pushed it a moment before.
 #
 # scripts/lib/registry-errors.sh says which errors are worth another try, how
 # many tries there are and how long the script waits between two of them.

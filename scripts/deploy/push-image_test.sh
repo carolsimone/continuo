@@ -27,9 +27,9 @@ fi
 STUB
 chmod +x "$tmp/bin/docker"
 
-# publish [VAR=value]...: the script with the settings the workflow gives the
+# push [VAR=value]...: the script with the settings the workflow gives the
 # image api, and VAR changed.
-publish(){
+push(){
   : > "$tmp/runs"; : > "$tmp/args"
   env PATH="$tmp/bin:$PATH" STUB="$tmp" REGISTRY_TRIES=3 REGISTRY_WAIT_SECONDS=0 \
     GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=acme/continuo GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=2 \
@@ -64,21 +64,21 @@ type=provenance,mode=max,builder-id=https://github.com/acme/continuo/actions/run
 --push
 .
 WANT
-publish
+push
 assert "the build gets the tags, platforms, build arguments, cache and provenance, and pushes" '[ "$rc" -eq 0 ] && diff "$tmp/want" "$tmp/args"'
 assert "buildx reads the address and the token of the cache, and no empty address" '[ "$(paste -sd " " "$tmp/cache-env")" = "ACTIONS_CACHE_SERVICE_V2=True ACTIONS_RESULTS_URL=https://results.example/ ACTIONS_RUNTIME_TOKEN=token" ]'
 
-publish BUILD_ARGS=
+push BUILD_ARGS=
 assert "an image with no build argument gets none" '[ "$rc" -eq 0 ] && ! grep -q -e "--build-arg" "$tmp/args"'
 
-publish STUB_REFUSED=2
+push STUB_REFUSED=2
 assert "a push the registry refuses for a layer it does not know yet is tried again" '[ "$rc" -eq 0 ] && [ "$(wc -l < "$tmp/runs" | tr -d " ")" = 3 ]'
 
-publish ACTIONS_RUNTIME_TOKEN=
+push ACTIONS_RUNTIME_TOKEN=
 assert "with no cache token it builds without the cache, and says so" '[ "$rc" -eq 0 ] && grep -q "::warning::.*cache" "$tmp/out"'
 
 for setting in BUILD_CONTEXT DOCKERFILE CACHE_SCOPE TAGS; do
-  publish "${setting}="
+  push "${setting}="
   assert "an empty ${setting} stops it before docker, naming it" '[ "$rc" -ne 0 ] && [ ! -s "$tmp/runs" ] && grep -q "$setting" "$tmp/out"'
 done
 exit "$fail"

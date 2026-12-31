@@ -250,9 +250,9 @@ failed_jobs() {
 # read_workflow: reads the runs of continuo's own deploy workflow whose commit
 # includes SHA, newest first. It sets publishing to "<commit> <status> <url>" of
 # the newest that has neither ended nor failed, and broken to "<commit> <url>
-# <what failed>" of the newest that failed.
+# <what failed>" of the newest that failed or has a failed job.
 read_workflow() {
-  local id commit status conclusion url what
+  local id commit status conclusion url failure
   publishing=""
   broken=""
   call "$work/own" run list --workflow deploy.yml --branch main --limit 30 \
@@ -260,16 +260,16 @@ read_workflow() {
     --jq 'sort_by(-.number)[] | "\(.databaseId) \(.headSha) \(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'
   while read -r id commit status conclusion url <&5; do
     includes "$commit" || break
+    failure=""
     case "$status:$conclusion" in
-      completed:failure | completed:timed_out | completed:startup_failure) what="ended ${conclusion}" ;;
-      completed:cancelled) what="" ;;
+      completed:failure | completed:timed_out | completed:startup_failure) failure="ended ${conclusion}" ;;
+      completed:cancelled) ;;
       completed:*) continue ;;
-      *) what="" ;;
     esac
     failed_jobs "$id"
-    [ -z "$jobs" ] || what="failed in ${jobs}"
-    if [ -n "$what" ]; then
-      broken="${broken:-${commit} ${url} ${what}}"
+    [ -z "$jobs" ] || failure="failed in ${jobs}"
+    if [ -n "$failure" ]; then
+      broken="${broken:-${commit} ${url} ${failure}}"
     elif [ "$status" != completed ]; then
       publishing="${publishing:-${commit} ${status} ${url}}"
     fi

@@ -34,7 +34,11 @@ runs:
       uses: actions/github-script@v9
       with:
         script: |
-          if (process.env.ACTIONS_RUNTIME_TOKEN) core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN)
+          // The log of a run is public, so it shows neither the token nor the
+          // address of the cache.
+          for (const name of ['ACTIONS_CACHE_URL', 'ACTIONS_RUNTIME_TOKEN']) {
+            if (process.env[name]) core.setSecret(process.env[name])
+          }
           for (const name of ['ACTIONS_CACHE_SERVICE_V2', 'ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN']) {
             core.setOutput(name, process.env[name] ?? '')
           }

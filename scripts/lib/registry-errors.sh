@@ -9,11 +9,12 @@
 # answer that it does not know it. Two requests a second apart can get
 # different answers, so one read that works does not mean the next one does.
 
-# registry_error_kind <image> <error>: prints the kind of <error>, which docker
-# or buildx printed when it pushed, pulled or built on <image> (empty when no
-# image is to be found). It reads the error with <image>, its repository and
-# its tag taken out, so a name such as ui-timeout-fix or ui-run-512 matches no
-# kind. An error that fits more than one kind is of the first of them here:
+# registry_error_kind <image> <error>: prints the kind of <error>, which docker,
+# buildx or read-pushed-image.sh printed when it pushed, read or built on <image>
+# (empty when no image is to be found). It reads the error with <image>, its
+# repository and its tag taken out, so a name such as ui-timeout-fix or
+# ui-run-512 matches no kind. An error that fits more than one kind is of the
+# first of them here:
 #   - lag: the registry does not know a part of what it accepted. It refuses a
 #     push ("blob unknown to registry"), it knows an image's name and does not
 #     find its manifest, its configuration or a layer ("failed to copy: ...:
