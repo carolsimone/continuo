@@ -78,8 +78,11 @@ case "${1:-}:$#" in
     pushed="$(registry_retry read-back "$push" index "$push")" || exit 1
     found="$(registry_retry read-back "$2" index_of_push "$2" "$pushed")" || exit 1
     require_platforms "$2" "$found" || exit 1
+    # Each platform is pulled by the digest of its own manifest: docker's image
+    # store refuses a second platform under the digest of the index.
     for platform in "${IMAGE_PLATFORMS[@]}"; do
-      pull "$push" "$platform" || exit 1
+      digest="$(jq -r --arg p "$platform" 'first(.manifests[] | select("\(.platform.os)/\(.platform.architecture)" == $p)).digest' <<<"$found")" || exit 1
+      pull "${2%:*}@${digest}" "$platform" || exit 1
     done ;;
   *) usage ;;
 esac

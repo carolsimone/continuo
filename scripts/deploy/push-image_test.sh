@@ -25,7 +25,7 @@ for arg in "$@"; do
   if [ "$previous" = --metadata-file ]; then metadata="$arg"; arg=METADATA; fi
   printf '%s\n' "$arg"; previous="$arg"
 done > "$STUB/args"
-env | grep '^ACTIONS_' | sort > "$STUB/cache-env"
+env | grep -E '^ACTIONS_(CACHE|RESULTS|RUNTIME)_' | sort > "$STUB/cache-env"
 if [ "$(wc -l < "$STUB/runs")" -le "${STUB_REFUSED:-0}" ]; then
   echo "ERROR: failed to build: failed to solve: failed to push r.example/api:t: unknown: blob unknown to registry - sha256:abc" >&2
   exit 1

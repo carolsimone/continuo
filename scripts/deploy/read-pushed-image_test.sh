@@ -17,7 +17,8 @@ mkdir -p "$tmp/bin"
 # that name in $STUB, one word per call, the last one repeated: missing, lag
 # (a part is not found, as buildx says it), noblob (a layer is not found, as
 # docker's own image store says it), denied, ok (a pull that works), or for an inspect the
-# name of an index file in $STUB.
+# name of an index file in $STUB. Like docker's own image store, it refuses to
+# pull a second platform under one digest.
 cat > "$tmp/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 image="${*: -1}"; key=""
@@ -37,17 +38,21 @@ case "$answer" in
   lag) echo "failed to copy: httpReadSeeker: failed open: could not fetch content descriptor sha256:6df from remote: not found" >&2; exit 1 ;;
   noblob) echo "Error response from daemon: unknown blob" >&2; exit 1 ;;
   denied) echo "Error response from daemon: denied: denied" >&2; exit 1 ;;
-  ok) echo "$image" ;;
+  ok)
+    if grep -F "$image " "$STUB/held" 2>/dev/null | grep -qvxF "$image $4"; then echo "cannot overwrite digest ${image#*@}" >&2; exit 1; fi
+    case "$image" in *@*) echo "$image $4" >> "$STUB/held" ;; esac
+    echo "$image" ;;
   *) cat "$STUB/$answer" ;;
 esac
 STUB
 chmod +x "$tmp/bin/docker"
 
-# index NAME PLATFORM...: an index file that lists the platforms and, as
-# buildx's provenance makes it, a manifest of the platform unknown/unknown.
+# index NAME PLATFORM...: an index file that lists the platforms, each with the
+# digest sha256:NAME-<architecture>, and, as buildx's provenance makes it, a
+# manifest of the platform unknown/unknown.
 index(){
   local name="$1" p list=""; shift
-  for p in "$@" unknown/unknown; do list="${list:+$list,}{\"digest\":\"sha256:${name}\",\"platform\":{\"os\":\"${p%/*}\",\"architecture\":\"${p#*/}\"}}"; done
+  for p in "$@" unknown/unknown; do list="${list:+$list,}{\"digest\":\"sha256:${name}-${p#*/}\",\"platform\":{\"os\":\"${p%/*}\",\"architecture\":\"${p#*/}\"}}"; done
   printf '{"schemaVersion":2,"manifests":[%s]}' "$list" > "$tmp/stub/$name"
 }
 # scenario: resets the stub; both is an index of both platforms, old an earlier
@@ -109,19 +114,20 @@ assert "pull: a pull the registry denies fails at once" '[ "$rc" -ne 0 ] && [ "$
 
 BASE=r.example/acme/continuo-base:v1
 DIGEST="sha256:$(printf 'a%.0s' {1..64})"; PUSHED="r.example/acme/continuo-base@${DIGEST}"
+AMD="pull r.example/acme/continuo-base@sha256:both-amd64 linux/amd64"; ARM="pull r.example/acme/continuo-base@sha256:both-arm64 linux/arm64"
 # base V1 PUSHED: the answers for the tag and for the digest of the push, each a
 # list of words, with both platforms of the push there to pull.
 base(){
   scenario
   # shellcheck disable=SC2086 # each argument is a list of answers
   { answers "inspect $BASE" $1; answers "inspect $PUSHED" $2; }
-  answers "pull $PUSHED linux/amd64" ok; answers "pull $PUSHED linux/arm64" ok
+  answers "$AMD" ok; answers "$ARM" ok
 }
 
 base both both
 read_image whole "$BASE" "$DIGEST"
 assert "whole: a tag that names the push, with both platforms, passes" '[ "$rc" -eq 0 ]'
-assert "whole: it pulls each platform of the push by its digest" '[ "$(calls "pull $PUSHED linux/amd64")" = 1 ] && [ "$(calls "pull $PUSHED linux/arm64")" = 1 ]'
+assert "whole: it pulls each platform of the push by the digest of its own" '[ "$(calls "$AMD")" = 1 ] && [ "$(calls "$ARM")" = 1 ]'
 
 base "missing old both" "missing both"
 read_image whole "$BASE" "$DIGEST"
@@ -135,13 +141,13 @@ base half half
 read_image whole "$BASE" "$DIGEST"
 assert "whole: an image that lacks a platform fails at once" '[ "$rc" -ne 0 ] && [ "$(calls "inspect $BASE")" = 1 ] && grep -q "is missing linux/arm64" "$tmp/out"'
 
-base both both; answers "pull $PUSHED linux/arm64" lag noblob ok
+base both both; answers "$ARM" lag noblob ok
 read_image whole "$BASE" "$DIGEST"
-assert "whole: a layer that is not found yet is asked for again" '[ "$rc" -eq 0 ] && [ "$(calls "pull $PUSHED linux/arm64")" = 3 ]'
+assert "whole: a layer that is not found yet is asked for again" '[ "$rc" -eq 0 ] && [ "$(calls "$ARM")" = 3 ]'
 
-base both both; answers "pull $PUSHED linux/arm64" lag
+base both both; answers "$ARM" lag
 read_image whole "$BASE" "$DIGEST"
-assert "whole: a layer that is never found fails" '[ "$rc" -ne 0 ] && [ "$(calls "pull $PUSHED linux/arm64")" = 3 ]'
+assert "whole: a layer that is never found fails" '[ "$rc" -ne 0 ] && [ "$(calls "$ARM")" = 3 ]'
 
 scenario
 for args in "" "platforms" "platforms $IMAGE extra" "pull $IMAGE" "whole $BASE" "whole $BASE sha256:" "whole $BASE $IMAGE" "other $IMAGE"; do

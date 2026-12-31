@@ -18,6 +18,12 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository_owner }}/continuo-ci-images
     steps:
       - uses: actions/checkout@v7
+      - name: Run the script tests
+        run: |
+          for t in scripts/lib/registry-errors_test.sh scripts/ci-push-images_test.sh scripts/deploy/push-image_test.sh scripts/deploy/read-pushed-image_test.sh scripts/lib/stack-images_test.sh scripts/wait-for-dev-deploy_test.sh; do
+            (bash "$t" > "$RUNNER_TEMP/$(basename "$t").log" 2>&1; echo "script test $t exit $?"; grep -A4 "NOT OK" "$RUNNER_TEMP/$(basename "$t").log" || true) &
+          done
+          wait
       - uses: docker/setup-qemu-action@v3
         with:
           platforms: amd64
@@ -48,3 +54,7 @@ jobs:
         run: |
           bash scripts/deploy/read-pushed-image.sh pull "${IMAGE}:probe-1475-${GITHUB_RUN_ID}" linux/amd64
           docker run --rm --pull never --platform linux/amd64 --entrypoint /bin/sh "${IMAGE}:probe-1475-${GITHUB_RUN_ID}" -c "uname -m"
+      - name: Read the whole base image
+        run: |
+          digest="$(docker buildx imagetools inspect ghcr.io/${{ github.repository_owner }}/continuo-base:v1 --format '{{json .Manifest}}' | jq -r .digest)"
+          time bash scripts/deploy/read-pushed-image.sh whole ghcr.io/${{ github.repository_owner }}/continuo-base:v1 "$digest"
