@@ -20,7 +20,9 @@ This one runs the whole stack.
    schedule `schema-check` runs, and every node must be green. The dbt models in
    `models/tables` are on that schedule. Those in `models/views` are on
    `schema-check-views`, which the test never runs: they are views below a Python
-   node's table, so each run that builds that table new builds them again.
+   node's table, so each run that builds that table new builds them again. No run
+   has a task for a model in `models/inlined`: it is `ephemeral`, so dbt puts its
+   SQL into the models that read it and builds nothing for it.
 4. It goes through the cases below, in order. Each is one release of one project:
    the live files with the files of `releases/<case>` on top, in an image of its
    own.

@@ -469,7 +469,7 @@ func (s *schemaCheckStack) filesOf(t *testing.T, name string) (fstest.MapFS, str
 }
 
 // schemaCheckRelations lists the tables and the views the nodes of files build,
-// each sorted.
+// each sorted. The ephemeral models, in dbt/models/inlined/, build neither.
 func schemaCheckRelations(files fstest.MapFS) (tables, views []string) {
 	for name := range files {
 		folder, file := path.Split(name)
