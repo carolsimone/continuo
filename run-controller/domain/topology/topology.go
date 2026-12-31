@@ -97,12 +97,6 @@ func (n Node) Relation() string {
 	return string(n.Key)
 }
 
-// IsView reports whether the node is a dbt view or materialized view: a relation
-// that is built again when a table it reads is created again.
-func (n Node) IsView() bool {
-	return n.Materialized == "view" || n.Materialized == "materialized_view"
-}
-
 // IsDormant reports whether the node is dormant, by the rule model.IsDormant
 // states and explains, applied to its type and schedule.
 func (n Node) IsDormant() bool {

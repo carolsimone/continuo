@@ -129,6 +129,25 @@ func changedNode(table string, downstream int) runplan.ChangedNode {
 	return runplan.ChangedNode{Key: key(table), ProjectName: "service-1", SchemaName: e2eSchema, TableName: table, Downstream: downstream}
 }
 
+// A rebuild the source finished is owed no more. When the rebase runs its node
+// again because the live release changed it, the task applies the run's own
+// operation and names no rebuild.
+func TestRebase_AFinishedRebuildThatChangedIsNoRebuildAgain(t *testing.T) {
+	src := sourceRun(model.OperationRun, []string{"x", "y", "p", "q"}, []string{"z"})
+	for i := range src.Tasks {
+		if src.Tasks[i].Key == key("y") {
+			src.Tasks[i].Operation, src.Tasks[i].RebuildOf = model.OperationFullRefresh, key("x")
+			src.Tasks[i].Reason = "rebuild: may be stale on Trino after the run of x"
+		}
+	}
+
+	pv, err := runplan.Rebase{Source: src, SourceGraphs: onSource(twoBranches()), IncludeChangedUpstream: true}.Preview(rehashed(twoBranches(), "y"))
+
+	require.NoError(t, err)
+	assert.Contains(t, pv.Plan.Tasks, runplan.PlannedTask{Key: key("y")})
+	assert.Equal(t, []string{"y", "z"}, executedTables(pv.Plan))
+}
+
 // Two branches, x → y → z and p → q: z failed because y wrote a wrong column.
 // The live release fixes y and changes q on the other branch. With the option
 // the rebase rebuilds y and then z; without it z alone. Either way q, on a

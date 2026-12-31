@@ -457,7 +457,7 @@ The image owns no runtime state; it is only the packaging and entrypoint for tho
   A dormant node (`topology.Node.IsDormant`, which asks `model.IsDormant`: a node of a type a release builds whose `schedule_name` is empty) belongs to no schedule.
   The graph a cron fire, a `StartRun` or a rebase plans over (`TopologyRepository.ScheduleGraph`) holds the schedule's own nodes and the dbt-seed upstreams they read, so it never holds one, and a rerun repeats only its source run's tasks.
   The one exception is a dormant view or materialized view below a seed or a Python node: a run whose task creates that node's table again rebuilds it, since `Planner.withReloads` reads the views below the node through `TopologyRepository.ViewClosure` whatever their schedule.
-  A rerun or rebase of that run rebuilds it again if the rebuild did not finish, even while that node's task is inherited (`runplan.carryRebuilds`, `withSourceRebuilds`).
+  A rerun or rebase of that run rebuilds it again if the rebuild did not finish, even while that node's task is inherited (`runplan.carryRebuilds`, `withOwedRebuilds`).
   Otherwise only a run started by hand executes it: `StartSingleNodeRun` runs a dormant node like any node, and a rerun of that run runs it again.
 - **A command that starts or cancels a run runs once per request id.**
   `StartRun`, `StartRerun`, `StartRebase`, `StartSingleNodeRun` and `CancelActiveRun` require a UUID `request_id`.

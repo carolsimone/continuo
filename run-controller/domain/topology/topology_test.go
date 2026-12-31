@@ -289,13 +289,3 @@ func TestNewRelease_CopiesMaterializedFullRefreshAndRelation(t *testing.T) {
 	assert.Equal(t, "stg.v_alias", rel.Nodes[1].Relation())
 	assert.Nil(t, rel.Nodes[1].FullRefresh)
 }
-
-// A view and a materialized view are the relations a run builds again when a
-// table they read is created again; no other materialization is.
-func TestNode_IsView(t *testing.T) {
-	for materialized, want := range map[string]bool{
-		"view": true, "materialized_view": true, "table": false, "incremental": false, "ephemeral": false, "seed": false, "": false,
-	} {
-		assert.Equal(t, want, topology.Node{Materialized: materialized}.IsView(), materialized)
-	}
-}

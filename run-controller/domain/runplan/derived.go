@@ -53,12 +53,13 @@ func withDescendants(g topology.Graph, keys []topology.NodeKey) map[topology.Nod
 	return out
 }
 
-// carryRebuilds returns p with each pending task that re-executes a source
-// rebuild given the rebuild's operation (when the run's operation does not
-// already apply it), reason and RebuildOf, when that node is an inherited task
-// of p: its table was already created again, so the rebuild is still owed, and
-// no task of the new run plans it again. A rebuild whose seed or Python node the
-// new run executes again is planned by that task.
+// carryRebuilds returns p with each pending task that re-executes a rebuild the
+// source did not finish given the rebuild's operation (when the run's operation
+// does not already apply it), reason and RebuildOf, when that node is an
+// inherited task of p: its table was already created again, so the rebuild is
+// still owed, and no task of the new run plans it again. A rebuild whose seed or
+// Python node the new run executes again is planned by that task, and one the
+// source finished is a plain task when the new run executes its node again.
 func carryRebuilds(p Plan, tasks []SourceTask, runOperation model.Operation) Plan {
 	inherited := make(map[topology.NodeKey]bool)
 	for _, t := range p.Tasks {
@@ -68,7 +69,7 @@ func carryRebuilds(p Plan, tasks []SourceTask, runOperation model.Operation) Pla
 	}
 	rebuilds := make(map[topology.NodeKey]SourceTask)
 	for _, t := range tasks {
-		if t.RebuildOf != "" && inherited[t.RebuildOf] {
+		if t.RebuildOf != "" && !t.Succeeded && inherited[t.RebuildOf] {
 			rebuilds[t.Key] = t
 		}
 	}

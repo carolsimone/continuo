@@ -10,11 +10,13 @@ import (
 
 // Rebase selects a rebase of Source onto the live release: a run that
 // restarts the source from its failure. g, the graph Select and Preview take,
-// is the source schedule's graph on the live release, with the views of other
-// schedules the source run rebuilt. SourceGraphs maps the
+// is the source schedule's graph on the live release. SourceGraphs maps the
 // BuiltOn release of every source task to that release restricted to the
 // source run's nodes: the source run's own release, and the release of each
-// earlier run a source success was inherited from.
+// earlier run a source success was inherited from. Compared is the live release
+// restricted to g's nodes and the nodes the source run held beyond its schedule,
+// the views it rebuilt there: a rebase compares upstream nodes in it and selects
+// none of them for it. The zero Graph stands for g.
 //
 // The seed is every source task that did not succeed and whose node g still
 // holds, and every node of g the source never ran. The rebase executes the
@@ -29,7 +31,7 @@ import (
 // A node is changed when the source run ran it, both the release its source
 // task's result was built on and the live release hold it, and its content
 // hash, node type, secret ref or upstream nodes differ between that
-// release's graph in SourceGraphs and g. A success the source run inherited
+// release's graph in SourceGraphs and the live release. A success the source run inherited
 // is compared with the release of the run that built it, not with the source
 // run's own release: a fix promoted after that run is a change even when the
 // source run itself is on a release that holds the fix. Its image tag, test
@@ -38,6 +40,7 @@ import (
 type Rebase struct {
 	Source                 Source
 	SourceGraphs           map[string]topology.Graph
+	Compared               topology.Graph
 	IncludeChangedUpstream bool
 }
 
@@ -233,12 +236,17 @@ func changedUpstream(g topology.Graph, closure, widened map[topology.NodeKey]boo
 
 // changedIn returns whether a node is changed between the release its source
 // task's result was built on and g. Upstream nodes are compared within each
-// graph's own node set (the schedule on the live release, the source run's
-// nodes on the release that built the result), so a node whose upstream left
-// the schedule counts as changed. A node the source run did not run, or one
-// the release that built it does not hold, has nothing to compare against and
-// is never changed.
+// graph's own node set (Compared, the schedule and the views the source rebuilt
+// beyond it, on the live release; the source run's nodes on the release that
+// built the result), so a node whose upstream left the schedule counts as
+// changed, and one that reads such a view does not. A node the source run did
+// not run, or one the release that built it does not hold, has nothing to
+// compare against and is never changed.
 func (s Rebase) changedIn(g topology.Graph) func(topology.NodeKey) bool {
+	compared := g
+	if s.Compared.Len() > 0 {
+		compared = withoutExternal(s.Compared)
+	}
 	builtOn := make(map[topology.NodeKey]string, len(s.Source.Tasks))
 	for _, t := range s.Source.Tasks {
 		builtOn[t.Key] = t.BuiltOn
@@ -260,6 +268,6 @@ func (s Rebase) changedIn(g topology.Graph) func(topology.NodeKey) bool {
 		return live.ContentHash != was.ContentHash ||
 			live.NodeType != was.NodeType ||
 			live.SecretRef != was.SecretRef ||
-			!slices.Equal(g.Upstreams(k), built.Upstreams(k))
+			!slices.Equal(compared.Upstreams(k), built.Upstreams(k))
 	}
 }

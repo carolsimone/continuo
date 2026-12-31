@@ -265,45 +265,62 @@ func TestPlanner_RefusesToPlanAReplacedTableWithoutAWarehouseFamily(t *testing.T
 	assert.ErrorIs(t, err, runstart.ErrNoWarehouseFamily)
 }
 
-// A view of another schedule that the source's run rebuilt is part of what the
-// rebase compares and carries over. So a node that reads it is not taken as
-// changed, and a rebase that also runs changed upstream nodes does not run
-// ml.report again, which would append its rows twice. The same holds when the
-// source inherited the view itself, whose task then names no node it rebuilds for.
-func TestPlanner_ARebaseCarriesOverTheRebuiltViewsOfOtherSchedules(t *testing.T) {
+// A rebase compares the nodes a node reads in the source's graph and in the live
+// one, and both hold a view of another schedule that the source's run rebuilt.
+// So a node that reads the view is not taken as changed, and a rebase that also
+// runs changed upstream nodes does not run ml.report again, which would append
+// its rows twice. The view is only compared: it succeeded and its own schedule
+// builds it, so it is no task of the rebase, whatever the live release makes of
+// it. The same holds when the source inherited the view's task, which then names
+// no node it rebuilds for.
+func TestPlanner_ARebaseComparesTheRebuiltViewsOfOtherSchedulesAndRunsNone(t *testing.T) {
 	rebuilt := func(key topology.NodeKey) run.Task {
 		t := task(key, run.TaskStatusSucceeded)
 		t.PlanReason, t.RebuildOf = afterScores, scores
 		return t
 	}
 	inherited := func(key topology.NodeKey) run.Task { return inheritedTask(key, uuid.New()) }
-	for name, view := range map[string]func(topology.NodeKey) run.Task{"rebuilt by the source": rebuilt, "inherited by the source": inherited} {
+	same := func(*topology.Node) {}
+	for name, c := range map[string]struct {
+		view func(topology.NodeKey) run.Task
+		live func(*topology.Node)
+	}{
+		"rebuilt by the source":       {rebuilt, same},
+		"inherited by the source":     {inherited, same},
+		"changed in the live release": {rebuilt, func(n *topology.Node) { n.ContentHash = "sha256:new" }},
+		"now a table":                 {rebuilt, func(n *topology.Node) { n.Materialized = "table" }},
+	} {
 		t.Run(name, func(t *testing.T) {
-			u, topo := scoresUoW(model.ModeTypeReplace, []run.Task{task(scores, run.TaskStatusSucceeded), view(scoresNow), view(scoresTop),
+			u, topo := scoresUoW(model.ModeTypeReplace, []run.Task{task(scores, run.TaskStatusSucceeded), c.view(scoresNow), c.view(scoresTop),
 				task(report, run.TaskStatusSucceeded), task(last, run.TaskStatusFailed)})
-			g := scoresTopology(model.ModeTypeReplace)
-			nodes := []topology.Node{{Key: last, ProjectName: "ml", SchemaName: "ml", TableName: "last", NodeType: "python-node", ScheduleName: "hourly"}}
-			for _, k := range []topology.NodeKey{scores, scoresNow, scoresTop, report} {
-				n, _ := g.Node(k)
-				nodes = append(nodes, n)
+			graph := func(edit func(*topology.Node)) topology.Graph {
+				g := scoresTopology(model.ModeTypeReplace)
+				nodes := []topology.Node{{Key: last, ProjectName: "ml", SchemaName: "ml", TableName: "last", NodeType: "python-node", ScheduleName: "hourly"}}
+				for _, k := range []topology.NodeKey{scores, scoresNow, scoresTop, report} {
+					n, _ := g.Node(k)
+					if k == scoresNow {
+						edit(&n)
+					}
+					nodes = append(nodes, n)
+				}
+				return topology.NewGraph(nodes, []topology.Edge{{Upstream: scores, Downstream: scoresNow}, {Upstream: scoresNow, Downstream: scoresTop},
+					{Upstream: scoresNow, Downstream: report}, {Upstream: report, Downstream: last}})
 			}
-			topo.graph = topology.NewGraph(nodes, []topology.Edge{{Upstream: scores, Downstream: scoresNow}, {Upstream: scoresNow, Downstream: scoresTop},
-				{Upstream: scoresNow, Downstream: report}, {Upstream: report, Downstream: last}})
+			topo.releases = map[string]topology.Graph{"rel-3": graph(same), "rel-7": graph(c.live)}
 			topo.schedules["hourly"] = []topology.NodeKey{scores, report, last}
 			source, err := run.NewPendingRun(tenant, uuid.New(), "hourly", run.KindCron, nil, identity.SystemUserID, model.OperationRun,
-				run.ReleaseStamp{ReleaseID: "rel-7", PromotionSeq: 12}, planNow)
+				run.ReleaseStamp{ReleaseID: "rel-3", PromotionSeq: 9}, planNow)
 			require.NoError(t, err)
 
 			sel, pv, err := fxPlanner.Rebase(context.Background(), u, source, runstart.RebaseOptions{IncludeChangedUpstream: true})
 
 			require.NoError(t, err)
-			assert.Empty(t, pv.Changed, "nothing changed between the two runs")
+			assert.Empty(t, pv.Changed)
 			assert.Equal(t, 1, pv.WillRun())
 			assert.Equal(t, []topology.NodeKey{last}, sel.Plan.Ready)
-			assert.Equal(t, []topology.NodeKey{scoresNow, scoresTop, last, report, scores}, keysOf(sel.Plan.Tasks))
-			for _, k := range []topology.NodeKey{scoresNow, scoresTop, report, scores} {
-				assert.True(t, taskOf(sel.Plan, k).Inherited, k)
-			}
+			assert.Equal(t, []topology.NodeKey{last, report, scores}, keysOf(sel.Plan.Tasks))
+			assert.True(t, taskOf(sel.Plan, report).Inherited)
+			assert.True(t, taskOf(sel.Plan, scores).Inherited)
 		})
 	}
 }
