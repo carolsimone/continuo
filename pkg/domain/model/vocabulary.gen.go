@@ -1231,6 +1231,42 @@ func (v NodeType) Runtime() NodeRuntime {
 	return ""
 }
 
+// ModeType — How a Python node writes its rows into its table, from the contract's modeType. The values are those of the library continuo-contracts. Travels as `mode_type` on a Python node of the topology artifact and is stored in topology_nodes.mode_type, where run-controller reads whether a run of the node rebuilds the views below it.
+// Values come from the vocabulary "mode_type" in contract.yaml, in
+// declaration order.
+type ModeType string
+
+const (
+	// ModeTypeReplace — every run builds a new table and puts it in the place of the old one, so the views below it are dropped with the old table or may be stale until they are built again. A contract that names no mode has this one.
+	ModeTypeReplace ModeType = "replace"
+	// ModeTypeAppend — a run adds its rows to the table, which stays.
+	ModeTypeAppend ModeType = "append"
+	// ModeTypeUpsert — a run writes its rows over those with the same key and adds the rest; the table stays.
+	ModeTypeUpsert ModeType = "upsert"
+)
+
+// ModeTypes returns every value in contract.yaml declaration order.
+func ModeTypes() []ModeType {
+	return []ModeType{
+		ModeTypeReplace,
+		ModeTypeAppend,
+		ModeTypeUpsert,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v ModeType) IsValid() bool {
+	switch v {
+	case ModeTypeReplace:
+		return true
+	case ModeTypeAppend:
+		return true
+	case ModeTypeUpsert:
+		return true
+	}
+	return false
+}
+
 // RunStatus — Where a run stands. A run is active while pending, running or cancelling, and holds its schedule; it is terminal once succeeded, failed, cancelled or skipped.
 // Values come from the vocabulary "run_status" in contract.yaml, in
 // declaration order.

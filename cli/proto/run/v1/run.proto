@@ -124,8 +124,8 @@ service RunService {
 
   // PreviewSingleNodeRun reports the run StartSingleNodeRun would create for
   // the same request, without creating it: the release it would run on, each
-  // task with its operation and plan reason (a seed's load, the continuo views
-  // it rebuilds), the nodes below a seed whose load creates its table again that
+  // task with its operation and plan reason (a seed's load, a continuo view
+  // rebuilt after it or after a Python node that replaces its table), the nodes below a seed whose load creates its table again that
   // refresh only on their own schedule, and, when the start would refuse the
   // request, the refusal. It writes nothing: no run, no task and no command
   // record. It takes no request_id, and maintenance mode does not refuse it.
@@ -474,7 +474,7 @@ message Task {
   // reload can give a task an operation other than its run's.
   string operation = 16;
   // plan_reason is why the planner gave the task its operation or added it to the
-  // run, for example a seed's load reason or the seed a view rebuilds after. It
+  // run, for example a seed's load reason or the node a view rebuilds after. It
   // is empty for an ordinary task.
   string plan_reason = 17;
 }
@@ -710,9 +710,9 @@ message PlannedTask {
   // plan_reason is why the planner gave the task its operation or added it to
   // the run, as Task.plan_reason; empty for an ordinary task.
   string plan_reason = 6;
-  // rebuild_seed_key is the "<schema>.<table>" of the seed whose load creates
-  // its table again, so this task rebuilds its relation; empty on every other
-  // task.
+  // rebuild_seed_key is the "<schema>.<table>" of the seed, or of the Python
+  // node that replaces its table, whose task creates its table again, so this
+  // task rebuilds its relation; empty on every other task.
   string rebuild_seed_key = 7;
   // overrides_full_refresh_setting is true on the task of a seed whose
   // +full_refresh: false the operator's full refresh overrides for this run,
@@ -748,7 +748,7 @@ message PreviewSingleNodeRunResponse {
   // drop_semantics is how the warehouse treats the views of a table a seed's
   // load creates again: "schema_bound" drops them with it (each rebuild is
   // missing until it ends), "late_binding" leaves them stale until rebuilt.
-  // Empty when no task creates a table again.
+  // Empty when no seed's load creates its table again.
   string drop_semantics = 6;
   // refusal is set when StartSingleNodeRun would refuse the request; the
   // response then carries no task.
@@ -756,7 +756,7 @@ message PreviewSingleNodeRunResponse {
   // drops_seed_table_first is true when the seed's load drops its table
   // before it creates it again (Postgres, DuckDB), and false when continuo's
   // seed load macro replaces it in one commit and never drops it (Trino) or no
-  // task creates a table again. It differs from release.v1 SeedLoad.drops_table,
+  // seed's load creates its table again. It differs from release.v1 SeedLoad.drops_table,
   // which says the load creates the table again at all. Set beside
   // drop_semantics. An unset field reads false, so a reader takes a
   // late_binding load from a run-controller that does not send it as one that
@@ -959,8 +959,8 @@ message ListNodeTasksRequest {
 
 message ListNodeTasksResponse {
   repeated NodeTask tasks = 1;
-  // outage is the open outage of the node, a view a seed load left missing or
-  // stale; unset when the node has none.
+  // outage is the open outage of the node, a view left missing or stale since
+  // the table it reads was created again; unset when the node has none.
   ViewOutage outage = 2;
   // medians are what the node's last succeeded runs took and used. They are the
   // same whatever limit asks for.
@@ -994,13 +994,13 @@ message Median {
   int32 runs = 2;  // how many runs have the number: at least 1, at most the runs of the message the median stands in
 }
 
-// ViewOutage is a view a seed load left missing or stale, until a task of the
-// view succeeds.
+// ViewOutage is a view left missing or stale by a seed's load, or by the run of a
+// Python node that replaces its table, until a task of the view succeeds.
 message ViewOutage {
   string state = 1;         // missing | stale
-  string since = 2;         // RFC3339, when the load left the view so
-  string seed_node_id = 3;  // the seed whose load did it, "schema.table" in lowercase
-  string run_id = 4;        // the run of that load
+  string since = 2;         // RFC3339, when that task left the view so
+  string seed_node_id = 3;  // the seed or the Python node whose task did it, "schema.table" in lowercase
+  string run_id = 4;        // the run of that task
 }
 
 // NodeTask is one task of a node, with the run it belongs to and its attempts.
@@ -1067,7 +1067,7 @@ message NodeSummary {
   int32 timeout_seconds = 12;   // the task timeout the tasks of the node get: its declared timeout in the live release, else the install default
   bool timeout_declared = 13;   // true when the live release declares the timeout of the node; false when its tasks get the install default
   string node_type = 14;        // the type of the node in the live release, such as dbt-model
-  bool dormant = 15;            // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose load of a seed creates the seed's table again includes it only to rebuild it, as a view or materialized view below that seed. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
+  bool dormant = 15;            // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose task creates the table of a seed or of a Python node again includes it only to rebuild it, as a view or materialized view below that node. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
 }
 
 message ListNodeNamesRequest {
@@ -1157,7 +1157,7 @@ message ScheduleGraphNode {
   string table_name = 3;
   string node_type = 4;
   string schedule_name = 5;  // the schedule the node belongs to, which differs from the requested one for an upstream node
-  bool dormant = 6;          // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose load of a seed creates the seed's table again includes it only to rebuild it, as a view or materialized view below that seed. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
+  bool dormant = 6;          // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose task creates the table of a seed or of a Python node again includes it only to rebuild it, as a view or materialized view below that node. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
   string last_run_at = 7;    // RFC3339, when the latest run with a run or full_refresh task of the node was created, the last run ListNodes reports for operation run; empty when the node has no such task or is not dormant
 }
 

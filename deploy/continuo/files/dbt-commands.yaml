@@ -75,10 +75,11 @@
 # operator's single-node full refresh (seed_full_refresh only of a seed whose
 # `+full_refresh` is unset) and two automatic cases: a seed, on any warehouse,
 # whose columns change and that leaves `+full_refresh` unset runs
-# seed_full_refresh, and a Trino materialized view below a reloaded seed runs
-# full_refresh. A block without one of them cannot run that operation: such a
-# task fails `seed_full_refresh_undefined` or `full_refresh_undefined` before
-# any container starts, and never falls back to another block's command.
+# seed_full_refresh, and a Trino materialized view below a seed or a Python node
+# whose table was created again runs full_refresh. A block without one of them
+# cannot run that operation: such a task fails `seed_full_refresh_undefined` or
+# `full_refresh_undefined` before any container starts, and never falls back to
+# another block's command.
 #
 # The run whose load of a seed creates the seed's table again (a full refresh),
 # the promote-seed run among them, rebuilds in the same run the continuo views

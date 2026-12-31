@@ -17,7 +17,10 @@ This one runs the whole stack.
 2. It loads the tables no project builds, in `e2e_raw`.
 3. It releases the dbt project (`schema-check-dbt`) and the Python project
    (`schema-check-python`). Both go through a release check. Then the whole
-   schedule `schema-check` runs, and every node must be green.
+   schedule `schema-check` runs, and every node must be green. The dbt models in
+   `models/tables` are on that schedule. Those in `models/views` are on
+   `schema-check-views`, which the test never runs: they are views below a Python
+   node's table, so each run that builds that table new builds them again.
 4. It goes through the cases below, in order. Each is one release of one project:
    the live files with the files of `releases/<case>` on top, in an image of its
    own.
@@ -44,7 +47,8 @@ the test sees no warning.
 | `node-below-too-small` | A number gets bigger, and an unchanged node below still allows the old size | rejected; the message names that node, its column and the size it needs | #1437 |
 | `filter` | Only a filter changes, in a table and in an incremental table | goes live, no schema warning; after the next run the table has no `TEST` row, and the incremental table keeps its old one | #1438 |
 | `new-column-in-an-incremental-table` | A new column in an incremental table | goes live with a warning that the table needs a backfill and names the column | #1438 |
-| `python-replace` | A Python node that replaces all its rows gets a bigger number and a new column | goes live, no warning; the next run's table has the columns written in the test | #1438 |
+| `views-on-a-python-table` | The dbt project gets a view on the table of a Python node that replaces all its rows, and a view on that view. Both are on another schedule. | goes live; after each run of the Python node both views return the new rows | |
+| `python-replace` | The same Python node gets a bigger number and a new column | goes live, no warning; the next run's table has the columns written in the test, and both views return its rows, the first one with the new column | |
 | `longer-text-during-a-run` | A Python contract gets a longer text, while a run of the old code is in progress | goes live; the old run finishes, and the next run loads a long value | #1439 |
 | `view-made-by-hand` | A column gets bigger, and a person made a view on the table by hand | goes live; on Postgres the view is deleted and the log names it, on Trino and DuckDB it still works | #1439 |
 
@@ -87,7 +91,8 @@ the warehouse (`paths` in that file). A change of the rest of the stack, such as
 ## The files
 
 - `dbt/`: the dbt project of the first release. `profiles.yml` has one target per
-  engine, and reads what the warehouse Secret holds.
+  engine, and reads what the warehouse Secret holds. A model's folder,
+  `models/tables` or `models/views`, sets how dbt builds it and its schedule.
 - `python/`: the contracts and scripts of the Python project of the first release.
 - `releases/<case>/`: only the files a case changes, under `dbt/` or `python/`.
 - `Dockerfile`: the image of one release, one target per project.

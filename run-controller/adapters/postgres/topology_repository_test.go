@@ -168,6 +168,7 @@ func TestTopologyRepository_ReleaseNodesRoundTripsEveryColumnInKeyOrder(t *testi
 	eightHours := 28800
 	rich.TimeoutSeconds = &eightHours
 	rich.Asked = model.JobAmounts{MemoryBytes: 64 << 30, CPUMillicores: 2500}
+	rich.ModeType = model.ModeTypeReplace
 	unknown := topology.NodeSpec{
 		UniqueID: "raw.a_b", ProjectName: "svc", SchemaName: "raw", TableName: "a_b", NodeType: "dbt-seed", ContentHash: "h-a_b",
 	}
@@ -190,6 +191,7 @@ func TestTopologyRepository_ReleaseNodesRoundTripsEveryColumnInKeyOrder(t *testi
 	assert.Nil(t, seedsOnly[0].TestCount)
 	assert.Nil(t, seedsOnly[0].TimeoutSeconds)
 	assert.Zero(t, seedsOnly[0].Asked)
+	assert.Empty(t, seedsOnly[0].ModeType)
 	assert.Equal(t, 1, countTopoRows(t, db, `
 		SELECT count(*) FROM topology_nodes
 		WHERE tenant_id = $1 AND node_key = 'raw.a_b' AND memory_bytes IS NULL AND cpu_millicores IS NULL`, tenant), "a size a node does not ask for is NULL")
@@ -221,10 +223,10 @@ func TestTopologyRepository_AnUnknownExternalNodeIsStoredAndReadBackIntact(t *te
 	require.NoError(t, err)
 	assert.Equal(t, nodes[1:], unknownExternal)
 
-	hashes, found, err := repo.NodeHashes(ctx, tenant, "rel-1", "raw.x")
+	hashes, found, err := repo.LoadedNode(ctx, tenant, "rel-1", "raw.x")
 	require.NoError(t, err)
 	assert.True(t, found)
-	assert.Equal(t, topology.NodeHashes{}, hashes)
+	assert.Equal(t, topology.LoadedNode{}, hashes)
 	assert.Equal(t, 1, countTopoRows(t, db, `
 		SELECT count(*) FROM topology_edges
 		WHERE tenant_id = $1 AND release_id = 'rel-1' AND upstream_key = 'raw.x' AND downstream_key = 'a.m'`, tenant))
@@ -410,6 +412,22 @@ func TestTopologyRepository_LivePointersListsEveryTenantsLiveRelease(t *testing.
 	}, ours)
 }
 
+// LoadedNode reads how a Python node writes its table with its hashes.
+func TestTopologyRepository_LoadedNodeReadsTheModeType(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	tenant := newTopoTenant(t, db)
+	python := topoSpec("ml", "scores", "python-node", "h1")
+	python.ModeType = model.ModeTypeReplace
+	_, err := saveTopoRelease(t, db, topoRelease(t, tenant, "rel-1", 1, "aa", python))
+	require.NoError(t, err)
+
+	got, found, err := postgres.NewTopologyRepository(db, nil).LoadedNode(ctx, tenant, "rel-1", "ml.scores")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, topology.LoadedNode{ContentHash: "h1", ModeType: model.ModeTypeReplace}, got)
+}
+
 func TestTopologyRepository_StoresAndReadsSeedColumnsHash(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
@@ -426,12 +444,12 @@ func TestTopologyRepository_StoresAndReadsSeedColumnsHash(t *testing.T) {
 	assert.Equal(t, "sha256:e5a0", nodes[0].SeedColumnsHash) // raw.countries sorts first
 	assert.Empty(t, nodes[1].SeedColumnsHash)
 
-	got, found, err := repo.NodeHashes(ctx, tenant, "rel-1", "raw.countries")
+	got, found, err := repo.LoadedNode(ctx, tenant, "rel-1", "raw.countries")
 	require.NoError(t, err)
 	assert.True(t, found)
-	assert.Equal(t, topology.NodeHashes{ContentHash: "h1", SeedColumnsHash: "sha256:e5a0"}, got)
+	assert.Equal(t, topology.LoadedNode{ContentHash: "h1", SeedColumnsHash: "sha256:e5a0"}, got)
 
-	_, found, err = repo.NodeHashes(ctx, tenant, "rel-1", "raw.missing")
+	_, found, err = repo.LoadedNode(ctx, tenant, "rel-1", "raw.missing")
 	require.NoError(t, err)
 	assert.False(t, found)
 }

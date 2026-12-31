@@ -102,9 +102,9 @@ Output (stdout, JSON):
    "timeout_declared":bool}]}
   node_type is the node's type in the live release, such as dbt-model. dormant
   is true for a node continuo builds that belongs to no schedule: a run started
-  by hand executes it, and any run whose load of a seed creates the seed's table again
-  includes it only to rebuild it, as a view or materialized view below that
-  seed. It is false for every other node, and is always present.
+  by hand executes it, and any run whose task creates the table of a seed or of a
+  Python node again includes it only to rebuild it, as a view or materialized
+  view below that node. It is false for every other node, and is always present.
   task_count is the number of the node's tasks in the statistics window (at
   most 50). A node that never ran has task_count 0 and no last_run_at, and
   last_status is "" for it; it is listed after the nodes that ran. total_count

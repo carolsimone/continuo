@@ -247,8 +247,8 @@ func (f *LiveReleaseOnly) IsBootstrapRelease(context.Context, string, string) (b
 	return false, ErrNotFaked
 }
 
-func (f *LiveReleaseOnly) NodeHashes(context.Context, string, string, topology.NodeKey) (topology.NodeHashes, bool, error) {
-	return topology.NodeHashes{}, false, ErrNotFaked
+func (f *LiveReleaseOnly) LoadedNode(context.Context, string, string, topology.NodeKey) (topology.LoadedNode, bool, error) {
+	return topology.LoadedNode{}, false, ErrNotFaked
 }
 func (f *LiveReleaseOnly) PruneReleases(context.Context, time.Time) (int64, error) {
 	return 0, ErrNotFaked

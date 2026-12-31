@@ -49,11 +49,11 @@ A task that is ready but waits because another run's task holds its node's write
 _Avoid_: blocked task, queued task
 
 **Rebuild task**:
-A task that rebuilds a view downstream of a seed whose load dropped the seed's table, whatever the view's schedule.
+A task that rebuilds a view downstream of a node whose table the same run created again, whatever the view's schedule. That node is a seed, or a Python node whose mode is `replace`.
 _Avoid_: repair task, dependent refresh
 
 **View outage**:
-The time a view is missing, or stale, in production because a load dropped the table under it and its rebuild has not yet succeeded.
+The time a view is missing, or stale, in production because the load of a seed, or the run of a Python node whose mode is `replace`, created the table under it again and its rebuild has not yet succeeded.
 _Avoid_: broken view, downtime
 
 ### Ending runs

@@ -1,21 +1,17 @@
 python
-code start at 63.78ms
-runtime start 730µs
-warehouse time 880.6ms
-runtime work 26.83ms
-ALTER: 2 queries, 17.22ms
-CREATE: 3 queries, 217.34ms
-DROP: 1 queries, 11.87ms
-INSERT: 1 queries, 358.18ms, 3 rows
-SELECT: 4 queries, 276ms, 5 rows
-1 SELECT at 0s for 63.05ms, 1 rows, before the code start
-2 SELECT at 63.92ms for 35.17ms, failed
-3 SELECT at 122.02ms for 57.33ms, 3 rows
-4 CREATE at 180.83ms for 34.92ms
-5 CREATE analytics.orders at 216.08ms for 161.25ms
-6 SELECT analytics.orders$properties at 377.64ms for 120.44ms, 1 rows
-7 CREATE analytics.orders at 498.41ms for 21.17ms
-8 INSERT analytics.orders at 519.98ms for 358.18ms, 3 rows
-9 ALTER analytics.orders at 878.47ms for 7.43ms
-10 ALTER analytics.orders at 886.21ms for 9.79ms
-11 DROP analytics.orders at 896.3ms for 11.87ms
+code start at 65.15ms
+runtime start 840µs
+warehouse time 1.16552s
+runtime work 27.92ms
+ALTER: 1 queries, 10.62ms
+CREATE: 2 queries, 192.7ms
+INSERT: 1 queries, 409.7ms, 3 rows
+SELECT: 4 queries, 552.49ms, 4 rows
+1 SELECT at 0s for 64.31ms, 1 rows, before the code start
+2 SELECT at 65.29ms for 33.24ms, failed
+3 SELECT at 121.2ms for 78.62ms, 3 rows
+4 CREATE at 203.2ms for 37.37ms
+5 SELECT information_schema.tables at 240.92ms for 376.32ms, 0 rows
+6 CREATE analytics.orders at 617.79ms for 155.33ms
+7 INSERT analytics.orders at 773.53ms for 409.7ms, 3 rows
+8 ALTER analytics.orders at 1.18366s for 10.62ms

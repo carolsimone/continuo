@@ -27,11 +27,16 @@ func NewRunCommand(factory RunClientFactory, cfg *config.Config, stdout, stderr 
 	cmd := &cobra.Command{
 		Use:   "run <project> <schema> <table> [source-run-id]",
 		Short: "Start a single-node run of one model node",
-		Long: `Start a single-node run of one model node: a run of that node alone, started by hand.
+		Long: `Start a single-node run of one model node: a run of that node, started by hand.
 
 Use when the user asks to run, re-run, or rebuild a specific dbt model now.
 By default the run uses the model's current (latest) image and manifest
 version. Pass a past run id to re-run the model exactly as that run saw it.
+No upstream or downstream node runs, with one exception: when the run creates the
+node's table again, as a Python node whose mode is replace does on every run and a
+seed's load can, it also rebuilds the continuo views below that table, whatever
+their schedule. They appear in "run show" as tasks whose plan_reason starts with
+"rebuild:".
 
 Arguments:
   <project>  The owning project name.

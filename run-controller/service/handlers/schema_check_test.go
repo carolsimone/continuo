@@ -137,6 +137,14 @@ func TestCheckSchema_RequiresTheQueryListsTable(t *testing.T) {
 	}
 }
 
+// run-controller refuses to start until the column that stores how a Python node
+// writes its table exists, since every promoted release writes it.
+func TestCheckSchema_RequiresTheModeTypeColumn(t *testing.T) {
+	if !slices.Contains(RequiredColumns, "topology_nodes.mode_type") {
+		t.Error("RequiredColumns lacks topology_nodes.mode_type")
+	}
+}
+
 // run-controller refuses to start until the columns that store the memory and
 // the CPU a node asks for exist, since every promoted release writes them.
 func TestCheckSchema_RequiresTheAskedSizeColumns(t *testing.T) {

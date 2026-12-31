@@ -12,6 +12,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/events"
 	"github.com/carolsimone/continuo/run-controller/domain/seeds"
+	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/carolsimone/continuo/run-controller/service/ports"
 	"github.com/carolsimone/continuo/run-controller/service/uow"
 	"github.com/google/uuid"
@@ -29,11 +30,12 @@ import (
 //   - a success records the version the task loaded into the warehouse, which
 //     the seed reconcile compares with the live release, and closes the
 //     node's view outage;
-//   - the success of a seed load that creates its table again opens an outage for each
-//     view the run rebuilds after it, missing on a schema_bound engine and
-//     stale on a late_binding one;
-//   - a seed load that ended counts its action and outcome, and a task of a
-//     seed reload that a seed rule stopped counts its reason.
+//   - the success of a seed load that creates its table again, or of a Python
+//     node that replaces its table, opens an outage for each view the run
+//     rebuilds after it, missing on a schema_bound engine and stale on a
+//     late_binding one;
+//   - a seed load that ended counts its action and outcome, and a seed load or
+//     a view's rebuild that a seed rule stopped counts its reason.
 //
 // When the report ends a cancelling run, it observes how long the cancel
 // took. Every count and observation is made once the transaction commits.
@@ -109,9 +111,9 @@ func (h *AttemptReportHandler) observeCancel(u uow.UnitOfWork, r *run.Run, event
 
 // recordTaskEnd records what the end of a task of r, a run that writes its
 // nodes, means for the warehouse: on success the version the task loaded, the
-// close of its node's outage and, for a seed load that creates its table again, the
+// close of its node's outage and, for a task that creates its table again, the
 // outages of the views the run rebuilds after it; then the count of a seed
-// reload's task. A task whose row is gone records nothing.
+// load or a rebuild. A task whose row is gone records nothing.
 func (h *AttemptReportHandler) recordTaskEnd(ctx context.Context, u uow.UnitOfWork, r *run.Run, rep run.AttemptReport, ended run.TaskStatus) error {
 	tenantID := r.TenantID()
 	task, err := u.TaskCollection(tenantID).GetByID(ctx, rep.TaskID)
@@ -124,14 +126,17 @@ func (h *AttemptReportHandler) recordTaskEnd(ctx context.Context, u uow.UnitOfWo
 		return fmt.Errorf("read task %s: %w", rep.TaskID, err)
 	}
 	if ended == run.TaskStatusSucceeded {
-		if err := recordLoadedVersion(ctx, u, tenantID, h.logger, r, task); err != nil {
+		node, err := recordLoadedVersion(ctx, u, tenantID, h.logger, r, task)
+		if err != nil {
 			return err
 		}
 		if err := h.closeOutage(ctx, u, tenantID, task); err != nil {
 			return err
 		}
-		if err := h.openRebuildOutages(ctx, u, r, task); err != nil {
-			return err
+		if task.DependentsCheck != nil || node.ModeType.ReplacesTable() {
+			if err := h.openRebuildOutages(ctx, u, r, task.NodeKey); err != nil {
+				return err
+			}
 		}
 	}
 	h.countReload(u, r, task, rep, ended)
@@ -156,26 +161,27 @@ func (h *AttemptReportHandler) closeOutage(ctx context.Context, u uow.UnitOfWork
 	return nil
 }
 
-// openRebuildOutages opens, when task is a seed load that creates its table again, an
-// outage for each view of r rebuilt after it, at the clock's now, in the state
-// the install's warehouse family leaves such a view in.
-func (h *AttemptReportHandler) openRebuildOutages(ctx context.Context, u uow.UnitOfWork, r *run.Run, task run.Task) error {
-	if task.DependentsCheck == nil {
+// openRebuildOutages opens an outage for each view r rebuilds after the node key,
+// whose task just created its table again: a seed's load with a dependents
+// check, or the run of a Python node that replaces its table. Each outage opens
+// at the clock's now, in the state the install's warehouse family leaves such a
+// view in.
+func (h *AttemptReportHandler) openRebuildOutages(ctx context.Context, u uow.UnitOfWork, r *run.Run, key topology.NodeKey) error {
+	state := seeds.OutageStateFor(h.family)
+	n, err := u.ViewOutages().OpenForRebuilds(ctx, r.TenantID(), r.RunID(), key, state, u.Clock().Now())
+	if err != nil {
+		return fmt.Errorf("open the outages of the views rebuilt after %s: %w", key, err)
+	}
+	if n == 0 {
 		return nil
 	}
-	seed := task.NodeKey
-	state := seeds.OutageStateFor(h.family)
-	n, err := u.ViewOutages().OpenForRebuilds(ctx, r.TenantID(), r.RunID(), seed, state, u.Clock().Now())
-	if err != nil {
-		return fmt.Errorf("open the outages of the views rebuilt after %s: %w", seed, err)
-	}
-	h.logger.Info("task status: seed loaded; outages opened for its rebuilds",
-		"tenant_id", r.TenantID(), "run_id", r.RunID(), "node_key", seed, "state", state, "outages", n)
+	h.logger.Info("task status: table created again; outages opened for the views the run rebuilds after it",
+		"tenant_id", r.TenantID(), "run_id", r.RunID(), "node_key", key, "state", state, "outages", n)
 	return nil
 }
 
-// countReload counts, once the transaction commits, the end of a task of a
-// seed reload: a seed load (a task with a dependents check) counts its action
+// countReload counts, once the transaction commits, the end of a seed load or
+// of a view's rebuild: a seed load (a task with a dependents check) counts its action
 // and outcome, and a seed load or a view's rebuild that a seed rule stopped
 // counts its reason and is logged at WARN with the objects outside the run
 // its dependents check found. Any other task counts nothing.

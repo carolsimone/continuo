@@ -53,10 +53,10 @@ type TopologyRepository interface {
 	// among them. A key the release does not hold is left out.
 	Graph(ctx context.Context, tenantID, releaseID string, keys []topology.NodeKey) (topology.Graph, error)
 
-	// ViewClosure returns the seeds, every node reached from them through nodes
-	// whose materialization is view, materialized_view or ephemeral, and the
-	// edges among them. A seed the release does not hold is left out.
-	ViewClosure(ctx context.Context, tenantID, releaseID string, seeds []topology.NodeKey) (topology.Graph, error)
+	// ViewClosure returns the nodes of from, every node reached from them through
+	// nodes whose materialization is view, materialized_view or ephemeral, and
+	// the edges among them. A key the release does not hold is left out.
+	ViewClosure(ctx context.Context, tenantID, releaseID string, from []topology.NodeKey) (topology.Graph, error)
 
 	// NodesBelow returns the keys of the release's nodes that read one of keys
 	// directly, each once and sorted. A key the release does not hold reads
@@ -67,9 +67,9 @@ type TopologyRepository interface {
 	// validation; an unknown release is not.
 	IsBootstrapRelease(ctx context.Context, tenantID, releaseID string) (bool, error)
 
-	// NodeHashes returns the content hash and the seed column fingerprint of one
-	// node of a release, and whether the release has that node.
-	NodeHashes(ctx context.Context, tenantID, releaseID string, key topology.NodeKey) (hashes topology.NodeHashes, found bool, err error)
+	// LoadedNode returns what the release states of one node that the success of
+	// its task needs, and whether the release has that node.
+	LoadedNode(ctx context.Context, tenantID, releaseID string, key topology.NodeKey) (node topology.LoadedNode, found bool, err error)
 
 	// PruneReleases deletes, with their nodes and edges, the releases loaded
 	// before loadedBefore that are not live and that no run names, finished or

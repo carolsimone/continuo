@@ -124,6 +124,7 @@ func artifactOf(doc topologyartifact.Document) ports.TopologyArtifact {
 			ContentHash:        n.ContentHash,
 			SeedColumnsHash:    n.SeedColumnsHash,
 			Materialized:       n.Materialized,
+			ModeType:           model.ModeType(n.ModeType),
 			FullRefresh:        n.FullRefresh,
 			ResolvedRelationID: n.ResolvedRelationID,
 			ImageTag:           n.ImageTag,

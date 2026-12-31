@@ -424,7 +424,7 @@ func (c changeSet) IsPlannedDirty() bool           { return c.plannedDirty }
 //
 // Each planned task gets the id TaskIDFor derives for r's tenant, r and its node,
 // its node's Job name, the node's image and the planned task's operation (r's
-// when it names none), plan reason, dependents check and the seed it rebuilds
+// when it names none), plan reason, dependents check and the node it rebuilds
 // after. A pending task gets status pending and the retry budget of d; an
 // inherited task gets status succeeded, no retry budget and the task it
 // inherits from, and is never dispatched.

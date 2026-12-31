@@ -72,7 +72,8 @@ but a project missing the one an operation needs fails that task with
 starts, with no fallback to another block's command. continuo runs them for an
 operator's single-node full refresh, for a seed (on any warehouse) whose columns change
 while it leaves `+full_refresh` unset (`seed_full_refresh`), and for a Trino
-materialized view below a reloaded seed (`full_refresh`).
+materialized view below a seed or a Python node whose table was created again
+(`full_refresh`).
 
 Your image must therefore contain a working dbt project (or a wrapper that
 behaves like one) at the path your commands assume, with a `profiles.yml`

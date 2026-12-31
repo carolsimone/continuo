@@ -53,11 +53,13 @@ def python_node(
     timeout_minutes: int | None = None,
     memory: object = None,
     cpu: object = None,
+    mode_type: str | None = None,
 ) -> dict:
     """One entry of a bundle's `nodes` whose contract declares the python node `schema.table`:
     daily, SECONDARY, with one INTEGER column `id`. A `python-node` runs `scripts/<table>.py` and
     reads `reads` (by default one query on `test_schema.orders`), a `python-api` node runs its
-    script and reads nothing, and a `python-csv` node reads `csv_source` and runs no script."""
+    script and reads nothing, and a `python-csv` node reads `csv_source` and runs no script. A node
+    of the mode `upsert` has the key `id`."""
     properties = [
         {"vendor": "continuo", "property": "kind", "value": kind},
         {"vendor": "continuo", "property": "schedule", "value": "daily"},
@@ -78,6 +80,11 @@ def python_node(
         properties.append({"vendor": "continuo", "property": "memory", "value": memory})
     if cpu is not None:
         properties.append({"vendor": "continuo", "property": "cpu", "value": cpu})
+    column = {"name": "id", "physicalType": "INTEGER", "required": True}
+    if mode_type is not None:
+        properties.append({"vendor": "continuo", "property": "modeType", "value": mode_type})
+    if mode_type == "upsert":
+        column |= {"primaryKey": True, "primaryKeyPosition": 1}
     contract = {
         "apiVersion": "v3.2.0",
         "kind": "DataContract",
@@ -90,7 +97,7 @@ def python_node(
         "schema": [{
             "name": table,
             "physicalType": "table",
-            "properties": [{"name": "id", "physicalType": "INTEGER", "required": True}],
+            "properties": [column],
         }],
     }
     return bundle_node(f"contracts/{table}.odcs.yaml", yaml.safe_dump(contract, sort_keys=False))

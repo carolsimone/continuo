@@ -530,6 +530,11 @@ The
 runtime `external` means nothing in continuo builds the node, and
 `unknown-external` is its only type: a table that nodes read and no node
 builds.
+The vocabulary `mode_type` (`model.ModeType`: `replace`, `append`, `upsert`)
+says how a Python node writes its table, as its contract's `modeType` does.
+Every run of a `replace` node builds the table new.
+topology-controller writes the value and run-controller reads it, to rebuild
+the views below such a node.
 `NodeType.IsExternal()` reports `Runtime() == external`, and the Go
 components ask it that way rather than comparing the string; the UI reads the
 same fact from `NODE_TYPE_RUNTIME`.
@@ -538,9 +543,9 @@ release builds (runtime `dbt` or `python`, other than `dbt-test`),
 `BuiltNodeTypes()` lists those types, and `model.IsDormant(type, schedule)` is
 true for a built type with an empty schedule: a dormant node.
 Only a run
-started by hand executes a dormant node, with one exception: a run whose load
-of a seed creates the seed's table again rebuilds the dormant views and materialized
-views below that seed.
+started by hand executes a dormant node, with one exception: a run whose task
+creates the table of a seed or of a Python node again rebuilds the dormant views and
+materialized views below that node.
 topology-controller's `is_dormant`
 (`domain/dormant.py`) is the same rule, and a shared fixture pins the two.
 

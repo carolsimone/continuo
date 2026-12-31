@@ -9,9 +9,13 @@ flags:
 
 models:
   schema_check_dbt:
-    +materialized: table
-    +tags: ["schema-check"]
     +meta: {owner: "test", criticality: "CORE"}
+    tables:
+      +materialized: table
+      +tags: ["schema-check"]
+    views:
+      +materialized: view
+      +tags: ["schema-check-views"]
 snapshots:
   schema_check_dbt:
     +tags: ["schema-check"]

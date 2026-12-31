@@ -131,8 +131,8 @@ func (f *fakeTopology) NodesBelow(context.Context, string, string, []topology.No
 func (f *fakeTopology) IsBootstrapRelease(context.Context, string, string) (bool, error) {
 	return false, nil
 }
-func (f *fakeTopology) NodeHashes(context.Context, string, string, topology.NodeKey) (topology.NodeHashes, bool, error) {
-	return topology.NodeHashes{}, false, errors.New("NodeHashes is not used by the seed reconcile")
+func (f *fakeTopology) LoadedNode(context.Context, string, string, topology.NodeKey) (topology.LoadedNode, bool, error) {
+	return topology.LoadedNode{}, false, errors.New("LoadedNode is not used by the seed reconcile")
 }
 
 func (f *fakeTopology) PruneReleases(context.Context, time.Time) (int64, error) {
@@ -646,7 +646,7 @@ func TestSeedReconcile_PassesOncePerLiveRelease(t *testing.T) {
 		assert.Equal(t, 1, u.CommitCalled, tenant)
 		assert.Equal(t, []string{tenant}, u.TaskCollectionTenants, "the pass of %s starts its run under its tenant", tenant)
 	}
-	assert.Equal(t, []string{"pointers", "lock", "live", "nodes:rel-acme", "graph:rel-acme", "graph:rel-acme", "lock", "live", "nodes:rel-2", "graph:rel-2", "graph:rel-2"},
+	assert.Equal(t, []string{"pointers", "lock", "live", "nodes:rel-acme", "graph:rel-acme", "lock", "live", "nodes:rel-2", "graph:rel-2"},
 		w.topo.calls, "each pass takes the lock and reads its tenant's live release under it")
 }
 

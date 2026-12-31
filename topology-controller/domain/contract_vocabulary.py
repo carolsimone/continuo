@@ -253,6 +253,13 @@ NODE_TYPE_RUNTIME: dict[NodeType, NodeRuntime] = {NodeType.DBT_MODEL: NodeRuntim
 """Which toolchain builds each NodeType, or external when nothing in continuo builds it."""
 
 
+class ModeType(StrEnum):
+    """How a Python node writes its rows into its table, from the contract's modeType. The values are those of the library continuo-contracts. Travels as `mode_type` on a Python node of the topology artifact and is stored in topology_nodes.mode_type, where run-controller reads whether a run of the node rebuilds the views below it."""
+    REPLACE = "replace"
+    APPEND = "append"
+    UPSERT = "upsert"
+
+
 class RunStatus(StrEnum):
     """Where a run stands. A run is active while pending, running or cancelling, and holds its schedule; it is terminal once succeeded, failed, cancelled or skipped."""
     PENDING = "pending"

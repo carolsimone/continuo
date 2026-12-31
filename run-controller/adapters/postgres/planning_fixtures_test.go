@@ -22,7 +22,9 @@ import (
 // releaseShape is a synthetic release: levels of dbt models named
 // n<level>_<index>, each reading fanIn nodes of the level above. The level is
 // padded with zeros, so the names sort in level order. With failRoot, level 0 is
-// the single node fail_root. With tests, every node has one data test.
+// the single node fail_root. With tests, every node has one data test. With
+// replaced, level 0 is Python nodes that replace their rows and every other
+// level is views.
 type releaseShape struct {
 	name     string
 	nodes    int
@@ -30,6 +32,7 @@ type releaseShape struct {
 	fanIn    int
 	failRoot bool
 	tests    bool
+	replaced bool
 }
 
 var cascade2000 = releaseShape{name: "cascade-2000", nodes: 2000, levels: 20, fanIn: 2, failRoot: true}
@@ -84,11 +87,18 @@ func (s releaseShape) release(tb testing.TB, tenant, releaseID string) topology.
 				}
 			}
 			count := testCount
-			specs = append(specs, topology.NodeSpec{
+			spec := topology.NodeSpec{
 				UniqueID: "bench." + table, ProjectName: "bench-svc", SchemaName: "bench", TableName: table,
 				NodeType: "dbt-model", TestCount: &count, ContentHash: "h-" + table, ImageTag: "bench-svc:1",
 				ScheduleName: s.schedule(), UpstreamUniqueIDs: upstream,
-			})
+			}
+			if s.replaced {
+				spec.Materialized = "view"
+				if level == 0 {
+					spec.NodeType, spec.Materialized, spec.ModeType = "python-node", "", model.ModeTypeReplace
+				}
+			}
+			specs = append(specs, spec)
 		}
 	}
 	rel, err := topology.NewRelease(tenant, releaseID, 1, "s3://continuo/tenants/"+tenant+"/topologies/"+releaseID+"/topology.json.gz", "sha-"+releaseID, specs)

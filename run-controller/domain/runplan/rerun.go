@@ -14,7 +14,7 @@ import (
 // and every descendant of theirs among the source's tasks are executed along
 // the source release's edges; every other source task is carried over as
 // succeeded. A source rebuild it executes again keeps its operation, reason
-// and seed while that seed is carried over (carryRebuilds).
+// and RebuildOf while that node is carried over (carryRebuilds).
 type Rerun struct {
 	Source Source
 }

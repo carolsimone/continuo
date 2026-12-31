@@ -35,6 +35,9 @@ type NodeSpec struct {
 	// Materialized is the node's dbt materialization (seed, table, view,
 	// materialized_view, ephemeral, incremental); empty when the node has none.
 	Materialized string
+	// ModeType is how a Python node writes its table; empty on every other node,
+	// and on a node of a release that does not state it.
+	ModeType model.ModeType
 	// FullRefresh is a seed's +full_refresh setting; nil when it leaves it unset
 	// and on every other node.
 	FullRefresh *bool
@@ -67,9 +70,10 @@ type Node struct {
 	TestCount       *int
 	ContentHash     string
 	SeedColumnsHash string
-	// Materialized, FullRefresh and ResolvedRelationID are the NodeSpec fields
-	// of the same names.
+	// Materialized, ModeType, FullRefresh and ResolvedRelationID are the NodeSpec
+	// fields of the same names.
 	Materialized       string
+	ModeType           model.ModeType
 	FullRefresh        *bool
 	ResolvedRelationID string
 	ImageTag           string
@@ -99,12 +103,14 @@ func (n Node) IsDormant() bool {
 	return model.IsDormant(model.NodeType(n.NodeType), n.ScheduleName)
 }
 
-// NodeHashes are the two fingerprints a release states for one node: the hash
-// of its code and, for a seed, the hash of its CSV header and column types
-// (empty when the release carried no compile extras for the seed's project).
-type NodeHashes struct {
+// LoadedNode is what a release states of one node that the success of its task
+// needs: the hash of its code; for a seed, the hash of its CSV header and column
+// types (empty when the release carried no compile extras for the seed's
+// project); and, for a Python node, how it writes its table.
+type LoadedNode struct {
 	ContentHash     string
 	SeedColumnsHash string
+	ModeType        model.ModeType
 }
 
 // Edge records that Downstream reads Upstream. Both nodes belong to the same
@@ -166,6 +172,7 @@ func NewRelease(tenantID, releaseID string, seq int64, uri, sha256 string, specs
 			ContentHash:        s.ContentHash,
 			SeedColumnsHash:    s.SeedColumnsHash,
 			Materialized:       s.Materialized,
+			ModeType:           s.ModeType,
 			FullRefresh:        cloneFlag(s.FullRefresh),
 			ResolvedRelationID: s.ResolvedRelationID,
 			ImageTag:           s.ImageTag,

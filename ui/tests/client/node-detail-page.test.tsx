@@ -2538,7 +2538,7 @@ describe('NodeDetailPage — outage of a view after a seed load', () => {
     renderPage();
     const strip = (await screen.findByText(/Stale since/)).closest('.info-strip')!;
     expect(strip).toHaveClass('info-strip--warning');
-    expect(strip).toHaveTextContent('after the load of analytics.seed_fx_rates_eur');
+    expect(strip).toHaveTextContent('after analytics.seed_fx_rates_eur was created again');
   });
 
   it('names the outage without a time when the server gives none', async () => {

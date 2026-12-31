@@ -1101,9 +1101,9 @@ Rules:
 Two kinds of node on a schedule's graph belong to no schedule: an
 **unknown-external** node (a table continuo reads and does not build) and a
 **dormant** node (a node continuo builds that has no schedule tag). A run
-started by hand executes a dormant node, and any run whose load of a seed
-creates the seed's table again rebuilds a dormant view or materialized view below that
-seed. The schedule's latest view paints no run status, so
+started by hand executes a dormant node, and any run whose task creates
+the table of a seed or of a Python node again rebuilds a dormant view or materialized
+view below that node. The schedule's latest view paints no run status, so
 each carries one fixed look in place of the status fill, a chip on its top
 border that names it, and a hover title on the whole node. A run's own view
 (`RunSwimlane`, `RunNodeTable`) never takes this look: a dormant view that

@@ -534,7 +534,7 @@ export default function NodeDetailPage() {
         <div className={`info-strip ${outage.state === 'missing' ? 'info-strip--error' : 'info-strip--warning'}`}>
           <span className="info-strip__icon">⚠</span>
           {outage.state === 'missing' ? 'Missing in production' : 'Stale'}
-          {outage.since ? ` since ${formatTime(outage.since)}` : ''}, after the load of <code>{outage.seed_node_id}</code>
+          {outage.since ? ` since ${formatTime(outage.since)}` : ''}, after <code>{outage.seed_node_id}</code> was created again
         </div>
       )}
 

@@ -143,7 +143,9 @@ GRANT continuo_candidate TO continuo_wh_sales, continuo_wh_sales_verify,
 GRANT CONNECT, CREATE ON DATABASE warehouse TO continuo_wh_sales, continuo_wh_crm;
 GRANT CONNECT ON DATABASE warehouse TO continuo_wh_sales_verify, continuo_wh_crm_verify;
 
--- The schemas each project writes.
+-- The schemas each project writes. A Python node whose mode is replace builds
+-- its table new on every run, so its login must own the table and be allowed to
+-- create tables in its schema.
 CREATE SCHEMA IF NOT EXISTS sales AUTHORIZATION continuo_wh_sales;
 CREATE SCHEMA IF NOT EXISTS crm AUTHORIZATION continuo_wh_crm;
 

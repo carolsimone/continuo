@@ -8,23 +8,24 @@ import (
 	"github.com/google/uuid"
 )
 
-// OutageState is how a view stands after a seed load dropped the table it
-// reads, until a task of the view succeeds.
+// OutageState is how a view stands after a seed's load, or the run of a Python
+// node that replaces its table, created the table it reads again, until a task
+// of the view succeeds.
 type OutageState string
 
 const (
-	// OutageMissing: the load dropped the view with the table, so it does not
+	// OutageMissing: the view was dropped with the old table, so it does not
 	// exist until its rebuild succeeds.
 	OutageMissing OutageState = "missing"
-	// OutageStale: the view still exists but was defined over the table the
-	// load dropped, so it may answer wrongly until its rebuild succeeds.
+	// OutageStale: the view still exists but was defined over the old table, so
+	// it may answer wrongly until its rebuild succeeds.
 	OutageStale OutageState = "stale"
 )
 
 // OutageStates are the outage states, in the order they are reported.
 func OutageStates() []OutageState { return []OutageState{OutageMissing, OutageStale} }
 
-// OutageStateFor is the state a seed load that creates its table again leaves the
+// OutageStateFor is the state a task that creates its table again leaves the
 // views the run rebuilds after it in: a schema_bound engine drops them with the
 // table, so they are missing; a late_binding engine leaves them in place,
 // stale.
@@ -35,8 +36,9 @@ func OutageStateFor(f warehouse.Family) OutageState {
 	return OutageMissing
 }
 
-// ViewOutage is a view a seed load left missing or stale: since when, the seed
-// whose load did it and the run of that load.
+// ViewOutage is a view left missing or stale by a task that created the table
+// it reads again: since when, the run of that task, and its node in SeedKey, a
+// seed or a Python node that replaces its table.
 type ViewOutage struct {
 	Key     topology.NodeKey
 	State   OutageState

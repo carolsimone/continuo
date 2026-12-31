@@ -8,11 +8,14 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/warehouse"
+	"github.com/carolsimone/continuo/run-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/events"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/carolsimone/continuo/run-controller/service/attemptreconcile"
 	"github.com/carolsimone/continuo/run-controller/service/handlers"
+	"github.com/carolsimone/continuo/run-controller/service/ports"
+	"github.com/carolsimone/continuo/run-controller/service/runstart"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
@@ -21,21 +24,51 @@ import (
 // The benchmarks below measure the run-planning hot paths on synthetic
 // releases stored in the test database the run-controller migrations built:
 //
-//	go test -tags integration -run '^$' -bench 'StartRun|TaskSucceeded|ReportsOfOneAttempt|TaskFailedRetry|FinalFailure|ReconcileDue' -benchtime 20x ./adapters/postgres/
+//	go test -tags integration -run '^$' -bench 'PlanRun|StartRun|TaskSucceeded|ReportsOfOneAttempt|TaskFailedRetry|FinalFailure|ReconcileDue' -benchtime 20x ./adapters/postgres/
 
 // The synthetic release shapes the benchmarks run on, besides cascade2000.
 var (
 	dag2000  = releaseShape{name: "dag-2000", nodes: 2000, levels: 20, fanIn: 2}
 	chain500 = releaseShape{name: "chain-500", nodes: 500, levels: 500, fanIn: 1}
 	test2000 = releaseShape{name: "test-2000", nodes: 2000, levels: 1, fanIn: 1, tests: true}
+	// replaced2000 is 1,000 Python nodes that replace their rows, each read by one
+	// view: a run of them rebuilds every view, and the success of a node opens the
+	// outage of its view.
+	replaced2000 = releaseShape{name: "replaced-2000", nodes: 2000, levels: 2, fanIn: 1, replaced: true}
 )
+
+// BenchmarkPlanRun measures what the planner of a schedule run reads and
+// computes before the run is stored: lock the topology, read the live release,
+// the schedule's graph and the views its tasks rebuild, and select the tasks.
+func BenchmarkPlanRun(b *testing.B) {
+	for _, shape := range []releaseShape{dag2000, chain500, replaced2000} {
+		b.Run(shape.name, func(b *testing.B) {
+			ctx := context.Background()
+			db := newTestDB(b)
+			tenant := storeShape(b, db, shape)
+			u := postgres.NewPostgresUnitOfWork(db, ports.SystemClock{}, discardLogger(), nil)
+			require.NoError(b, u.Begin(ctx))
+			require.NoError(b, u.Topology().SetLivePointer(ctx, tenant, topology.Pointer{ReleaseID: "rel-1", PromotionSeq: 1}, time.Now()))
+			require.NoError(b, u.Commit())
+			planner := runstart.Planner{Family: warehouse.SchemaBound, Engine: "postgres"}
+			b.ResetTimer()
+			for range b.N {
+				require.NoError(b, u.Begin(ctx))
+				sel, err := planner.Schedule(ctx, u, tenant, shape.schedule(), model.OperationRun)
+				require.NoError(b, err)
+				require.NoError(b, u.Rollback())
+				require.Len(b, sel.Plan.Tasks, shape.nodes)
+			}
+		})
+	}
+}
 
 // BenchmarkStartRun measures a schedule run's creating transaction: read the
 // schedule's graph, select its tasks, store the run row, start it (one COPY of
 // every task and one INSERT of the first attempt of every ready task), save
 // it, write one outbox row per ready task and commit.
 func BenchmarkStartRun(b *testing.B) {
-	for _, shape := range []releaseShape{dag2000, chain500, test2000, cascade2000} {
+	for _, shape := range []releaseShape{dag2000, chain500, test2000, cascade2000, replaced2000} {
 		b.Run(shape.name, func(b *testing.B) {
 			db := newTestDB(b)
 			tenant := storeShape(b, db, shape)
@@ -61,7 +94,7 @@ func BenchmarkStartRun(b *testing.B) {
 // every task has succeeded the run is restored to how it was created, outside
 // the timer.
 func BenchmarkTaskSucceeded(b *testing.B) {
-	for _, shape := range []releaseShape{dag2000, chain500} {
+	for _, shape := range []releaseShape{dag2000, chain500, replaced2000} {
 		b.Run(shape.name, func(b *testing.B) {
 			benchmarkReports(b, shape, func(keys []string, i int) (string, []run.AttemptReport) {
 				return keys[i%len(keys)], []run.AttemptReport{{Status: run.AttemptSucceeded}}

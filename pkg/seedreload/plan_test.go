@@ -390,3 +390,55 @@ func TestPlanSeed_WhatEachEngineDoesWithAnOperatorsFullRefreshOfAFalseSeed(t *te
 		})
 	}
 }
+
+// scoresEstate is a Python node, a view on its table, a materialized view on
+// that view, a view through an ephemeral node, a dbt test, and the nodes the walk stops at:
+// a table and a second Python node, each with a view below it.
+func scoresEstate() estate {
+	e := estate{nodes: map[string]seedreload.Node{}, up: map[string][]string{}}
+	add := func(key, nodeType, materialized, schedule string, upstreams ...string) {
+		e.nodes[key] = seedreload.Node{Key: key, NodeType: nodeType, Materialized: materialized, Schedule: schedule, Relation: key}
+		e.up[key] = upstreams
+	}
+	add("ml.scores", "python-node", "", "hourly")
+	add("mart.scores_now", "dbt-model", "view", "daily", "ml.scores")
+	add("mart.scores_top", "dbt-model", "materialized_view", "", "mart.scores_now")
+	add("mart.scores_clean", "dbt-model", "ephemeral", "", "ml.scores")
+	add("mart.scores_public", "dbt-model", "view", "weekly", "mart.scores_clean")
+	add("test.scores_not_null", "dbt-test", "", "", "ml.scores")
+	add("mart.scores_history", "dbt-model", "table", "daily", "mart.scores_now")
+	add("mart.below_table", "dbt-model", "view", "", "mart.scores_history")
+	add("ml.report", "python-node", "", "daily", "ml.scores")
+	add("mart.below_python", "dbt-model", "view", "", "ml.report")
+	return e
+}
+
+// A run of a Python node that replaces its table rebuilds the views below it by
+// the walk of a seed's load: whatever their schedule, through an ephemeral node,
+// and no further than the first node that keeps rows of its own.
+func TestRebuildsBelow_FollowsTheViewsBelowAReplacedTable(t *testing.T) {
+	cases := []struct {
+		engine string
+		family warehouse.Family
+		mv     model.Operation
+		why    string
+	}{
+		{"postgres", warehouse.SchemaBound, model.OperationRun, "rebuild: dropped by the run of ml.scores"},
+		{"trino", warehouse.LateBinding, model.OperationFullRefresh, "rebuild: may be stale on Trino after the run of ml.scores"},
+		{"duckdb", warehouse.LateBinding, model.OperationFullRefresh, "rebuild: may be stale on DuckDB after the run of ml.scores"},
+	}
+	for _, c := range cases {
+		t.Run(c.engine, func(t *testing.T) {
+			e := scoresEstate()
+
+			got := seedreload.RebuildsBelow("ml.scores", c.family, c.engine, e)
+
+			assert.Equal(t, []seedreload.Rebuild{
+				{Key: "mart.scores_now", Materialized: "view", Schedule: "daily", Relation: "mart.scores_now", Operation: model.OperationRun, Reason: c.why},
+				{Key: "mart.scores_public", Materialized: "view", Schedule: "weekly", Relation: "mart.scores_public", Operation: model.OperationRun, Reason: c.why},
+				{Key: "mart.scores_top", Materialized: "materialized_view", Relation: "mart.scores_top", Operation: c.mv,
+					Reason: c.why + ", through mart.scores_now"},
+			}, got)
+		})
+	}
+}

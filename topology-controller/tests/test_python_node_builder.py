@@ -148,6 +148,7 @@ def test_python_node_builder_builds_the_demo_node():
         code_unit_ids=[],
         runtime=Runtime.PYTHON,
         resolved_relation="table_test",
+        mode_type="replace",
         declared_columns=2,
         projection=_DEMO_PROJECTION,
     )
