@@ -11,8 +11,8 @@ import (
 
 // BenchmarkOpen measures what one new connection to Postgres costs: it opens a
 // pool, which opens one connection and pings it, and closes the pool. A
-// component pays it when a burst needs one more connection, and at most once per
-// connection every 30 minutes.
+// component pays it when a statement needs a connection and the pool has no idle
+// one.
 //
 // Run from pkg, with the POSTGRES_* settings `make test-go COMPONENT=pkg` sets:
 //

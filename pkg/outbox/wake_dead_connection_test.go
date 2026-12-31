@@ -30,6 +30,11 @@ func TestPostgresWaker_ReconnectsWhenItsConnectionDiesSilently(t *testing.T) {
 	}()
 	proxy.CutConnections()
 	createRows(t, db, uuid.New(), 1)
+	select {
+	case <-w.Wake():
+		t.Fatal("the row's notification came through a dead connection")
+	case <-time.After(time.Second):
+	}
 
 	select {
 	case <-w.Wake():

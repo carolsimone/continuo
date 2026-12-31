@@ -5,7 +5,6 @@ package workerconn_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
@@ -34,18 +33,12 @@ func TestRenew_TheLeaseOutlivesAConnectionThatDiesSilently(t *testing.T) {
 	require.Nil(t, refusal)
 	require.NoError(t, s.Renew(ctx))
 	proxy.CutConnections()
+	renew := func() error { return s.Renew(ctx) }
 
-	renewal := make(chan error, 1)
-	go func() { renewal <- s.Renew(ctx) }()
-
-	select {
-	case err := <-renewal:
-		require.Error(t, err)
-	case <-time.After(workerprotocol.HeartbeatInterval):
-		t.Fatal("the renewal still waits on the dead connection when the next one is due")
-	}
+	require.Error(t, dbtest.Start(renew).Result(t, workerprotocol.HeartbeatInterval))
 	requireLeaseHolds(t, direct)
-	require.NoError(t, s.Renew(ctx))
+
+	require.NoError(t, dbtest.Start(renew).Result(t, workerprotocol.HeartbeatInterval))
 	requireLeaseHolds(t, direct)
 }
 

@@ -19,15 +19,15 @@ import (
 // statements during a short pause of the network.
 const DeadConnectionLimit = 10 * time.Second
 
-// probeAfter is how long a connection may be quiet before each side asks the other
-// for a sign of life, and how long it waits between two such probes. Without them
-// nothing notices that a connection died while a statement ran or while the
+// probeAfter is how long a connection may be quiet before each side asks the
+// other for a sign of life, and how long it waits between two such probes. Without
+// them nothing notices that a connection died while a statement ran or while the
 // connection was idle: no sent data is unacknowledged then.
 const probeAfter = 5 * time.Second
 
 // tcpUserTimeout is Linux's TCP_USER_TIMEOUT: how many milliseconds sent data
 // may stay unacknowledged before Linux ends the connection. The syscall package
-// names it on Linux alone, and this file is built on a Mac too.
+// does not name it on every system this file is built for.
 const tcpUserTimeout = 0x12
 
 // Dialer opens the network connections to Postgres, those of the pool and those

@@ -17,8 +17,9 @@ type Waker interface {
 	Wake() <-chan struct{}
 }
 
-// pingInterval is how long the listener may hear nothing before it checks its
-// connection; a dead connection is then re-established.
+// pingInterval is how long the listener may hear nothing before it sends Postgres
+// a ping. A connection whose network died is noticed sooner, by the dialer's own
+// limits.
 const pingInterval = 90 * time.Second
 
 // listenerMinReconnect and listenerMaxReconnect bound the listener's wait

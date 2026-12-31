@@ -40,31 +40,6 @@ func openDirectly(t *testing.T) *sqlx.DB {
 	return db
 }
 
-// call is a call that runs on a goroutine of its own, since one on a dead
-// connection may never return.
-type call struct{ err chan error }
-
-func start(do func() error) call {
-	c := call{err: make(chan error, 1)}
-	go func() { c.err <- do() }()
-	return c
-}
-
-// result waits for the call and returns its error. It fails the test when the
-// call has not returned within limit.
-func (c call) result(t *testing.T, limit time.Duration) error {
-	t.Helper()
-	began := time.Now()
-	select {
-	case err := <-c.err:
-		t.Logf("returned after %s: %v", time.Since(began).Round(time.Millisecond), err)
-		return err
-	case <-time.After(limit):
-		t.Fatalf("still blocked after %s", limit)
-		return nil
-	}
-}
-
 func selectOne(db *sqlx.DB) func() error {
 	return func() error {
 		var one int
@@ -77,9 +52,9 @@ func TestAStatementOnADeadConnectionFailsAndTheNextOneSucceeds(t *testing.T) {
 	proxy, db := openThroughProxy(t, 1)
 	proxy.CutConnections()
 
-	require.Error(t, start(selectOne(db)).result(t, noticedWithin))
+	require.Error(t, dbtest.Start(selectOne(db)).Result(t, noticedWithin))
 
-	require.NoError(t, start(selectOne(db)).result(t, time.Second), "the next statement has a new connection")
+	require.NoError(t, dbtest.Start(selectOne(db)).Result(t, time.Second), "the next statement has a new connection")
 }
 
 // Postgres acknowledged the statement, so nothing the client sent is
@@ -89,7 +64,7 @@ func TestAConnectionThatDiesWhilePostgresRunsTheStatementFailsIt(t *testing.T) {
 	proxy, db := openThroughProxy(t, 1)
 	var backend int
 	require.NoError(t, db.Get(&backend, `SELECT pg_backend_pid()`))
-	statement := start(func() error {
+	statement := dbtest.Start(func() error {
 		_, err := db.Exec(`SELECT pg_sleep(60)`)
 		return err
 	})
@@ -101,9 +76,9 @@ func TestAConnectionThatDiesWhilePostgresRunsTheStatementFailsIt(t *testing.T) {
 	}, 5*time.Second, 5*time.Millisecond, "Postgres runs the statement")
 	proxy.CutConnections()
 
-	require.Error(t, statement.result(t, noticedWithin))
+	require.Error(t, statement.Result(t, noticedWithin))
 
-	require.NoError(t, start(selectOne(db)).result(t, time.Second), "the next statement has a new connection")
+	require.NoError(t, dbtest.Start(selectOne(db)).Result(t, time.Second), "the next statement has a new connection")
 }
 
 func TestOpeningAConnectionToASideThatNeverAnswersFails(t *testing.T) {
@@ -112,10 +87,10 @@ func TestOpeningAConnectionToASideThatNeverAnswersFails(t *testing.T) {
 	db.SetMaxIdleConns(0) // closes the connection Open made
 	proxy.DropNewConnections()
 
-	require.Error(t, start(selectOne(db)).result(t, noticedWithin))
+	require.Error(t, dbtest.Start(selectOne(db)).Result(t, noticedWithin))
 
 	proxy.TakeNewConnections()
-	require.NoError(t, start(selectOne(db)).result(t, time.Second), "the next statement opens a connection")
+	require.NoError(t, dbtest.Start(selectOne(db)).Result(t, time.Second), "the next statement opens a connection")
 }
 
 // The connections died while no statement used them, longer ago than the limit,
@@ -137,19 +112,19 @@ func TestAStatementAfterIdleConnectionsDiedSucceedsAtOnce(t *testing.T) {
 	proxy.CutConnections()
 	time.Sleep(pkgdb.DeadConnectionLimit + 2*time.Second)
 
-	require.NoError(t, start(selectOne(db)).result(t, time.Second))
+	require.NoError(t, dbtest.Start(selectOne(db)).Result(t, time.Second))
 }
 
 func TestAHealthyStatementMayRunLongerThanTheLimit(t *testing.T) {
 	t.Parallel()
 	_, db := openThroughProxy(t, 1)
 
-	statement := start(func() error {
+	statement := dbtest.Start(func() error {
 		_, err := db.Exec(`SELECT pg_sleep($1)`, (pkgdb.DeadConnectionLimit + 3*time.Second).Seconds())
 		return err
 	})
 
-	require.NoError(t, statement.result(t, 2*pkgdb.DeadConnectionLimit))
+	require.NoError(t, statement.Result(t, 2*pkgdb.DeadConnectionLimit))
 }
 
 // The network ends under a transaction that holds the lock of a row. Postgres
@@ -168,10 +143,10 @@ func TestTheRowLockOfADeadTransactionIsFreed(t *testing.T) {
 	require.ErrorContains(t, err, "could not obtain lock", "the transaction holds the row")
 	proxy.CutConnections()
 
-	other := start(func() error {
+	other := dbtest.Start(func() error {
 		_, err := direct.Exec(lockARow)
 		return err
 	})
 
-	assert.NoError(t, other.result(t, noticedWithin))
+	assert.NoError(t, other.Result(t, noticedWithin))
 }

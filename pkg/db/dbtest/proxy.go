@@ -65,12 +65,41 @@ func NewProxy(t testing.TB, cfg pkgconfig.PostgresConfig) (*Proxy, pkgconfig.Pos
 	listen.SetMultipathTCP(false)
 	l, err := listen.Listen(context.Background(), "tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
-	p := &Proxy{t: t, postgres: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), listener: l.(*net.TCPListener), passing: map[*link]struct{}{}}
+	p := &Proxy{t: t, postgres: directAddress(cfg), listener: l.(*net.TCPListener), passing: map[*link]struct{}{}}
 	t.Cleanup(p.stop)
 	go p.serve()
 	addr := p.listener.Addr().(*net.TCPAddr)
 	cfg.Host, cfg.Port = addr.IP.String(), addr.Port
 	return p, cfg
+}
+
+// directAddress is an address of the Postgres cfg names that leads to it with
+// nothing in between. A port Docker publishes is served, on the loopback address,
+// by a proxy of Docker's own, which would answer Postgres in place of the side
+// that a cut silences. On any other address of the machine Linux passes the
+// packets on to the container.
+func directAddress(cfg pkgconfig.PostgresConfig) string {
+	port := strconv.Itoa(cfg.Port)
+	given := net.JoinHostPort(cfg.Host, port)
+	if ip := net.ParseIP(cfg.Host); cfg.Host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return given
+	}
+	own, err := net.InterfaceAddrs()
+	if err != nil {
+		return given
+	}
+	for _, a := range own {
+		ip, ok := a.(*net.IPNet)
+		if !ok || ip.IP.To4() == nil || !ip.IP.IsGlobalUnicast() {
+			continue
+		}
+		address := net.JoinHostPort(ip.IP.String(), port)
+		if c, err := net.DialTimeout("tcp", address, time.Second); err == nil {
+			_ = c.Close()
+			return address
+		}
+	}
+	return given
 }
 
 // CutConnections ends the network under every connection that passes through
@@ -84,8 +113,9 @@ func (p *Proxy) CutConnections() {
 		// Linux would send again what a side has not acknowledged yet, and
 		// break the silence.
 		for _, s := range l.sockets() {
-			require.Eventually(p.t, func() bool { return unacknowledged(p.t, s) == 0 }, 5*time.Second, time.Millisecond,
-				"everything the proxy sent is acknowledged before the cut")
+			for began := time.Now(); unacknowledged(p.t, s) > 0; time.Sleep(time.Millisecond) {
+				require.Less(p.t, time.Since(began), 5*time.Second, "everything the proxy sent is acknowledged before the cut")
+			}
 		}
 		for _, s := range l.sockets() {
 			dropIncoming(p.t, s)

@@ -25,13 +25,14 @@ type connector struct {
 
 var _ driver.Connector = connector{}
 
-// setServerLimits gives Postgres the limits the Dialer has on this side, so it
+// serverLimitsSQL gives Postgres the limits the Dialer has on this side, so it
 // ends the session of a client that is gone, and frees the locks it held, within
-// about DeadConnectionLimit. Without them Postgres first checks a silent client
-// after two hours. They are statements, not connection parameters, because
-// PgBouncer refuses a connection with a parameter it does not know. One message
-// carries all three, so they cost one round trip.
-var setServerLimits = fmt.Sprintf(`SET tcp_user_timeout = %d; SET tcp_keepalives_idle = %d; SET tcp_keepalives_interval = %d`,
+// about DeadConnectionLimit, or once the statement it still runs for that client
+// ends. Without them Postgres first checks a silent client after two hours. They
+// are statements, not connection parameters, because PgBouncer refuses a
+// connection with a parameter it does not know. One message carries all three, so
+// they cost one round trip.
+var serverLimitsSQL = fmt.Sprintf(`SET tcp_user_timeout = %d; SET tcp_keepalives_idle = %d; SET tcp_keepalives_interval = %d`,
 	DeadConnectionLimit.Milliseconds(), int(probeAfter.Seconds()), int(probeAfter.Seconds()))
 
 func newConnector(cfg pkgconfig.PostgresConfig) connector {
@@ -45,7 +46,7 @@ func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := conn.(driver.ExecerContext).ExecContext(ctx, setServerLimits, nil); err != nil {
+	if _, err := conn.(driver.ExecerContext).ExecContext(ctx, serverLimitsSQL, nil); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("limit how long postgres waits for a dead client: %w", err)
 	}
