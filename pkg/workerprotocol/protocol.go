@@ -87,6 +87,9 @@ import (
 // numbers, so a running attempt's page would show none) or version 19 (which
 // reads no TaskAttempt from a Run, so an attempt's node telemetry could name
 // neither its release nor when its task was ready and when it was dispatched).
+// It takes a worker of version 20 (AcceptedVersions), which refuses a recipe
+// with the empty SQL step (EmptyRunVersion): execution-controller gives such a
+// worker the release check's Job without that step.
 // It accepts a worker that does not know a recipe's machine timeout: such a
 // worker counts the start timeout and the deadline from the Job's creation. It
 // also accepts one that does not know a recipe's size group: such a worker
@@ -100,7 +103,19 @@ import (
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 20
+const ProtocolVersion uint32 = 21
+
+// EmptyRunVersion is the first version whose worker runs the Job that builds a
+// node's empty table with the team's own dbt: the empty SQL step of its recipe
+// (recipe.EmptySQLContainer) writes, with no secret role, a file a container
+// with one reads, which a worker of an earlier version refuses.
+const EmptyRunVersion uint32 = 21
+
+// AcceptedVersions are the versions of the worker protocol
+// execution-controller takes a worker of, the oldest first. A version before
+// ProtocolVersion is here when execution-controller knows what its worker
+// lacks and gives it only work it can do.
+func AcceptedVersions() []uint32 { return []uint32{20, ProtocolVersion} }
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.

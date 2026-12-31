@@ -388,18 +388,17 @@ func TestARefusedRegistrationIsAMessage(t *testing.T) {
 	assert.Equal(t, string(model.WorkerConnectionRefusalTokenRefused), resp.GetRefusal().GetReason())
 }
 
-// execution-controller speaks one protocol, the one it was built with: a
-// worker of the protocol before it is refused, with the version to upgrade
-// to, and takes no lease.
-func TestAWorkerOfTheProtocolBeforeIsRefusedNamingTheVersion(t *testing.T) {
+// A worker of a protocol before the oldest one execution-controller takes is
+// refused, with the version to upgrade to, and takes no lease.
+func TestAWorkerOfAProtocolNoLongerTakenIsRefusedNamingTheVersion(t *testing.T) {
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
-	h := serveJudging(t, db, newWorkerPKI(t), "ec-test", domain.NewJudge("0.28.0", workerprotocol.ProtocolVersion), nil, nil)
+	h := serveJudging(t, db, newWorkerPKI(t), "ec-test", domain.NewJudge("0.28.0", workerprotocol.AcceptedVersions()...), nil, nil)
 	cert := h.register(t, "worker")
 	stream, err := h.dial(t, cert).Attempts(context.Background())
 	require.NoError(t, err)
 
-	require.NoError(t, stream.Send(hello("worker", workerprotocol.ProtocolVersion-1)))
+	require.NoError(t, stream.Send(hello("worker", workerprotocol.AcceptedVersions()[0]-1)))
 	welcome, err := stream.Recv()
 
 	require.NoError(t, err)

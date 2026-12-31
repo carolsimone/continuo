@@ -22,7 +22,8 @@ type Result struct {
 	UniqueID      string `json:"unique_id"`
 	// Reason is a machine-readable cause the pod names, empty when it names none;
 	// the python harness writes image_contract_mismatch when its image does not
-	// hash to the dispatched content_hash.
+	// hash to the dispatched content_hash, and continuo-dbt empty_run_refused
+	// when a release check cannot run the project's dbt with no rows.
 	Reason string `json:"reason"`
 }
 
@@ -62,6 +63,21 @@ func Split(log string) (cleanLog, structuredJSON string) {
 	}
 	ei := blockStart + blockLen
 	return log[:bi] + log[ei+len(SentinelEnd):], strings.TrimSpace(log[blockStart:ei])
+}
+
+// Block is r as a Go program prints it: its JSON on one line between the
+// markers, each on a line of its own, with SchemaVersion in place of r's.
+// Characters HTML reads as its own stay as they are, so a secret in the message
+// keeps the form the masking of the container's output looks for.
+func Block(r Result) string {
+	r.SchemaVersion = SchemaVersion
+	var out strings.Builder
+	out.WriteString(SentinelBegin + "\n")
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(r) // a Result holds only strings and numbers, which always encode
+	out.WriteString(SentinelEnd + "\n")
+	return out.String()
 }
 
 // Parse decodes the JSON object inside a structured validation-result block

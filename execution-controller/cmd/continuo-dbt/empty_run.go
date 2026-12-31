@@ -1,0 +1,536 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/validationresult"
+	"gopkg.in/yaml.v3"
+)
+
+// emptyRunRefused is the failure_reason value the empty run names on the
+// termination message.
+const emptyRunRefused = pkgmodel.FailureReasonEmptyRunRefused
+
+// hooksAndGrantsOff are the macros the empty run adds to the project: dbt's
+// materializations run a node's hooks through run_hooks and its grants through
+// apply_grants, and both do nothing here. A materialization calls run_hooks
+// before it builds, so run_hooks also stops every node but r's: a project's
+// command can select more (narrowed), and those would run their own SQL.
+func (r emptyRun) hooksAndGrantsOff() string {
+	return `{#- continuo's empty run. continuo-dbt adds this file to a copy of the
+    project for one release check, in which no hook and no grant runs. -#}
+{% macro run_hooks(hooks, inside_transaction=True) %}{% if model.unique_id != ` + jinjaString(r.node) + ` %}` +
+		`{{ exceptions.raise_compiler_error("continuo stopped " ~ model.unique_id ~ ` +
+		jinjaString(" before dbt built it: this step of the release check builds only "+r.node) + `) }}{% endif %}{% endmacro %}
+{% macro apply_grants(relation, grant_config, should_revoke=True) %}{% endmacro %}
+`
+}
+
+const emptyRunFileStem = "continuo_empty_run"
+
+// projectHooks are the settings of a dbt_project.yml whose hooks dbt runs
+// itself, without run_hooks.
+var projectHooks = []string{"on-run-start", "on-run-end"}
+
+// emptyRun is one node dbt runs with SQL that returns no row, in place of the
+// node's own.
+type emptyRun struct {
+	// node is the node's dbt unique_id, <kind>.<packageName>.<name>.
+	node                    string
+	kind, packageName, name string
+	// file is the node's file, relative to the folder of its package.
+	file string
+	// sql is the SQL dbt runs, and schema the candidate schema it builds in.
+	sql, schema string
+}
+
+// readEmptyRun is the empty run opts ask for.
+func readEmptyRun(opts options) (emptyRun, error) {
+	r := emptyRun{node: opts.node, file: opts.nodeFile, schema: os.Getenv("DBT_TARGET_SCHEMA")}
+	if r.schema == "" {
+		return emptyRun{}, errors.New("DBT_TARGET_SCHEMA names no candidate schema, so dbt would build the node in production")
+	}
+	sql, err := os.ReadFile(opts.emptyRun) //nolint:gosec // G304: the SQL the step before this one wrote
+	if err != nil {
+		return emptyRun{}, fmt.Errorf("cannot read the node's SQL: %w", err)
+	}
+	r.sql = string(sql)
+	parts := strings.SplitN(r.node, ".", 3)
+	if len(parts) != 3 || (parts[0] != "model" && parts[0] != "snapshot") {
+		return emptyRun{}, unloadable{r.node + " is no model or snapshot of a dbt project"}
+	}
+	r.kind, r.packageName, r.name = parts[0], parts[1], parts[2]
+	if path.Ext(r.file) == ".py" {
+		return emptyRun{}, unloadable{r.node + " is a dbt model written in Python, which continuo cannot run with no rows"}
+	}
+	return r, nil
+}
+
+// prepare changes project, the project dbt loads in projectCopy, so that
+// command, a dbt command on the node, runs r's SQL in the candidate schema, and
+// no hook and no grant. It returns the command to run.
+func (r emptyRun) prepare(project, projectCopy string, command []string) ([]string, error) {
+	packages, err := installedPackages(project)
+	if err != nil {
+		return nil, err
+	}
+	folder, err := r.packageFolder(project, packages)
+	if err != nil {
+		return nil, err
+	}
+	file, ok := pathWithin(folder, r.file)
+	if !ok {
+		return nil, unloadable{"the file of " + r.node + ", " + r.file + ", is outside its dbt project"}
+	}
+	if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
+		return nil, unloadable{"the image's dbt project holds no file " + r.file + ", which declares " + r.node}
+	}
+	if err := bringIntoCopy(projectCopy, file); err != nil {
+		return nil, err
+	}
+	if err := r.turnMacrosOff(project, folder, projectCopy); err != nil {
+		return nil, err
+	}
+	for _, p := range append([]dbtPackage{{folder: project}}, packages...) {
+		if err := removeProjectHooks(p.folder, projectCopy); err != nil {
+			return nil, err
+		}
+	}
+	defining, err := r.rewriteNode(folder, file)
+	if err != nil {
+		return nil, err
+	}
+	return r.narrowed(command, defining), removeIfPresent(runResultsPath(project))
+}
+
+// selectOptions are the options of dbt that take a selection.
+var selectOptions = []string{"--select", "-s", "--models", "--model", "-m"}
+
+// narrowed is command with each selection that is the node's name alone also
+// naming file, the file that defines the node: dbt selects by a name every node
+// of a folder, or of a package, of that name too. One of those the node reads
+// would run first and stop (hooksAndGrantsOff), and dbt would skip the node. A
+// command that selects in another way, or a file whose name dbt would read as
+// more than a name, stays as it is.
+func (r emptyRun) narrowed(command []string, file string) []string {
+	name := filepath.Base(file)
+	if strings.ContainsAny(name, " ,*?[]") {
+		return command
+	}
+	out := slices.Clone(command)
+	for i, arg := range out {
+		option, value, joined := strings.Cut(arg, "=")
+		if (joined && value == r.name && slices.Contains(selectOptions, option)) ||
+			(i > 0 && arg == r.name && slices.Contains(selectOptions, out[i-1])) {
+			out[i] = arg + ",file:" + name
+		}
+	}
+	return out
+}
+
+// nodeFailure is dbt failing on the node of an empty run: the status it exited
+// with, and its own message of the node.
+type nodeFailure struct {
+	status  int
+	message string
+}
+
+func (f nodeFailure) Error() string { return "dbt failed on the node: " + f.message }
+
+// printFailure prints why the empty run of node failed as a result block, which
+// the worker cuts out of the container's log and gives execution-controller as
+// the failure of the attempt. reason is empty when continuo names none.
+func printFailure(node string, reason pkgmodel.FailureReason, message string) {
+	fmt.Print("\n" + validationresult.Block(validationresult.Result{Status: "error", Message: message, Failures: 1, UniqueID: node,
+		Reason: string(reason)}))
+}
+
+// ended is the exit status of the empty run whose dbt, run by command, exited
+// with status: 0 when dbt's run results for project say it built the node, even
+// when dbt failed for a node hooksAndGrantsOff stopped, else status, with a
+// nodeFailure when dbt says why the node failed. It refuses when dbt exited
+// with 0 and its results do not hold the node: the command selected none. A dbt
+// that left no results it can read decides by its status.
+func (r emptyRun) ended(project string, command []string, status int) (int, error) {
+	results, _, err := loadRunResults(project)
+	if err != nil {
+		logger.Warn("cannot read dbt's run results, so dbt's exit status decides", "error", err)
+		return status, nil
+	}
+	for _, result := range results {
+		if result.UniqueID != r.node {
+			continue
+		}
+		switch {
+		case result.Status == "success":
+			return 0, nil
+		case status == 0 || result.Message == "":
+			return status, nil
+		}
+		return 0, nodeFailure{status, result.Message}
+	}
+	if status == 0 {
+		return 0, refusal{emptyRunRefused, "dbt ran without an error and did not build " + r.node +
+			": the project's command does not select it (" + strings.Join(command, " ") + ")"}
+	}
+	return status, nil
+}
+
+// packageFolder is the folder of the node's package: project, or the one of
+// the installed packages with the package's name.
+func (r emptyRun) packageFolder(project string, packages []dbtPackage) (string, error) {
+	name, err := projectName(project)
+	if err != nil {
+		return "", err
+	}
+	if name == r.packageName {
+		return project, nil
+	}
+	for _, p := range packages {
+		if p.name == r.packageName {
+			return p.folder, nil
+		}
+	}
+	return "", unloadable{"the image's dbt project is named " + name + " and has no installed package named " +
+		r.packageName + ", which declares " + r.node}
+}
+
+// turnMacrosOff adds hooksAndGrantsOff to project. dbt looks a macro up in the
+// node's own package, then in the project, so it refuses when either defines
+// one of the two itself.
+func (r emptyRun) turnMacrosOff(project, folder, projectCopy string) error {
+	paths, err := checkedMacroPaths(project, projectCopy)
+	if err != nil {
+		return err
+	}
+	if err := r.refuseOwnMacros("the project", project, project, paths); err != nil {
+		return err
+	}
+	if folder != project {
+		own, err := checkedMacroPaths(folder, projectCopy)
+		if err != nil {
+			return err
+		}
+		if err := r.refuseOwnMacros("the package "+r.packageName, project, folder, own); err != nil {
+			return err
+		}
+	}
+	dir := filepath.Join(project, paths[0])
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: a macro path dbt reads, made as a shell's mkdir makes it
+		return err
+	}
+	return writeMacro(dir, emptyRunFileStem, r.hooksAndGrantsOff())
+}
+
+// refuseOwnMacros refuses when a file below paths of folder, the folder of
+// owner, defines a macro of hooksAndGrantsOff; it names the file relative to
+// project.
+func (r emptyRun) refuseOwnMacros(owner, project, folder string, paths []string) error {
+	d, files, err := firstDefined(folder, paths, r.hooksAndGrantsOff())
+	if err != nil || files == nil {
+		return err
+	}
+	for i, f := range files {
+		files[i] = filepath.ToSlash(relativeTo(project, filepath.Join(folder, f)))
+	}
+	return refusal{emptyRunRefused, owner + " defines " + d.String() + " (" + strings.Join(files, ", ") +
+		"), so continuo cannot keep a hook or a grant from running in a release check, which must change nothing but" +
+		" its own tables; remove the macro, or give it another name"}
+}
+
+// dbtPackage is an installed package of a dbt project.
+type dbtPackage struct{ folder, name string }
+
+// installedPackages are the packages dbt loads with project: each folder of
+// its package folder that holds a dbt_project.yml, but for those whose name
+// starts with "__".
+func installedPackages(project string) ([]dbtPackage, error) {
+	installed := "dbt_packages"
+	top, err := projectSettings(project)
+	if err != nil {
+		return nil, unloadable{err.Error()}
+	}
+	if v := withoutAlias(mappingValue(top, "packages-install-path", 0)); v != nil && isString(v) && v.Value != "" {
+		installed = v.Value
+	}
+	if strings.Contains(installed, "{{") || strings.Contains(installed, "{%") {
+		return nil, unloadable{"packages-install-path is " + installed + ", which dbt renders as Jinja, so continuo cannot" +
+			" tell which packages dbt loads; write it as a plain path"}
+	}
+	if !filepath.IsAbs(installed) {
+		installed = filepath.Join(project, installed)
+	}
+	entries, err := os.ReadDir(installed) //nolint:gosec // G304: the project's own package folder
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the installed packages: %w", err)
+	}
+	var packages []dbtPackage
+	for _, e := range entries {
+		folder := filepath.Join(installed, e.Name())
+		if strings.HasPrefix(e.Name(), "__") || !exists(filepath.Join(folder, projectFile)) {
+			continue
+		}
+		name, err := projectName(folder)
+		if err != nil {
+			return nil, err
+		}
+		packages = append(packages, dbtPackage{folder: folder, name: name})
+	}
+	return packages, nil
+}
+
+// projectName is the name the dbt_project.yml of folder declares.
+func projectName(folder string) (string, error) {
+	top, err := projectSettings(folder)
+	if err != nil {
+		return "", unloadable{err.Error()}
+	}
+	if v := withoutAlias(mappingValue(top, "name", 0)); v != nil {
+		return v.Value, nil
+	}
+	return "", nil
+}
+
+// removeProjectHooks takes the hooks dbt runs around a whole command out of
+// the dbt_project.yml of folder, a project below projectCopy. A file that
+// declares none stays as it is, since dbt parses the whole project again when
+// one changes.
+func removeProjectHooks(folder, projectCopy string) error {
+	file := filepath.Join(folder, projectFile)
+	top, err := projectSettings(folder)
+	if err != nil {
+		return unloadable{err.Error()}
+	}
+	var declared []string
+	for _, hook := range projectHooks {
+		if mappingValue(top, hook, 0) == nil {
+			continue
+		}
+		declared = append(declared, hook)
+		removeKey(top, hook)
+		// A merge key still gives the hook; a list the file itself holds wins
+		// over it.
+		if mappingValue(top, hook, 0) != nil {
+			top.Content = append(top.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: hook},
+				&yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle})
+		}
+	}
+	if len(declared) == 0 {
+		return nil
+	}
+	if err := bringIntoCopy(projectCopy, file); errors.Is(err, errOutsideCopy) {
+		return unloadable{file + " declares " + strings.Join(declared, " and ") + ", and lies outside the image's working" +
+			" directory, the only directory continuo copies, so continuo cannot keep the hook from running in a release" +
+			" check; keep the project's packages inside it"}
+	} else if err != nil {
+		return err
+	}
+	return replaceWithYAML(file, top)
+}
+
+// rewriteNode has the node's own file, in the folder of its package, run r's
+// SQL, and returns the file that then defines the node.
+func (r emptyRun) rewriteNode(folder, file string) (string, error) {
+	raw, err := os.ReadFile(file) //nolint:gosec // G304: the node's file in the copy
+	if err != nil {
+		return "", err
+	}
+	text := string(raw)
+	if r.kind == "model" {
+		// dbt runs a microbatch model that has no table yet once per batch from
+		// its begin date to now; from the present hour on that is one batch.
+		begin := time.Now().UTC().Truncate(time.Hour).Format("2006-01-02T15:04:05")
+		return file, replaceFile(file, r.withSQL(text, "begin", begin))
+	}
+	if ext := path.Ext(r.file); ext == ".yml" || ext == ".yaml" {
+		return r.rewriteYAMLSnapshot(folder, file)
+	}
+	from, to, ok := snapshotBlock(text, r.name)
+	if !ok {
+		return "", r.noSuchSnapshot()
+	}
+	return file, replaceFile(file, text[:from]+r.snapshotWithSQL(text[from:to])+text[to:])
+}
+
+func (r emptyRun) noSuchSnapshot() error {
+	return unloadable{"the file " + r.file + " of the image's dbt project holds no snapshot named " + r.name}
+}
+
+// snapshotWithSQL is withSQL for a snapshot. Its own target_schema, where a
+// project may name one, is the schema dbt builds a snapshot in, whatever
+// generate_schema_name says.
+func (r emptyRun) snapshotWithSQL(text string) string {
+	return r.withSQL(text, "target_schema", r.schema)
+}
+
+// withSQL is the text of a node that runs r's SQL. dbt renders a node's text
+// twice: while it parses the project, for its settings and for what it reads,
+// which text still gives it, with the one setting name set to value last; and
+// when it runs the node, for the SQL, which is then r's alone, so nothing in
+// text queries the warehouse. Before that SQL it stops dbt when the project
+// puts the node in another schema than the candidate schema.
+func (r emptyRun) withSQL(text, name, value string) string {
+	candidate := jinjaString(strings.ToLower(r.schema))
+	return "{% if not execute %}" + text + "\n{{ config(" + name + "=" + jinjaString(value) + ") }}{% endif %}" +
+		"{% if execute and this.schema | lower != " + candidate + " %}{{ exceptions.raise_compiler_error(" +
+		jinjaString("continuo stopped this release check before it built "+r.node+": the project puts it in the schema ") +
+		" ~ this.schema ~ " + jinjaString(", not in the candidate schema "+r.schema+" DBT_TARGET_SCHEMA names;"+
+		" the project's generate_schema_name macro must use DBT_TARGET_SCHEMA when it is set") + ") }}{% endif %}" +
+		"{{ " + jinjaString(r.sql) + " }}"
+}
+
+// jinjaString is text as a Jinja string literal of printable ASCII characters,
+// with no character that could end the literal or start or end a Jinja tag.
+func jinjaString(text string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, c := range text {
+		switch {
+		case c == '\n':
+			b.WriteString(`\n`)
+		case c == '\t':
+			b.WriteString(`\t`)
+		case c < ' ' || c == 0x7f || strings.ContainsRune(`"\{}%#`, c):
+			fmt.Fprintf(&b, `\x%02x`, c)
+		case c < 0x7f:
+			b.WriteRune(c)
+		case c <= 0xffff:
+			fmt.Fprintf(&b, `\u%04x`, c)
+		default:
+			fmt.Fprintf(&b, `\U%08x`, c)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// rewriteYAMLSnapshot writes the snapshot, which the YAML file declares over
+// the relation it names, as a snapshot block of its own. dbt gives the block
+// the settings the YAML still holds for a snapshot of its name. The block goes
+// beside the YAML file, so the settings dbt_project.yml gives the folder
+// reach it, or in the first snapshot path when dbt reads no snapshot block
+// there. It returns the file of the block.
+func (r emptyRun) rewriteYAMLSnapshot(folder, file string) (string, error) {
+	top, err := yamlMapping(file)
+	if err != nil {
+		return "", unloadable{err.Error()}
+	}
+	var relation *yaml.Node
+	if list := withoutAlias(mappingValue(top, "snapshots", 0)); list != nil && list.Kind == yaml.SequenceNode {
+		for _, item := range list.Content {
+			item = withoutAlias(item)
+			if name := withoutAlias(mappingValue(item, "name", 0)); name != nil && name.Value == r.name {
+				relation = withoutAlias(mappingValue(item, "relation", 0))
+				removeKey(item, "relation")
+			}
+		}
+	}
+	if relation == nil {
+		return "", r.noSuchSnapshot()
+	}
+	paths, err := pathSetting(folder, "snapshot-paths", "snapshots")
+	if err != nil {
+		return "", unloadable{err.Error()}
+	}
+	dir := filepath.Dir(file)
+	inSnapshotPath := false
+	for _, p := range paths {
+		inSnapshotPath = inSnapshotPath || isWithin(filepath.Join(folder, p), dir)
+	}
+	if !inSnapshotPath {
+		dir = filepath.Join(folder, paths[0])
+		if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: a snapshot path dbt reads, made as a shell's mkdir makes it
+			return "", err
+		}
+	}
+	if err := replaceWithYAML(file, top); err != nil {
+		return "", err
+	}
+	block := unusedMacroFile(dir, r.name)
+	return block, writeMacro(dir, r.name, "{% snapshot "+r.name+" %}"+
+		r.snapshotWithSQL("select * from {{ "+relation.Value+" }}")+"{% endsnapshot %}\n")
+}
+
+// errOutsideCopy is a file whose path leaves the copy of the project.
+var errOutsideCopy = errors.New("the file is outside the copy of the project")
+
+// bringIntoCopy makes file a file the program may write: each folder between
+// projectCopy and file that is a symlink leading out of the copy becomes a
+// copy of the folder it names. It returns errOutsideCopy for a file whose
+// path does not start in projectCopy.
+func bringIntoCopy(projectCopy, file string) error {
+	if !isWithin(projectCopy, file) {
+		return fmt.Errorf("%s: %w", file, errOutsideCopy)
+	}
+	root, dir := realPath(projectCopy), projectCopy
+	for _, part := range strings.Split(filepath.Dir(relativeTo(projectCopy, file)), string(filepath.Separator)) {
+		dir = filepath.Join(dir, part)
+		target := realPath(dir)
+		if isWithin(root, target) {
+			continue
+		}
+		if err := os.Remove(dir); err != nil {
+			return err
+		}
+		if err := copyTree(target, dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// replaceFile puts a file that holds body, with the mode of the file at name,
+// in its place, a symlink's included.
+func replaceFile(name, body string) error {
+	info, err := os.Stat(name)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(name); err != nil {
+		return err
+	}
+	return os.WriteFile(name, []byte(body), permissions(info.Mode())) //nolint:gosec // G703: a file of the copy (bringIntoCopy)
+}
+
+// replaceWithYAML is replaceFile with the YAML of top, without its comments.
+func replaceWithYAML(name string, top *yaml.Node) error {
+	dropComments(top)
+	body, err := yaml.Marshal(top)
+	if err != nil {
+		return err
+	}
+	return replaceFile(name, string(body))
+}
+
+func dropComments(n *yaml.Node) {
+	n.HeadComment, n.LineComment, n.FootComment = "", "", ""
+	for _, c := range n.Content {
+		dropComments(c)
+	}
+}
+
+// removeKey removes every entry of the mapping m, merged ones aside, whose key
+// is the string name.
+func removeKey(m *yaml.Node, name string) {
+	m = withoutAlias(m)
+	kept := m.Content[:0:0]
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if key := withoutAlias(m.Content[i]); key != nil && isString(key) && key.Value == name {
+			continue
+		}
+		kept = append(kept, m.Content[i], m.Content[i+1])
+	}
+	m.Content = kept
+}

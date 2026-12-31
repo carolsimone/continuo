@@ -141,7 +141,7 @@ func (s *Service) Launch(ctx context.Context, st Store, d *model.Deployment) (*w
 		// no candidate schema) fails every try the same way.
 		return nil, s.failBeforeHandOver(ctx, st, d, err.Error(), errors.Is(err, events.ErrPermanent))
 	}
-	id, err := s.handOver(ctx, st, d, worker, r)
+	id, err := s.handOver(ctx, st, d, worker.ID, r)
 	if err != nil {
 		return nil, err
 	}

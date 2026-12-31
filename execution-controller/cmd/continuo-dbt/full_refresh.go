@@ -212,26 +212,23 @@ func writeMacro(dir, stem, macro string) error {
 	return f.Close()
 }
 
-// macroPaths are the macro paths project's dbt_project.yml declares, a single
-// path or a list of them, and ["macros"] when it declares none. Only the
-// macro-paths value is read, as dbt's YAML reader (PyYAML's safe load) gives it:
-// see mappingValue.
+// macroPaths are the macro paths project's dbt_project.yml declares, and
+// ["macros"] when it declares none.
 func macroPaths(project string) ([]string, error) {
-	path := filepath.Join(project, "dbt_project.yml")
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: the project's own dbt_project.yml
+	return pathSetting(project, "macro-paths", "macros")
+}
+
+// pathSetting is the setting name of project's dbt_project.yml, a single path
+// or a list of them, and [missing] when it declares none. Only the setting's
+// value is read, as dbt's YAML reader (PyYAML's safe load) gives it: see
+// mappingValue.
+func pathSetting(project, name, missing string) ([]string, error) {
+	top, err := projectSettings(project)
 	if err != nil {
-		return nil, fmt.Errorf("%s cannot be read (%w)", path, err)
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("%s cannot be read (it is not valid YAML: %s)", path, strings.ReplaceAll(err.Error(), "\n", " "))
-	}
-	var top *yaml.Node
-	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
-		top = doc.Content[0]
+		return nil, err
 	}
 	var declared []*yaml.Node
-	if v := withoutAlias(mappingValue(top, "macro-paths", 0)); v != nil {
+	if v := withoutAlias(mappingValue(top, name, 0)); v != nil {
 		switch v.Kind {
 		case yaml.ScalarNode:
 			declared = []*yaml.Node{v}
@@ -246,9 +243,33 @@ func macroPaths(project string) ([]string, error) {
 		}
 	}
 	if len(paths) == 0 {
-		return []string{"macros"}, nil
+		return []string{missing}, nil
 	}
 	return paths, nil
+}
+
+// projectFile is the file that makes a folder a dbt project.
+const projectFile = "dbt_project.yml"
+
+// projectSettings is the mapping project's dbt_project.yml holds.
+func projectSettings(project string) (*yaml.Node, error) {
+	return yamlMapping(filepath.Join(project, projectFile))
+}
+
+// yamlMapping is the top node of the YAML file at path, nil for an empty file.
+func yamlMapping(path string) (*yaml.Node, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: a YAML file of the project
+	if err != nil {
+		return nil, fmt.Errorf("%s cannot be read (%w)", path, err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("%s cannot be read (it is not valid YAML: %s)", path, strings.ReplaceAll(err.Error(), "\n", " "))
+	}
+	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
+		return doc.Content[0], nil
+	}
+	return nil, nil
 }
 
 // maxMergeDepth bounds how deep mappingValue follows merge keys into merged

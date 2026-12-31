@@ -941,7 +941,7 @@ roles:
       commands: [[continuo-runtime, validation-op]]
   warehouse_verify:
     - image: registry.acme.com/sales
-      commands: [[dbt, compile], [dbt, parse], [dbt, seed]]
+      commands: [[dbt, compile], [dbt, parse], [dbt, seed], [dbt, run], [dbt, snapshot]]
 ```
 
 - It is an allow list: a role the file does not name, or names with no entry, goes to no container.
@@ -998,7 +998,7 @@ A release check leg's recipe names the files of its leg (see `components/executi
    The 32-byte key (`filelink.KeyBytes`) is made at random at the worker's first start and kept in its identity Secret (key `file-link-key`, `k8ssecrets.Secrets.FileLinkKey`), so a restarted worker keeps taking the links of the Jobs already running.
    A key of another size stops the worker at startup, its log saying to delete the key so a new one is made.
 3. **The file port** (`adapters/fileserver`, `WORKER_FILE_PORT`).
-   `GET /files/<token>` reads an input and `PUT /files/<token>` hands over an output, each only for a link of that direction, not expired, and from a pod of the link's Job that is not finished (`ports.PodAddresses`, from the watch's copy of the pods, read live when it shows no address, and read again every 250 milliseconds for up to 5 seconds, `files.Config.PodWait`, since a pod's first container can start a moment before Kubernetes shows the pod's address).
+   `GET /files/<token>` reads an input and `PUT /files/<token>` hands over an output, each only for a link of that direction, not expired, and from a pod of the link's Job that is not finished (`ports.PodAddresses`, from the watch's copy of the pods, read live when it shows no address, and read again every 250 milliseconds for up to 30 seconds, `files.Config.PodWait`, since a pod's first container starts before Kubernetes shows the pod's address, many seconds before when many Jobs start at once on one machine).
    It answers 403 for a link the caller may not use, 404 for an input no file is stored for, 422 for an input that does not match the stamp its link names (`ports.ErrStampMismatch`, with why), 413 for an output over 1 GiB (`workerprotocol.MaxOutputBytes`) or an input that must match its stamp and is over 1 GiB (`files.MaxInputBytes`) or over `WORKER_FILE_BUFFER_BYTES`, which the stage-in step does not try again, and 503 for a transfer to try again.
 4. **Inputs.**
    The worker asks `execution-controller` for an input on the connection's `Fetch` call, by the attempt and the file's id.

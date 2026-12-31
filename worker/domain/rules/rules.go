@@ -27,10 +27,14 @@
 //     such as a Python node's spec) only as data.
 //   - Shared folders: a scratch folder a container with a secret reads is
 //     written only by the worker's own steps (stage-in, stage-out and the
-//     mask-setup copy of mask and continuo-dbt) or by containers that carry every secret of that
-//     container, outside a Job that runs a fix's code; otherwise a container whose
+//     mask-setup copy of mask and continuo-dbt), by containers that carry every secret of that
+//     container or by the empty SQL step (recipe.EmptySQLContainer), outside a
+//     Job that runs a fix's code; otherwise a container whose
 //     command nothing checks could write a file the container with the login
-//     then runs. A recipe that breaks it is refused with folder_refused.
+//     then runs. The empty SQL step turns a file into the one the container
+//     with the login runs, so the worker knows it by its image, command and
+//     settings, and takes it only when no other container writes a folder it
+//     mounts and its files' stamps match. A recipe that breaks it is refused with folder_refused.
 //   - Stamped outputs: the worker stamps only a file that it, or a container
 //     with a secret role, wrote. A recipe that names a stamp name for an
 //     output whose scratch folder a container writes that carries no secret
@@ -66,7 +70,7 @@ type Rules struct {
 	// the worker's own steps.
 	ContinuoDbt string
 	// ContinuoImages lists continuo's own images that read a file continuo's side
-	// wrote only as data (CONTINUO_IMAGES).
+	// wrote only as data, and whose empty SQL step it takes (CONTINUO_IMAGES).
 	ContinuoImages []string
 	// AllowedImages are the repositories the images of a recipe may come from
 	// (WORKER_ALLOWED_IMAGES): a registry host, a host and a path, or a Docker
@@ -185,9 +189,10 @@ func (r Refusal) Sentence() string { return "refused (" + string(r.Rule) + "): "
 
 // Folders returns the refusal of r, and true, when a container writes a
 // scratch folder that a container with a secret role reads, without being one
-// of the worker's own steps or carrying every role of that container, outside
-// a Job that runs a fix's code: folder_refused, naming the first such writer, in
-// the order of r's containers.
+// of the worker's own steps or the empty SQL step (emptySQLStep), or carrying
+// every role of that container, outside a Job that runs a fix's code:
+// folder_refused, naming the first such writer, in the order of r's
+// containers.
 func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 	if r.Job.Fix {
 		return Refusal{}, false
@@ -199,7 +204,7 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 		}
 		for _, m := range reader.Mounts {
 			for _, writer := range r.Containers {
-				if writer.Name == reader.Name || !writes(writer, m.Scratch) || rs.copyStep(writer) {
+				if writer.Name == reader.Name || !writes(writer, m.Scratch) || rs.copyStep(writer) || rs.emptySQLStep(r, writer) {
 					continue
 				}
 				if missing := missingRole(held, Roles(writer)); missing != "" {
@@ -237,7 +242,8 @@ func (rs Rules) Stamps(r recipe.Recipe) (Refusal, bool) {
 // Stamped returns the ids of r's inputs that reach a container with a role
 // only once their stamp matched: every input such a container reads, outside
 // a Job that runs a fix's code, but one the recipe names no stamp for that only
-// containers of continuo's own images read with a role.
+// containers of continuo's own images read with a role; and every input the
+// empty SQL step reads, which it hands on to such a container.
 func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	out := map[string]bool{}
 	if r.Job.Fix {
@@ -246,11 +252,17 @@ func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	for _, f := range r.Inputs {
 		readers, ownOnly := 0, true
 		for _, c := range r.Containers {
-			if len(Roles(c)) == 0 || !mounts(c, f.Scratch) {
+			if !mounts(c, f.Scratch) {
+				continue
+			}
+			if c.RunsEmptySQL() {
+				out[f.ID] = true
+			}
+			if len(Roles(c)) == 0 {
 				continue
 			}
 			readers++
-			if !slices.ContainsFunc(rs.ContinuoImages, func(own string) bool { return sameImage(own, c.Image) }) {
+			if !rs.continuoImage(c.Image) {
 				ownOnly = false
 			}
 		}
@@ -280,6 +292,24 @@ func (rs Rules) runsUnderMask(r recipe.Recipe, c recipe.Container) bool {
 func (rs Rules) copyStep(c recipe.Container) bool {
 	_, ok := rs.installFolder(c)
 	return ok
+}
+
+// emptySQLStep reports whether c is r's empty SQL step, which may write a
+// folder a container with a role reads: one of continuo's own images that runs
+// the step and nothing else (recipe.Container.RunsEmptySQL), with no other
+// container writing a folder it mounts.
+func (rs Rules) emptySQLStep(r recipe.Recipe, c recipe.Container) bool {
+	if !c.RunsEmptySQL() || !rs.continuoImage(c.Image) {
+		return false
+	}
+	return !slices.ContainsFunc(r.Containers, func(other recipe.Container) bool {
+		return other.Name != c.Name && slices.ContainsFunc(c.Mounts, func(m recipe.Mount) bool { return writes(other, m.Scratch) })
+	})
+}
+
+// continuoImage reports whether image is one of ContinuoImages.
+func (rs Rules) continuoImage(image string) bool {
+	return slices.ContainsFunc(rs.ContinuoImages, func(own string) bool { return sameImage(own, image) })
 }
 
 // installFolder returns the folder into which c, when it is the worker's own

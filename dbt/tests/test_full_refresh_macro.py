@@ -18,7 +18,6 @@ Run inside the dbt-compile-and-load image, with Postgres reachable:
 
   docker exec dbt-compile-and-load uv run --with pytest pytest tests/test_full_refresh_macro.py -v
 """
-import json
 import os
 import shutil
 import subprocess
@@ -26,52 +25,14 @@ import uuid
 
 import pytest
 
+from tests.postgres import profile, query
+
 PROGRAM = os.environ.get("CONTINUO_DBT") or shutil.which("continuo-dbt")
 REFUSED_EXIT = 3
 
 
-def _pg_params():
-    return dict(
-        host=os.getenv("POSTGRES_HOST", "postgres"),
-        port=int(os.getenv("POSTGRES_PORT", "5432")),
-        dbname=os.getenv("POSTGRES_DB", "continuo_dbt"),
-        user=os.getenv("POSTGRES_USER", "continuo_svc"),
-        password=os.getenv("POSTGRES_PASSWORD", "continuo"),
-    )
-
-
-def _dbt_python():
-    """The Python that runs dbt, from the shebang of the dbt script: it has the
-    Postgres driver dbt-postgres installs, which the test's own venv lacks."""
-    with open(shutil.which("dbt")) as f:
-        shebang = f.readline()
-    assert shebang.startswith("#!"), f"dbt is not a Python script: {shebang!r}"
-    return shebang[2:].strip().split()[0]
-
-
-_QUERY = """
-import json, sys
-import psycopg2
-params, sql, args = json.loads(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])
-conn = psycopg2.connect(**params)
-try:
-    with conn, conn.cursor() as cur:
-        cur.execute(sql, args)
-        print(json.dumps(cur.fetchone()[0] if cur.description else None))
-finally:
-    conn.close()
-"""
-
-
-def _query(sql, *args):
-    r = subprocess.run([_dbt_python(), "-c", _QUERY, json.dumps(_pg_params()), sql, json.dumps(list(args))],
-                       capture_output=True, text=True)
-    assert r.returncode == 0, f"query failed: {r.stderr}"
-    return json.loads(r.stdout)
-
-
 def _oid(relation):
-    return _query("SELECT to_regclass(%s)::oid", relation)
+    return query("SELECT to_regclass(%s)::oid", relation)[0][0]
 
 
 PROJECT = {
@@ -91,19 +52,7 @@ models:
   fr_fixture:
     +materialized: view
 """,
-    "profiles.yml": """fr_fixture:
-  target: dev
-  outputs:
-    dev:
-      type: postgres
-      host: "{{ env_var('POSTGRES_HOST', 'postgres') }}"
-      port: "{{ env_var('POSTGRES_PORT', '5432') | int }}"
-      dbname: "{{ env_var('POSTGRES_DB', 'continuo_dbt') }}"
-      user: "{{ env_var('POSTGRES_USER', 'continuo_svc') }}"
-      password: "{{ env_var('POSTGRES_PASSWORD', 'continuo') }}"
-      schema: "{{ env_var('FR_SCHEMA') }}"
-      threads: 1
-""",
+    "profiles.yml": profile("fr_fixture", "{{ env_var('FR_SCHEMA') }}"),
     "seeds/fx_rates.csv": "id\n1\n2\n",
     "models/fx_rates_view.sql": "select id from {{ ref('fx_rates') }}\n",
 }
@@ -127,7 +76,7 @@ def project(tmp_path):
     _dbt(p, root, "seed")
     _dbt(p, root, "run")
     yield p
-    _query(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+    query(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
 
 
 def _dbt(p, cwd, *args, check=True):

@@ -331,7 +331,9 @@ func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.Deploym
 	}
 	cmd := dep.Command()
 	handed, cause, err := d.handOver(ctx, repo, intents, dep, "task",
-		func() (workerconn.RunPlan, error) { return d.worker.Recipes.TaskRecipe(cmd.ToJobSpec()) },
+		func(workerconn.TenantWorker) (workerconn.RunPlan, error) {
+			return d.worker.Recipes.TaskRecipe(cmd.ToJobSpec())
+		},
 		"task_id", cmd.TaskID, "attempt", cmd.Attempt)
 	if cause != nil {
 		return nil, d.failCreation(ctx, repo, outboxRepo, dep, cause)
@@ -341,7 +343,7 @@ func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.Deploym
 
 // handOver hands the reserved deployment dep, of a kind of work (a task, a
 // release check leg), to the tenant's worker: it writes the recipe recipe
-// returns, and where each file it names is kept, into a Run intent with no
+// returns for that worker, and where each file it names is kept, into a Run intent with no
 // number and a start-by time StartTimeout from now, moves the row to starting
 // on that worker and saves it, logging logArgs beside the hand-over. cause is
 // why it could not be handed over, which the caller records: a tenant with no
@@ -349,7 +351,7 @@ func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.Deploym
 // events.ErrPermanent when it never can, a recipe that names a file it keeps
 // nowhere included); err is a failure to read or write the database.
 func (d *Dispatcher) handOver(ctx context.Context, repo repository.DeploymentRepository, intents repository.WorkerIntentRepository,
-	dep *model.Deployment, kind string, recipe func() (workerconn.RunPlan, error), logArgs ...any) (handed *workerconn.Identity, cause, err error) {
+	dep *model.Deployment, kind string, recipe func(workerconn.TenantWorker) (workerconn.RunPlan, error), logArgs ...any) (handed *workerconn.Identity, cause, err error) {
 	tenant := dep.TenantID()
 	worker, found, err := intents.WorkerOf(ctx, tenant)
 	if err != nil {
@@ -358,7 +360,7 @@ func (d *Dispatcher) handOver(ctx context.Context, repo repository.DeploymentRep
 	if !found {
 		return nil, fmt.Errorf("no worker of tenant %s is registered, and every %s goes through the tenant's worker", tenant, kind), nil
 	}
-	plan, err := recipe()
+	plan, err := recipe(worker)
 	if err == nil {
 		if checkErr := plan.Check(); checkErr != nil {
 			err = errors.Join(pkgevents.ErrPermanent, fmt.Errorf("the recipe names files it keeps nowhere: %w", checkErr))
@@ -368,16 +370,16 @@ func (d *Dispatcher) handOver(ctx context.Context, repo repository.DeploymentRep
 		return nil, err, nil
 	}
 	startBy := d.now().Add(d.worker.StartTimeout)
-	if err := dep.AssignToWorker(worker, startBy); err != nil {
+	if err := dep.AssignToWorker(worker.ID, startBy); err != nil {
 		return nil, nil, err
 	}
-	id := workerconn.Identity{TenantID: tenant, WorkerID: worker}
+	id := workerconn.Identity{TenantID: tenant, WorkerID: worker.ID}
 	if err := intents.AddRun(ctx, workerconn.RunIntent{Identity: id, Attempt: dep.ID(), StartBy: startBy,
 		Recipe: plan.Recipe, Files: plan.Files}); err != nil {
 		return nil, nil, err
 	}
 	d.logger.Info("Handed to the worker", append([]any{"kind", kind, "deployment_id", dep.ID(), "job_name", dep.JobName(),
-		"tenant", tenant, "worker", worker, "start_by", startBy}, logArgs...)...)
+		"tenant", tenant, "worker", worker.ID, "start_by", startBy}, logArgs...)...)
 	return &id, nil, repo.Save(ctx, dep)
 }
 
@@ -482,8 +484,10 @@ func (d *Dispatcher) dispatchLeg(ctx context.Context, repo repository.Deployment
 			errors.Join(pkgevents.ErrPermanent, fmt.Errorf("%s deployment not deployable", dep.Mode())))
 	}
 	handed, cause, err := d.handOver(ctx, repo, intents, dep, "release check leg",
-		func() (workerconn.RunPlan, error) {
-			return d.worker.Recipes.LegRecipe(dep.Mode(), dep.ValidationCommand().ToValidationJobSpec())
+		func(worker workerconn.TenantWorker) (workerconn.RunPlan, error) {
+			spec := dep.ValidationCommand().ToValidationJobSpec()
+			spec.WorkerProtocol = worker.Protocol
+			return d.worker.Recipes.LegRecipe(dep.Mode(), spec)
 		},
 		"mode", dep.Mode(), "release_id", dep.ReleaseID(), "node_id", dep.NodeID())
 	if cause != nil {

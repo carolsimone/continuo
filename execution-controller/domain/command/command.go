@@ -127,7 +127,8 @@ type ValidationDeployTask struct {
 	NodeType     string
 	ImageTag     string
 	// ImageDigest is the digest of the team image, when the release named one:
-	// a compile or seed-build Job runs the team image by it. Empty otherwise.
+	// a leg's Job that runs the team image runs it by its digest. Empty
+	// otherwise.
 	ImageDigest          string
 	JobName              string
 	CandidateSchema      string
@@ -139,7 +140,14 @@ type ValidationDeployTask struct {
 	ValidationOp    string
 	ProdSchema      string
 	UpstreamNodeIDs []string
-	ManifestS3URI   string
+	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own names of a
+	// validation's dbt model or snapshot: its unique id, the path of its file and
+	// the name --select takes. Empty for every other leg, and when the request
+	// carries none.
+	ManifestUniqueID string
+	OriginalFilePath string
+	DbtName          string
+	ManifestS3URI    string
 	// ParseProdS3URI / ParseCandidateS3URI are the S3 destinations for the
 	// compile Job's exported partial-parse artifacts. Empty (older
 	// compile.requested messages without candidate_schema) disables the
@@ -148,10 +156,11 @@ type ValidationDeployTask struct {
 	// omitempty so an absent value keeps the job_params JSON byte-identical.
 	ParseProdS3URI      string
 	ParseCandidateS3URI string
-	// SourceOverlayURI locates the source-overlay tarball a fix's
-	// release check's compile Job lays over the project before compiling; empty for
-	// every production release. Its DTO field is omitempty so an absent value
-	// keeps the job_params JSON byte-identical.
+	// SourceOverlayURI locates the source-overlay tarball a leg of a fix's
+	// release check lays over the project before dbt runs: the compile, and the
+	// seed build or validation of a node the fix changed; empty otherwise. Its
+	// DTO field is omitempty so an absent value keeps the job_params JSON
+	// byte-identical.
 	SourceOverlayURI string
 	// DependentsCheck is the report-mode check a seed-build pod runs against
 	// the seed's production table, ahead of dbt; nil for every other leg and
@@ -160,8 +169,9 @@ type ValidationDeployTask struct {
 	// Tables are the tables a table check asks production about, each
 	// "<schema>.<table>"; empty for every other leg.
 	Tables []string
-	// Asked is the memory and the CPU the seed's contract asks for its Jobs,
-	// which its build gets as its load in a run does; zero for every other leg.
+	// Asked is the memory and the CPU the seed of a seed build, or the dbt model
+	// or snapshot of a validation, asks for its Jobs, which its build here gets
+	// as its Job in a run does; zero for every other leg.
 	Asked pkgmodel.JobAmounts
 }
 
@@ -264,6 +274,9 @@ func (c ValidationDeployTask) ToValidationJobSpec() deploy.ValidationJobSpec {
 		ParseProdS3URI:       c.ParseProdS3URI,
 		ParseCandidateS3URI:  c.ParseCandidateS3URI,
 		SourceOverlayURI:     c.SourceOverlayURI,
+		ManifestUniqueID:     c.ManifestUniqueID,
+		OriginalFilePath:     c.OriginalFilePath,
+		DbtName:              c.DbtName,
 		DependentsCheck:      c.DependentsCheck,
 		Tables:               c.Tables,
 		Asked:                c.Asked,

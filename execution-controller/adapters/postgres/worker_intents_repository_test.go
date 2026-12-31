@@ -83,7 +83,7 @@ func TestWorkerIntents_WorkerOfNamesTheTenantsWorker(t *testing.T) {
 	worker, found, err := repo.WorkerOf(ctx, "acme")
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, "worker", worker)
+	assert.Equal(t, workerconn.TenantWorker{ID: "worker"}, worker, "a connection that recorded no protocol")
 
 	_, err = db.Exec(`INSERT INTO worker_removals (tenant_id, worker_id) VALUES ('acme', 'worker')`)
 	require.NoError(t, err)

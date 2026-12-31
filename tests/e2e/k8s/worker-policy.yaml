@@ -51,13 +51,19 @@ data:
             - [dbt, compile]
             - [dbt, parse]
             - [dbt, seed]
+            - [dbt, run]
+            - [dbt, snapshot]
             - [customname-dbt, compile-project]
             - [customname-dbt, parse-project]
             - [customname-dbt, load-seed]
+            - [customname-dbt, run-model]
+            - [customname-dbt, capture-snapshot]
             - [continuo-runtime, validation-op]
             - [customname-dbt, compile]
             - [customname-dbt, parse]
             - [customname-dbt, seed]
+            - [customname-dbt, run]
+            - [customname-dbt, snapshot]
       csv_source:
         - image: localhost:5001
           commands:

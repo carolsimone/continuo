@@ -30,12 +30,14 @@ import (
 // nodes (unchanged seeds are built from prod; new/changed seeds are
 // pre-built).
 type ValidationNode struct {
-	NodeID               string // dbt unique_id
-	ProjectName          string
-	SchemaName           string
-	TableName            string
-	NodeType             pkg_model.NodeType
-	ImageTag             string
+	NodeID      string // dbt unique_id
+	ProjectName string
+	SchemaName  string
+	TableName   string
+	NodeType    pkg_model.NodeType
+	ImageTag    string
+	// ImageDigest is the digest of the team image, when the release named one.
+	ImageDigest          string
 	UpstreamNodeIDs      []string
 	CandidateArtifactURI string
 	// CandidateTables are the [schema, relation] pairs of the node's upstream
@@ -55,6 +57,18 @@ type ValidationNode struct {
 	// project's verify login. Every other node's Job runs with the login of
 	// ProjectName, the project the node belongs to.
 	ChangedByFix bool
+	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own names of a
+	// model or snapshot the project's own dbt builds: its unique id, the path of
+	// its file in its project (or package) and the name --select takes, which
+	// differs from TableName when the node sets an alias. The first two are
+	// empty for every other node, and when an earlier release-controller sent
+	// the request.
+	ManifestUniqueID string
+	OriginalFilePath string
+	DbtName          string
+	// Asked is the memory and the CPU such a node asks for its Jobs; zero when
+	// it asks for none.
+	Asked pkg_model.JobAmounts
 }
 
 // ValidationRequested is the parsed validation.requested:v1 stream payload —
@@ -90,4 +104,8 @@ type ValidationRequested struct {
 	ImageTags       map[string]string
 	CandidateSchema string
 	DBTFlags        []string
+	// SourceOverlayURI locates the proposed source files of a fix's release
+	// check, which the Job of each model or snapshot the fix changed lays over
+	// the project; empty for a candidate release.
+	SourceOverlayURI string
 }

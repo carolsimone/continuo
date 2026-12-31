@@ -8,6 +8,7 @@
 //
 //	continuo-dbt [--workdir=DIR [--overlay=DIR [--delete-list=FILE]]
 //	             [--full-refresh=RELATION] [--seed-load=trino] [--empty-seed=ENGINE]
+//	             [--empty-run=FILE --node=UNIQUE_ID --node-file=FILE]
 //	             [--project-dir=DIR]] [--manifest=FILE --compiled-code=FILE]
 //	             -- COMMAND [ARG...]
 //
@@ -16,7 +17,7 @@
 // given twice keeps its last value. Without --workdir, COMMAND runs in the
 // directory the program starts in, the image's own project, and nothing is
 // copied; the steps that write into the project (--overlay, --full-refresh,
-// --seed-load) need --workdir. It takes these steps, each only when the one
+// --seed-load, --empty-seed, --empty-run) need --workdir. It takes these steps, each only when the one
 // before it succeeded:
 //
 //	copy          --workdir copies the project directory, the directory it
@@ -50,6 +51,24 @@
 //	              CONTINUO_SEED_LOAD_ROWS=none, which both read. Every other
 //	              run removes CONTINUO_SEED_LOAD_ROWS from COMMAND's
 //	              environment.
+//	empty run     --empty-run, which only a release check's build of a dbt
+//	              model or snapshot gets, has dbt run the node with the SQL of
+//	              FILE, a select that returns no row, in the candidate schema
+//	              DBT_TARGET_SCHEMA names. --node is the node's dbt unique_id
+//	              and --node-file its file in the folder of its package. The
+//	              node's own text stays for dbt's parsing alone, so its
+//	              settings and what it reads stay, and nothing in it runs a
+//	              query (empty_run.go). A snapshot declared in YAML becomes a
+//	              snapshot block of its own. No hook and no grant runs:
+//	              on-run-start and on-run-end leave the dbt_project.yml of the
+//	              project and of each installed package, and a run_hooks and an
+//	              apply_grants macro that do nothing join the project. It stops
+//	              when the project, or the node's package, defines either macro
+//	              itself. dbt stops before it builds the node when the project
+//	              puts it in another schema, and before it builds any other
+//	              node COMMAND selects. Where COMMAND selects the node by its
+//	              name alone, the selection also names its file, since dbt
+//	              selects by a name each node of a folder of that name too.
 //	command       runs COMMAND in the copy, with PWD naming the copy, or,
 //	              without --workdir, where the program starts, passing SIGTERM
 //	              and SIGINT on to it. A COMMAND named without a folder is found
@@ -60,6 +79,12 @@
 //	              requires the seed's result to report CREATE: dbt dropped and
 //	              created the table rather than inserting into it; the seed
 //	              load macro requires its mark on every seed dbt loaded.
+//	              --empty-run ends as the node's own result says: it succeeds
+//	              when dbt built the node, whatever became of another one, and
+//	              refuses when dbt succeeded and ran no node named UNIQUE_ID.
+//	              When it refuses, or dbt says why the node failed, it prints
+//	              that message as a result block (pkg/validationresult), which
+//	              execution-controller reports as the node's failure.
 //	archive       --compiled-code removes an archive an earlier run left at FILE
 //	              before any other step, so a failed run leaves none (a FILE
 //	              that is no regular file is refused), and once COMMAND
@@ -177,10 +202,17 @@ func run(argv []string) int {
 		return usageExit
 	}
 	status, err := runSteps(opts, relay)
-	err = asSeedLoadRefusal(err, opts.seedLoad != "" || opts.fullRefresh != "" || opts.emptySeed != "")
+	err = asRefusal(err, opts)
 	var refused refusal
+	var failed nodeFailure
 	switch {
+	case errors.As(err, &failed):
+		printFailure(opts.node, "", failed.message)
+		return failed.status
 	case errors.As(err, &refused):
+		if opts.emptyRun != "" {
+			printFailure(opts.node, refused.reason, refused.message)
+		}
 		writeTerminationMessage(start, refused.reason, refused.message)
 		logger.Error("continuo-dbt stopped", "error", refused)
 		return refusedExit
@@ -226,7 +258,7 @@ func runSteps(opts options, relay *child.Relay) (int, error) {
 	if emptySeed && !emptyByMacro {
 		loadCsvRowsEngine = opts.emptySeed
 	}
-	if relation != "" || seedLoad || loadCsvRowsEngine != "" {
+	if opts.changesWhatDbtLoads() {
 		// dbt loads the project --project-dir names, else the one the image's
 		// DBT_PROJECT_DIR names, which then points at its place in the copy.
 		declared := ""
@@ -239,6 +271,19 @@ func runSteps(opts options, relay *child.Relay) (int, error) {
 		if declared != "" {
 			env = withEnv(env, "DBT_PROJECT_DIR", project)
 		}
+	}
+	command := opts.command
+	var node emptyRun
+	switch {
+	case opts.emptyRun != "":
+		if node, err = readEmptyRun(opts); err != nil {
+			return 0, err
+		}
+		if command, err = node.prepare(project, projectCopy, command); err != nil {
+			return 0, err
+		}
+		env = withEnv(env, "DBT_WRITE_JSON", "true")
+	case opts.changesWhatDbtLoads():
 		if err := addMacros(project, projectCopy, macroSet{fullRefresh: relation != "", seedLoad: seedLoad, loadCsvRowsEngine: loadCsvRowsEngine}); err != nil {
 			return 0, err
 		}
@@ -250,7 +295,13 @@ func runSteps(opts options, relay *child.Relay) (int, error) {
 	if relation != "" {
 		env = withEnv(env, "CONTINUO_FULL_REFRESH_RELATION", relation)
 	}
-	if status := runCommand(relay, opts.command, projectCopy, env); status != 0 {
+	status := runCommand(relay, command, projectCopy, env)
+	if opts.emptyRun != "" {
+		if status, err = node.ended(project, command, status); err != nil {
+			return 0, err
+		}
+	}
+	if status != 0 {
 		if seedLoad {
 			if err := explainFailedSeedLoad(project); err != nil {
 				return 0, err

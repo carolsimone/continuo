@@ -25,12 +25,16 @@ const (
 	// resultBlockReasonWarehouseUnreachable is the reason a dependents check
 	// names when it cannot connect to the warehouse.
 	resultBlockReasonWarehouseUnreachable = "warehouse_unreachable"
+	// resultBlockReasonEmptyRunRefused is the reason continuo-dbt names when a
+	// release check cannot run the project's own dbt on a node with no rows.
+	resultBlockReasonEmptyRunRefused = "empty_run_refused"
 )
 
 // ReasonFromResultBlock maps the reason a result block names to the failure
 // reason of the attempt that printed it: image_contract_mismatch from a python
-// harness, and unowned_dependents, engine_mismatch and warehouse_unreachable
-// from a dependents check. A block that names no reason, or one this component
+// harness, unowned_dependents, engine_mismatch and warehouse_unreachable from a
+// dependents check, the last from the steps of a release check's validation
+// too, and empty_run_refused from continuo-dbt. A block that names no reason, or one this component
 // does not know, maps to "" and leaves the attempt to be classified from what
 // Kubernetes shows of it.
 func ReasonFromResultBlock(reason string) pkgmodel.FailureReason {
@@ -43,6 +47,8 @@ func ReasonFromResultBlock(reason string) pkgmodel.FailureReason {
 		return pkgmodel.FailureReasonEngineMismatch
 	case resultBlockReasonWarehouseUnreachable:
 		return pkgmodel.FailureReasonWarehouseUnreachable
+	case resultBlockReasonEmptyRunRefused:
+		return pkgmodel.FailureReasonEmptyRunRefused
 	default:
 		return ""
 	}

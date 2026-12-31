@@ -51,9 +51,10 @@ const (
 var trinoErrorEnd = regexp.MustCompile(`",\s*query_id=[^)]*\)\s*$`)
 
 // unloadable is a check before dbt that found dbt would not load the copy of
-// the project that holds continuo's macros: dbt-trino's own load would drop
-// the table, and an override would keep it. run refuses a run that adds a
-// macro for it as seed_load_refused, and fails any other run.
+// the project as continuo changed it: dbt-trino's own load would drop the
+// table, an override would keep it, and a model would run its own SQL. run
+// refuses a run that changes what dbt loads for it (asRefusal), and fails any
+// other run.
 type unloadable struct{ message string }
 
 func (u unloadable) Error() string { return u.message }
@@ -110,7 +111,7 @@ func projectDBTLoads(source, projectCopy, projectDir, declared string) (string, 
 	}
 	if !isWithin(source, resolved) {
 		return "", unloadable{"DBT_PROJECT_DIR (" + declared + ") names a project outside the image's working directory (" +
-			source + "), the only directory copied with continuo's macros, so dbt would load the seed without them;" +
+			source + "), the only directory copied with continuo's macros, so dbt would run without them;" +
 			" point DBT_PROJECT_DIR inside that directory or unset it"}
 	}
 	return filepath.Join(projectCopy, relativeTo(source, resolved)), nil
@@ -242,13 +243,18 @@ func refusalText(message string) string {
 	return strings.TrimSpace(trinoErrorEnd.ReplaceAllString(text, ""))
 }
 
-// asSeedLoadRefusal is err as run reports it: an unloadable check is refused
-// as seed_load_refused for a run that adds a macro (addsMacros), since no
-// retry clears it, and stays a plain failure for any other run.
-func asSeedLoadRefusal(err error, addsMacros bool) error {
+// asRefusal is err as run reports it for opts: an unloadable check is refused
+// for the reason of the step that changes what dbt loads (empty_run_refused
+// for an empty run, seed_load_refused for a seed's), since no retry clears it,
+// and stays a plain failure for a run with no such step.
+func asRefusal(err error, opts options) error {
 	var u unloadable
-	if addsMacros && errors.As(err, &u) {
+	switch {
+	case !errors.As(err, &u) || !opts.changesWhatDbtLoads():
+		return err
+	case opts.emptyRun != "":
+		return refusal{emptyRunRefused, u.message}
+	default:
 		return refusal{seedLoadRefused, u.message}
 	}
-	return err
 }

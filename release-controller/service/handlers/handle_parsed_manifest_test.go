@@ -1645,6 +1645,51 @@ func TestHandleParsedManifest_SeedBuildRequestedOmitsAbsentSourceOverlay(t *test
 	assert.False(t, present, "a release without an overlay must not emit the key")
 }
 
+// A fix's validation request carries its source overlay, whether validation
+// follows the parse or the seed build: the team's own dbt builds the fixed
+// model, so its Job lays the fix's files over the project first. The request
+// of a candidate release carries none.
+func TestValidationRequested_CarriesTheSourceOverlayOfAFix(t *testing.T) {
+	const overlay = "s3://continuo/core/verify-rel-1/source-overlay.tar.gz"
+	model := release.Node{UniqueID: "model.fin.report", ProjectName: "core", NodeType: "dbt-model", SchemaName: "fin", TableName: "report", ContentHash: "h1"}
+	seed := release.Node{UniqueID: "seed.core.fx", ProjectName: "core", NodeType: "dbt-seed", SchemaName: "analytics", TableName: "fx", ContentHash: "h2"}
+	tags := map[string]string{"core": "sha-core"}
+
+	for name, tc := range map[string]struct {
+		overlay string
+		topo    release.Topology
+	}{
+		"a fix, after the parse":            {overlay, release.Topology{model}},
+		"a fix, after the seed build":       {overlay, release.Topology{seed, model}},
+		"a candidate, after the parse":      {"", release.Topology{model}},
+		"a candidate, after the seed build": {"", release.Topology{seed, model}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var deps *handlers.Deps
+			var store *fakeStore
+			if tc.overlay != "" {
+				deps, store = seedToParsingFixWithOverlay(t, "rel-1", tags, tc.overlay)
+			} else {
+				deps, store = seedToParsing(t, "rel-1", tags)
+			}
+			require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
+				ReleaseID: "rel-1", Status: "ok", TopologyRef: putTopology(t, deps, "rel-1", tc.topo),
+			}))
+			if len(tc.topo) > 1 {
+				require.NoError(t, handlers.HandleSeedBuildResult(context.Background(), deps, handlers.HandleSeedBuildResultInput{ReleaseID: "rel-1", Status: "ok"}))
+			}
+
+			var payload map[string]any
+			require.NoError(t, json.Unmarshal(findEntry(t, store, streams.ValidationRequestedV1).Payload, &payload))
+			if tc.overlay == "" {
+				assert.NotContains(t, payload, "source_overlay_uri")
+				return
+			}
+			assert.Equal(t, tc.overlay, payload["source_overlay_uri"])
+		})
+	}
+}
+
 // TestHandleParsedManifest_NoNewSeedsGoesStraightToValidation verifies that
 // when the changed-closure contains no dbt-seed nodes, the existing Part-A path
 // is taken: release transitions to Validating and validation.requested:v1 is

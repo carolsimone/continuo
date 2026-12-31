@@ -17,6 +17,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/seedreload"
+	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -260,6 +261,53 @@ func TestExit_AValidationWhoseCompiledSQLDoesNotMatchItsStampFailsRecipeRefused(
 	require.Len(t, results, 2, "the node's result, then the leg's")
 	assert.Equal(t, "failed", results[0]["status"])
 	assert.Equal(t, "failed", results[1]["aggregate_status"])
+}
+
+// Each step of a node the team's own dbt builds can fail before the main
+// container starts. The node then fails with what that step said in its result
+// block: its message, its reason when it names one, and the address the block
+// is stored at beside the step's log.
+func TestExit_AFailedStepOfAnEmptyRunFailsItsNodeWithWhatTheStepSaid(t *testing.T) {
+	for name, tc := range map[string]struct {
+		container, message, blockReason string
+		exit                            int32
+		want                            pkgmodel.FailureReason
+	}{
+		"the SQL cannot be written": {"empty-sql", "cannot parse the compiled SQL", "", 1, pkgmodel.FailureReasonExitCode},
+		"the warehouse is out of reach": {"copy-production", "connection timed out", "warehouse_unreachable", 1,
+			pkgmodel.FailureReasonWarehouseUnreachable},
+		"dbt fails on the node": {"dbt-empty-run", "Database Error in model fct_orders\n  column \"amout\" does not exist", "", 1,
+			pkgmodel.FailureReasonExitCode},
+		"the project cannot be run": {"dbt-empty-run", "the project defines a macro named run_hooks", "empty_run_refused", 3,
+			pkgmodel.FailureReasonEmptyRunRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			d := f.handedLeg(t, model.ModeValidation, time.Now().Add(15*time.Minute))
+			block := validationresult.Block(validationresult.Result{Status: "error", Message: tc.message, Failures: 1, Reason: tc.blockReason})
+			location, refused, err := f.svc.StoreLog(ctx, acme, d.ID(), "the step's log\n"+block)
+			require.NoError(t, err)
+			require.Empty(t, refused)
+			start := time.Now().Add(-time.Minute).Truncate(time.Second)
+			rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:" + uuid.NewString(), LogLocation: location,
+				LastLines: "the step's log",
+				Containers: []model.ContainerEnd{{Name: tc.container, Init: true, Terminated: true, ExitCode: tc.exit, Reason: "Error",
+					StartedAt: &start, FinishedAt: &start, ResultBlock: block}, {Name: "dbt-job"}}}
+
+			require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+			got := f.load(t, d.ID())
+			assert.Equal(t, tc.want, got.Facts().Reason)
+			assert.Equal(t, tc.container, got.Facts().FailedContainer)
+			results := f.legResultsOf(t, model.ModeValidation, d.ReleaseID())
+			require.Len(t, results, 2, "the node's result, then the leg's")
+			assert.Equal(t, "failed", results[0]["status"])
+			assert.Equal(t, tc.message, results[0]["detail"])
+			assert.Equal(t, location, results[0]["dbt_log_uri"])
+			assert.Equal(t, model.RunResultsKey(d), results[0]["run_results_uri"])
+		})
+	}
 }
 
 // A fix's compile whose verify login its project does not map is refused by

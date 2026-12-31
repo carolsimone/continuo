@@ -1755,6 +1755,8 @@ const (
 	FailureReasonWarehouseUnreachable FailureReason = "warehouse_unreachable"
 	// FailureReasonCompiledCodeUnwritten — continuo-dbt, in the compile Job's compile container, could not write the compiled code archive (an earlier archive at its place cannot be removed before dbt runs, or, once dbt compiled the release's project, the manifest dbt wrote cannot be read or names a node whose unique_id cannot name a file, or the archive cannot be written); continuo's own failure, which release-controller rejects as artifact_upload_failed.
 	FailureReasonCompiledCodeUnwritten FailureReason = "compiled_code_unwritten"
+	// FailureReasonEmptyRunRefused — a release check runs the project's own dbt on a changed model or snapshot with no rows, and continuo-dbt refused it on a condition no retry clears - before dbt ran, the project defines its own run_hooks or apply_grants macro, a hook lies in a file continuo-dbt cannot change, a macro path or the package folder is written as Jinja or leaves the image's working directory, the node is a dbt Python model, or the image's project holds no such node; or, once dbt ran without an error, the project's command did not select the node.
+	FailureReasonEmptyRunRefused FailureReason = "empty_run_refused"
 )
 
 // FailureReasons returns every value in contract.yaml declaration order.
@@ -1799,6 +1801,7 @@ func FailureReasons() []FailureReason {
 		FailureReasonFullRefreshUndefined,
 		FailureReasonWarehouseUnreachable,
 		FailureReasonCompiledCodeUnwritten,
+		FailureReasonEmptyRunRefused,
 	}
 }
 
@@ -1882,6 +1885,8 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonWarehouseUnreachable:
 		return true
 	case FailureReasonCompiledCodeUnwritten:
+		return true
+	case FailureReasonEmptyRunRefused:
 		return true
 	}
 	return false
@@ -1968,6 +1973,8 @@ func (v FailureReason) Class() FailureClass {
 		return FailureClassInfra
 	case FailureReasonCompiledCodeUnwritten:
 		return FailureClassInfra
+	case FailureReasonEmptyRunRefused:
+		return FailureClassInvalid
 	}
 	return ""
 }

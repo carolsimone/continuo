@@ -30,6 +30,13 @@ var workerIDPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // Kubernetes label and a certificate's common name alike.
 func ValidWorkerID(id string) bool { return workerIDPattern.MatchString(id) }
 
+// TenantWorker is the worker a tenant's work goes to: its id, and the protocol
+// version spoken on its current or last connection, 0 when none is recorded.
+type TenantWorker struct {
+	ID       string
+	Protocol uint32
+}
+
 // Hello is what a worker says first on its control stream.
 type Hello struct {
 	WorkerID         string
@@ -57,22 +64,34 @@ type Refusal struct {
 
 // Judge decides whether execution-controller takes a worker's Hello.
 type Judge struct {
-	own      release
-	ownRaw   string
-	protocol uint32
+	own       release
+	ownRaw    string
+	protocols []uint32
 }
 
 // NewJudge returns the Judge of an execution-controller of release version
 // (empty, or anything that is no X.Y.Z release, for a build that is no
-// release) that speaks protocol.
-func NewJudge(version string, protocol uint32) Judge {
+// release) that takes a worker speaking any of protocols.
+func NewJudge(version string, protocols ...uint32) Judge {
 	own, _ := parseRelease(version)
-	return Judge{own: own, ownRaw: version, protocol: protocol}
+	return Judge{own: own, ownRaw: version, protocols: protocols}
+}
+
+// Protocol is the protocol version execution-controller speaks with a worker
+// that said h: the newest both know, 0 when they share none.
+func (j Judge) Protocol(h Hello) uint32 {
+	var newest uint32
+	for _, p := range h.ProtocolVersions {
+		if p > newest && slices.Contains(j.protocols, p) {
+			newest = p
+		}
+	}
+	return newest
 }
 
 // Hello returns nil when execution-controller takes the worker id names,
 // which said h, and otherwise the refusal. It takes a worker that names the
-// worker of its certificate, speaks execution-controller's protocol and, when
+// worker of its certificate, speaks a protocol execution-controller takes and, when
 // execution-controller runs a release, runs a release of the same minor
 // version or of the one before it. "The one before" stays within one major version:
 // a worker of another major version is refused.
@@ -85,11 +104,11 @@ func (j Judge) Hello(id Identity, h Hello) *Refusal {
 	if j.own.set {
 		upgradeTo = j.own.String()
 	}
-	if !slices.Contains(h.ProtocolVersions, j.protocol) {
-		newer := len(h.ProtocolVersions) > 0 && slices.Min(h.ProtocolVersions) > j.protocol
+	if j.Protocol(h) == 0 {
+		newer := len(h.ProtocolVersions) > 0 && slices.Min(h.ProtocolVersions) > slices.Max(j.protocols)
 		return &Refusal{Reason: model.WorkerConnectionRefusalProtocolUnsupported, UpgradeTo: upgradeTo,
-			Message: fmt.Sprintf("the worker speaks protocol %s, and execution-controller speaks protocol %d%s",
-				joinVersions(h.ProtocolVersions), j.protocol, upgradeHint(upgradeTo, newer))}
+			Message: fmt.Sprintf("the worker speaks protocol %s, and execution-controller speaks protocol %s%s",
+				joinVersions(h.ProtocolVersions), joinVersions(j.protocols), upgradeHint(upgradeTo, newer))}
 	}
 	if !j.own.set {
 		return nil
@@ -172,13 +191,15 @@ func parseRelease(s string) (release, bool) {
 
 // Taking is what an execution-controller instance writes when a connection
 // takes a worker's lease: the worker, the instance, the connection's source
-// address, and the version, Job capacity, readiness and clock offset the worker
-// reported in Hello.
+// address, the protocol version the two sides speak, and the version, Job
+// capacity, readiness and clock offset the worker reported in Hello.
 type Taking struct {
 	Identity
 	Instance    string
 	FromAddress string
 	Version     string
+	// Protocol is the protocol version spoken with the worker (Judge.Protocol).
+	Protocol uint32
 	// JobCapacity is the Job capacity the worker offers, 0 when it named none.
 	JobCapacity uint32
 	CheckReport

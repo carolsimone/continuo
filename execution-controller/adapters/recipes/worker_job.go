@@ -151,7 +151,7 @@ func validationOpPod(name, subject string, env []recipe.EnvVar) (pod, error) {
 		// The image's default command runs the python-node harness, so the
 		// validation entrypoint is named here — the same one every validation
 		// pod runs.
-		Command: model.ValidationCommand("", ""),
+		Command: recipe.ValidationCommand(),
 		Env:     env,
 		Roles:   []recipe.Role{warehouseRole},
 		Profile: recipe.ProfileNonroot,

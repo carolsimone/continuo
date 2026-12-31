@@ -181,8 +181,8 @@ func (r *recordingIntents) RunFile(context.Context, workerconn.Identity, uuid.UU
 	return workerconn.FilePlace{}, false, nil
 }
 
-func (r *recordingIntents) WorkerOf(context.Context, string) (string, bool, error) {
-	return r.worker, r.worker != "", nil
+func (r *recordingIntents) WorkerOf(context.Context, string) (workerconn.TenantWorker, bool, error) {
+	return workerconn.TenantWorker{ID: r.worker}, r.worker != "", nil
 }
 func (r *recordingIntents) AddRun(context.Context, workerconn.RunIntent) error { return nil }
 func (r *recordingIntents) AddStop(context.Context, workerconn.Identity, uuid.UUID) error {

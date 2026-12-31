@@ -430,7 +430,7 @@ worker:
   #           commands: [[continuo-runtime, validation-op]]
   #       warehouse_verify:
   #         - image: registry.acme.com/sales
-  #           commands: [[dbt, compile], [dbt, parse], [dbt, seed]]
+  #           commands: [[dbt, compile], [dbt, parse], [dbt, seed], [dbt, run], [dbt, snapshot]]
   policy: null
   # Kubernetes' own second check of the worker's rules: a
   # ValidatingAdmissionPolicy that Kubernetes applies to every Job created in

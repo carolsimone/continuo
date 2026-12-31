@@ -2,18 +2,14 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
-	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
-	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/carolsimone/continuo/release-controller/service/ports"
 	"github.com/carolsimone/continuo/release-controller/service/uow"
-	"github.com/google/uuid"
 )
 
 // HandleSeedBuildResultInput carries the aggregated candidate seed-build outcome
@@ -210,37 +206,8 @@ func handleSeedBuildOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releas
 		return fmt.Errorf("save release: %w", err)
 	}
 
-	inSet := make(map[string]bool, len(validationIDs))
-	for _, id := range validationIDs {
-		inSet[id] = true
-	}
-	candidateSchema := CandidateSchemaFor(in.ReleaseID)
-	// The request carries the fields of the parse leg's (handleParseOK).
-	payload, err := json.Marshal(map[string]any{
-		"release_id":        in.ReleaseID,
-		"project":           r.ChangedProject(),
-		"fix":               r.Fix() != nil,
-		"mode":              "validation",
-		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, plan, changedByFix),
-		"node_ids_in_order": validationIDs,
-		"image_tags":        r.ImageTags(),
-		"image_digests":     r.ImageDigests(),
-		"candidate_schema":  candidateSchema,
-		"dbt_flags":         []string{"--empty"},
-	})
-	if err != nil {
-		return fmt.Errorf("marshal payload: %w", err)
-	}
-	if err := u.OutboxRepo().Create(ctx, &pkgoutbox.Entry{
-		ID:            uuid.New(),
-		AggregateType: "release-controller",
-		AggregateID:   AggregateIDForRelease(in.ReleaseID),
-		EventType:     "validation_requested",
-		Payload:       payload,
-		StreamName:    streams.ValidationRequestedV1,
-		Status:        "pending",
-	}); err != nil {
-		return fmt.Errorf("outbox insert: %w", err)
+	if err := requestValidation(ctx, d, u, r, topo, validationIDs, plan, changedByFix); err != nil {
+		return err
 	}
 	if err := u.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)

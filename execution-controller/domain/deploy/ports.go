@@ -112,7 +112,8 @@ type ValidationJobSpec struct {
 	NodeType     string
 	ImageTag     string
 	// ImageDigest is the digest of the team image, when the release named one:
-	// a compile or seed-build Job runs the team image by it. Empty otherwise.
+	// every Job of the release check that runs the team image runs it by its
+	// digest. Empty otherwise.
 	ImageDigest          string
 	CandidateSchema      string
 	CandidateArtifactURI string
@@ -122,6 +123,18 @@ type ValidationJobSpec struct {
 	CandidateTables [][2]string
 	ValidationOp    string
 	ProdSchema      string
+	// WorkerProtocol is the version of the worker protocol spoken with the
+	// worker that runs the Job, 0 when none is recorded: a Job names nothing a
+	// worker of an earlier version refuses.
+	WorkerProtocol uint32
+	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own names of a
+	// validation's dbt model or snapshot: its unique id, the path of its file in
+	// its project (or package) and the name --select takes, which differs from
+	// TableName when the node sets an alias. Empty for every other node, and
+	// when the request carries none.
+	ManifestUniqueID string
+	OriginalFilePath string
+	DbtName          string
 	// ManifestS3URI is the S3 destination where the compile Job uploads the
 	// compiled manifest.json. Populated only for mode=compile dispatches; empty
 	// for validation and seed-build dispatches.
@@ -133,9 +146,9 @@ type ValidationJobSpec struct {
 	// parse cache whatever ParseProdS3URI says.
 	ParseProdS3URI      string
 	ParseCandidateS3URI string
-	// SourceOverlayURI locates the source-overlay tarball a fix's
-	// release check's compile Job lays over the project before compiling.
-	// Populated only for mode=compile dispatches of a fix's release check.
+	// SourceOverlayURI locates the source-overlay tarball a leg of a fix's
+	// release check lays over the project before dbt runs: the compile, and the
+	// seed build or validation of a dbt node the fix changed. Empty otherwise.
 	SourceOverlayURI string
 	// DependentsCheck is the report-mode check a seed-build pod runs against the
 	// seed's production table before dbt; nil when the dispatch asks for none.
@@ -143,7 +156,7 @@ type ValidationJobSpec struct {
 	// Tables are the tables a table check asks production about, each
 	// "<schema>.<table>"; empty for every other leg.
 	Tables []string
-	// Asked is the memory and the CPU the seed of a seed build asks for its
-	// Jobs; zero for every other leg.
+	// Asked is the memory and the CPU the seed of a seed build, or the dbt model
+	// or snapshot of a validation, asks for its Jobs; zero for every other leg.
 	Asked pkgmodel.JobAmounts
 }

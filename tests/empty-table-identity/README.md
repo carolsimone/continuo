@@ -33,9 +33,13 @@ the three engines at the same time, in the `empty-table-identity` job of
    two runs.
 2. `check.py` builds both projects empty with the commands of a release check's
    Jobs: `continuo-dbt` with `dbt compile`, `continuo-dbt --empty-seed` with
-   `dbt seed`, and `continuo-runtime validation-op` for each model, snapshot and
-   Python node. It then builds every table from its production shape too, as a check
-   does for the other tables its nodes read.
+   `dbt seed`, and `continuo-runtime validation-op` for each Python node. For each
+   model and snapshot it runs the steps of their Job: `continuo-runtime
+   validation-op` writes the SQL that returns no row and, for a snapshot, copies
+   production's table with no rows; `continuo-dbt --empty-run` runs the team's
+   `dbt run` or `dbt snapshot` on it; and `continuo-runtime validation-op` reads the
+   new table's columns. It then builds every table from its production shape too, as a
+   check does for the other tables its nodes read.
 3. `comparison.py` compares every column's name, type, size and whether it is
    required, and words each difference:
 
@@ -61,9 +65,10 @@ build on it too.
 
 ## Known differences
 
-`known_differences.yaml` lists, per engine, where the two differ today. The test
-fails on a difference that is not in the list, and on a line of the list that it
-no longer finds. A change that removes a difference also removes its line.
+`known_differences.yaml` lists, per engine, where the two differ. The three lists
+are empty. The test fails on a difference that is not in the list, and on a line
+of the list that it no longer finds. A change that removes a difference also
+removes its line.
 
 The list is about the tables built from the nodes' own code. A table built from
 its production shape has one difference, the same on every engine: a column that

@@ -589,14 +589,15 @@ func TestOpen_AConnectionTakenWhileARenewalRanIsRenewedAgainAtOnce(t *testing.T)
 }
 
 // Open records the version, clock offset and Job capacity the worker said in
-// Hello; Close passes on why the connection ended; Report records the checks
+// Hello, and the protocol the two sides speak; Close passes on why the connection ended; Report records the checks
 // the worker reported on the connection that holds the lease, and a
 // connection a newer one replaced records none.
 func TestSessions_RecordTheHelloTheReasonAndTheReports(t *testing.T) {
 	repo := newLeases()
-	s := workerconn.NewSessions(repo, databaseClock(), domain.NewJudge("", 1), "ec-1", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := workerconn.NewSessions(repo, databaseClock(), domain.NewJudge("", 1, 2), "ec-1", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx := context.Background()
 	h := helloOf(acme)
+	h.ProtocolVersions = []uint32{2, 3}
 	h.ClockOffset = domain.ClockOffset{Seconds: 3, Known: true}
 	h.JobCapacity = 8
 
@@ -607,6 +608,7 @@ func TestSessions_RecordTheHelloTheReasonAndTheReports(t *testing.T) {
 	assert.Equal(t, "0.27.0", repo.takings[0].Version)
 	assert.Equal(t, domain.ClockOffset{Seconds: 3, Known: true}, repo.takings[0].ClockOffset)
 	assert.Equal(t, uint32(8), repo.takings[0].JobCapacity, "the Job capacity the worker offers")
+	assert.Equal(t, uint32(2), repo.takings[0].Protocol, "the newest protocol both sides know")
 
 	report := domain.CheckReport{Ready: true, ClockOffset: domain.ClockOffset{Seconds: -1, Known: true}}
 	require.NoError(t, s.Report(ctx, conn, report))

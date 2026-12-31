@@ -75,7 +75,8 @@ var legKinds = map[model.Mode]string{
 // carries the labels of the leg (app=dbt-job, mode, release-id, node-id,
 // project_name, and schema_name and table_name for a node), its start timeout
 // is the Builder's and its deadline the start timeout plus the leg's timeout;
-// a seed build names the memory and the CPU the seed asks for;
+// a seed build and an empty run (emptyRunPod), which run the project's own dbt,
+// name the memory and the CPU the node asks for;
 // a leg that lays a fix's overlay over the project is marked as running a
 // fix's code (recipe.Job.Fix), and each file a Job of the worker's cluster
 // produced is named by the stamp name the worker stamped it under (the stamp
@@ -100,7 +101,7 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	var plan legPlan
 	switch mode {
 	case model.ModeValidation:
-		plan, err = validationPod(params)
+		plan, err = b.validationPlan(params)
 	case model.ModeTableCheck:
 		plan, err = tableCheckPod(params)
 	case model.ModeSeedBuild:
@@ -116,9 +117,14 @@ func (b *Builder) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wor
 	}
 	r := plan.pod.recipe()
 	r.Job, err = b.withSizeAndLimits(recipe.Job{Name: params.JobName, Kind: kind, Project: params.Project, Labels: legLabels(mode, params),
-		StopOnStartError: true, Fix: params.laysFixCode(), Asked: spec.Asked}, mode, "", 0)
+		StopOnStartError: true, Fix: params.laysFixCode(), Asked: params.Asked}, mode, "", 0)
 	if err != nil {
 		return workerconn.RunPlan{}, err
+	}
+	if mode == model.ModeValidation && params.runsTeamsDbt() {
+		// The project's own dbt runs in an empty run, as in a task or a seed
+		// build, and in no other validation.
+		r.Job.SizeGroup = pkg_model.SizeGroupDbt
 	}
 	r.Inputs, r.Outputs = plan.inputs, plan.outputs
 	return workerconn.RunPlan{Recipe: r, Files: plan.files}, nil
@@ -149,8 +155,20 @@ type legParams struct {
 	NodeType     pkg_model.NodeType
 	ImageTag     string
 	// ImageDigest is the digest of the team image, when the release named
-	// one; a compile or seed-build Job runs the team image by it.
+	// one; every Job that runs the team image runs it by its digest.
 	ImageDigest string
+	// Asked is the memory and the CPU the node asks for its Jobs, zero for a leg
+	// that does not run the project's own dbt on one node.
+	Asked pkg_model.JobAmounts
+	// WorkerProtocol is the protocol version spoken with the worker that runs
+	// the Job, 0 when none is recorded.
+	WorkerProtocol uint32
+	// ManifestUniqueID, OriginalFilePath and DbtName are dbt's own unique id of
+	// the node, the path of its file and the name --select takes. Set only for a
+	// validation's dbt model or snapshot.
+	ManifestUniqueID string
+	OriginalFilePath string
+	DbtName          string
 
 	// ValidationOp selects the runner operation, a value of the validation_op
 	// vocabulary (pkg/domain/model.ValidationOp): build_from_sql,
@@ -182,7 +200,8 @@ type legParams struct {
 
 	// SourceOverlayURI locates the source-overlay tarball a fix's release
 	// check lays over a staged copy of the team project before dbt runs. Set
-	// only for the compile and the seed builds of the seeds a fix changed.
+	// only for the compile, the seed builds of the seeds a fix changed and the
+	// empty runs of the models and snapshots it changed.
 	SourceOverlayURI string
 
 	// DependentsCheck is the check a seed-build pod runs against the seed's
@@ -194,9 +213,18 @@ type legParams struct {
 	Tables []string
 }
 
+// op is the validation p asks for: build_from_sql when it names none.
+func (p legParams) op() pkg_model.ValidationOp {
+	if p.ValidationOp == "" {
+		return pkg_model.ValidationOpBuildFromSQL
+	}
+	return pkg_model.ValidationOp(p.ValidationOp)
+}
+
 // laysFixCode reports whether p is a leg of a fix's release check that lays
 // the fix's overlay, code no person has reviewed, over the project: its
-// compile or a seed build, not a validation.
+// compile, a seed build or an empty run, not a validation the runtime runs
+// alone.
 func (p legParams) laysFixCode() bool { return p.SourceOverlayURI != "" }
 
 // runsFixCode reports whether p's Job runs a fix's code: a validation or seed
@@ -250,6 +278,16 @@ func legParamsOf(mode model.Mode, spec deploy.ValidationJobSpec) (legParams, err
 		ProdSchema:           spec.ProdSchema,
 		SourceOverlayURI:     spec.SourceOverlayURI,
 		DependentsCheck:      spec.DependentsCheck,
+		Asked:                spec.Asked,
+		WorkerProtocol:       spec.WorkerProtocol,
+		ManifestUniqueID:     spec.ManifestUniqueID,
+		OriginalFilePath:     spec.OriginalFilePath,
+		DbtName:              spec.DbtName,
+	}
+	if mode == model.ModeValidation && !p.runsTeamsDbt() {
+		// The validation runtime runs alone: it lays no overlay, and its Job has
+		// the size of the validation group, whatever the node asks for.
+		p.SourceOverlayURI, p.Asked = "", pkg_model.JobAmounts{}
 	}
 	if !p.runsFixCode() && p.ProjectName != "" {
 		p.Project = p.ProjectName
@@ -306,13 +344,28 @@ func legLabels(mode model.Mode, p legParams) map[string]string {
 	return labels
 }
 
-// validationPod lays out the plan of a validation node's Job.
+// validationPlan is the plan of a validation node's Job: an empty run for a
+// dbt model or snapshot the project's own dbt builds (legParams.runsTeamsDbt),
+// and otherwise the validation runtime alone (validationPod).
+func (b *Builder) validationPlan(p legParams) (legPlan, error) {
+	if !p.runsTeamsDbt() {
+		return validationPod(p)
+	}
+	command, err := b.commands.NodeCommand(p.ProjectName, pkg_model.OperationRun, p.NodeType, p.DbtName)
+	if err != nil {
+		return legPlan{}, err
+	}
+	return emptyRunPod(p, command, b.commands.PartialParsePath(p.ProjectName))
+}
+
+// validationPod lays out the plan of a validation node's Job that the
+// validation runtime runs alone.
 //
 // A validation runs the external continuo-python-runtime-<engine> image
 // (PostgreSQL and Trino today) that bakes one engine adapter — never the
 // per-project team image. The SRE selects the engine at deploy time
 // (Helm/compose) via VALIDATION_IMAGE; the container runs it with an explicit
-// command (model.ValidationCommand), because the image's default command runs
+// command (recipe.ValidationCommand), because the image's default command runs
 // the python-node harness rather than the validation runner, as the nonroot
 // profile. The warehouse connection is the login the worker maps from the
 // container's role (loginRole) for the Job's project: the releasing project's
@@ -334,15 +387,11 @@ func validationPod(p legParams) (legPlan, error) {
 		return legPlan{}, err
 	}
 
-	op := pkg_model.ValidationOp(p.ValidationOp)
-	if op == "" {
-		op = pkg_model.ValidationOpBuildFromSQL
-	}
-
+	op := p.op()
 	main := recipe.Container{
 		Name:    "dbt-job",
 		Image:   image,
-		Command: model.ValidationCommand(p.NodeType, p.TableName),
+		Command: recipe.ValidationCommand(),
 		// The environment every validation op gets.
 		Env: []recipe.EnvVar{
 			{Name: "RELEASE_ID", Value: p.ReleaseID},
@@ -352,7 +401,7 @@ func validationPod(p legParams) (legPlan, error) {
 			{Name: "TABLE_NAME", Value: p.TableName},
 			{Name: "JOB_NAME", Value: p.JobName},
 			{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
-			{Name: "VALIDATION_OP", Value: string(op)},
+			{Name: recipe.ValidationOpEnv, Value: string(op)},
 			{Name: "PROD_SCHEMA", Value: p.ProdSchema},
 		},
 		// A node the fix changed runs the fix's code, with the releasing
@@ -370,16 +419,16 @@ func validationPod(p legParams) (legPlan, error) {
 	case pkg_model.ValidationOpBuildFromSQL, pkg_model.ValidationOpCheckBinds:
 		// The node's compiled SQL, as dbt wrote it, is staged in the candidate
 		// folder; the runtime points each table of CANDIDATE_TABLES at the
-		// candidate schema and runs it: build_from_sql builds it WITH NO DATA,
-		// check_binds (a dbt test's bind check) only EXPLAINs it. Changed models,
-		// snapshots and tests always carry an artifact; nodes without one
-		// (unchanged upstreams, seeds) use build_from_prod.
-		if p.CandidateArtifactURI == "" {
-			return legPlan{}, fmt.Errorf("%w: candidate_artifact_uri missing from %s validation job params for node %s: "+
-				"the release's topology does not say where the node's compiled SQL is; submit the release again",
-				events.ErrPermanent, op, p.NodeID)
+		// candidate schema and runs it: build_from_sql builds it WITH NO DATA (a
+		// model or snapshot of a worker that runs no empty run), check_binds (a
+		// dbt test's bind check) only EXPLAINs it. Changed models, snapshots and
+		// tests always carry an artifact; nodes without one (unchanged upstreams,
+		// seeds) use build_from_prod.
+		input, err := candidateSQLInput(p)
+		if err != nil {
+			return legPlan{}, err
 		}
-		return stagedValidationPod(main, p, "CANDIDATE_SQL_PATH", candidateCompiledSQLName)
+		return stagedValidationPod(main, p, "CANDIDATE_SQL_PATH", input)
 
 	case pkg_model.ValidationOpCheckSeed:
 		// A seed whose table the seed-build leg created with no rows: the
@@ -399,7 +448,8 @@ func validationPod(p legParams) (legPlan, error) {
 			return legPlan{}, fmt.Errorf("%w: candidate_artifact_uri missing from build_from_columns validation job params for node %s",
 				events.ErrPermanent, p.NodeID)
 		}
-		return stagedValidationPod(main, p, "CANDIDATE_SPEC_PATH", candidateSpecName)
+		return stagedValidationPod(main, p, "CANDIDATE_SPEC_PATH",
+			recipe.File{ID: model.CandidateInput, Scratch: candidateScratch, Name: candidateSpecName})
 
 	default:
 		return legPlan{}, fmt.Errorf("%w: unknown validation_op %q for node %s",
@@ -417,25 +467,54 @@ const (
 	candidateSpecName        = "spec.json"
 )
 
-// stagedValidationPod is the plan of a validation Job whose runtime reads a
-// staged file: the worker stages p.CandidateArtifactURI, the required input
-// model.CandidateInput, as name in the candidate folder (a dbt node's
-// compiled SQL named by the stamp name the worker stamped it under as its
-// compile staged it out), and the main container gets its path as pathEnv
-// and the node's table list as CANDIDATE_TABLES. A python-csv node's main
-// container also reads its CSV source's header, through the csv_source role.
-func stagedValidationPod(main recipe.Container, p legParams, pathEnv, name string) (legPlan, error) {
+// candidateSQLInput is the recipe's input of p's compiled SQL, as its project's
+// compile stored it: the required input model.CandidateInput in the candidate
+// folder. The SQL is a member of the compiled code archive that the compile of
+// the release it is stored under produced and the worker stamped, so the input
+// names that stamp. A request that says nowhere, or a place of another shape,
+// is a permanent error.
+func candidateSQLInput(p legParams) (recipe.File, error) {
+	if p.CandidateArtifactURI == "" {
+		return recipe.File{}, fmt.Errorf("%w: candidate_artifact_uri missing from %s validation job params for node %s: "+
+			"the release's topology does not say where the node's compiled SQL is; submit the release again",
+			events.ErrPermanent, p.op(), p.NodeID)
+	}
+	stamp, err := artifacts.CompiledSQLStampName(p.CandidateArtifactURI)
+	if err != nil {
+		return recipe.File{}, fmt.Errorf("%w: node %s: %w", events.ErrPermanent, p.NodeID, err)
+	}
+	return recipe.File{ID: model.CandidateInput, Scratch: candidateScratch, Name: candidateCompiledSQLName, StampName: stamp}, nil
+}
+
+// candidateTablesJSON is p's list of upstream tables the release check built
+// in the candidate schema, as the runtime reads it (CANDIDATE_TABLES).
+func candidateTablesJSON(p legParams) (string, error) {
 	tables := p.CandidateTables
 	if tables == nil {
 		tables = [][2]string{}
 	}
-	tablesJSON, err := json.Marshal(tables)
+	raw, err := json.Marshal(tables)
 	if err != nil {
-		return legPlan{}, fmt.Errorf("%w: encode the candidate tables of node %s: %w", events.ErrPermanent, p.NodeID, err)
+		return "", fmt.Errorf("%w: encode the candidate tables of node %s: %w", events.ErrPermanent, p.NodeID, err)
+	}
+	return string(raw), nil
+}
+
+// stagedValidationPod is the plan of a validation Job whose runtime reads a
+// staged file: the worker stages p.CandidateArtifactURI as input (a dbt node's
+// compiled SQL, candidateSQLInput, or a Python node's spec, which is written on
+// continuo's side and names no stamp), and the main container gets its path as
+// pathEnv and the node's table list as CANDIDATE_TABLES. A python-csv node's
+// main container also reads its CSV source's header, through the csv_source
+// role.
+func stagedValidationPod(main recipe.Container, p legParams, pathEnv string, input recipe.File) (legPlan, error) {
+	tables, err := candidateTablesJSON(p)
+	if err != nil {
+		return legPlan{}, err
 	}
 	main.Env = append(main.Env,
-		recipe.EnvVar{Name: pathEnv, Value: path.Join(candidateDir, name)},
-		recipe.EnvVar{Name: "CANDIDATE_TABLES", Value: string(tablesJSON)},
+		recipe.EnvVar{Name: pathEnv, Value: path.Join(candidateDir, input.Name)},
+		recipe.EnvVar{Name: "CANDIDATE_TABLES", Value: tables},
 	)
 	if p.NodeType == pkg_model.NodeTypePythonCsv {
 		main.Roles = append(main.Roles, csvSourceRole)
@@ -443,15 +522,6 @@ func stagedValidationPod(main recipe.Container, p legParams, pathEnv, name strin
 	main.Mounts = append(main.Mounts, recipe.Mount{Scratch: candidateScratch, Path: candidateDir, ReadOnly: true})
 	plan := legPlan{pod: pod{scratch: []string{candidateScratch}, main: main}}
 	finishPod(&plan.pod)
-	input := recipe.File{ID: model.CandidateInput, Scratch: candidateScratch, Name: name}
-	if name == candidateCompiledSQLName {
-		// The node's compiled SQL is a member of the compiled code archive
-		// that the compile of the release it is stored under produced and the
-		// worker stamped; a Python node's spec is written on continuo's side.
-		if input.StampName, err = artifacts.CompiledSQLStampName(p.CandidateArtifactURI); err != nil {
-			return legPlan{}, fmt.Errorf("%w: node %s: %w", events.ErrPermanent, p.NodeID, err)
-		}
-	}
 	plan.input(input, p.CandidateArtifactURI)
 	return plan, nil
 }
@@ -542,61 +612,24 @@ func onlyPod(main recipe.Container, scratch ...string) pod {
 // as the runner exits 0 in report mode by itself, and only a crash below the
 // runner fails the leg.
 func seedBuildPod(p legParams, command []string, partialParsePath, engine string) (legPlan, error) {
-	if p.ImageTag == "" {
-		return legPlan{}, fmt.Errorf("%w: image_tag missing from seed-build job params for project %s",
-			events.ErrPermanent, p.ProjectName)
-	}
 	macros := seedMacros{emptySeedEngine: engine, overlay: p.laysFixCode()}
-	projectDir, err := macroCommandProjectDir(p.JobName, "builds its seed with no rows for a release check", command, macros)
+	team, err := teamLegContainer("dbt-job", p)
+	if err != nil {
+		return legPlan{}, err
+	}
+	projectDir, err := copiedProjectDir(p.JobName, "builds its seed with no rows for a release check", "seed command", command, macros.readsRunResults())
 	if err != nil {
 		return legPlan{}, err
 	}
 
-	image, err := dbtTeamImage(p.ProjectName, p.ImageTag, p.ImageDigest)
-	if err != nil {
-		return legPlan{}, err
-	}
-	var plan legPlan
-	plan.pod.main = recipe.Container{
-		Name:    "dbt-job",
-		Image:   image,
-		Command: command,
-		Env: []recipe.EnvVar{
-			{Name: "RELEASE_ID", Value: p.ReleaseID},
-			{Name: "NODE_ID", Value: p.NodeID},
-			{Name: "PROJECT_NAME", Value: p.ProjectName},
-			{Name: "SCHEMA", Value: p.SchemaName},
-			{Name: "TABLE_NAME", Value: p.TableName},
-			{Name: "JOB_NAME", Value: p.JobName},
-			{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
-		},
-		// A seed the fix changed loads the fix's CSV with the releasing
-		// project's verify login; every other seed loads with its own
-		// project's login (legParamsOf).
-		Roles:   []recipe.Role{loginRole(p.runsFixCode())},
-		Profile: recipe.ProfileBase,
-	}
-	withDbtScratch(&plan.pod, partialParsePath, recipe.Mount{Scratch: dbtLogsScratch, Path: dbtLogsDir})
-
-	team := &plan.pod.main
+	plan := legPlan{pod: pod{main: team}}
+	main := &plan.pod.main
+	withDbtScratch(&plan.pod, main, partialParsePath, recipe.Mount{Scratch: dbtLogsScratch, Path: dbtLogsDir})
 	if p.laysFixCode() {
-		plan.pod.inits = append(plan.pod.inits, overlayContainer())
-		plan.pod.scratch = append(plan.pod.scratch, sharedScratch)
-		team.Mounts = append(team.Mounts, sharedMount())
-		plan.input(overlayInput(p), p.SourceOverlayURI)
+		withFixOverlay(&plan, main, p)
 	}
 	withSeedMacros(&plan.pod, command, projectDir, macros, partialParsePath)
-
-	// In a fix's release check the candidate parse cache was written by the
-	// fix's compile from the fix's code, so only a seed that runs the fix's
-	// code reads it; any other seed of the check parses its project itself.
-	if bucket := os.Getenv("S3_BUCKET"); bucket != "" && p.readsCandidateParseCache() {
-		plan.input(recipe.File{ID: model.ParseCacheInput, Scratch: parseCacheScratch,
-			Name: path.Base(partialParsePath), Optional: true,
-			CacheKey:  "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,
-			StampName: artifacts.ParseCacheCandidateStampName(p.ProjectName, p.ReleaseID)},
-			artifacts.ParseCacheCandidateURI(bucket, p.TenantID, p.ProjectName, p.ReleaseID))
-	}
+	candidateParseCache(&plan, p, partialParsePath)
 
 	if p.DependentsCheck != nil {
 		report := *p.DependentsCheck
@@ -610,6 +643,70 @@ func seedBuildPod(p legParams, command []string, partialParsePath, engine string
 
 	finishPod(&plan.pod)
 	return plan, nil
+}
+
+// teamLegContainer is the container, called name, of a seed build or an empty
+// run that runs the project's own dbt: the team image (the release's, by digest
+// when it named one), with DBT_TARGET_SCHEMA set to the candidate schema, as
+// the base profile. Its login is the releasing project's verify login for a
+// node or seed the fix changed, whose code no person has reviewed, and
+// otherwise the login of the project the node belongs to (legParamsOf). An
+// empty ImageTag is refused: the team image must be explicitly versioned. The
+// caller sets the command.
+func teamLegContainer(name string, p legParams) (recipe.Container, error) {
+	if p.ImageTag == "" {
+		return recipe.Container{}, fmt.Errorf("%w: image_tag missing from job params of node %s of project %s",
+			events.ErrPermanent, p.NodeID, p.ProjectName)
+	}
+	image, err := dbtTeamImage(p.ProjectName, p.ImageTag, p.ImageDigest)
+	if err != nil {
+		return recipe.Container{}, err
+	}
+	return recipe.Container{
+		Name:  name,
+		Image: image,
+		Env: []recipe.EnvVar{
+			{Name: "RELEASE_ID", Value: p.ReleaseID},
+			{Name: "NODE_ID", Value: p.NodeID},
+			{Name: "PROJECT_NAME", Value: p.ProjectName},
+			{Name: "SCHEMA", Value: p.SchemaName},
+			{Name: "TABLE_NAME", Value: p.TableName},
+			{Name: "JOB_NAME", Value: p.JobName},
+			{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
+		},
+		Roles:   []recipe.Role{loginRole(p.runsFixCode())},
+		Profile: recipe.ProfileBase,
+	}, nil
+}
+
+// withFixOverlay adds the overlay of p's fix to plan: the worker stages it, the
+// overlay init container lays it out in the shared folder, and team, the
+// container that runs continuo-dbt over a copy of the project, reads it there.
+func withFixOverlay(plan *legPlan, team *recipe.Container, p legParams) {
+	plan.pod.inits = append(plan.pod.inits, overlayContainer())
+	plan.pod.scratch = append(plan.pod.scratch, sharedScratch)
+	team.Mounts = append(team.Mounts, sharedMount())
+	plan.input(overlayInput(p), p.SourceOverlayURI)
+}
+
+// candidateParseCache adds the release's candidate parse cache to plan: the
+// optional input model.ParseCacheInput, which the worker stages into the
+// target folder of the image's project (withDbtScratch) before dbt runs, so
+// continuo-dbt's copy takes it along with the rest of the project and dbt
+// reuses it. One copy serves every Job of the release on the worker. It adds
+// none when S3_BUCKET names no store, and none to a Job of a fix's release
+// check that runs no code of the fix (legParams.readsCandidateParseCache): the
+// fix's compile wrote that cache from the fix's code.
+func candidateParseCache(plan *legPlan, p legParams, partialParsePath string) {
+	bucket := os.Getenv("S3_BUCKET")
+	if bucket == "" || !p.readsCandidateParseCache() {
+		return
+	}
+	plan.input(recipe.File{ID: model.ParseCacheInput, Scratch: parseCacheScratch,
+		Name: path.Base(partialParsePath), Optional: true,
+		CacheKey:  "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,
+		StampName: artifacts.ParseCacheCandidateStampName(p.ProjectName, p.ReleaseID)},
+		artifacts.ParseCacheCandidateURI(bucket, p.TenantID, p.ProjectName, p.ReleaseID))
 }
 
 // overlayDir is where the overlay initContainer lays out a fix's proposed
@@ -695,7 +792,7 @@ func tableCheckPod(p legParams) (legPlan, error) {
 	main := recipe.Container{
 		Name:    "dbt-job",
 		Image:   image,
-		Command: model.ValidationCommand("", ""),
+		Command: recipe.ValidationCommand(),
 		Env: []recipe.EnvVar{
 			{Name: "RELEASE_ID", Value: p.ReleaseID},
 			{Name: "NODE_ID", Value: p.NodeID},

@@ -1,0 +1,329 @@
+{
+  "version": 2,
+  "job": {
+    "name": "validate-sales-orders-hist-669e6eb5",
+    "kind": "validation",
+    "labels": {
+      "app": "dbt-job",
+      "mode": "validation",
+      "node-id": "sales.history.orders_hist",
+      "project_name": "sales",
+      "release-id": "rel-669e6eb5",
+      "schema_name": "history",
+      "table_name": "orders_hist"
+    },
+    "machine_timeout_seconds": 3600,
+    "start_timeout_seconds": 900,
+    "deadline_seconds": 2700,
+    "stop_on_start_error": true,
+    "project": "sales",
+    "size_group": "dbt"
+  },
+  "scratch": [
+    "candidate",
+    "empty-run",
+    "parse-cache",
+    "dbt-logs",
+    "workdir-dbt-empty-run",
+    "continuo-bin",
+    "tmp-mask-setup",
+    "tmp-empty-sql",
+    "tmp-copy-production",
+    "tmp-dbt-empty-run",
+    "tmp-dbt-job"
+  ],
+  "containers": [
+    {
+      "name": "mask-setup",
+      "init": true,
+      "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
+      "command": [
+        "/mask",
+        "install",
+        "/continuo-bin"
+      ],
+      "mounts": [
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin"
+        },
+        {
+          "scratch": "tmp-mask-setup",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
+      "name": "empty-sql",
+      "init": true,
+      "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+      "command": [
+        "continuo-runtime",
+        "validation-op"
+      ],
+      "env": [
+        {
+          "name": "VALIDATION_OP",
+          "value": "write_empty_sql"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "sales.history.orders_hist"
+        },
+        {
+          "name": "TABLE_NAME",
+          "value": "orders_hist"
+        },
+        {
+          "name": "DBT_TARGET_SCHEMA",
+          "value": "_candidate_e2e_rel_669e6eb5"
+        },
+        {
+          "name": "CANDIDATE_SQL_PATH",
+          "value": "/candidate/compiled.sql"
+        },
+        {
+          "name": "CANDIDATE_TABLES",
+          "value": "[[\"analytics\",\"stg_orders\"]]"
+        },
+        {
+          "name": "EMPTY_SQL_PATH",
+          "value": "/empty-run/node.sql"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "candidate",
+          "path": "/candidate",
+          "read_only": true
+        },
+        {
+          "scratch": "empty-run",
+          "path": "/empty-run"
+        },
+        {
+          "scratch": "tmp-empty-sql",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
+      "name": "copy-production",
+      "init": true,
+      "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+      "command": [
+        "/continuo-bin/mask",
+        "--",
+        "continuo-runtime",
+        "validation-op"
+      ],
+      "env": [
+        {
+          "name": "VALIDATION_OP",
+          "value": "copy_if_exists"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "sales.history.orders_hist"
+        },
+        {
+          "name": "TABLE_NAME",
+          "value": "orders_hist"
+        },
+        {
+          "name": "DBT_TARGET_SCHEMA",
+          "value": "_candidate_e2e_rel_669e6eb5"
+        },
+        {
+          "name": "PROD_SCHEMA",
+          "value": "history"
+        }
+      ],
+      "roles": [
+        {
+          "name": "warehouse"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-copy-production",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
+      "name": "dbt-empty-run",
+      "init": true,
+      "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+      "command": [
+        "/continuo-bin/mask",
+        "--",
+        "/continuo-bin/continuo-dbt",
+        "--workdir=/work",
+        "--empty-run=/empty-run/node.sql",
+        "--node=snapshot.sales.orders_hist",
+        "--node-file=snapshots/orders_hist.sql",
+        "--",
+        "dbt",
+        "snapshot",
+        "--select",
+        "orders_hist"
+      ],
+      "env": [
+        {
+          "name": "RELEASE_ID",
+          "value": "rel-669e6eb5"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "sales.history.orders_hist"
+        },
+        {
+          "name": "PROJECT_NAME",
+          "value": "sales"
+        },
+        {
+          "name": "SCHEMA",
+          "value": "history"
+        },
+        {
+          "name": "TABLE_NAME",
+          "value": "orders_hist"
+        },
+        {
+          "name": "JOB_NAME",
+          "value": "validate-sales-orders-hist-669e6eb5"
+        },
+        {
+          "name": "DBT_TARGET_SCHEMA",
+          "value": "_candidate_e2e_rel_669e6eb5"
+        },
+        {
+          "name": "DBT_TARGET_PATH",
+          "value": "/work/project/target"
+        },
+        {
+          "name": "DBT_LOG_PATH",
+          "value": "/dbt-logs"
+        },
+        {
+          "name": "DO_NOT_TRACK",
+          "value": "1"
+        },
+        {
+          "name": "DBT_SEND_ANONYMOUS_USAGE_STATS",
+          "value": "false"
+        }
+      ],
+      "roles": [
+        {
+          "name": "warehouse"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "parse-cache",
+          "path": "/project/target"
+        },
+        {
+          "scratch": "dbt-logs",
+          "path": "/dbt-logs"
+        },
+        {
+          "scratch": "workdir-dbt-empty-run",
+          "path": "/work"
+        },
+        {
+          "scratch": "empty-run",
+          "path": "/empty-run",
+          "read_only": true
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-dbt-empty-run",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "base"
+    },
+    {
+      "name": "dbt-job",
+      "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+      "command": [
+        "/continuo-bin/mask",
+        "--",
+        "continuo-runtime",
+        "validation-op"
+      ],
+      "env": [
+        {
+          "name": "VALIDATION_OP",
+          "value": "read_columns"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "sales.history.orders_hist"
+        },
+        {
+          "name": "TABLE_NAME",
+          "value": "orders_hist"
+        },
+        {
+          "name": "DBT_TARGET_SCHEMA",
+          "value": "_candidate_e2e_rel_669e6eb5"
+        }
+      ],
+      "roles": [
+        {
+          "name": "warehouse"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-dbt-job",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "candidate",
+      "scratch": "candidate",
+      "name": "compiled.sql",
+      "stamp_name": {
+        "release": "rel-669e6eb5",
+        "path": "sales/compiled/snapshot.sales.orders_hist.sql"
+      }
+    },
+    {
+      "id": "parse-cache",
+      "scratch": "parse-cache",
+      "name": "partial_parse.msgpack",
+      "optional": true,
+      "cache_key": "parse-cache/sales/candidate/rel-669e6eb5",
+      "stamp_name": {
+        "release": "rel-669e6eb5",
+        "path": "sales/partial_parse.candidate.msgpack"
+      }
+    }
+  ]
+}

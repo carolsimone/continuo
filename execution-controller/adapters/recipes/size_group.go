@@ -12,7 +12,8 @@ import (
 // sizeGroupOf is the size group a Job of mode names, nodeType being the type
 // of a task's node: a dbt task and a release check's seed build name dbt, a
 // Python task its own node type, a compile compile, and every Job of the
-// validation image validation. The worker's settings say how much CPU and
+// validation image validation (LegRecipe gives a validation that runs the
+// project's own dbt, an empty run, the dbt group instead). The worker's settings say how much CPU and
 // memory each group gets, so no recipe holds a number. A node type continuo
 // builds with no command (deploy.ErrInvalidNodeType) and an unknown mode have
 // none, permanently.

@@ -229,7 +229,7 @@ func (h *RunCancelledHandler) stopNamed(ctx context.Context, u uow.UnitOfWork, c
 		return err
 	}
 	if hasWorker {
-		return h.askWorkerToStop(ctx, u, c, model.NewStoppingOnWorker(cmd, procID, worker, now), now)
+		return h.askWorkerToStop(ctx, u, c, model.NewStoppingOnWorker(cmd, procID, worker.ID, now), now)
 	}
 	d := model.NewStoppedDeployment(cmd, procID, now)
 	d.RecordReport(d.ReportOf(pkgmodel.AttemptStatusStopped, ""))

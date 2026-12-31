@@ -357,7 +357,7 @@ func TestAdmission_WorkerOffers(t *testing.T) {
 	worker, found, err := postgres.NewWorkerIntentRepository(db).WorkerOf(ctx, "initech")
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, "new", worker, "the offer is that of the worker a launch picks")
+	assert.Equal(t, "new", worker.ID, "the offer is that of the worker a launch picks")
 }
 
 // A claim gives no tenant more rows than its room, and a tenant the rooms do

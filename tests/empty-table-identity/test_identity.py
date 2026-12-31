@@ -5,10 +5,8 @@ node, on the warehouse engine ENGINE names.
 production.py builds both projects twice with rows, as runs do. check.py builds
 them empty with the images and commands a release check uses.
 known_differences.yaml lists where the tables built from the nodes' own code
-differ today, and a test below where the ones built from their production shape
-do."""
+differ, and a test below where the ones built from their production shape do."""
 import os
-import re
 from pathlib import Path
 
 import pytest
@@ -79,14 +77,8 @@ def test_the_empty_tables_are_productions_but_for_the_known_differences(warehous
                                  *(f"the check could not build {table}: {why}" for table, why in check.failed.items())])
 
 
-def test_only_a_model_that_reads_a_snapshots_own_columns_cannot_be_built(check):
-    """The one table known_differences.yaml says the check has not is missing for
-    that reason. The message names the column itself: a warehouse also quotes the
-    SQL, which holds the column's name whatever the error is."""
-    known = {line.split(":")[0] for line in KNOWN if line.endswith("the check has none")}
-    missing = {table: bool(re.search("""column ["']dbt_valid_from["']""", why, re.IGNORECASE)) for table, why in check.failed.items()}
-    assert missing == dict.fromkeys(known, True), check.failed
-    assert known <= {"r_snap"}
+def test_the_check_builds_every_table(check):
+    assert check.failed == {}
 
 
 def test_a_table_built_from_its_production_shape_differs_only_in_its_required_columns(warehouse, production, tmp_path):

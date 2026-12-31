@@ -3,6 +3,7 @@ package handlers
 import (
 	"testing"
 
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/stretchr/testify/assert"
 )
@@ -37,4 +38,49 @@ func TestValidationNodesInOrder_CarriesEachNodesCandidateTables(t *testing.T) {
 	assert.Equal(t, [][2]string{{"analytics", "stg_orders"}}, got[0]["candidate_tables"])
 	assert.Equal(t, "s3://b/tenants/default/projects/s/rel-1/compiled/model.s.orders.sql", got[0]["candidate_artifact_uri"])
 	assert.Equal(t, [][2]string{}, got[1]["candidate_tables"])
+}
+
+// The team's own dbt builds a changed model or snapshot, so its entry names
+// the node as dbt knows it (unique id and file) and carries the size it asks
+// for. No other entry does: the runtime builds those alone.
+func TestValidationNodesInOrder_NamesToDbtTheNodesTheTeamsDbtBuilds(t *testing.T) {
+	asked := pkg_model.JobAmounts{MemoryBytes: 2 << 30, CPUMillicores: 500}
+	node := func(id, nodeType string) release.Node {
+		return release.Node{UniqueID: id, SchemaName: "analytics", TableName: id, NodeType: nodeType, ProjectName: "s", ImageTag: "t",
+			ManifestUniqueID: "dbt." + id, OriginalFilePath: "files/" + id, Asked: asked}
+	}
+	topo := release.Topology{
+		node("history", "dbt-snapshot"), node("orders", "dbt-model"), node("rates", "dbt-seed"),
+		node("score", "python-node"), node("test", "dbt-test"), node("upstream", "dbt-model"),
+	}
+	ids := []string{"history", "orders", "rates", "score", "test", "upstream"}
+	in, rebuilt := map[string]bool{}, map[string]bool{}
+	for _, id := range ids {
+		in[id], rebuilt[id] = true, id != "upstream"
+	}
+
+	got := validationNodesInOrder("b", "rel-1", topo, ids, in, release.ValidationPlan{Rebuilt: rebuilt}, nil)
+
+	for i, id := range ids {
+		if id != "history" && id != "orders" {
+			for _, key := range []string{"manifest_unique_id", "original_file_path", "memory_bytes", "cpu_millicores"} {
+				assert.NotContains(t, got[i], key, id)
+			}
+			continue
+		}
+		assert.Equal(t, "dbt."+id, got[i]["manifest_unique_id"])
+		assert.Equal(t, "files/"+id, got[i]["original_file_path"])
+		assert.EqualValues(t, 2<<30, got[i]["memory_bytes"])
+		assert.EqualValues(t, 500, got[i]["cpu_millicores"])
+	}
+}
+
+// A node that asks for no size carries none.
+func TestValidationNodesInOrder_CarriesNoSizeWhenNoneIsAsked(t *testing.T) {
+	topo := release.Topology{{UniqueID: "orders", SchemaName: "a", TableName: "orders", NodeType: "dbt-model", ProjectName: "s", ImageTag: "t",
+		ManifestUniqueID: "model.s.orders", OriginalFilePath: "models/orders.sql"}}
+	in := map[string]bool{"orders": true}
+	got := validationNodesInOrder("b", "rel-1", topo, []string{"orders"}, in, release.ValidationPlan{Rebuilt: in}, nil)
+	assert.NotContains(t, got[0], "memory_bytes")
+	assert.NotContains(t, got[0], "cpu_millicores")
 }

@@ -121,8 +121,9 @@ func TestCheckedMacroPaths_RefusesTemplatedAndOutsidePaths(t *testing.T) {
 		var u unloadable
 		require.True(t, errors.As(err, &u), "%s: %v", file, err)
 		assert.True(t, strings.HasPrefix(u.message, "macro-paths names "+named), u.message)
-		assert.Equal(t, refusal{seedLoadRefused, u.message}, asSeedLoadRefusal(err, true))
-		assert.Equal(t, err, asSeedLoadRefusal(err, false), "a run that adds no macro keeps it a plain failure")
+		assert.Equal(t, refusal{seedLoadRefused, u.message}, asRefusal(err, options{seedLoad: "trino"}))
+		assert.Equal(t, refusal{emptyRunRefused, u.message}, asRefusal(err, options{emptyRun: "/e.sql"}))
+		assert.Equal(t, err, asRefusal(err, options{}), "a run that changes nothing dbt loads keeps it a plain failure")
 	}
 }
 

@@ -1,0 +1,321 @@
+"""Pins, against a REAL dbt and Postgres, continuo-dbt's empty run: a release
+check has the team's own dbt build a changed model or snapshot, so its table is
+the one a production run gives, with no row, and the check changes nothing but
+its own tables.
+
+execution-controller runs, in the team container of such a node,
+`/continuo-bin/continuo-dbt --workdir /work --empty-run=<file> --node=<unique_id>
+--node-file=<path> -- <the project's run or snapshot command>` with
+DBT_TARGET_SCHEMA=<the candidate schema>. The file holds the node's compiled SQL
+inside a select that returns no row, as the step before it wrote it. These tests
+run the same command with the continuo-dbt on PATH (the dbt-compile-and-load
+image copies it from the continuo-dbt image), or the file CONTINUO_DBT names.
+
+Run inside the dbt-compile-and-load image, with Postgres reachable:
+
+  docker exec dbt-compile-and-load uv run --with pytest pytest tests/test_empty_run.py -v
+"""
+import json
+import os
+import shutil
+import subprocess
+import uuid
+
+import pytest
+
+from tests.postgres import profile, query
+
+PROGRAM = os.environ.get("CONTINUO_DBT") or shutil.which("continuo-dbt")
+REFUSED_EXIT = 3
+
+# Writes into <production schema>.trace, which so tells every hook and query of
+# the project that ran.
+TRACE = "insert into {{ var('prod') }}.trace values ('%s')"
+
+PROJECT = {
+    "dbt_project.yml": f"""name: finance
+version: '1.0.0'
+config-version: 2
+profile: finance
+on-run-start: ["{TRACE % 'project on-run-start'}"]
+on-run-end:
+  - "{TRACE % 'project on-run-end'}"
+models:
+  finance:
+    +materialized: view
+    +pre-hook: "{TRACE % 'pre-hook'}"
+    +post-hook: "{TRACE % 'post-hook'}"
+    +grants:
+      select: ['public']
+snapshots:
+  finance:
+    +post-hook: "{TRACE % 'snapshot post-hook'}"
+""",
+    "profiles.yml": profile("finance", "{{ env_var('DBT_TARGET_SCHEMA', var('prod')) }}"),
+    "macros/team.sql": """{% macro team_kind() %}{{ return('table') }}{% endmacro %}
+{% macro generate_schema_name(custom, node) %}{{ return(target.schema) }}{% endmacro %}
+{% macro traced(what) %}insert into {{ var('prod') }}.trace values ('{{ what }}'){% endmacro %}
+""",
+    # A setting from a macro (the kind of table), a contract, a query dbt runs
+    # while it compiles, and text that holds Jinja's own marks.
+    "models/payments.sql": "{{ config(materialized=team_kind()) }}{% if execute %}{% do run_query(traced('query while compiling')) %}{% endif %}"
+                           "select cast(1 as bigint) as id, 'EUR' as code, cast(9.5 as numeric) as amount,"
+                           " '{{ \"{{ x }} {% y %}\" }}' as marks",
+    "models/payments.yml": """models:
+  - name: payments
+    config: {contract: {enforced: true}}
+    columns:
+      - {name: id, data_type: bigint, constraints: [{type: not_null}]}
+      - {name: code, data_type: varchar(10)}
+      - {name: amount, data_type: "numeric(12,2)"}
+      - {name: marks, data_type: text}
+""",
+    "snapshots/payments_snap.sql": "{% snapshot payments_snap %}{{ config(target_schema=var('prod'), unique_key='id',"
+                                   " strategy='check', check_cols='all') }}select id, code from {{ ref('payments') }}{% endsnapshot %}",
+    # `dbt deps` links a package of the project's own folder into dbt_packages.
+    "packages.yml": "packages:\n  - local: packages/audit\n",
+    "packages/audit/dbt_project.yml": f"""name: audit
+version: '1.0.0'
+config-version: 2
+on-run-start: "{TRACE % 'package on-run-start'}"
+on-run-end: ["{TRACE % 'package on-run-end'}"]
+""",
+    "packages/audit/models/audit_log.sql": "select 1 as id",
+}
+
+
+class Lab:
+    """A dbt project in an image's folder, its production schema, and the
+    candidate schema of one release check."""
+
+    def __init__(self, folder):
+        self.root = folder / "image" / "project"
+        self._folder = folder
+        self.prod, self.candidate = ("er_" + kind + uuid.uuid4().hex[:8] for kind in ("prod_", "cand_"))
+        self.write(PROJECT)
+        subprocess.run(["dbt", "deps", "--profiles-dir", "."], cwd=self.root, env=self._env(DBT_TARGET_SCHEMA=self.prod), check=True, capture_output=True)
+        for schema in (self.prod, self.candidate):
+            query(f'CREATE SCHEMA "{schema}"')
+        query(f'CREATE TABLE "{self.prod}".trace (what text)')
+
+    def write(self, files):
+        for name, body in files.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(body)
+
+    def drop(self):
+        for schema in (self.prod, self.candidate):
+            query(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+    def _env(self, **more):
+        env = dict(os.environ, DBT_TARGET_PATH=str(self._folder / "target"), DBT_LOG_PATH=str(self._folder / "logs"), **more)
+        return env
+
+    def _vars(self):
+        return ["--profiles-dir", ".", "--vars", f"{{prod: {self.prod}}}"]
+
+    def production(self, *command):
+        """Runs a dbt command as a production run does."""
+        r = subprocess.run(["dbt", *command, *self._vars()], cwd=self.root, env=self._env(), capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+    def empty_run(self, node, file, sql, command=None):
+        """Builds node, which file declares, as a release check does, from sql.
+        Returns (exit status, termination message, output)."""
+        kind, _, name = node.split(".", 2)
+        node_sql, termination = self._folder / "node.sql", self._folder / "termination"
+        node_sql.write_text(f"select * from (\n{sql}\n) as continuo_no_rows where 1 = 0\n")
+        command = command or ["dbt", {"model": "run", "snapshot": "snapshot"}[kind], "--select", name]
+        r = subprocess.run(
+            [PROGRAM, "--workdir=" + str(self._folder / "work"), "--empty-run=" + str(node_sql), "--node=" + node,
+             "--node-file=" + file, "--", *command, *self._vars()],
+            cwd=self.root, env=self._env(DBT_TARGET_SCHEMA=self.candidate, CONTINUO_DBT_TERMINATION_LOG=str(termination)),
+            capture_output=True, text=True)
+        return r.returncode, termination.read_text() if termination.exists() else "", r.stdout + r.stderr
+
+    def trace(self):
+        """What ran of the hooks and the queries of the project."""
+        return sorted({what for (what,) in query(f'SELECT what FROM "{self.prod}".trace')})
+
+    @staticmethod
+    def columns(schema, table):
+        """(name, type, required) of each column of schema.table, in order."""
+        return [tuple(row) for row in query(
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull FROM pg_attribute a "
+            "WHERE a.attrelid = to_regclass(%s) AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
+            f'"{schema}"."{table}"')]
+
+    @staticmethod
+    def rows(schema, table):
+        return query(f'SELECT count(*) FROM "{schema}"."{table}"')[0][0]
+
+    @staticmethod
+    def tables(schema):
+        return sorted(name for (name,) in query("SELECT relname FROM pg_class WHERE relkind IN ('r', 'v') AND relnamespace = %s::regnamespace", schema))
+
+
+PAYMENTS = "select cast(1 as bigint) as id, 'EUR' as code, cast(9.5 as numeric) as amount, '{{ x }} {% y %}' as marks"
+
+
+@pytest.fixture
+def lab(tmp_path):
+    assert PROGRAM and os.path.isfile(PROGRAM), "continuo-dbt is not on PATH and CONTINUO_DBT names no file"
+    lab = Lab(tmp_path)
+    yield lab
+    lab.drop()
+
+
+@pytest.mark.integration
+def test_the_empty_run_gives_a_model_its_production_columns_no_row_and_runs_no_hook(lab):
+    lab.production("run", "--select", "payments")
+    assert lab.trace() == ["package on-run-end", "package on-run-start", "post-hook", "pre-hook",
+                           "project on-run-end", "project on-run-start", "query while compiling"]
+    query(f'TRUNCATE "{lab.prod}".trace')
+
+    # The target folder holds production's parse cache, which dbt reads first.
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS)
+
+    assert code == 0, out + msg
+    want = [("id", "bigint", True), ("code", "character varying(10)", False), ("amount", "numeric(12,2)", False), ("marks", "text", False)]
+    assert lab.columns(lab.prod, "payments") == want
+    assert lab.columns(lab.candidate, "payments") == want
+    assert lab.rows(lab.candidate, "payments") == 0
+    assert lab.trace() == [], "no hook, and no query of the model's own text, ran"
+    grants = "SELECT relacl::text FROM pg_class WHERE oid = to_regclass(%s)"
+    assert "=r/" in query(grants, f'"{lab.prod}"."payments"')[0][0], "production grants select to public"
+    assert query(grants, f'"{lab.candidate}"."payments"') == [[None]], "the check grants nothing"
+    assert lab.tables(lab.candidate) == ["payments"]
+
+
+@pytest.mark.integration
+def test_the_empty_run_adds_a_snapshots_new_column_to_the_copy_of_productions_table(lab):
+    lab.production("build", "--select", "payments", "payments_snap")
+    query(f'TRUNCATE "{lab.prod}".trace')
+    before = lab.columns(lab.prod, "payments_snap")
+    # The step before copies production's columns; the changed code adds amount.
+    query(f'CREATE TABLE "{lab.candidate}".payments_snap AS SELECT * FROM "{lab.prod}".payments_snap WHERE false')
+
+    code, msg, out = lab.empty_run("snapshot.finance.payments_snap", "snapshots/payments_snap.sql",
+                                   "select cast(1 as bigint) as id, cast('EUR' as varchar(10)) as code, cast(1 as numeric(12,2)) as amount")
+
+    assert code == 0, out + msg
+    assert lab.columns(lab.candidate, "payments_snap") == [*before, ("amount", "numeric(12,2)", False)]
+    assert lab.rows(lab.candidate, "payments_snap") == 0
+    assert lab.columns(lab.prod, "payments_snap") == before, "production's table stays as it is"
+    assert lab.rows(lab.prod, "payments_snap") == 1
+    assert lab.trace() == []
+
+
+@pytest.mark.integration
+def test_the_empty_run_creates_a_new_snapshot_with_dbts_own_columns(lab):
+    # The snapshot's target_schema names production; the check still builds it
+    # in the candidate schema.
+    code, msg, out = lab.empty_run("snapshot.finance.payments_snap", "snapshots/payments_snap.sql", "select 1 as id, 'EUR' as code")
+
+    assert code == 0, out + msg
+    assert [name for name, _, _ in lab.columns(lab.candidate, "payments_snap")] == [
+        "id", "code", "dbt_scd_id", "dbt_updated_at", "dbt_valid_from", "dbt_valid_to"]
+    assert lab.rows(lab.candidate, "payments_snap") == 0
+    assert lab.tables(lab.prod) == ["trace"]
+
+
+@pytest.mark.integration
+def test_the_empty_run_builds_a_snapshot_declared_in_yaml(lab):
+    lab.write({"models/snaps.yml": "snapshots:\n  - name: yaml_snap\n    relation: ref('payments')\n    config:\n"
+                                   "      unique_key: id\n      strategy: check\n      check_cols: [code]\n"
+                                   "      dbt_valid_to_current: \"cast('9999-12-31' as timestamp)\"\n"})
+
+    code, msg, out = lab.empty_run("snapshot.finance.yaml_snap", "models/snaps.yml", "select 1 as id, 'EUR' as code")
+
+    assert code == 0, out + msg
+    assert "dbt_valid_to" in [name for name, _, _ in lab.columns(lab.candidate, "yaml_snap")]
+    assert lab.tables(lab.candidate) == ["yaml_snap"]
+
+
+@pytest.mark.integration
+def test_the_empty_run_builds_a_microbatch_model_in_one_batch(lab):
+    lab.write({"models/events.sql": "{{ config(materialized='incremental', incremental_strategy='microbatch', event_time='at',"
+                                    " batch_size='day', begin='2020-01-01', unique_key='id') }}select 1 as id, now() as at"})
+
+    code, msg, out = lab.empty_run("model.finance.events", "models/events.sql", "select 1 as id, cast(now() as timestamp) as at")
+
+    assert code == 0, out + msg
+    assert "Batch 1 of 1" in out, out
+    assert lab.columns(lab.candidate, "events") == [("id", "integer", False), ("at", "timestamp without time zone", False)]
+
+
+@pytest.mark.integration
+def test_the_empty_run_builds_a_model_of_a_package(lab):
+    code, msg, out = lab.empty_run("model.audit.audit_log", "models/audit_log.sql", "select 1 as id")
+
+    assert code == 0, out + msg
+    assert lab.columns(lab.candidate, "audit_log") == [("id", "integer", False)]
+    assert lab.trace() == []
+
+
+@pytest.mark.integration
+def test_the_empty_run_builds_only_its_node_when_a_folder_has_the_nodes_name(lab):
+    """`dbt run --select customers` selects every model of models/customers/."""
+    lab.write({"models/customers/raw_customers.sql": "select 1 as id",
+               "models/customers/customers.sql": "select id from {{ ref('raw_customers') }}"})
+    lab.production("run", "--select", "customers")
+    assert lab.tables(lab.prod) == ["customers", "raw_customers", "trace"]
+
+    code, msg, out = lab.empty_run("model.finance.customers", "models/customers/customers.sql", "select 1 as id")
+
+    assert code == 0, out + msg
+    assert lab.tables(lab.candidate) == ["customers"]
+
+
+@pytest.mark.integration
+def test_the_empty_run_stops_any_other_node_the_command_selects(lab):
+    lab.write({"models/other.sql": "select 1 as id"})
+
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS, ["dbt", "run", "--select", "payments other"])
+
+    assert code == 0, out + msg
+    assert "continuo stopped model.finance.other before dbt built it" in out
+    assert lab.tables(lab.candidate) == ["payments"]
+
+
+@pytest.mark.integration
+def test_a_node_the_warehouse_refuses_fails_with_what_the_warehouse_said(lab):
+    code, msg, out = lab.empty_run("model.audit.audit_log", "models/audit_log.sql", "select no_such_column as id")
+
+    assert (code, msg) == (1, ""), out
+    block = out.split("===CONTINUO_VALIDATION_RESULT_BEGIN===")[1].split("===CONTINUO_VALIDATION_RESULT_END===")[0]
+    result = json.loads(block)
+    assert (result["status"], result["unique_id"]) == ("error", "model.audit.audit_log")
+    assert 'column "no_such_column" does not exist' in result["message"]
+    assert lab.tables(lab.candidate) == []
+
+
+@pytest.mark.integration
+def test_a_command_that_selects_no_node_is_refused(lab):
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS, ["dbt", "run", "--select", "tag:daily"])
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("empty_run_refused: dbt ran without an error and did not build model.finance.payments"), msg
+
+
+@pytest.mark.integration
+def test_a_project_that_ignores_the_candidate_schema_stops_before_it_writes(lab):
+    lab.write({"macros/team.sql": PROJECT["macros/team.sql"].replace("return(target.schema)", "return(var('prod'))")})
+
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS)
+
+    assert code == 1, out + msg
+    assert f"the project puts it in the schema {lab.prod}, not in the candidate schema {lab.candidate}" in out
+    assert lab.tables(lab.prod) == ["trace"]
+    assert lab.tables(lab.candidate) == []
+
+
+@pytest.mark.integration
+def test_a_project_with_its_own_run_hooks_is_refused_before_dbt_runs(lab):
+    lab.write({"macros/hooks/own.sql": "{% macro run_hooks(hooks, inside_transaction=True) %}{% endmacro %}"})
+
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS)
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("empty_run_refused: the project defines a macro named run_hooks (macros/hooks/own.sql)"), msg
+    assert lab.tables(lab.candidate) == [], "dbt never ran"

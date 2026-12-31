@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 )
 
@@ -60,8 +61,15 @@ func (m seedMacros) readsRunResults() bool {
 // partial_parse.msgpack path, whose directory is the project's target
 // directory, where dbt writes run_results.json.
 func withSeedMacros(p *pod, command []string, projectDir string, macros seedMacros, partialParsePath string) {
-	c := &p.main
-	c.Command = seedMacrosCommand(overlayWorkDir, command, projectDir, macros)
+	inProjectCopy(p, &p.main, seedMacrosCommand(overlayWorkDir, command, projectDir, macros), partialParsePath)
+}
+
+// inProjectCopy makes c, a container of p that runs the project's own dbt, run
+// argv, a continuo-dbt command whose --workdir is overlayWorkDir, in a workdir
+// scratch folder of its own, with dbt's target folder in continuo-dbt's copy
+// of the project (targetPath).
+func inProjectCopy(p *pod, c *recipe.Container, argv []string, partialParsePath string) {
+	c.Command = argv
 	setEnv(c, "DBT_TARGET_PATH", targetPath(overlayWorkDir, partialParsePath))
 	p.scratch = append(p.scratch, workdirScratch(c.Name))
 	c.Mounts = append(c.Mounts, workdirMount(c.Name))
@@ -120,7 +128,7 @@ func continuoDbtCommand(options, command []string) []string {
 // holds the staged parse cache there, and dbt writes its run results there
 // whatever the image sets, since a seed command that names its own
 // --target-path stops execution-controller at start-up (commandcfg), and
-// macroCommandProjectDir refuses one wherever continuo-dbt reads the run
+// copiedProjectDir refuses one wherever continuo-dbt reads the run
 // results.
 func targetPath(work, partialParsePath string) string {
 	return work + path.Dir(partialParsePath)

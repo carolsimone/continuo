@@ -37,7 +37,7 @@ func dependentsCheckContainer(p seedreload.DependentsCheck, nodeID string) (reci
 	return recipe.Container{
 		Name:    model.DependentsCheckContainer,
 		Image:   image,
-		Command: model.ValidationCommand("", ""),
+		Command: recipe.ValidationCommand(),
 		Env: []recipe.EnvVar{
 			{Name: "VALIDATION_OP", Value: "dependents_check"},
 			{Name: "DEPENDENTS_CHECK_MODE", Value: string(p.Mode)},

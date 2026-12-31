@@ -476,8 +476,8 @@ func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
 }
 
 // printedFacts returns what the containers printed, as the record carries
-// it: the failure the main container's result block names, else its last
-// lines, as the failure message; whether dbt matched no node; what the
+// it: the failure the result block of the container that failed names
+// (ExitRecord.FailureBlock), else the log's last lines, as the failure message; whether dbt matched no node; what the
 // seed's dependents check found, from the result block of the
 // dependents-check init container (model.ReadDependentsCheck), and, when it
 // stopped the load, its reason and message, which win over the main
@@ -485,7 +485,8 @@ func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
 // (model.ReadTableAnswers); and the keys of the log and the result block when the log was
 // stored (Deliver) where this attempt's log goes.
 func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.AttemptFacts {
-	message, reason := model.ResultBlockFailure(rec.ResultBlock)
+	failure := rec.FailureBlock()
+	message, reason := model.ResultBlockFailure(failure)
 	if message == "" {
 		message = rec.LastLines
 	}
@@ -504,7 +505,7 @@ func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.
 	f.CustomerLog, f.CustomerLogComplete = rec.CustomerLog, rec.CustomerLogComplete
 	if rec.LogLocation != "" && rec.LogLocation == model.LogKey(d) {
 		f.LogKey = rec.LogLocation
-		if rec.ResultBlock != "" {
+		if failure != "" {
 			f.RunResultsKey = model.RunResultsKey(d)
 		}
 	}

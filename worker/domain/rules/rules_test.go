@@ -213,6 +213,57 @@ func TestTheWritersAFolderOfASecretContainerMayHave(t *testing.T) {
 	}
 }
 
+// The empty SQL step is the one container without a role that may write a
+// folder a container with the login reads: continuo's own image, running that
+// step and nothing else, on a file nothing in the pod can have changed.
+func TestOnlyTheEmptySQLStepMayWriteAFolderOfASecretContainerWithoutARole(t *testing.T) {
+	_, refused := workerRules.Folders(golden(t, "empty-run-model"))
+	require.False(t, refused)
+
+	for name, change := range map[string]func(r *recipe.Recipe, step *recipe.Container){
+		"another image": func(_ *recipe.Recipe, step *recipe.Container) { step.Image = teamImage },
+		"another command": func(_ *recipe.Recipe, step *recipe.Container) {
+			step.Command = append(step.Command, "--help")
+		},
+		"another op": func(_ *recipe.Recipe, step *recipe.Container) { step.Env[0].Value = "build_from_sql" },
+		"no op":      func(_ *recipe.Recipe, step *recipe.Container) { step.Env = step.Env[1:] },
+		"an op named twice": func(_ *recipe.Recipe, step *recipe.Container) {
+			step.Env = append(step.Env, recipe.EnvVar{Name: recipe.ValidationOpEnv, Value: "drop_schema"})
+		},
+		"a setting the step does not know": func(_ *recipe.Recipe, step *recipe.Container) {
+			step.Env = append(step.Env, recipe.EnvVar{Name: "PYTHONPATH", Value: "/candidate"})
+		},
+		"a folder it reads that another container writes": func(r *recipe.Recipe, _ *recipe.Container) {
+			prep := recipe.Container{Name: "prep", Init: true, Image: sidecarImage,
+				Mounts: []recipe.Mount{{Scratch: "candidate", Path: "/candidate"}}, Profile: recipe.ProfileNonroot}
+			r.Containers = append([]recipe.Container{prep}, r.Containers...)
+		},
+		"a folder it reads that a container with a role writes": func(r *recipe.Recipe, _ *recipe.Container) {
+			r.Containers[2].Mounts = append(r.Containers[2].Mounts, recipe.Mount{Scratch: "candidate", Path: "/c"})
+		},
+	} {
+		r := golden(t, "empty-run-model")
+		require.Equal(t, recipe.EmptySQLContainer, r.Containers[1].Name)
+		change(&r, &r.Containers[1])
+		refusal, refused := workerRules.Folders(r)
+		if assert.True(t, refused, name) {
+			assert.Equal(t, pkgmodel.WorkerRefusalFolderRefused, refusal.Rule, name)
+		}
+	}
+}
+
+// The SQL the team's dbt runs with the login is the compiled SQL's, so that
+// file must match its stamp, although no container with a role reads it.
+func TestTheFileTheEmptySQLStepReadsMustMatchItsStamp(t *testing.T) {
+	r := golden(t, "empty-run-snapshot")
+	assert.ElementsMatch(t, []string{"candidate", "parse-cache"}, keys(workerRules.Stamped(r)))
+
+	for i := range r.Inputs {
+		r.Inputs[i].StampName = recipe.StampName{}
+	}
+	assert.ElementsMatch(t, []string{"candidate", "parse-cache"}, keys(workerRules.Stamped(r)), "an input with no stamp name is refused, not trusted")
+}
+
 // Every recipe execution-controller writes keeps the rule: each golden
 // recipe is accepted.
 func TestEveryGoldenRecipeKeepsTheSharedFolderRule(t *testing.T) {
@@ -237,6 +288,9 @@ func TestWhichInputsMustMatchTheirStamp(t *testing.T) {
 		"seed-full-refresh-override": {"parse-cache"},
 		"seed-build":                 {"parse-cache"},
 		"validation-dbt":             {"candidate"},
+		"empty-run-model":            {"candidate", "parse-cache"},
+		"empty-run-snapshot":         {"candidate", "parse-cache"},
+		"empty-run-fix":              nil,
 		"validation-python-csv":      nil,
 		"validation-seed-check":      nil,
 		"validation-from-prod":       nil,

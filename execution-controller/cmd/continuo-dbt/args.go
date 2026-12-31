@@ -18,6 +18,9 @@ type options struct {
 	fullRefresh  string
 	seedLoad     string
 	emptySeed    string
+	emptyRun     string
+	node         string
+	nodeFile     string
 	projectDir   string
 	manifest     string
 	compiledCode string
@@ -29,8 +32,15 @@ func (o *options) fields() map[string]*string {
 	return map[string]*string{
 		"--workdir": &o.workdir, "--overlay": &o.overlay, "--delete-list": &o.deleteList,
 		"--full-refresh": &o.fullRefresh, "--seed-load": &o.seedLoad, "--empty-seed": &o.emptySeed,
+		"--empty-run": &o.emptyRun, "--node": &o.node, "--node-file": &o.nodeFile,
 		"--project-dir": &o.projectDir, "--manifest": &o.manifest, "--compiled-code": &o.compiledCode,
 	}
+}
+
+// changesWhatDbtLoads reports whether o ask for a step that changes the
+// project dbt loads.
+func (o *options) changesWhatDbtLoads() bool {
+	return o.fullRefresh != "" || o.seedLoad != "" || o.emptySeed != "" || o.emptyRun != ""
 }
 
 // parseArgs reads argv, without the program's name. Each option takes a value,
@@ -39,12 +49,14 @@ func (o *options) fields() map[string]*string {
 // no value is given, empty. Anything else before the first "--" (an unknown option, an
 // abbreviation of a known one, an option without its value, a bare word) and
 // an empty command are a usageError, as are --delete-list without --overlay,
-// --project-dir without --full-refresh, --seed-load or --empty-seed, a
-// --seed-load engine other than seedLoadEngine, an --empty-seed engine
-// pkg/warehouse does not support (emptySeedByMacro), --overlay,
-// --full-refresh, --seed-load or --empty-seed without --workdir (each writes
-// into the project, and only the copy --workdir makes may be written), and
-// --manifest or --compiled-code without the other. No abbreviation is read as
+// --project-dir without a step that changes what dbt loads
+// (changesWhatDbtLoads), a --seed-load engine other than seedLoadEngine, an
+// --empty-seed engine pkg/warehouse does not support (emptySeedByMacro),
+// --overlay or a step that changes what dbt loads without --workdir (each
+// writes into the project, and only the copy --workdir makes may be written),
+// one of --empty-run, --node and --node-file without the others, --empty-run
+// with a step for a seed, and --manifest or --compiled-code without the
+// other. No abbreviation is read as
 // an option: an option a newer continuo adds must never be taken for a
 // shortening of one this program knows.
 func parseArgs(argv []string) (options, error) {
@@ -77,12 +89,16 @@ func parseArgs(argv []string) (options, error) {
 		return options{}, usageError{"no command after --"}
 	case o.deleteList != "" && o.overlay == "":
 		return options{}, usageError{"--delete-list without --overlay"}
-	case o.projectDir != "" && o.fullRefresh == "" && o.seedLoad == "" && o.emptySeed == "":
-		return options{}, usageError{"--project-dir without --full-refresh, --seed-load or --empty-seed"}
+	case o.projectDir != "" && !o.changesWhatDbtLoads():
+		return options{}, usageError{"--project-dir without --full-refresh, --seed-load, --empty-seed or --empty-run"}
+	case (o.emptyRun == "") != (o.node == "") || (o.emptyRun == "") != (o.nodeFile == ""):
+		return options{}, usageError{"--empty-run, --node and --node-file go together"}
+	case o.emptyRun != "" && (o.fullRefresh != "" || o.seedLoad != "" || o.emptySeed != ""):
+		return options{}, usageError{"--empty-run runs a model or a snapshot, and --full-refresh, --seed-load and --empty-seed load a seed"}
 	case o.seedLoad != "" && o.seedLoad != seedLoadEngine:
 		return options{}, usageError{"--seed-load names an engine this continuo-dbt has no seed load for: " + o.seedLoad}
-	case !o.workdirSet && (o.overlay != "" || o.fullRefresh != "" || o.seedLoad != "" || o.emptySeed != ""):
-		return options{}, usageError{"--overlay, --full-refresh, --seed-load and --empty-seed write into the project, which is never changed without --workdir"}
+	case !o.workdirSet && (o.overlay != "" || o.changesWhatDbtLoads()):
+		return options{}, usageError{"--overlay, --full-refresh, --seed-load, --empty-seed and --empty-run write into the project, which is never changed without --workdir"}
 	case (o.manifest == "") != (o.compiledCode == ""):
 		return options{}, usageError{"--manifest and --compiled-code go together"}
 	}

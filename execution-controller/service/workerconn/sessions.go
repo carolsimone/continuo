@@ -169,7 +169,7 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 	renewalsBefore := s.renewals
 	s.mu.Unlock()
 	lease, err := s.repo.Take(ctx, domain.Taking{Identity: id, Instance: s.instance, FromAddress: from,
-		Version: h.Version, JobCapacity: h.JobCapacity, CheckReport: h.CheckReport}, domain.LeaseDuration)
+		Version: h.Version, Protocol: s.judge.Protocol(h), JobCapacity: h.JobCapacity, CheckReport: h.CheckReport}, domain.LeaseDuration)
 	if errors.Is(err, domain.ErrWorkerRemoved) {
 		return nil, domain.RemovedRefusal(id), nil
 	}
