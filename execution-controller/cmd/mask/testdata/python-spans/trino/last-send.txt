@@ -1,17 +1,17 @@
 python
-code start at 65.15ms
-runtime start 840µs
-warehouse time 1.16552s
-runtime work 27.92ms
-ALTER: 1 queries, 10.62ms
-CREATE: 2 queries, 192.7ms
-INSERT: 1 queries, 409.7ms, 3 rows
-SELECT: 4 queries, 552.49ms, 4 rows
-1 SELECT at 0s for 64.31ms, 1 rows, before the code start
-2 SELECT at 65.29ms for 33.24ms, failed
-3 SELECT at 121.2ms for 78.62ms, 3 rows
-4 CREATE at 203.2ms for 37.37ms
-5 SELECT information_schema.tables at 240.92ms for 376.32ms, 0 rows
-6 CREATE analytics.orders at 617.79ms for 155.33ms
-7 INSERT analytics.orders at 773.53ms for 409.7ms, 3 rows
-8 ALTER analytics.orders at 1.18366s for 10.62ms
+code start at 64.58ms
+runtime start 850µs
+warehouse time 1.14152s
+runtime work 25.96ms
+ALTER: 1 queries, 14.55ms
+CREATE: 2 queries, 193.59ms
+INSERT: 1 queries, 411.52ms, 3 rows
+SELECT: 4 queries, 521.86ms, 4 rows
+1 SELECT at 0s for 63.74ms, 1 rows, before the code start
+2 SELECT at 64.71ms for 32.96ms, failed
+3 SELECT at 120.52ms for 60.6ms, 3 rows
+4 CREATE at 182.56ms for 39.06ms
+5 SELECT information_schema.tables at 221.97ms for 364.57ms, 0 rows
+6 CREATE analytics.orders at 586.96ms for 154.53ms
+7 INSERT analytics.orders at 741.92ms for 411.52ms, 3 rows
+8 ALTER analytics.orders at 1.15377s for 14.55ms

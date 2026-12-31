@@ -940,15 +940,18 @@ In a release check, the project's own dbt creates the table of a model or snapsh
    In the copy, the node's file keeps the team's text for the time dbt parses the project, which reads its settings and references from it, and gives that select when dbt runs the node (`{% if not execute %}<the team's text>{% endif %}<the select>`), so no query of the team's text reaches the warehouse.
    A snapshot gets the same inside its own block; one a YAML file declares over a relation becomes a snapshot block of the same name beside that file, or in the first snapshot path when dbt reads no snapshot block there.
    A snapshot's `target_schema` is set to the candidate schema, and a microbatch model's `begin` to the present hour, so dbt runs one batch.
-   A node set to another database is built in the database of the project's profile (`database`, and a snapshot's `target_database`), since the candidate schema lies there.
-   When dbt still puts the node in another place than the candidate schema, the text stops dbt before it builds the node, naming both places and saying that the project's `generate_schema_name` macro must use `DBT_TARGET_SCHEMA`, and its `generate_database_name` macro the database the node's settings name.
-   When dbt runs the node, the text also takes out of its settings what ties the table to another one (`tableOnItsOwn`): each foreign key of an enforced contract, which would need a key the empty copy of an unchanged table has not, and on Trino the settings that name the place of the table's rows (`storage_uri`, and `location`, `external_location` and `storage_schema` of `properties`), which is production's.
+   The node is built in the database of the project's profile, where the candidate schema lies, whichever database the node, the project, its macro or a dbt catalog names for it: the copy answers dbt's `generate_database_name` for this node, and sets a snapshot's `target_database`.
+   Every other node keeps its database, since the macro asks the project's own for it, or the one of the node's package, which the copy renames `continuo_own_generate_database_name`, or dbt's when neither has one.
+   When dbt still puts the node in another place than the candidate schema, the text stops dbt before it builds the node, naming both places and saying that the project's `generate_schema_name` macro must use `DBT_TARGET_SCHEMA`.
+   When dbt runs the node, the text also takes out of its settings what reaches further than its own table (`settingsLeftOut`): its hooks and grants, each foreign key of an enforced contract, which would need a key the empty copy of an unchanged table has not, and on Trino the settings that name the place of the table's rows (`storage_uri`, and `location`, `external_location` and `storage_schema` of `properties`), which is production's.
    None of them changes a column.
 2. **No hook, no grant.**
    `continuo_empty_run.sql`, added to the first macro path, holds two macros: `run_hooks`, through which dbt runs a node's `pre-hook` and `post-hook`, and `apply_grants`, and neither does anything.
    When the project has no `create_schema` macro of its own, the file holds one more, which creates the candidate schema alone: dbt creates the schema of every node a command selects before it runs any, so a node another schema was set for would leave that schema behind.
+   The node's own list of hooks and of grants is empty too (step 1), so a materialization of the project that runs them itself finds none.
    `on-run-start` and `on-run-end` leave the `dbt_project.yml` of the project and of each installed package.
    A project, or the package of the node, that defines one of the two macros itself is refused, naming the file, since dbt would run the project's.
+   What else the project has dbt do while it creates the table runs as in production, with the project's login: a node's `sql_header`, and a materialization or a macro of dbt that the project replaces under dbt's own name.
 3. **This node alone.**
    A selection that is the node's name alone also names the file that defines the node, since dbt selects by a name every node of a folder or package of that name too.
    Any other node the command still selects is stopped before it builds (`run_hooks` raises for it), and its failure does not count.

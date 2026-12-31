@@ -84,6 +84,11 @@ on-run-end: ["{TRACE % 'package on-run-end'}"]
     "packages/audit/models/audit_log.sql": "select 1 as id",
 }
 
+# Puts each node named moved in another database, whatever its settings say.
+OWN_DATABASES = """{%- macro generate_database_name(custom_database_name=none, node=none) -%}
+  {{ return('elsewhere' if node and node.name == 'moved' else custom_database_name or target.database) }}
+{%- endmacro -%}"""
+
 
 class Lab:
     """A dbt project in an image's folder, its production schema, and the
@@ -341,18 +346,66 @@ def test_the_empty_run_creates_a_candidate_schema_that_is_not_there(lab):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("node, file, sql", [
-    ("model.finance.moved", "models/moved.sql", "{{ config(database='elsewhere') }}select 1 as id"),
-    ("snapshot.finance.moved", "snapshots/moved.sql", "{% snapshot moved %}{{ config(target_database='elsewhere', target_schema='s',"
-     " unique_key='id', strategy='check', check_cols='all') }}select 1 as id{% endsnapshot %}"),
-])
-def test_the_empty_run_builds_a_node_of_another_database_in_the_projects_own(lab, node, file, sql):
-    lab.write({file: sql})
+@pytest.mark.parametrize("node, files", [
+    ("model.finance.moved", {"models/moved.sql": "{{ config(database='elsewhere') }}select 1 as id"}),
+    # Each adapter has names of its own for database: dbname on Postgres,
+    # catalog on Trino. dbt refuses two of them in one model.
+    ("model.finance.moved", {"models/moved.sql": "{{ config(dbname='elsewhere') }}select 1 as id"}),
+    ("snapshot.finance.moved", {"snapshots/moved.sql": "{% snapshot moved %}{{ config(target_database='elsewhere', target_schema='s',"
+                                " unique_key='id', strategy='check', check_cols='all') }}select 1 as id{% endsnapshot %}"}),
+    # The project's settings win over those of a package's own model.
+    ("model.audit.moved", {"packages/audit/models/moved.sql": "select 1 as id",
+                           "dbt_project.yml": PROJECT["dbt_project.yml"].replace("models:\n", "models:\n  audit:\n    moved:\n      +database: elsewhere\n")}),
+    ("model.finance.moved", {"models/moved.sql": "select 1 as id", "macros/databases.sql": OWN_DATABASES}),
+    ("model.audit.moved", {"packages/audit/models/moved.sql": "select 1 as id", "packages/audit/macros/databases.sql": OWN_DATABASES}),
+], ids=["a model", "a model, by the adapter's own name", "a snapshot", "a package's model, by the project",
+        "by the project's macro", "by the package's macro"])
+def test_the_empty_run_builds_a_node_of_another_database_in_the_projects_own(lab, node, files):
+    lab.write(files)
+    file = next(iter(files)).removeprefix("packages/audit/")
 
     code, msg, out = lab.empty_run(node, file, "select 1 as id")
 
     assert code == 0, out + msg
     assert lab.tables(lab.candidate) == ["moved"]
+
+
+@pytest.mark.integration
+def test_the_empty_run_leaves_every_other_node_in_its_own_database(lab):
+    """Two tables of one name in two databases would lie at one place otherwise,
+    and dbt loads no project with two nodes there."""
+    lab.write({"models/payments_elsewhere.sql": "{{ config(database='elsewhere', alias='payments') }}select 1 as id",
+               "macros/databases.sql": OWN_DATABASES})
+
+    # dbt on Postgres stops when it looks for the tables of another database.
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS,
+                                   ["dbt", "--no-populate-cache", "run", "--select", "payments"])
+
+    assert code == 0, out + msg
+    assert lab.tables(lab.candidate) == ["payments"]
+
+
+@pytest.mark.integration
+def test_no_hook_and_no_grant_runs_in_a_materialization_of_the_projects_own(lab):
+    """One that takes the place of dbt's may run both itself, with none of the
+    macros continuo turns off."""
+    lab.write({"macros/table.sql": """{% materialization table, adapter='postgres' %}
+{% for hook in pre_hooks + post_hooks %}{% do run_query(render(hook.sql)) %}{% endfor %}
+{% call statement('main') %}create table {{ this }} as ({{ sql }}){% endcall %}
+{% for who in (config.get('grants') or {}).get('select', []) %}{% do run_query('grant select on ' ~ this ~ ' to ' ~ who) %}{% endfor %}
+{% do adapter.commit() %}{{ return({'relations': [this.incorporate(type='table')]}) }}
+{% endmaterialization %}"""})
+    lab.production("run", "--select", "payments")
+    assert {"pre-hook", "post-hook"} <= set(lab.trace())
+    query(f'TRUNCATE "{lab.prod}".trace')
+
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS)
+
+    assert code == 0, out + msg
+    assert lab.trace() == []
+    grants = "SELECT relacl::text FROM pg_class WHERE oid = to_regclass(%s)"
+    assert "=r/" in query(grants, f'"{lab.prod}"."payments"')[0][0], "production grants select to public"
+    assert query(grants, f'"{lab.candidate}"."payments"') == [[None]]
 
 
 @pytest.mark.integration

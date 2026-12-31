@@ -49,6 +49,20 @@ func (r emptyRun) onlyTheCandidateSchema() string {
 `
 }
 
+// databaseMacro is the name of the macro dbt asks for the database of each
+// node, whatever names one: the node's settings, by any name the adapter has for
+// a database, those of the project, or a dbt catalog.
+const databaseMacro = "generate_database_name"
+
+// inTheProfilesDatabase is databaseMacro with r's node in the database the
+// project's profile names, where the candidate schema lies. For every other node
+// it asks others, a Jinja expression that is the macro it takes the place of.
+func (r emptyRun) inTheProfilesDatabase(others string) string {
+	return `{% macro ` + databaseMacro + `(custom_database_name=none, node=none) %}{% if node and node.unique_id == ` + jinjaString(r.node) +
+		` %}{{ return(target.database) }}{% endif %}{{ return(` + others + `(custom_database_name, node)) }}{% endmacro %}
+`
+}
+
 // inCandidateSchema is the Jinja test that relation, a Jinja variable, lies in
 // the candidate schema of the database the project's profile names.
 func (r emptyRun) inCandidateSchema(relation string) string {
@@ -231,10 +245,11 @@ func (r emptyRun) packageFolder(project string, packages []dbtPackage) (string, 
 		r.packageName + ", which declares " + r.node}
 }
 
-// turnMacrosOff adds hooksAndGrantsOff to project, and onlyTheCandidateSchema
-// unless project has a create_schema macro itself. dbt looks a macro up in the
-// node's own package, then in the project, so it refuses when either defines
-// one of the first two itself.
+// turnMacrosOff adds hooksAndGrantsOff and inTheProfilesDatabase to project, and
+// onlyTheCandidateSchema unless project has a create_schema macro itself. dbt
+// looks a macro up in the node's own package, then in the project, so it refuses
+// when either defines one of the first two itself, and inTheProfilesDatabase goes
+// into the package when that defines the macro.
 func (r emptyRun) turnMacrosOff(project, folder, projectCopy string) error {
 	paths, err := checkedMacroPaths(project, projectCopy)
 	if err != nil {
@@ -243,6 +258,7 @@ func (r emptyRun) turnMacrosOff(project, folder, projectCopy string) error {
 	if err := r.refuseOwnMacros("the project", project, project, paths); err != nil {
 		return err
 	}
+	inPackage := false
 	if folder != project {
 		own, err := checkedMacroPaths(folder, projectCopy)
 		if err != nil {
@@ -251,12 +267,25 @@ func (r emptyRun) turnMacrosOff(project, folder, projectCopy string) error {
 		if err := r.refuseOwnMacros("the package "+r.packageName, project, folder, own); err != nil {
 			return err
 		}
-	}
-	dir := filepath.Join(project, paths[0])
-	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: a macro path dbt reads, made as a shell's mkdir makes it
-		return err
+		if inPackage, err = renameMacro(projectCopy, folder, own, databaseMacro, ownDatabaseMacro); err != nil {
+			return err
+		}
+		if inPackage {
+			if err := addEmptyRunMacros(folder, own, r.inTheProfilesDatabase(ownDatabaseMacro)); err != nil {
+				return err
+			}
+		}
 	}
 	macros := r.hooksAndGrantsOff()
+	if !inPackage {
+		others := `adapter.dispatch("` + databaseMacro + `", "dbt")`
+		if renamed, err := renameMacro(projectCopy, project, paths, databaseMacro, ownDatabaseMacro); err != nil {
+			return err
+		} else if renamed {
+			others = ownDatabaseMacro
+		}
+		macros += r.inTheProfilesDatabase(others)
+	}
 	_, own, err := firstDefined(project, paths, r.onlyTheCandidateSchema())
 	if err != nil {
 		return err
@@ -264,7 +293,50 @@ func (r emptyRun) turnMacrosOff(project, folder, projectCopy string) error {
 	if own == nil {
 		macros += r.onlyTheCandidateSchema()
 	}
+	return addEmptyRunMacros(project, paths, macros)
+}
+
+// addEmptyRunMacros writes macros into the first of paths, the macro paths of
+// folder.
+func addEmptyRunMacros(folder string, paths []string, macros string) error {
+	dir := filepath.Join(folder, paths[0])
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: a macro path dbt reads, made as a shell's mkdir makes it
+		return err
+	}
 	return writeMacro(dir, emptyRunFileStem, macros)
+}
+
+// ownDatabaseMacro is the name the project's own databaseMacro gets in the copy.
+const ownDatabaseMacro = "continuo_own_" + databaseMacro
+
+// renameMacro gives the macro name another name, to, in each file below paths of
+// folder that defines it, and reports whether one does.
+func renameMacro(projectCopy, folder string, paths []string, name, to string) (bool, error) {
+	wanted := definition{macroKind, name, ""}
+	found, err := filesDefining(folder, paths, map[definition]bool{wanted: true})
+	if err != nil {
+		return false, err
+	}
+	for _, f := range found[wanted] {
+		file := filepath.Join(folder, filepath.FromSlash(f))
+		if err := bringIntoCopy(projectCopy, file); err != nil {
+			return false, err
+		}
+		body, err := os.ReadFile(file) //nolint:gosec // G304: a macro file of the copy
+		if err != nil {
+			return false, err
+		}
+		text := string(body)
+		for _, tag := range slices.Backward(jinjaTags(text)) {
+			if tag.word == "macro" && tag.name == name {
+				text = text[:tag.start] + strings.Replace(text[tag.start:tag.end], name, to, 1) + text[tag.end:]
+			}
+		}
+		if err := replaceFile(file, text); err != nil {
+			return false, err
+		}
+	}
+	return len(found[wanted]) > 0, nil
 }
 
 // refuseOwnMacros refuses when a file below paths of folder, the folder of
@@ -388,7 +460,7 @@ func (r emptyRun) rewriteNode(folder, file string) (string, error) {
 		// dbt runs a microbatch model that has no table yet once per batch from
 		// its begin date to now; from the present hour on that is one batch.
 		begin := time.Now().UTC().Truncate(time.Hour).Format("2006-01-02T15:04:05")
-		return file, replaceFile(file, r.withSQL(text, "begin="+jinjaString(begin)+", database=target.database"))
+		return file, replaceFile(file, r.withSQL(text, "begin="+jinjaString(begin)))
 	}
 	if ext := path.Ext(r.file); ext == ".yml" || ext == ".yaml" {
 		return r.rewriteYAMLSnapshot(folder, file)
@@ -416,25 +488,29 @@ func (r emptyRun) snapshotWithSQL(text string) string {
 // which text still gives it, with settings, the arguments of a config call, set
 // last; and when it runs the node, for the SQL, which is then r's alone, so
 // nothing in text queries the warehouse. Before that SQL it stops dbt when the
-// project puts the node outside the candidate schema, and has the node's table
-// touch no other one (tableOnItsOwn).
+// project puts the node outside the candidate schema, and takes the settings out
+// that would touch more than the node's own table (settingsLeftOut).
 func (r emptyRun) withSQL(text, settings string) string {
 	return "{% if not execute %}" + text + "\n{{ config(" + settings + ") }}{% else %}" +
 		"{% if not " + r.inCandidateSchema("this") + " %}{{ exceptions.raise_compiler_error(" +
 		jinjaString("continuo stopped this release check before it built "+r.node+": the project puts it in ") +
 		" ~ this.database ~ " + jinjaString(".") + " ~ this.schema ~ " + jinjaString(", not in ") + " ~ target.database ~ " +
 		jinjaString("."+r.schema+", the candidate schema; the project's generate_schema_name macro must use DBT_TARGET_SCHEMA"+
-			" when it is set, and its generate_database_name macro the database the node's settings name") + ") }}{% endif %}" +
-		tableOnItsOwn + "{% endif %}{{ " + jinjaString(r.sql) + " }}"
+			" when it is set") + ") }}{% endif %}" +
+		settingsLeftOut + "{% endif %}{{ " + jinjaString(r.sql) + " }}"
 }
 
-// tableOnItsOwn is Jinja that takes out of the settings of the node dbt runs
-// what ties its table to another one. A foreign key would need a key the empty
+// settingsLeftOut is Jinja that takes out of the settings of the node dbt runs
+// what reaches further than its own table. Its hooks and its grants go, for a
+// materialization of the project's own that runs them itself, not through the
+// macros of hooksAndGrantsOff. A foreign key would need a key the empty
 // copy of an unchanged table has not, or lock production's table. On Trino a
 // setting can name the folder or the schema of the table's rows, which is
 // production's; dbt-trino writes a list of properties that is there but empty as
 // SQL Trino refuses, so an empty one goes too. None of them changes a column.
-const tableOnItsOwn = `{% set settings = config.model.config.extra %}{% do settings.pop("storage_uri", none) %}` +
+const settingsLeftOut = `{% for left_out in [config.model.config.pre_hook, config.model.config.post_hook, config.model.config.grants] %}` +
+	`{% do left_out.clear() %}{% endfor %}` +
+	`{% set settings = config.model.config.extra %}{% do settings.pop("storage_uri", none) %}` +
 	`{% for place in ["location", "external_location", "storage_schema"] %}` +
 	`{% do (settings.get("properties") or {}).pop(place, none) %}{% endfor %}` +
 	`{% if not settings.get("properties") %}{% do settings.pop("properties", none) %}{% endif %}` +
@@ -545,11 +621,11 @@ func bringIntoCopy(projectCopy, file string) error {
 // replaceFile puts a file that holds body, with the mode of the file at name,
 // in its place, a symlink's included.
 func replaceFile(name, body string) error {
-	info, err := os.Stat(name)
+	info, err := os.Stat(name) //nolint:gosec // G703: a file of the copy (bringIntoCopy)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(name); err != nil {
+	if err := os.Remove(name); err != nil { //nolint:gosec // G703: a file of the copy (bringIntoCopy)
 		return err
 	}
 	return os.WriteFile(name, []byte(body), permissions(info.Mode())) //nolint:gosec // G703: a file of the copy (bringIntoCopy)

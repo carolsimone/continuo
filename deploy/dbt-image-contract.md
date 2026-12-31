@@ -318,6 +318,10 @@ What this asks of your project:
   that other schema, empty, before the check stops.
 - Write `macro-paths` and `packages-install-path` in `dbt_project.yml` as plain
   paths, not as Jinja, and keep both folders inside your image's working folder.
+- What your project has dbt do besides, while it creates a table, it does in the check
+  too: a `sql_header`, or a macro or materialization of dbt's that you replaced under
+  its own name. continuo cannot tell what such code writes, so when it writes to
+  another table, have it write nothing while `DBT_TARGET_SCHEMA` is set.
 - Your `run` and `snapshot` commands must run dbt on the project in the folder they
   start in, or on a relative `--project-dir` inside it. continuo refuses an absolute
   one before it starts the command, and a command of your own that runs dbt on another
