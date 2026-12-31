@@ -40,14 +40,18 @@ class Production:
         self._warehouse.query(f"UPDATE {RAW_SCHEMA}.orders SET country = 'FR' WHERE id = 1")
 
     def run(self) -> None:
-        """Run every node once."""
+        """Run every node once, but for the models that no engine creates."""
         self._runs += 1
         self._load_seeds()
-        dbt(["dbt", "build", "--exclude", "resource_type:seed"], self._folder)
+        dbt(["dbt", "build", "--exclude", "resource_type:seed", "tag:refused"], self._folder)
         for node in python_project.NODES:
             runtime(["run"], {
                 "NODE_ID": f"{PRODUCTION_SCHEMA}.{node.table}", "TABLE_NAME": node.table, "TARGET_SCHEMA": PRODUCTION_SCHEMA,
                 "CONTRACT_DIR": str(self._python / "contracts"), "APP_ROOT": str(self._python)})
+
+    def run_model(self, model: str) -> None:
+        """Run one dbt model alone."""
+        dbt(["dbt", "run", "--select", model], self._folder)
 
     def _load_seeds(self) -> None:
         """Load the seeds as a seed's task does: on Trino through continuo-dbt's

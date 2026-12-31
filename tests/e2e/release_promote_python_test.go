@@ -77,9 +77,9 @@ const (
 	// release, at <project>/<release_id>/odcs-bundle.json.
 	odcsBundleName = "odcs-bundle.json"
 	// pyBundleRuntime and pyBundleContracts are the producer versions a
-	// hand-built bundle names: continuo-python-runtime 0.27.0, the runtime the
+	// hand-built bundle names: continuo-python-runtime 0.28.0, the runtime the
 	// fixture image is built on, and the continuo-contracts 0.6.0 it carries.
-	pyBundleRuntime   = "0.27.0"
+	pyBundleRuntime   = "0.28.0"
 	pyBundleContracts = "0.6.0"
 )
 

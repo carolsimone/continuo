@@ -59,7 +59,15 @@ build on it too.
   models with and without a key and one whose rows are in a folder the project
   names (on Trino), a snapshot, a seed, an enforced contract on a table, a view and an incremental
   model, a pivot, and models that read the seed, the snapshot, the pivot and the
-  table with a contract.
+  table with a contract. Four models hold the check to the team's own SQL:
+  - `t_own_text`: columns whose name or type changes when a parser prints the SQL
+    again, and a comment at its end.
+  - `t_by_table`: columns written with their table, beside a relation with the name
+    of its schema.
+  - `v_semicolon`: a view whose SQL ends in a `;` on Trino, where dbt builds it.
+  - `t_semicolon`: a table whose SQL ends in a `;`. No engine creates it, so
+    `production.py` leaves it out, and a test of its own holds that it fails in
+    production and in the check.
 - `python_project.py`: `python-node` and `python-api` in the modes `replace`,
   `append` and `upsert`, and `python-csv`, with a column of every type a contract
   may name.

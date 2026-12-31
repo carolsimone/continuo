@@ -780,7 +780,7 @@ The engine comes from `WAREHOUSE_ENGINE`, which the chart sets on the shared Con
 An engine with no dialect mapping fails `config.validate()` at startup rather than reading SQL with another engine's grammar.
 The engines it maps are `postgres`, `trino` and `duckdb`, each to the sqlglot dialect of its own name (`config._ENGINE_DIALECTS`), and `pkg/warehouse`'s `TestTopologyControllerMapsEveryEngineToItsDialect` holds that map to `pkg/warehouse.Dialect`, the dialect agent-remediation packages a fix under: the same engines, each to the same dialect.
 `pkg/warehouse`'s `TestFamiliesMatchTheChartsEngines` holds those engines to the chart's list.
-topology-controller renders no SQL: the validation runtime points a node's compiled SQL or declared reads at the candidate schema itself and prints the query again with the engine's own sqlglot dialect.
+topology-controller renders no SQL: the validation runtime points a node's compiled SQL or declared reads at the candidate schema itself ("The candidate SQL" in `execution-controller.md`).
 
 The same engine decides which relations are the warehouse's own (`config._SYSTEM_RELATIONS`, a `SystemRelations` per engine, which `main.py` resolves once at boot with `warehouse_system_relations()` and injects into `CandidateManifestHandler`).
 On `postgres` a schema named `information_schema` or starting with `pg_` is a system relation; on `trino` a schema named `information_schema`, or any table in the catalog `system`, is; on `duckdb` a schema named `information_schema` or `pg_catalog`, or any table in the catalog `system` or `temp`, is.

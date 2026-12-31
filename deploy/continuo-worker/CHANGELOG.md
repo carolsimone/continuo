@@ -35,7 +35,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 ### Changed
 
 - The worker's own pod requests `256Mi` of memory and may use `512Mi` (`worker.resources`; it was `64Mi` and `256Mi`), since a worker that runs many Jobs at once uses up to about 233 MiB, near its old limit. Its CPU stays at `50m` and `500m`. An install that sets `worker.resources` keeps its values. No value changes. PATCH.
-- The default validation image is `v0.27.0` (`validation.imageTag`, was `v0.22.0`). MINOR.
+- The default validation image is `v0.28.0` (`validation.imageTag`, was `v0.22.0`). MINOR.
 - The worker protocol moves to version 21. A worker of this version also works with a control plane of the release before, and a control plane of this version with a worker of the release before. No value changes. PATCH.
 - One attempt sends the cluster's API server about 15 requests instead of about 12: the worker reads each log again after its container ended, most often once. With short Jobs, keep `worker.kubeClientQPS` at least 2 times `worker.jobCapacity`, as the defaults do (100 and 50); it was 1.5 times. No value changes. PATCH.
 
@@ -44,6 +44,7 @@ is named here and in `deploy/continuo/CHANGELOG.md`.
 - The last lines of a node's log are no longer lost when Kubernetes ends the worker's read of the log early, shortly before the container ends. The live output then showed the node's end without those lines, and the log in your bucket could miss them too and still count as complete, with the node's result missing. The worker now reads each log again after its container ended, until a read brings nothing new, before it calls the log complete. A long log that Kubernetes rotated, and that the worker had read whole, could also be reported as not complete; it now counts as complete, unless the newest log file holds less than 4 KiB, which is too little to tell. When that last read goes on failing for 30 seconds, the worker logs a warning, keeps what it read, reports the log as not complete, and the live output shows the node's end. PATCH.
 - The page of a running node lists the node's queries again a few seconds after its worker restarted, for example because of a `helm upgrade`. Until now it said that the list was lost, and showed it only once the node had ended. A node that was killed at once after such a restart, for example because it took too much memory, never got its query list, and now it does. The numbers per kind were always right. No value changes. PATCH.
 - A Job no longer fails when Kubernetes is slow to show its pod's address. The worker checks that address before it gives a pod its files, and waited 5 seconds for it, which was too short when many Jobs started at once. It now waits up to 30 seconds. No value changes. PATCH.
+- A release check runs the SQL your team wrote, with only the schema of each table that the check built replaced, so it gives the result production gives. Until now it printed the SQL again, which could change a column's name or type, and SQL that production refuses could pass. Such SQL is refused now. It needs `continuo-python-runtime` 0.28.0, the new default of `validation.imageTag`. No value changes. PATCH.
 
 ## [0.28.0] - 2026-12-27
 
