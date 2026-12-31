@@ -189,8 +189,8 @@ func TestNewPostgresWaker_FailsWhenTheDSNCannotBeRead(t *testing.T) {
 	require.Empty(t, stubs.all())
 }
 
-// Closing a pq listener can wait minutes on a connection attempt or a ping on
-// a dead socket. CloseContext returns once its context is done, and a later
+// Closing a pq listener can wait about pkgdb.DeadConnectionLimit on a connection
+// attempt or a ping on a dead connection. CloseContext returns once its context is done, and a later
 // call returns the result of the same close once it finishes.
 func TestWaker_CloseContextReturnsAtItsDeadlineWhileTheCloseBlocks(t *testing.T) {
 	release := make(chan struct{})
