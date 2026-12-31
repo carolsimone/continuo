@@ -10,7 +10,7 @@
 # or tests/e2e/provision-k8s-test-env.sh loads into kind that its group does
 # not build, and a test image of the compose profile container-tests that the
 # bake group of that name leaves out, tags with another name or gives no
-# registry cache, and an image deploy.yml publishes that the chart group leaves
+# registry cache, a cache whose failed export would fail the build, and an image deploy.yml publishes that the chart group leaves
 # out or builds from another Dockerfile, folder, stage or build argument, or
 # that the e2e group leaves out, and an image of the chart group that deploy.yml
 # does not publish.
@@ -101,7 +101,7 @@ function "cache_from" {
 }
 function "cache_to" {
   params = [name]
-  result = STACK_CACHE == "" ? [] : ["type=registry,ref=\${STACK_CACHE}:\${name},mode=max"]
+  result = STACK_CACHE == "" ? [] : ["type=registry,ref=\${STACK_CACHE}:\${name},mode=max,ignore-error=true"]
 }
 target "_run-label" {
   labels = STACK_REGISTRY == "" ? {} : { "org.continuo.ci-run" = STACK_TAG }
@@ -174,6 +174,12 @@ target \"job\" {
 }"
 run "$d"
 assert "a target with no registry cache fails" "[ $rc -ne 0 ] && grep -q 'cache' '$tmp/out'"
+
+d="$(fixture strictcache)"; bake "$d" '"api", "job"' "$api
+$job"
+sed -i.bak 's/,ignore-error=true//' "$d/docker-bake.hcl"
+run "$d"
+assert "a cache whose failed export fails the build fails" "[ $rc -ne 0 ] && grep -q 'ignore-error=true' '$tmp/out'"
 
 d="$(fixture profiled)"; bake "$d" '"api", "job", "dev"' "$api
 $job

@@ -48,7 +48,7 @@ jobs:
           push: true
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/dbt-base:latest
           cache-from: type=gha,scope=dbt-base
-          cache-to: type=gha,mode=max,scope=dbt-base
+          cache-to: type=gha,mode=max,scope=dbt-base,ignore-error=true
 
       # One step per project. Image name = DOCKERHUB_USERNAME/service-N:latest,
       # matching the dbt project name and params.ProjectName in execution-controller.
@@ -59,7 +59,7 @@ jobs:
           push: true
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/service-1:latest
           cache-from: type=gha,scope=dbt-service-1
-          cache-to: type=gha,mode=max,scope=dbt-service-1
+          cache-to: type=gha,mode=max,scope=dbt-service-1,ignore-error=true
 
       - name: Build and push service-2
         uses: docker/build-push-action@v7
@@ -68,7 +68,7 @@ jobs:
           push: true
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/service-2:latest
           cache-from: type=gha,scope=dbt-service-2
-          cache-to: type=gha,mode=max,scope=dbt-service-2
+          cache-to: type=gha,mode=max,scope=dbt-service-2,ignore-error=true
 
       - name: Build and push service-3
         uses: docker/build-push-action@v7
@@ -77,4 +77,4 @@ jobs:
           push: true
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/service-3:latest
           cache-from: type=gha,scope=dbt-service-3
-          cache-to: type=gha,mode=max,scope=dbt-service-3
+          cache-to: type=gha,mode=max,scope=dbt-service-3,ignore-error=true

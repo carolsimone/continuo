@@ -356,7 +356,8 @@ jobs:
     # ghcr.io/<owner>/continuo-ci-images as
     # <target>-run-<run id>, labelled with the run. The build cache is a
     # registry cache too, ghcr.io/<owner>/continuo-ci-cache:<target>
-    # (mode=max). Every e2e shard pulls the e2e group in scripts/setup.sh, while
+    # (mode=max); a cache the registry refuses is an error line of the log and
+    # fails nothing. Every e2e shard pulls the e2e group in scripts/setup.sh, while
     # its kind cluster is created, the first shard pulls the container-tests
     # group for its container tests, and each install job pulls the images the
     # chart names. The builder runs at most four build steps at once, one per
