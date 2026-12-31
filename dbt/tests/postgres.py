@@ -27,7 +27,7 @@ finally:
 """
 
 
-def _dbt_python():
+def dbt_python():
     """The Python that runs dbt, from the shebang of the dbt script: it has the
     Postgres driver dbt-postgres installs, which the test's own venv lacks."""
     with open(shutil.which("dbt")) as f:
@@ -38,7 +38,7 @@ def _dbt_python():
 
 def query(sql, *args):
     """The rows sql gives, None for a statement that gives none."""
-    r = subprocess.run([_dbt_python(), "-c", _QUERY, json.dumps(_PARAMS), sql, json.dumps(list(args))],
+    r = subprocess.run([dbt_python(), "-c", _QUERY, json.dumps(_PARAMS), sql, json.dumps(list(args))],
                        capture_output=True, text=True)
     assert r.returncode == 0, f"query failed: {r.stderr}"
     return json.loads(r.stdout)

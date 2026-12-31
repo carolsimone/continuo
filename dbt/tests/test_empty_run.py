@@ -24,7 +24,7 @@ import uuid
 
 import pytest
 
-from tests.postgres import profile, query
+from tests.postgres import dbt_python, profile, query
 
 PROGRAM = os.environ.get("CONTINUO_DBT") or shutil.which("continuo-dbt")
 REFUSED_EXIT = 3
@@ -296,11 +296,11 @@ def test_the_empty_run_builds_only_its_node_when_a_package_has_one_of_its_name(l
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("command", [["python", "-m", "dbt.cli.main"], ["env", "-u", "dbt", "dbt"]])
+@pytest.mark.parametrize("command", [lambda: [dbt_python(), "-m", "dbt.cli.main"], lambda: ["env", "-u", "dbt", "dbt"]], ids=["python", "env"])
 def test_the_empty_run_starts_dbt_through_another_program(lab, command):
     lab.write({"models/other.sql": "select 1 as id"})
 
-    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS, [*command, "run", "-m", "payments", "other"])
+    code, msg, out = lab.empty_run("model.finance.payments", "models/payments.sql", PAYMENTS, [*command(), "run", "-m", "payments", "other"])
 
     assert code == 0, out + msg
     assert "finance.other" not in out
