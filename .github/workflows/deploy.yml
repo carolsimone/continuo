@@ -1,5 +1,10 @@
 name: deploy
 
+# A run that only publishes images says so in its title:
+# scripts/wait-for-dev-deploy.sh leaves it out, since it never deploys. GitHub
+# gives any other run its own title, such as the commit's.
+run-name: ${{ inputs.force_publish && 'publish images, no deploy' || '' }}
+
 on:
   push:
     branches:
@@ -260,20 +265,28 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push continuo-base
-        uses: docker/build-push-action@v7
+        id: push
+        uses: ./.github/actions/push-image
         with:
           context: .
           file: Dockerfile.base
-          platforms: linux/amd64,linux/arm64
-          push: true
           # :v1 is the pinned tag every Dockerfile.prod consumes (see the
           # BASE_IMAGE build-arg in build-publish below); bump both together
           # on breaking base changes.
           tags: |
             ghcr.io/${{ github.repository_owner }}/continuo-base:v1
             ghcr.io/${{ github.repository_owner }}/continuo-base:${{ github.sha }}
-          cache-from: type=gha,scope=continuo-base
-          cache-to: type=gha,scope=continuo-base,mode=max,ignore-error=true
+          cache-scope: continuo-base
+
+      - name: Wait until every job can build on the pushed continuo-base
+        # build-publish starts when this job ends. For a short time after a
+        # push the registry can answer that it does not know :v1, or answer
+        # with the image :v1 named before. This step ends once :v1 names the
+        # image just pushed and every layer of both platforms can be pulled.
+        env:
+          BASE_IMAGE: ghcr.io/${{ github.repository_owner }}/continuo-base
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: bash scripts/deploy/read-pushed-image.sh whole "${BASE_IMAGE}:v1" "${DIGEST}"
 
   build-publish:
     # force_publish backfills :<git-sha> images on a manual dispatch even
@@ -339,33 +352,26 @@ jobs:
           # the build step below (which runs on steps.reuse.outcome == 'failure')
           # rebuilds it properly for both platforms. Self-healing: no manual
           # backfill needed.
-          platforms="$(docker buildx imagetools inspect "${IMAGE_REPO}:${GITHUB_SHA}" --raw \
-            | jq -r '.manifests[].platform | "\(.os)/\(.architecture)"')"
-          for want in linux/amd64 linux/arm64; do
-            if ! grep -qx "${want}" <<< "${platforms}"; then
-              echo "Reused image lacks ${want}; falling through to a full build"
-              exit 1
-            fi
-          done
+          bash scripts/deploy/read-pushed-image.sh platforms "${IMAGE_REPO}:${GITHUB_SHA}" || {
+            echo "The reused image cannot be used; falling through to a full build"
+            exit 1
+          }
 
       - name: Build and push image
         if: matrix.changed == 'true' || steps.reuse.outcome == 'failure'
-        uses: docker/build-push-action@v7
+        uses: ./.github/actions/push-image
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          push: true
           tags: |
             ${{ env.IMAGE_REPO }}:${{ github.sha }}
             ${{ env.IMAGE_REPO }}:latest
           # matrix.build_args carries per-image extras (none set today). Unset
-          # entries contribute a blank line, which build-push-action ignores.
+          # entries contribute a blank line, which push-image leaves out.
           build-args: |
             BASE_IMAGE=ghcr.io/${{ github.repository_owner }}/continuo-base:v1
             ${{ matrix.build_args }}
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,scope=${{ matrix.image }},mode=max,ignore-error=true
+          cache-scope: ${{ matrix.image }}
 
       - name: Report publish strategy
         run: |
@@ -380,18 +386,7 @@ jobs:
       - name: Assert the published image is multi-arch
         # Fails closed if a build silently reverts to single-arch. Proves the
         # non-native variant EXISTS; the smoke step below proves it RUNS.
-        run: |
-          set -euo pipefail
-          platforms="$(docker buildx imagetools inspect "${IMAGE_REPO}:${GITHUB_SHA}" --raw \
-            | jq -r '.manifests[].platform | "\(.os)/\(.architecture)"')"
-          echo "${IMAGE_REPO}:${GITHUB_SHA} platforms:"
-          echo "${platforms}"
-          for want in linux/amd64 linux/arm64; do
-            if ! grep -qx "${want}" <<< "${platforms}"; then
-              echo "::error::${IMAGE_REPO}:${GITHUB_SHA} is missing ${want}"
-              exit 1
-            fi
-          done
+        run: bash scripts/deploy/read-pushed-image.sh platforms "${IMAGE_REPO}:${GITHUB_SHA}"
 
       - name: Smoke-run the non-native variant
         # Executes the image built for the architecture this runner is NOT,
@@ -399,19 +394,22 @@ jobs:
         # platform, but the binary inside would fail with "exec format error".
         # Skipped for images with no runnable entrypoint of this shape; the
         # continuo-dbt image, which has no shell, runs its program instead.
+        # The pull asks again while the registry does not find the image. The
+        # program runs once, on the image the pull left here (--pull never).
         if: matrix.image != 'migrations'
         env:
           SMOKE_ARCH: ${{ runner.arch == 'ARM64' && 'amd64' || 'arm64' }}
           IMAGE_NAME: ${{ matrix.image }}
         run: |
           set -euo pipefail
+          bash scripts/deploy/read-pushed-image.sh pull "${IMAGE_REPO}:${GITHUB_SHA}" "linux/${SMOKE_ARCH}"
           if [ "${IMAGE_NAME}" = "dbt" ]; then
             # The continuo-dbt image holds the static program alone, with no
             # shell. Run with no arguments, the program refuses them (exit 2,
             # "does not understand its arguments"), which only a binary that
             # executes can answer.
             set +e
-            out="$(docker run --rm --platform "linux/${SMOKE_ARCH}" "${IMAGE_REPO}:${GITHUB_SHA}" 2>&1)"
+            out="$(docker run --rm --pull never --platform "linux/${SMOKE_ARCH}" "${IMAGE_REPO}:${GITHUB_SHA}" 2>&1)"
             rc=$?
             set -e
             echo "${out}"
@@ -422,7 +420,7 @@ jobs:
             echo "${SMOKE_ARCH} variant executed OK"
             exit 0
           fi
-          docker run --rm --platform "linux/${SMOKE_ARCH}" --entrypoint /bin/sh \
+          docker run --rm --pull never --platform "linux/${SMOKE_ARCH}" --entrypoint /bin/sh \
             "${IMAGE_REPO}:${GITHUB_SHA}" \
             -c "uname -m && echo \"${SMOKE_ARCH} variant executed OK\""
 

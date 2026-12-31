@@ -13,10 +13,15 @@ import (
 // Actions cache.
 var ghaCacheTo = regexp.MustCompile(`--cache-to[= ]\S*type=gha`)
 
-// pushImagesScript is the script the images job builds and pushes with. It
-// pushes an image again when the registry does not know a layer yet, which
-// docker/bake-action does not.
+// pushImagesScript is the script every image is built and pushed to the GitHub
+// Container Registry with. It pushes an image again when the registry does not
+// know a layer yet, which docker/bake-action and docker/build-push-action do
+// not.
 const pushImagesScript = "scripts/ci-push-images.sh"
+
+// pushImageAction is the local action that builds one image and pushes it with
+// pushImagesScript.
+const pushImageAction = "./.github/actions/push-image"
 
 // usesAction reports whether a step runs the action <name> at any version.
 func usesAction(s ciStep, name string) bool {
@@ -124,8 +129,8 @@ func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 		t.Fatalf("the images job has no step that runs %s", pushImagesScript)
 	}
 	command := strings.Join(strings.Fields(bake.Run), " ")
-	if !strings.Contains(command, "--file docker-compose.yml --file docker-bake.hcl ") {
-		t.Errorf("the bake step runs %q, want it to read docker-compose.yml and docker-bake.hcl", command)
+	if !strings.Contains(command, pushImagesScript+" bake ") || !strings.Contains(command, "--file docker-compose.yml --file docker-bake.hcl ") {
+		t.Errorf("the bake step runs %q, want it to bake docker-compose.yml and docker-bake.hcl", command)
 	}
 	if !strings.HasSuffix(command, " --provenance false --push e2e container-tests") {
 		t.Errorf("the bake step runs %q, want it to push the groups e2e and container-tests with no provenance: a shard would build what they leave out", command)
@@ -274,9 +279,10 @@ func TestCIShardedInstallsTheChartOnTheRunsImages(t *testing.T) {
 
 // deploy.yml builds each image from its matrix entry's Dockerfile and folder
 // alone. scripts/check-stack-images.sh holds the images the install test runs
-// to those entries and reads nothing else of deploy.yml, so a stage or a build
-// argument its build step set for every image would go unseen: the released
-// images would differ from the tested ones.
+// to those entries and reads nothing else of deploy.yml, so a build argument its
+// build step set for every image would go unseen: the released images would
+// differ from the tested ones. scripts/deploy/push-image_test.sh holds the
+// rest of the build command, which stops at no stage.
 func TestDeployBuildsAnImageFromItsMatrixEntryAlone(t *testing.T) {
 	var wf ciWorkflow
 	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "workflows", "deploy.yml")), &wf); err != nil {
@@ -284,11 +290,11 @@ func TestDeployBuildsAnImageFromItsMatrixEntryAlone(t *testing.T) {
 	}
 	builds := 0
 	for _, s := range wf.Jobs["build-publish"].Steps {
-		if !usesAction(s, "docker/build-push-action") {
+		if s.Uses != pushImageAction {
 			continue
 		}
 		builds++
-		for key, want := range map[string]string{"context": "${{ matrix.context }}", "file": "${{ matrix.dockerfile }}", "target": ""} {
+		for key, want := range map[string]string{"context": "${{ matrix.context }}", "file": "${{ matrix.dockerfile }}"} {
 			if got := s.With[key]; got != want {
 				t.Errorf("deploy.yml's build step sets %s to %q, want %q", key, got, want)
 			}
@@ -301,6 +307,6 @@ func TestDeployBuildsAnImageFromItsMatrixEntryAlone(t *testing.T) {
 		}
 	}
 	if builds != 1 {
-		t.Errorf("deploy.yml's build-publish job has %d docker/build-push-action steps, want one", builds)
+		t.Errorf("deploy.yml's build-publish job has %d steps that use %s, want one", builds, pushImageAction)
 	}
 }

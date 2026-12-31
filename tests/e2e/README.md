@@ -204,7 +204,7 @@ the `e2e` group of `docker-bake.hcl` (the build services of
 images and the dbt project images) and of its `container-tests` group (the test
 images `agent-remediation-tests` and `topology-controller-tests`), with
 `scripts/ci-push-images.sh`, which pushes an image again when the registry does
-not know one of its layers yet. It pushes each
+not know yet a layer it has just accepted. It pushes each
 to `ghcr.io/<owner>/continuo-ci-images:<target>-run-<run id>` and keeps the
 build cache in `ghcr.io/<owner>/continuo-ci-cache:<target>`, so a run reuses
 the layers of the runs before it (a cache the registry refuses is an error line
@@ -285,13 +285,15 @@ test-containers` gets the `container-tests` group the same three ways, just
 before it runs them, and `load-chart-images.sh` the `chart` group
 (`stack_group_images`). In
 both cases it fails, naming each one, when an image of the group is not
-in the image store. In pull mode, a pull that fails with a transient registry
-error (an unexpected status code, a reset connection, a timeout, a 5xx answer,
-or a part of the image that the registry does not find yet although it knows
+in the image store. In pull mode, a pull that fails with an error a later try
+can get past (an unexpected status code, a reset connection, a timeout, a 5xx
+answer, or a part of the image that the registry does not find yet although it knows
 the image's name, as ghcr.io can for a short time after a push)
 is tried again after 5, 15, 30 and 60 s. A pull that still fails, or that
 fails for another reason, fails `setup.sh`, naming each image, its tries and
-docker's last error. Docker's error is read with the image's reference, its
+docker's last error. `scripts/lib/registry-errors.sh` holds the rule on which
+errors are tried again, for these pulls and for the pushes and reads of
+`deploy.yml`. Docker's error is read with the image's reference, its
 repository and its tag left out, so a tag such as `ui-timeout-fix` matches no
 kind of error. When the registry
 does not hold an image (`manifest unknown`, or containerd's

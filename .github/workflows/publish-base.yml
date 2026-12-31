@@ -42,14 +42,11 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push continuo-base
-        uses: docker/build-push-action@v7
+        uses: ./.github/actions/push-image
         with:
           context: .
           file: Dockerfile.base
-          platforms: linux/amd64,linux/arm64
-          push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/continuo-base:${{ env.BASE_VERSION }}
             ghcr.io/${{ github.repository_owner }}/continuo-base:${{ github.sha }}
-          cache-from: type=gha,scope=continuo-base
-          cache-to: type=gha,scope=continuo-base,mode=max,ignore-error=true
+          cache-scope: continuo-base

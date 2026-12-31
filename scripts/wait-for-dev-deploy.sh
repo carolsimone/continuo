@@ -32,6 +32,17 @@
 # fetch into the local clone. A commit GitHub does not know includes nothing.
 # The decision below names a deploy a run.
 #
+# When none of those deploys ends the wait or is running, the poll also reads
+# the 30 runs of continuo's own deploy workflow for main created last, newest
+# first, down to the first whose commit does not include the commit waited for:
+# main only moves forward, so no run before that one includes it either. It
+# leaves out a run started with force_publish, which publishes images and never
+# deploys: deploy.yml's run-name gives it the title "publish images, no deploy".
+# It reads the jobs of each run that has not ended, that failed or that was
+# cancelled. A run with a failed job starts no deploy, since its deploy job
+# needs every image job to succeed, so it has failed while its other jobs still
+# run.
+#
 # - The newest successful run decides what dev runs: when its commit includes
 #   the commit waited for, the wait ends 0. The runs older than it decide
 #   nothing, so a commit deployed and then replaced by an earlier commit, as a
@@ -44,7 +55,14 @@
 #   the deploy job runs only while continuo-infra's repository variable
 #   DEV_APPLY_ENABLED is true. A run that ended any other way (cancelled,
 #   neutral, action_required or stale) ends nothing: the wait goes on, for the
-#   run that replaces it or for the timeout, and its waiting line names it.
+#   run that replaces it, for the deploy workflow below or for the timeout, and
+#   its waiting line names it.
+# - Otherwise continuo's own deploy workflow decides. While one of its runs that
+#   includes the commit has neither ended nor failed, the wait goes on. When
+#   there is none and one failed, or one has a job that failed before the run
+#   was cancelled, the wait ends 1: no deploy will start. A run that ended any
+#   other way decides nothing: one that succeeded has started its deploy or had
+#   nothing to deploy.
 # - Nothing of that by the timeout ends the wait 2. Each pause between polls
 #   ends at the timeout, and the poll that follows it is the last. A timeout
 #   of 0 polls once.
@@ -63,14 +81,20 @@
 #   waiting: the deploy of <commit> is <status> (<run url>)
 #     | waiting: the deploy of <commit> ended <conclusion> (<run url>); no
 #       deploy that includes <sha> is queued or running
-#     | waiting: no deploy that includes <sha> is queued or running[; dev runs
-#       <commit> (<run url>)]     the part in brackets when one of the runs read
-#                                 succeeded; a waiting line is printed when the
-#                                 state changes
+#     | waiting: no deploy that includes <sha> is queued or running[; the deploy
+#       workflow of <commit> is <status> (<run url>)][; dev runs <commit> (<run
+#       url>)]     the first part in brackets while that workflow can still start
+#                  a deploy, the second when one of the runs read succeeded; a
+#                  waiting line is printed when the state changes
 #   deployed: dev runs <sha> (<run url>)
 #     | deployed: dev runs <commit>, which includes <sha> (<run url>)
 #   failed: the deploy of <commit> ended <conclusion> (<run url>), and no later
 #     deploy that includes <sha> succeeded
+#     | failed: the deploy workflow of <commit> failed in <job>[, <job>...]
+#       (<run url>), and no deploy that includes <sha> is queued or running
+#     | failed: the deploy workflow of <commit> ended <conclusion> (<run url>),
+#       and no deploy that includes <sha> is queued or running     when no job of
+#                                                                  it failed
 #   skipped: the deploy of <commit> was skipped (<run url>): continuo-infra
 #     deploys nothing while its variable DEV_APPLY_ENABLED is not true
 #   timed out: dev runs no commit that includes <sha> after <n> minutes|seconds
@@ -85,6 +109,8 @@
 #   1  of the deploys newer than the newest successful one, the newest that
 #      includes the commit and ended failed, and none that includes it is
 #      queued or running
+#      or: the image jobs, or another job, of continuo's own deploy workflow
+#      failed, and no deploy that includes the commit is on its way
 #   2  the timeout passed
 #   3  the same, but that deploy was skipped: dev deploys are off
 #   4  gh failed MAX_ERRORS times in a row
@@ -212,6 +238,47 @@ earlier_attempt() {
   [ "$attempt" != none ]
 }
 
+# failed_jobs ID: sets jobs to the names of the jobs of run ID of continuo's own
+# deploy workflow that failed, separated by ", ", or to nothing. An image job
+# is named by its image alone: "build-publish (ui)".
+failed_jobs() {
+  jobs=""
+  if call "$work/jobs" api "repos/{owner}/{repo}/actions/runs/$1/jobs?per_page=100" \
+    --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name | sub(", .*\\)$"; ")")] | join(", ")'; then
+    jobs="$(cat "$work/jobs")"
+  fi
+}
+
+# read_workflow: reads the runs of continuo's own deploy workflow whose commit
+# includes SHA, newest first, without those that only publish images. It sets
+# publishing to "<commit> <status> <url>" of the newest that has neither ended
+# nor failed, and broken to "<commit> <url> <what failed>" of the newest that
+# failed or has a failed job.
+read_workflow() {
+  local id commit status conclusion url failure
+  publishing=""
+  broken=""
+  call "$work/own" run list --workflow deploy.yml --branch main --limit 30 \
+    --json databaseId,number,headSha,status,conclusion,displayTitle,url \
+    --jq 'sort_by(-.number)[] | select(.displayTitle != "publish images, no deploy") | "\(.databaseId) \(.headSha) \(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'
+  while read -r id commit status conclusion url <&5; do
+    includes "$commit" || break
+    failure=""
+    case "$status:$conclusion" in
+      completed:failure | completed:timed_out | completed:startup_failure) failure="ended ${conclusion}" ;;
+      completed:cancelled) ;;
+      completed:*) continue ;;
+    esac
+    failed_jobs "$id"
+    [ -z "$jobs" ] || failure="failed in ${jobs}"
+    if [ -n "$failure" ]; then
+      broken="${broken:-${commit} ${url} ${failure}}"
+    elif [ "$status" != completed ]; then
+      publishing="${publishing:-${commit} ${status} ${url}}"
+    fi
+  done 5<"$work/own"
+}
+
 # The fields each list of runs reads, and the line each run becomes:
 # "<started> <number> <id> <attempt> <commit> <status> <conclusion, or - while
 # unfinished> <url>". A run GitHub gives no start time starts when it was
@@ -270,10 +337,7 @@ while :; do
     fi
   done 3<"$work/runs"
 
-  if [ -n "$running" ]; then
-    read -r commit status url <<<"$running"
-    summary="waiting: the deploy of ${commit} is ${status} (${url})"
-  elif [ -n "$ended" ]; then
+  if [ -z "$running" ] && [ -n "$ended" ]; then
     read -r commit conclusion url <<<"$ended"
     case "$conclusion" in
       failure | timed_out | startup_failure)
@@ -283,10 +347,28 @@ while :; do
         echo "skipped: the deploy of ${commit} was skipped (${url}): continuo-infra deploys nothing while its variable DEV_APPLY_ENABLED is not true"
         exit 3 ;;
     esac
-    summary="waiting: the deploy of ${commit} ended ${conclusion} (${url}); no deploy that includes ${SHA} is queued or running"
+  fi
+  if [ -n "$running" ]; then
+    read -r commit status url <<<"$running"
+    summary="waiting: the deploy of ${commit} is ${status} (${url})"
   else
-    summary="waiting: no deploy that includes ${SHA} is queued or running"
-    if [ -n "$deployed" ]; then
+    read_workflow
+    if [ -z "$publishing" ] && [ -n "$broken" ]; then
+      read -r commit url what <<<"$broken"
+      echo "failed: the deploy workflow of ${commit} ${what} (${url}), and no deploy that includes ${SHA} is queued or running"
+      exit 1
+    fi
+    summary="no deploy that includes ${SHA} is queued or running"
+    if [ -n "$ended" ]; then
+      read -r commit conclusion url <<<"$ended"
+      summary="the deploy of ${commit} ended ${conclusion} (${url}); ${summary}"
+    fi
+    summary="waiting: ${summary}"
+    if [ -n "$publishing" ]; then
+      read -r commit status url <<<"$publishing"
+      summary="${summary}; the deploy workflow of ${commit} is ${status} (${url})"
+    fi
+    if [ -z "$ended" ] && [ -n "$deployed" ]; then
       read -r commit conclusion url <<<"$deployed"
       summary="${summary}; dev runs ${commit} (${url})"
     fi

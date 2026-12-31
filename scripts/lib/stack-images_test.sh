@@ -13,9 +13,9 @@
 #     image of the e2e group from <registry>:<target>-<tag>, once when the
 #     pull succeeds, and tags it with its local name, and fails naming each
 #     image it could not pull with its tries and docker's last error;
-#   - a pull that fails with a transient error (a 503 from ghcr, or a part of
-#     an image whose name it knows that it does not find yet) is tried again
-#     after 5, 15, 30 and 60 s, and passes when a later try pulls; after five
+#   - a pull that fails with an error a later try can get past (a 503 from
+#     ghcr, or a part of an image whose name it knows that it does not find yet)
+#     is tried again after 5, 15, 30 and 60 s, and passes when a later try pulls; after five
 #     tries it fails without blaming an expired image;
 #   - a pull of an image the registry does not hold (manifest unknown, or
 #     containerd's not found, a tag that holds a number like a 5xx or the word

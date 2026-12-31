@@ -456,10 +456,16 @@ test-topology:
 #   runs the three modes of scripts/lib/stack-images.sh against a stub docker:
 #   build (BUILD_BATCH targets per bake run, base images first, then compose
 #   builds what a compose profile adds), pull from the images job's registry
-#   (up to five tries for a pull that fails with a transient error),
+#   (up to five tries for a pull that fails with an error a later try can get
+#   past),
 #   and SKIP_IMAGE_BUILD=1 (both refuse a profile service the bake file does
 #   not build), and the same three for one group's images alone. Both need docker
 #   with buildx and compose, and jq.
+# - lib/registry-errors_test.sh runs scripts/lib/registry-errors.sh, the one rule
+#   on which errors of an image registry are worth another try, on the error
+#   texts docker and buildx printed in CI runs, and the loop that tries a command
+#   again: which errors it tries again, up to which limit, and what of the
+#   command's output reaches the caller.
 # - check-kubeconfig-export: setup.sh must not reach a kubectl call without
 #   exporting the kind cluster's kubeconfig. Only `kind create cluster` writes
 #   that context, so an export left inside the create-only branch strands the
@@ -637,8 +643,9 @@ test-topology:
 # wait-for-dev-deploy_test.sh runs wait-for-dev-deploy.sh, the wait until dev
 # runs a continuo commit, against a stub gh that answers continuo-infra's
 # deploy runs (applying --limit and --status), the attempts a re-run
-# replaced, and GitHub's compare API from a list of commits, and prints gh's
-# hint on every call: a deploy of the commit, or of a later commit that
+# replaced, the runs and jobs of continuo's own deploy workflow, and GitHub's
+# compare API from a list of commits, and prints gh's hint on every call: a
+# deploy of the commit, or of a later commit that
 # includes it, that succeeds (a short sha too, and older than the 30 runs
 # created last); a successful deploy of an earlier commit, before or after
 # the commit's own and by a re-run too, that ends nothing and is named in the
@@ -647,8 +654,12 @@ test-topology:
 # a later deploy that includes the commit and is running, but not for a
 # running deploy of an earlier commit; a failed deploy of a later commit,
 # which leaves dev on the commit; a skipped deploy; the newer of a failed and
-# a skipped deploy deciding; a cancelled deploy, which waits and names it; a
-# run whose title names no full sha, left out; a deployed sha GitHub does not
+# a skipped deploy deciding; failed image jobs of the commit, named, which end
+# the wait while other jobs still run, but not while the deploy workflow of a
+# later commit can still start a deploy; a cancelled deploy workflow, which
+# ends the wait only when an image job had failed before; a run that only
+# publishes images, which decides nothing; a cancelled deploy,
+# which waits and names it; a run whose title names no full sha, left out; a deployed sha GitHub does not
 # know, which includes nothing; a run with no start time, which starts when
 # it was created; an earlier successful attempt of a re-run run, counted at
 # the time it started on every poll, and GitHub asked once for each attempt,
@@ -696,9 +707,16 @@ test-topology:
 # stub gh: by age, tagged versions kept with --untagged-only, an
 # organization's package under orgs/, an already deleted version tolerated,
 # any other failed delete reported, and an owner gh cannot read refused.
-# ci-push-images_test.sh runs the images job's build and push against a stub
-# docker: a push refused for a layer the registry does not know yet is tried
-# again, up to a limit, and any other failure is not.
+# ci-push-images_test.sh runs the build and push of every image CI and the deploy
+# publish, against a stub docker: a push refused for a layer the registry does not
+# know yet, and a build that does not find its base image yet, are tried again,
+# up to a limit, and any other failure is not.
+# The scripts deploy.yml publishes an image with, each against a stub docker:
+# deploy/push-image_test.sh (the whole build command: tags, both platforms,
+# build arguments, build cache and provenance; and the digest it gives) and
+# deploy/read-pushed-image_test.sh (the reads of an image just pushed: one
+# found at once, at the third try and never, one that lacks a platform, and a
+# tag that still names an earlier push).
 # ci-sharded-gate_test.sh runs the pass rule of ci-sharded's final job: every
 # job succeeded, or on a docs-only pull request changes and checks succeeded
 # and the rest was skipped; anything else fails, and so does a NEEDS that holds
@@ -754,6 +772,7 @@ guards:
 	bash scripts/lib/registry_test.sh
 	bash scripts/lib/warehouse-engine_test.sh
 	bash scripts/lib/kindnet_test.sh
+	bash scripts/lib/registry-errors_test.sh
 	bash scripts/lib/stack-images_test.sh
 	bash scripts/check-stack-images.sh
 	bash scripts/check-stack-images_test.sh
@@ -776,6 +795,8 @@ guards:
 	bash scripts/check-read-retention_test.sh
 	bash scripts/ensure-dev-env_test.sh
 	bash scripts/deploy/last-deployed-commit_test.sh
+	bash scripts/deploy/push-image_test.sh
+	bash scripts/deploy/read-pushed-image_test.sh
 	bash scripts/install-test/changelog-check_test.sh
 	bash scripts/install-test/check-datastore-images-anon-pullable_test.sh
 	bash scripts/install-test/load-chart-images_test.sh
