@@ -224,13 +224,13 @@ stack_pull_images() {
 }
 
 # stack_pull_one <image>: pulls <image>. A pull that fails with a transient
-# error is tried again after 5 s, then after 15 s; any other error ends it at
+# error is tried again after 5, 15, 30 and 60 s; any other error ends it at
 # once. When the pull fails it prints one line: the kind of docker's last
 # error (stack_pull_error_kind), the image, how many tries it got and that
 # error. It returns 0 whether the pull succeeded or not, so xargs exits
 # non-zero only when a command it starts could not run.
 stack_pull_one() {
-  local image="$1" err kind waits=(5 15) tries=1
+  local image="$1" err kind waits=(5 15 30 60) tries=1
   until err="$(docker pull -q "$image" 2>&1 >/dev/null)"; do
     kind="$(stack_pull_error_kind "$image" "$err")"
     if [ "$kind" != transient ] || [ "$tries" -gt "${#waits[@]}" ]; then
@@ -250,7 +250,10 @@ stack_pull_one() {
 #     the registry closed mid-request (an error that ends in ": EOF"), a
 #     timeout or a 5xx status line (such as "503 Service Unavailable"), which
 #     a later try can get past. An unexpected status code is transient even when its
-#     answer says not found.
+#     answer says not found. So is a part of the image that is not found while
+#     its name was ("failed to copy: ...: not found"): for a short time after a
+#     push, ghcr.io can know an image's name and not yet find its manifest, its
+#     configuration or a layer.
 #   - missing: manifest unknown, or containerd's "failed to resolve reference
 #     ...: not found": the registry does not hold the image.
 #   - other: any other error, such as a denied pull or a credential helper
@@ -260,7 +263,7 @@ stack_pull_error_kind() {
   msg="${msg//"$image"/}"
   msg="${msg//"${image%:*}"/}"
   msg="${msg//"${image##*:}"/}"
-  if grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded|: (unexpected )?EOF$' <<<"$msg" ||
+  if grep -qiE 'unexpected status code|connection reset|timeout|timed out|deadline exceeded|failed to copy: .*: not found|: (unexpected )?EOF$' <<<"$msg" ||
     grep -qE '(^|[^0-9])5[0-9]{2} [A-Z][a-z]' <<<"$msg"; then
     echo transient
   elif grep -qiE 'manifest unknown|failed to resolve reference.*: not found' <<<"$msg"; then

@@ -13,9 +13,10 @@
 #     image of the e2e group from <registry>:<target>-<tag>, once when the
 #     pull succeeds, and tags it with its local name, and fails naming each
 #     image it could not pull with its tries and docker's last error;
-#   - a pull that fails with a transient error (a 503 from ghcr) is tried
-#     again after 5 s, then after 15 s, and passes when a later try pulls;
-#     after three tries it fails without blaming an expired image;
+#   - a pull that fails with a transient error (a 503 from ghcr, or a part of
+#     an image whose name it knows that it does not find yet) is tried again
+#     after 5, 15, 30 and 60 s, and passes when a later try pulls; after five
+#     tries it fails without blaming an expired image;
 #   - a pull of an image the registry does not hold (manifest unknown, or
 #     containerd's not found, a tag that holds a number like a 5xx or the word
 #     timeout included), that it denies (with the word timeout in its tag or
@@ -171,16 +172,27 @@ assert "every image is tagged after the second try" "[ \$(grep -c '^tag ' '$tmp/
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" "STUB_ERROR=$UNAVAILABLE"
 assert "a pull that always fails with a 503 fails" "[ $rc -ne 0 ]"
-assert "it is tried three times, waiting 5 s and then 15 s" "[ \$(ui_pulls) -eq 3 ] && [ \"\$(grep '^sleep' '$tmp/log' | paste -sd ' ' -)\" = 'sleep 5 sleep 15' ]"
-assert "the message names the image, its three tries and docker's last error" "grep -qF \"$ui (3 tries): \$UNAVAILABLE\" '$tmp/out'"
+assert "it is tried five times, waiting 5, 15, 30 and 60 s" "[ \$(ui_pulls) -eq 5 ] && [ \"\$(grep '^sleep' '$tmp/log' | paste -sd ' ' -)\" = 'sleep 5 sleep 15 sleep 30 sleep 60' ]"
+assert "the message names the image, its five tries and docker's last error" "grep -qF \"$ui (5 tries): \$UNAVAILABLE\" '$tmp/out'"
 assert "the message does not blame an expired image" "! grep -q 'expire' '$tmp/out'"
-assert "a pull that fails three times tags nothing" "! grep -q '^tag' '$tmp/log'"
+assert "a pull that fails five times tags nothing" "! grep -q '^tag' '$tmp/log'"
 
 # The connection to the registry closed in the middle of a blob's request, as
 # ghcr did in a CI run: docker's error ends in EOF, which a later try gets past.
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" \
   'STUB_ERROR=failed to copy: httpReadSeeker: failed open: failed to do request: Get "https://ghcr.io/v2/acme/ci-images/blobs/sha256:5e5ddba2af43741065824e47707b9fb2d5c9ffe57c70fbf2a17575df131135f3": EOF'
-assert "a pull whose connection closed (EOF) is tried three times" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 3 ]"
+assert "a pull whose connection closed (EOF) is tried five times" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 5 ]"
+
+# For a short time after a push, ghcr can know an image's name and not find a
+# part the image names: its manifest or its configuration.
+for part in \
+  'content at https://ghcr.io/v2/acme/ci-images/manifests/sha256:35ebafafae26f294193f14afa0b2d09b0620d09e56b4fb36d192091ae94ad7e1 not found' \
+  'could not fetch content descriptor sha256:283c56fe64a10ec5ed51b9498e27661f59c1efa2e155b5607a05657c8f9f44f1 (application/vnd.oci.image.config.v1+json) from remote'; do
+  run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" \
+    "STUB_ERROR=failed to copy: httpReadSeeker: failed open: ${part}: not found"
+  assert "a pull that does not find a part of the image yet is tried five times (${part%% *})" "[ $rc -ne 0 ] && [ \$(ui_pulls) -eq 5 ]"
+  assert "its message does not blame an expired image (${part%% *})" "! grep -q 'expire' '$tmp/out'"
+done
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_FAIL=$ui" \
   "STUB_ERROR=Error response from daemon: failed to resolve reference \"$ui\": $ui: not found"
