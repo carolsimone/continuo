@@ -13,6 +13,11 @@ import (
 // Actions cache.
 var ghaCacheTo = regexp.MustCompile(`--cache-to[= ]\S*type=gha`)
 
+// pushImagesScript is the script the images job builds and pushes with. It
+// pushes an image again when the registry does not know a layer yet, which
+// docker/bake-action does not.
+const pushImagesScript = "scripts/ci-push-images.sh"
+
 // usesAction reports whether a step runs the action <name> at any version.
 func usesAction(s ciStep, name string) bool {
 	return strings.HasPrefix(s.Uses, name+"@")
@@ -111,24 +116,19 @@ func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 
 	var bake *ciStep
 	for i, s := range images.Steps {
-		if usesAction(s, "docker/bake-action") {
+		if strings.Contains(s.Run, pushImagesScript) {
 			bake = &images.Steps[i]
 		}
 	}
 	if bake == nil {
-		t.Fatal("the images job has no docker/bake-action step")
+		t.Fatalf("the images job has no step that runs %s", pushImagesScript)
 	}
-	files := strings.Fields(bake.With["files"])
-	if len(files) != 2 || files[0] != "docker-compose.yml" || files[1] != "docker-bake.hcl" {
-		t.Errorf("the bake step reads %q, want docker-compose.yml and docker-bake.hcl", files)
+	command := strings.Join(strings.Fields(bake.Run), " ")
+	if !strings.Contains(command, "--file docker-compose.yml --file docker-bake.hcl ") {
+		t.Errorf("the bake step runs %q, want it to read docker-compose.yml and docker-bake.hcl", command)
 	}
-	if got := strings.Join(strings.Fields(bake.With["targets"]), " "); got != "e2e container-tests" {
-		t.Errorf("the bake step builds the groups %q, want e2e and container-tests: a shard would build what they leave out", got)
-	}
-	for key, want := range map[string]string{"push": "true", "source": ".", "provenance": "false"} {
-		if got := strings.TrimSpace(bake.With[key]); got != want {
-			t.Errorf("the bake step's %s is %q, want %q", key, got, want)
-		}
+	if !strings.HasSuffix(command, " --provenance false --push e2e container-tests") {
+		t.Errorf("the bake step runs %q, want it to push the groups e2e and container-tests with no provenance: a shard would build what they leave out", command)
 	}
 	for _, v := range []string{"STACK_REGISTRY", "STACK_TAG", "STACK_CACHE"} {
 		if bake.Env[v] == "" {
@@ -138,8 +138,8 @@ func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 
 	for name, job := range wf.Jobs {
 		for _, s := range job.Steps {
-			if name != "images" && usesAction(s, "docker/bake-action") {
-				t.Errorf("job %s builds with docker/bake-action: only the images job builds the stack's images", name)
+			if name != "images" && (strings.Contains(s.Run, pushImagesScript) || usesAction(s, "docker/bake-action")) {
+				t.Errorf("job %s builds with docker buildx bake: only the images job builds the stack's images", name)
 			}
 		}
 	}
