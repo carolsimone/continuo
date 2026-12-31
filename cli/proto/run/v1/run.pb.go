@@ -2045,7 +2045,7 @@ type PreviewSingleNodeRunResponse struct {
 	// drop_semantics is how the warehouse treats the views of a table a seed's
 	// load creates again: "schema_bound" drops them with it (each rebuild is
 	// missing until it ends), "late_binding" leaves them stale until rebuilt.
-	// Empty when no task creates a table again.
+	// Empty when no seed's load creates its table again.
 	DropSemantics string `protobuf:"bytes,6,opt,name=drop_semantics,json=dropSemantics,proto3" json:"drop_semantics,omitempty"`
 	// refusal is set when StartSingleNodeRun would refuse the request; the
 	// response then carries no task.
@@ -2053,7 +2053,7 @@ type PreviewSingleNodeRunResponse struct {
 	// drops_seed_table_first is true when the seed's load drops its table
 	// before it creates it again (Postgres, DuckDB), and false when continuo's
 	// seed load macro replaces it in one commit and never drops it (Trino) or no
-	// task creates a table again. It differs from release.v1 SeedLoad.drops_table,
+	// seed's load creates its table again. It differs from release.v1 SeedLoad.drops_table,
 	// which says the load creates the table again at all. Set beside
 	// drop_semantics. An unset field reads false, so a reader takes a
 	// late_binding load from a run-controller that does not send it as one that

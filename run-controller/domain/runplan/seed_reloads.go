@@ -18,15 +18,15 @@ type SeedReload struct {
 	DependentsCheck *seedreload.DependentsCheck
 }
 
-// ReplacedTable is a Python node of a run that replaces its table, with the
-// rebuilds of the views below it.
+// ReplacedTable is a table a task of a run creates again: the node that writes
+// it, a seed or a Python node, with the rebuilds of the views below it.
 type ReplacedTable struct {
 	Node     topology.NodeKey
 	Rebuilds []seedreload.Rebuild
 }
 
 // ApplyReloads returns p with the plan of each seed's load and the rebuilds
-// after each replaced table merged in. g holds every node of p and every
+// after each table of replaced, those of the run's Python nodes, merged in. g holds every node of p and every
 // rebuild. A seed's task takes the load's reason, dependents check, refusal and
 // whether it overrides the seed's full refresh setting, and its operation when
 // that differs from runOperation; the task of a replaced table stays as it is.

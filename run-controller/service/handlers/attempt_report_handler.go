@@ -133,7 +133,7 @@ func (h *AttemptReportHandler) recordTaskEnd(ctx context.Context, u uow.UnitOfWo
 		if err := h.closeOutage(ctx, u, tenantID, task); err != nil {
 			return err
 		}
-		if task.DependentsCheck != nil || node.ReplacesTable() {
+		if task.DependentsCheck != nil || node.ModeType.ReplacesTable() {
 			if err := h.openRebuildOutages(ctx, u, r, task.NodeKey); err != nil {
 				return err
 			}
@@ -171,6 +171,9 @@ func (h *AttemptReportHandler) openRebuildOutages(ctx context.Context, u uow.Uni
 	n, err := u.ViewOutages().OpenForRebuilds(ctx, r.TenantID(), r.RunID(), key, state, u.Clock().Now())
 	if err != nil {
 		return fmt.Errorf("open the outages of the views rebuilt after %s: %w", key, err)
+	}
+	if n == 0 {
+		return nil
 	}
 	h.logger.Info("task status: table created again; outages opened for the views the run rebuilds after it",
 		"tenant_id", r.TenantID(), "run_id", r.RunID(), "node_key", key, "state", state, "outages", n)

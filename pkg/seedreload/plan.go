@@ -95,12 +95,12 @@ func PlanSeed(req Request, g Graph) Plan {
 	return p
 }
 
-// RebuildsBelow walks down the graph from node, a Python node whose run
+// RebuildsBelow walks down the graph from the node key, a Python node whose run
 // replaces its table, and returns the views that run rebuilds, each after the
 // rebuilds it reads. A seed's load that creates its table again rebuilds the
 // same ones by the same walk. family and engine are the install's.
-func RebuildsBelow(node Node, family warehouse.Family, engine string, g Graph) []Rebuild {
-	rebuilds, _ := walk(newTable{key: node.Key, task: "the run of " + node.Key, family: family, engine: engine}, g)
+func RebuildsBelow(key string, family warehouse.Family, engine string, g Graph) []Rebuild {
+	rebuilds, _ := walk(newTable{key: key, task: "the run of " + key, family: family, engine: engine}, g)
 	return rebuilds
 }
 

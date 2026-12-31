@@ -329,12 +329,8 @@ func (p Planner) withReloads(ctx context.Context, u uow.UnitOfWork, tenantID str
 	}
 	replaced := make([]runplan.ReplacedTable, 0, len(replacing))
 	for _, k := range replacing {
-		n, ok := g.Node(k)
-		if !ok {
-			return sel, fmt.Errorf("the Python node %s is not in release %s", k, release)
-		}
 		replaced = append(replaced, runplan.ReplacedTable{Node: k,
-			Rebuilds: seedreload.RebuildsBelow(runplan.SeedNode(n), p.Family, p.Engine, runplan.SeedReloadGraph(g))})
+			Rebuilds: seedreload.RebuildsBelow(string(k), p.Family, p.Engine, runplan.SeedReloadGraph(g))})
 	}
 	sel.Plan = runplan.ApplyReloads(sel.Plan, g, loads.op, reloads, replaced)
 	sel.Graph = g
@@ -354,7 +350,7 @@ func writersToPlan(sel Selection) (seeds, replacing []topology.NodeKey) {
 		switch {
 		case n.NodeType == string(model.NodeTypeDbtSeed):
 			seeds = append(seeds, t.Key)
-		case n.ReplacesTable():
+		case n.ModeType.ReplacesTable():
 			replacing = append(replacing, t.Key)
 		}
 	}

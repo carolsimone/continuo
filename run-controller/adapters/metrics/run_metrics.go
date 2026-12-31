@@ -17,8 +17,8 @@ import (
 // of a command that creates or cancels a run ended. It counts the outcomes of
 // the cron loop's fires and gauges the schedules scheduled, paused and unparsable.
 // It counts the seed loads that create their table again and ended, and the seed loads
-// the planner refused, by action and outcome, and the tasks of a seed reload a
-// seed rule stopped, by reason, and times how long each view a seed load left
+// the planner refused, by action and outcome, and the seed loads and view
+// rebuilds a seed rule stopped, by reason, and times how long each view left
 // missing or stale waited for its rebuild.
 type RunMetrics struct {
 	stalled           prometheus.Counter

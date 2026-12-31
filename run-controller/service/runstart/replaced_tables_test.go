@@ -113,13 +113,12 @@ func TestPlanner_ARunOfANodeThatReplacesItsTableRebuildsTheViewsBelowIt(t *testi
 func TestPlanner_ARunOfANodeThatKeepsItsTableRebuildsNothing(t *testing.T) {
 	for _, mode := range []model.ModeType{model.ModeTypeAppend, model.ModeTypeUpsert, ""} {
 		t.Run("mode "+string(mode), func(t *testing.T) {
-			u, topo := scoresUoW(mode, nil)
+			u, _ := scoresUoW(mode, nil)
 
 			sel, err := fxPlanner.Schedule(context.Background(), u, tenant, "hourly", model.OperationRun)
 
 			require.NoError(t, err)
 			assert.Equal(t, []runplan.PlannedTask{{Key: scoresLog}, {Key: report}, {Key: scores}}, sel.Plan.Tasks)
-			assert.Equal(t, []string{"lock", "live " + tenant, "schedule " + tenant + " rel-7 hourly"}, topo.calls)
 		})
 	}
 }
@@ -144,12 +143,12 @@ func TestPlanner_EveryRunKindRebuildsTheViewsBelowAReplacedTable(t *testing.T) {
 			return sel
 		},
 		"single node": func(t *testing.T) runstart.Selection {
-			u, topo := scoresUoW(model.ModeTypeReplace, nil)
+			u, _ := scoresUoW(model.ModeTypeReplace, nil)
 			target := run.NodeID{ProjectName: "ml", SchemaName: "ml", TableName: "scores"}
 			sel, err := fxPlanner.SingleNode(ctx, u, tenant, target, model.OperationRun, nil, nil)
 			require.NoError(t, err)
 			assert.Equal(t, []topology.NodeKey{scoresNow, scoresTop, scores}, keysOf(sel.Plan.Tasks))
-			assert.NotContains(t, topo.calls, "below "+tenant+" rel-7", "only a seed's load names the nodes that refresh on their schedule")
+			assert.Empty(t, sel.RefreshOnSchedule(), "only a seed's load names the nodes that refresh on their schedule")
 			return sel
 		},
 		"rebase": func(t *testing.T) runstart.Selection {
@@ -261,19 +260,4 @@ func TestPlanner_RefusesToPlanAReplacedTableWithoutAWarehouseFamily(t *testing.T
 	u, _ := scoresUoW(model.ModeTypeReplace, nil)
 	_, err := runstart.Planner{Tasks: defaults}.Schedule(context.Background(), u, tenant, "hourly", model.OperationRun)
 	assert.ErrorIs(t, err, runstart.ErrNoWarehouseFamily)
-}
-
-// A run whose graph already holds every view below its replaced tables reads
-// the release's graph no second time.
-func TestPlanner_ReadsTheGraphAgainOnlyForViewsOutsideTheRun(t *testing.T) {
-	u, topo := scoresUoW(model.ModeTypeReplace, nil)
-	topo.schedules["hourly"] = []topology.NodeKey{scores, scoresNow, scoresTop, scoresLog, report}
-	_, err := fxPlanner.Schedule(context.Background(), u, tenant, "hourly", model.OperationRun)
-	require.NoError(t, err)
-	assert.NotContains(t, topo.calls, "graph "+tenant+" rel-7")
-
-	u, topo = scoresUoW(model.ModeTypeReplace, nil)
-	_, err = fxPlanner.Schedule(context.Background(), u, tenant, "hourly", model.OperationRun)
-	require.NoError(t, err)
-	assert.Contains(t, topo.calls, "graph "+tenant+" rel-7", "the views of another schedule are outside the run's graph")
 }

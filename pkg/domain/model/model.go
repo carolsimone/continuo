@@ -50,10 +50,16 @@ func BuiltNodeTypes() []NodeType {
 	return built
 }
 
+// ReplacesTable reports whether every run of a Python node with this mode builds
+// a new table and puts it in the place of the old one. An empty mode, of a node a
+// release does not state it for, keeps the table.
+func (v ModeType) ReplacesTable() bool { return v == ModeTypeReplace }
+
 // IsDormant reports whether a node of type t with this schedule is dormant: a
 // release builds it and it belongs to no schedule. A run started by hand
-// executes it, and any run whose load of a seed creates the seed's table again includes
-// it only to rebuild it, as a view or materialized view below that seed. A
+// executes it, and any run whose task creates the table of a seed or of a Python
+// node again includes it only to rebuild it, as a view or materialized view below
+// that node. A
 // rerun or rebase of such a run executes that rebuild again when the rebuild
 // did not finish. A dbt test, a table no node builds and an undeclared type are
 // never dormant.

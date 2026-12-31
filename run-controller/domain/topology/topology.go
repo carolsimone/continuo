@@ -97,10 +97,6 @@ func (n Node) Relation() string {
 	return string(n.Key)
 }
 
-// ReplacesTable reports whether every run of the node builds a new table and puts
-// it in the place of the old one: a Python node whose mode is replace.
-func (n Node) ReplacesTable() bool { return n.ModeType == model.ModeTypeReplace }
-
 // IsDormant reports whether the node is dormant, by the rule model.IsDormant
 // states and explains, applied to its type and schedule.
 func (n Node) IsDormant() bool {
@@ -116,9 +112,6 @@ type LoadedNode struct {
 	SeedColumnsHash string
 	ModeType        model.ModeType
 }
-
-// ReplacesTable is Node.ReplacesTable for the node the task loaded.
-func (n LoadedNode) ReplacesTable() bool { return n.ModeType == model.ModeTypeReplace }
 
 // Edge records that Downstream reads Upstream. Both nodes belong to the same
 // release, and neither is a dbt test.

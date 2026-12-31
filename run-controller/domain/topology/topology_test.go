@@ -88,7 +88,7 @@ func TestNewRelease_KeepsEachPythonNodesModeType(t *testing.T) {
 	var modes []model.ModeType
 	var replaced []bool
 	for _, n := range rel.Nodes {
-		modes, replaced = append(modes, n.ModeType), append(replaced, n.ReplacesTable())
+		modes, replaced = append(modes, n.ModeType), append(replaced, n.ModeType.ReplacesTable())
 	}
 	assert.Equal(t, []model.ModeType{model.ModeTypeReplace, model.ModeTypeAppend, model.ModeTypeUpsert, "", ""}, modes)
 	assert.Equal(t, []bool{true, false, false, false, false}, replaced)

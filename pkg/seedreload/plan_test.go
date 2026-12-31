@@ -431,7 +431,7 @@ func TestRebuildsBelow_FollowsTheViewsBelowAReplacedTable(t *testing.T) {
 		t.Run(c.engine, func(t *testing.T) {
 			e := scoresEstate()
 
-			got := seedreload.RebuildsBelow(e.nodes["ml.scores"], c.family, c.engine, e)
+			got := seedreload.RebuildsBelow("ml.scores", c.family, c.engine, e)
 
 			assert.Equal(t, []seedreload.Rebuild{
 				{Key: "mart.scores_now", Materialized: "view", Schedule: "daily", Relation: "mart.scores_now", Operation: model.OperationRun, Reason: c.why},

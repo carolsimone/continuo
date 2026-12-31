@@ -542,9 +542,9 @@ release builds (runtime `dbt` or `python`, other than `dbt-test`),
 `BuiltNodeTypes()` lists those types, and `model.IsDormant(type, schedule)` is
 true for a built type with an empty schedule: a dormant node.
 Only a run
-started by hand executes a dormant node, with one exception: a run whose load
-of a seed creates the seed's table again rebuilds the dormant views and materialized
-views below that seed.
+started by hand executes a dormant node, with one exception: a run whose task
+creates the table of a seed or of a Python node again rebuilds the dormant views and
+materialized views below that node.
 topology-controller's `is_dormant`
 (`domain/dormant.py`) is the same rule, and a shared fixture pins the two.
 

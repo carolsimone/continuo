@@ -24,6 +24,7 @@ from domain.exceptions import MalformedContractError
 from domain.model import ManifestNode, Runtime
 from service.python_kind_rules import RULES
 
+
 @dataclass(frozen=True)
 class PythonNodeFields:
     """What a Python node declares, after its document was checked.
