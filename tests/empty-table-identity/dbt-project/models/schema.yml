@@ -21,3 +21,8 @@ models:
   - name: i_contract
     config: *enforced
     columns: *columns
+  - name: c_other_type
+    config: *enforced
+    columns:
+      - {name: id, data_type: integer}
+      - {name: city, data_type: integer}

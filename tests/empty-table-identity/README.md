@@ -68,6 +68,9 @@ build on it too.
   - `t_semicolon`: a table whose SQL ends in a `;`. No engine creates it, so
     `production.py` leaves it out, and a test of its own holds that it fails in
     production and in the check.
+  One more model, `c_other_type`, has an enforced contract that names another type
+  than its SQL gives. No engine creates it either: the project's own dbt refuses it,
+  and a test holds that it does so in production and in the check.
 - `python_project.py`: `python-node` and `python-api` in the modes `replace`,
   `append` and `upsert`, and `python-csv`, with a column of every type a contract
   may name.

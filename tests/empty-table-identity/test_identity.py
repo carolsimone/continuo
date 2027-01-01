@@ -29,7 +29,7 @@ DBT_TABLES = {
     "t_own_text", "t_by_table", "v_semicolon",
 }
 # The models that no engine creates.
-REFUSED = {"t_semicolon"}
+REFUSED = {"t_semicolon", "c_other_type"}
 PYTHON_TABLES = {
     "python_node_replace", "python_node_append", "python_node_upsert",
     "python_api_replace", "python_api_append", "python_api_upsert", "python_csv_replace",
@@ -84,6 +84,12 @@ def test_the_empty_tables_are_productions_but_for_the_known_differences(warehous
 
 def test_the_check_builds_every_table_that_production_creates(check):
     assert {table: why for table, why in check.failed.items() if table not in REFUSED} == {}
+
+
+def test_sql_with_another_type_than_its_contract_fails_in_production_and_in_the_check(production, check):
+    with pytest.raises(CommandFailed, match="data type mismatch"):
+        production.run_model("c_other_type")
+    assert re.search("data type mismatch", check.failed.get("c_other_type", "the check built it"))
 
 
 def test_a_table_whose_sql_ends_in_a_semicolon_fails_in_production_and_in_the_check(production, check):

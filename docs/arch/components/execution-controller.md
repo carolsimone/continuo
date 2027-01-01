@@ -1166,8 +1166,7 @@ execution-controller reads no warehouse or storage Secret name, so an install se
   So the empty table of a model with an enforced contract has the contract's sizes and required columns, and that of a snapshot has the columns dbt adds (`dbt_scd_id`, `dbt_updated_at`, `dbt_valid_from`, `dbt_valid_to`).
   A table that `build_from_prod` builds from its production shape has production's columns, types and sizes, and no required column.
   It runs in the `empty-table-identity` job of `ci-sharded.yml`, one run per engine, and `TestEveryWarehouseEngineRunsTheIdentityTest` in `pkg/deploycheck` fails when an engine of `pkg/warehouse` has no run of it.
-  `tests/e2e/schema_check_test.go` checks the same promise with continuo running: it sends releases of a dbt project and a Python project through the release check on each engine, compares how each ends with a result written by hand, and runs the whole schedule after each release that goes live without a warning.
-  A case whose step of the check is not built is skipped and names its issue (`tests/e2e/fixtures/schema-check/README.md`).
+  `tests/e2e/schema_check_test.go` checks the same promise with continuo running: it sends releases of a dbt project and a Python project through the release check on each engine, compares how each ends with a result written by hand, and runs the whole schedule after each release that goes live (the cases are in `tests/e2e/fixtures/schema-check/README.md`).
   It runs on Postgres with the e2e suite in `ci-sharded.yml`, and on the other engines in `warehouse-e2e.yml`, every night and before a release of continuo, whose charts `release.yml` publishes only when it passed.
   `TestEveryWarehouseEngineRunsTheSchemaCheckTest` fails when an engine of `pkg/warehouse` has no run of it.
 
