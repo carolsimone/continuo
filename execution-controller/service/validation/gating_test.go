@@ -384,8 +384,8 @@ func TestSettleNodeTerminal_PerNodeRowOmitsAnUnmeasurableDuration(t *testing.T) 
 // (e) A failing settle skips its transitive blocked descendants, and each skipped
 // node — which never runs through SettleNodeTerminal on its own — MUST still get a
 // per-node validation.result:v1 (kind=node) projection row emitted for it (status
-// "skipped", no URIs). Without this the release-controller completeness barrier
-// waits forever for those nodes' projections and the release hangs in validating.
+// "skipped", no URIs), so the release shows every node that will not run while the
+// rest of the leg still does.
 func TestSettleNodeTerminal_FailureEmitsSkippedProjectionForDescendants(t *testing.T) {
 	log := &callLog{}
 	a1 := validationNode(t, "rel", "a1", model.StatusReserved)
@@ -565,4 +565,44 @@ func TestSettleNodeTerminal_ANodeThatFailedBeforeItsRuntimeCarriesTheWorkersMess
 	require.NotEmpty(t, outboxRepo.all)
 	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.all[0]), &p))
 	assert.Equal(t, missing, p["detail"])
+}
+
+// The leg's complete row tells every node's result again, with the fields of the node's
+// own row but the kind, stage and release that row is for. So a reader that gets the
+// complete row before one of the nodes' rows misses nothing. The nodes are listed by
+// their id, whatever order they ended in.
+func TestSettleNodeTerminal_TheCompleteRowTellsEveryNodesResultAgain(t *testing.T) {
+	logged := validationNode(t, "rel", "node.logged", model.StatusRunning)
+	logged.Observe(model.AttemptFacts{CustomerLog: "s3://acme-logs/continuo-logs/val-logged/a/dbt-job.log", CustomerLogComplete: true})
+	require.NoError(t, logged.RecordOutcome("ok", "", "", "", logged.DeployedAt().Add(2*time.Second)))
+	failed := validationNode(t, "rel", "node.failed", model.StatusRunning)
+	failed.Observe(model.AttemptFacts{LogMessage: "column price does not exist"})
+	require.NoError(t, failed.RecordOutcome("failed", "s3://logs/failed", "run-results/failed.json", "", failed.DeployedAt().Add(3*time.Second)))
+	passed := validationNode(t, "rel", "node.passed", model.StatusRunning)
+	require.NoError(t, passed.RecordOutcome("ok", "s3://logs/passed", "", "", passed.DeployedAt().Add(time.Second)))
+	repo := newChainDepRepo(&callLog{}, logged, failed, passed, validationNode(t, "rel", "node.below", model.StatusBlocked, "node.failed"))
+	outboxRepo := &captureOutbox{}
+
+	for _, d := range []*model.Deployment{logged, failed, passed} {
+		require.NoError(t, validation.SettleNodeTerminal(context.Background(), repo, outboxRepo, &orderedAggRepo{won: true, log: &callLog{}},
+			validation.DedupNamespace, legCheck("rel"), d.NodeID(), d.Outcome(), time.Now()))
+	}
+
+	own, complete := map[string]any{}, map[string]any{}
+	for _, e := range outboxRepo.all {
+		var p map[string]any
+		require.NoError(t, json.Unmarshal(legResultBody(t, e), &p))
+		if p["kind"] == "complete" {
+			complete = p
+			continue
+		}
+		for _, k := range []string{"kind", "stage", "release_id"} {
+			require.Contains(t, p, k)
+			delete(p, k)
+		}
+		own[p["node_id"].(string)] = p
+	}
+	require.Len(t, own, 4)
+	assert.Equal(t, map[string]any{"node_id": "node.below", "status": "skipped"}, own["node.below"])
+	assert.Equal(t, []any{own["node.below"], own["node.failed"], own["node.logged"], own["node.passed"]}, complete["per_node"])
 }

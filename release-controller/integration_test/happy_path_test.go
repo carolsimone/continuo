@@ -92,23 +92,21 @@ func TestIntegration_HappyPath(t *testing.T) {
 	r, _ = deps.NewUoW().ReleaseCheckRepo().Get(context.Background(), "rA")
 	assert.Equal(t, releasecheck.StatusValidating, r.Status())
 
-	// 4. Project each node's result via the kind=node messages, then deliver the
-	// terminal decision. The kind=complete terminal message carries only the
-	// decision; it reads back what the per-node messages stored.
-	for _, n := range []handlers.NodeValidationResultInput{
-		{ReleaseID: "rA", Stage: "validation", NodeID: "a", Status: "ok"},
-		{ReleaseID: "rA", Stage: "validation", NodeID: "b", Status: "ok"},
-	} {
-		require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, n))
-	}
+	// 4. Project node a's result via its kind=node message, then deliver the
+	// terminal decision. The kind=complete terminal message holds every node's
+	// result, so node b's is stored though its own message has not arrived.
+	require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, handlers.NodeValidationResultInput{
+		ReleaseID: "rA", Stage: "validation", NodeID: "a", Status: "ok",
+	}))
 	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
 		ReleaseID:       "rA",
 		AggregateStatus: "ok",
+		PerNode:         []handlers.NodeValidationResultInput{{NodeID: "a", Status: "ok"}, {NodeID: "b", Status: "ok"}},
 	}))
 	r, _ = deps.NewUoW().ReleaseCheckRepo().Get(context.Background(), "rA")
 	assert.Equal(t, releasecheck.StatusPromoted, r.Status())
 	require.NotNil(t, r)
-	require.NotEmpty(t, r.PerNodeResults())
+	require.Len(t, r.PerNodeResults(), 2)
 	assert.Equal(t, "ok", r.PerNodeResults()[0].Status)
 
 	// 5. GET /live-release

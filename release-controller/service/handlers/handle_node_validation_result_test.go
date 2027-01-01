@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/release-controller/domain/release"
+	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/carolsimone/continuo/release-controller/service/handlers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -175,4 +176,42 @@ func TestHandleNodeValidationResult_KeepsTheNodesAttempt(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", got[0].AttemptID)
 	assert.Empty(t, got[0].DBTLogURI)
+}
+
+// TestHandleNodeValidationResult_ALateMessageBringsNoErasedTextBack verifies that a
+// node's own message is dropped once the check has ended with the node's result: a
+// failed-log erasure may have removed the failure text since, and the message still
+// holds it.
+func TestHandleNodeValidationResult_ALateMessageBringsNoErasedTextBack(t *testing.T) {
+	deps, store, _ := failedLogErasureDeps(t)
+	store.SeedRelease(rejectedCandidate(t, "rel-1", "a"))
+	_, err := handlers.EraseTenant(context.Background(), deps, tenantInput("ticket-42", false))
+	require.NoError(t, err)
+
+	require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, handlers.NodeValidationResultInput{
+		ReleaseID: "rel-1", Stage: "validation", NodeID: "a", Status: "failed", DurationMS: 40,
+		DBTLogURI: "s3://b/rel-1/a.log", RunResultsURI: "s3://b/rel-1/a.json", Detail: "a failed for alice@example.com",
+	}))
+
+	r, err := store.GetRelease("rel-1")
+	require.NoError(t, err)
+	assert.Equal(t, []releasecheck.NodeValidationResult{{Stage: "validation", NodeID: "a", Status: "failed", DurationMS: 40}}, r.PerNodeResults())
+}
+
+// TestHandleNodeValidationResult_ALateMessageFillsTheResultAnEndedCheckLacks verifies
+// that a check which ended without a node's result, since the execution-controller that
+// sent the terminal message knows no per_node, still takes it from the node's own
+// message.
+func TestHandleNodeValidationResult_ALateMessageFillsTheResultAnEndedCheckLacks(t *testing.T) {
+	deps, store := seedToValidating(t, "rA")
+	seedValidationNodes(t, deps, "rA", []handlers.NodeResult{{NodeID: "a", Status: "ok"}})
+	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{ReleaseID: "rA", AggregateStatus: "ok"}))
+
+	seedValidationNodes(t, deps, "rA", []handlers.NodeResult{{NodeID: "b", Status: "ok"}})
+
+	r, err := store.GetRelease("rA")
+	require.NoError(t, err)
+	require.Equal(t, releasecheck.StatusPromoted, r.Status())
+	require.Len(t, r.PerNodeResults(), 2)
+	assert.Equal(t, "b", r.PerNodeResults()[1].NodeID)
 }

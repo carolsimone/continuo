@@ -7,9 +7,10 @@ import (
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 )
 
-// NodeValidationResultInput is the wire shape of the kind:"node" message on
-// validation.result:v1: a single node's terminal outcome, projected into the
-// release read model as it settles.
+// NodeValidationResultInput is the wire shape of a single node's terminal
+// outcome on validation.result:v1: the kind:"node" message, projected into the
+// release read model as the node settles, and, without release_id and stage, an
+// entry of the kind:"complete" message's per_node.
 type NodeValidationResultInput struct {
 	ReleaseID     string `json:"release_id"`
 	Stage         string `json:"stage"`
@@ -29,12 +30,28 @@ type NodeValidationResultInput struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// result is in as the release read model keeps it, for a node of the kind
+// nodeType.
+func (in NodeValidationResultInput) result(nodeType string) releasecheck.NodeValidationResult {
+	return releasecheck.NodeValidationResult{
+		NodeID:        in.NodeID,
+		Status:        in.Status,
+		DBTLogURI:     in.DBTLogURI,
+		RunResultsURI: in.RunResultsURI,
+		AttemptID:     in.AttemptID,
+		DurationMS:    in.DurationMS,
+		NodeType:      nodeType,
+		Detail:        in.Detail,
+	}
+}
+
 // HandleNodeValidationResult upserts one node's outcome into the release's
 // per_node_results read model so the UI can render results incrementally,
 // before the kind:"complete" terminal message arrives. It loads the release
 // FOR UPDATE so concurrent per-node upserts (and the terminal handler)
 // serialize on the row. An unknown release is acked and dropped: a
-// stale/duplicate for a pruned release has nothing to project.
+// stale/duplicate for a pruned release has nothing to project. So is the
+// message of a node whose result an ended check already holds.
 func HandleNodeValidationResult(ctx context.Context, d *Deps, in NodeValidationResultInput) error {
 	u := d.NewUoW()
 	if err := u.Begin(ctx); err != nil {
@@ -68,16 +85,11 @@ func HandleNodeValidationResult(ctx context.Context, d *Deps, in NodeValidationR
 		}
 	}
 
-	r.UpsertStageResult(in.Stage, releasecheck.NodeValidationResult{
-		NodeID:        in.NodeID,
-		Status:        in.Status,
-		DBTLogURI:     in.DBTLogURI,
-		RunResultsURI: in.RunResultsURI,
-		AttemptID:     in.AttemptID,
-		DurationMS:    in.DurationMS,
-		NodeType:      nodeType,
-		Detail:        in.Detail,
-	})
+	if !r.UpsertStageResult(in.Stage, in.result(nodeType)) {
+		d.Logger.Info("per-node validation result after its check ended; dropping",
+			"release_id", in.ReleaseID, "node_id", in.NodeID)
+		return nil
+	}
 	if err := u.ReleaseCheckRepo().Save(ctx, r); err != nil {
 		return fmt.Errorf("save release: %w", err)
 	}

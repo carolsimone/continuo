@@ -482,8 +482,9 @@ export interface NodeValidationResult {
   // ok/failed. Absent on results predating the field, which read as a model.
   node_type?: string;
   // detail is the leg's own diagnostic for this node, shown in the Log column
-  // when there is no log to fetch. The parse leg fills it with the parser's
-  // error text, line and column included, since no Job ran.
+  // above the node's log. The parse leg fills it with the parser's error text,
+  // line and column included, since no Job ran; a failed validation node, or a
+  // project's failed table check, has what its Job said of the failure.
   detail?: string;
 }
 
