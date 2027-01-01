@@ -77,6 +77,12 @@ describe('runtimeOnAxis', () => {
     expect(runtimeOnAxis(telemetry, undefined)!.codeStart).toBe(1_000 + Math.min(Math.max(300 + off, 200), 500));
   });
 
+  it('starts the code before a query sent after it, also while an earlier one still waits', () => {
+    // The code started at 200ms, and the pod told it 250ms too late.
+    const list = listOf([query(1, 100, 400, true), query(2, 250, 350)]);
+    expect(runtimeOnAxis(ran(split(100, 500, 400), 450), list)!.codeStart).toBe(1_250);
+  });
+
   it('starts the code after a query that ended just before, when the told moment is off', () => {
     // The code started 3ms after the answer, and the pod told it 300ms too early.
     const telemetry = ran(split(303, 400, 297), 403);

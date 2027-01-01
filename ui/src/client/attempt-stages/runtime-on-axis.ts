@@ -77,11 +77,11 @@ export function runtimeOnAxis(telemetry: AttemptTelemetry, list: AttemptQueries 
 // messages of the pod, each with a clock offset of its own, so the time between the two can be
 // off. By one clock the pod measured how long the runtime took to start, which would have been
 // over at withoutQueries, and when its queries waited, those sent before the code (before) and
-// those sent after it. When every query is known (isWhole), these tell when the code started.
-// When the last one before it still waited then, they add up to its answer, but for the part of a
-// millisecond the times are rounded by, and told says when in that query the code started.
-// When queries may be missing, the code started at told, but no sooner than withoutQueries, no
-// later than after all of the warehouse time, and on the right side of every known query.
+// those sent after it: the code started on the right side of each of them, no sooner than
+// withoutQueries and no later than after all of the warehouse time. When every query is known
+// (isWhole), those before it tell when it started. When the last of them still waited then, they
+// add up to its answer, but for the part of a millisecond the times are rounded by, and told says
+// when in that query the code started. When queries may be missing, told says when it did.
 function codeStartOf({ told, withoutQueries, before, after, isWhole, warehouseTime }: {
   told: number | null;
   withoutQueries: number;
@@ -90,17 +90,15 @@ function codeStartOf({ told, withoutQueries, before, after, isWhole, warehouseTi
   isWhole: boolean;
   warehouseTime: number;
 }): number | null {
-  const within = (moment: number, from: number, to: number) => Math.min(Math.max(moment, from), to);
   const sent = (queries: Stretch[]) => queries.map(({ start }) => start);
-  if (!isWhole) {
-    return told === null ? null
-      : within(told, Math.max(withoutQueries, ...sent(before)), Math.min(withoutQueries + warehouseTime, ...sent(after)));
-  }
+  const between = (moment: number, from: number, to: number) =>
+    Math.min(Math.max(moment, from, ...sent(before)), to, ...sent(after));
+  if (!isWhole) return told === null ? null : between(told, withoutQueries, withoutQueries + warehouseTime);
   const waitsBefore = together(before, Infinity);
   const at = withoutQueries + lengthOfAll(waitsBefore);
   const last = waitsBefore[waitsBefore.length - 1];
   const waitedThen = last && last.start + last.length > at - 1;
-  return waitedThen && told !== null ? within(told, last.start, at) : at;
+  return waitedThen && told !== null ? between(told, last.start, at) : at;
 }
 
 // placeOf is when a query waited for its answer, on the axis of an attempt whose main container
