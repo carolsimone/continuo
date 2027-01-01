@@ -313,11 +313,14 @@ Strips that follow one another under a page's header keep a gap of 8px
 A strip that lists several facts of one kind (the release check warnings of
 a release) takes `.info-strip--list` beside its variant: the first line says
 how many there are and what they mean, and an `.info-strip__list` under it
-holds one line each, its name in `.info-strip__id`. A long list scrolls inside
-the strip, so it never pushes the page's own content away:
+holds one line each, its name in `.info-strip__id`. Both sit in one
+`.info-strip__body`. A long list scrolls inside the strip, so it never pushes
+the page's own content away, and a long name breaks, so it never makes the
+page wider:
 
 ```css
 .info-strip--list { align-items: flex-start; }
+.info-strip__body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .info-strip__list { margin: 4px 0 0; padding: 0; list-style: none;
                     max-height: 220px; overflow: auto; }
 .info-strip__list > li + li { margin-top: 4px; }

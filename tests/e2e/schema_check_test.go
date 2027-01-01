@@ -340,6 +340,8 @@ func (s *schemaCheckStack) runCase(t *testing.T, ctx context.Context, c schemaCh
 	}
 	if len(want.says) == 0 {
 		require.Empty(t, ended.warnings, "the release has no warning")
+	} else {
+		require.JSONEq(t, ended.warnings, cliWarningsOf(t, ctx, s.releaseID), "the CLI prints the warnings the public API answers")
 	}
 	if c.whenLive != nil {
 		c.whenLive(t, ctx, s)
@@ -558,6 +560,21 @@ func warningsOf(t *testing.T, release map[string]any) string {
 	raw, err := json.Marshal(warnings)
 	require.NoError(t, err)
 	return string(raw)
+}
+
+// cliWarningsOf is the list warnings that `continuo release warnings` prints
+// of a release, as JSON.
+func cliWarningsOf(t *testing.T, ctx context.Context, releaseID string) string {
+	t.Helper()
+	env := []string{
+		"CONTINUO_RELEASE_CONTROLLER_ADDR=" + getEnv("RELEASE_CONTROLLER_HOST", "release-controller") + ":50056",
+		"CONTINUO_ACTOR=e2e-cli",
+	}
+	var printed struct {
+		Warnings json.RawMessage `json:"warnings"`
+	}
+	runCLI(t, ctx, buildCLI(t, ctx), env, &printed, "release", "warnings", releaseID)
+	return string(printed.Warnings)
 }
 
 // startSchedule starts a run of the whole schedule.

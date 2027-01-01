@@ -11,6 +11,10 @@ import (
 // size to a number whose size it does not know, such as a sum().
 const largestDigits = 38
 
+// maxSentences is the most lines sizeAdvice gives. A node's message is cut when
+// it is long, and this leaves room in it for dbt's own.
+const maxSentences = 20
+
 // decimal is the size of a number type: its digits, and how many of them come
 // after the point.
 type decimal struct{ digits, decimals int }
@@ -30,7 +34,9 @@ var sizeMismatch = regexp.MustCompile(
 
 // sizeAdvice says what to change for each number of table that has one size in
 // the model's SQL and another in its enforced dbt contract: one sentence a line,
-// from message, dbt's own of the node, and "" when it names no such number.
+// from message, dbt's own of the node, and "" when it names no such number. Of
+// more than maxSentences numbers the last line counts the ones it leaves out,
+// which dbt's message in the log names.
 //
 // Only dbt-duckdb compares these sizes. It stops the model before any table is
 // built, so before continuo compares them, and also when the contract's size is
@@ -51,6 +57,9 @@ func sizeAdvice(table, message string) string {
 			change = fmt.Sprintf("dbt takes only the same size on DuckDB. Cast the column in the SQL to %s.", allows)
 		}
 		sentences = append(sentences, fmt.Sprintf("%s.%s: the SQL gives %s, the contract allows %s. %s", table, row[1], given, allows, change))
+	}
+	if others := len(sentences) - maxSentences + 1; others > 1 {
+		sentences = append(sentences[:maxSentences-1], fmt.Sprintf("%s: %d more columns, which the log names", table, others))
 	}
 	return strings.Join(sentences, "\n")
 }

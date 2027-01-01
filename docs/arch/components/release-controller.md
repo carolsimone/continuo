@@ -176,7 +176,7 @@ A serve error other than the server having been stopped exits the process non-ze
 It reads through the same Postgres database and needs nothing else.
 The identity interceptor (`pkg/identity`) runs first, then a logging interceptor that logs every call and a failure at error level only when it is the server's.
 Server reflection is registered.
-It serves one RPC:
+It serves two RPCs:
 
 - **`GetReleaseNotices(release_id)`** answers `release_id`, `status` and `notices` (`ReleaseNotice`: `kind`, `node_id`, `project`, `engine_family`, `change`, `columns` (`added`, `removed`, `retyped`), `load` (`operation`, `drops_table`, `reason`), `rebuilds` (`node_id`, `materialized`, `operation`, `schedule`), `refresh_on_schedule` (`node_id`, `materialized`, `schedule`), `warehouse` (`checked`, `completeness`, `outside_continuo`: `object`, `kind`, `owner`), `prediction`, `stop_reason`, `unvalidated`), in node-id order, mapped from the same wire DTOs `GET /releases/{id}` returns (the `run` operation spelled out, no list ever null).
 - **`GetReleaseWarnings(release_id)`** answers `release_id`, `status` and `warnings` (`ReleaseWarning`: `node_id`, `message`), the release check warnings of the release in node-id order, those `GET /releases/{id}` returns (see "Release check warnings").

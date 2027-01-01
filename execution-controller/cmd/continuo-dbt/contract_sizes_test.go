@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -100,6 +102,30 @@ func TestSizeAdvice_SaysWhichOfTheTwoSizesToChange(t *testing.T) {
 			assert.Equal(t, tc.want, sizeAdvice("by_country", contractError(tc.row)))
 		})
 	}
+}
+
+// The release page shows the start of a node's message, so the sentences of a
+// wide table leave room for dbt's own.
+func TestSizeAdvice_OfVeryManyColumnsNamesTheFirstAndCountsTheOthers(t *testing.T) {
+	advice := func(columns int) []string {
+		var rows strings.Builder
+		for i := range columns {
+			fmt.Fprintf(&rows, "  | amount_%d | DECIMAL(14,2) | DECIMAL(12,2) | data type mismatch |\n", i+1)
+		}
+		return strings.Split(sizeAdvice("by_country", contractError(rows.String())), "\n")
+	}
+	sentence := func(column int) string {
+		return fmt.Sprintf("by_country.amount_%d: the SQL gives decimal(14,2), the contract allows decimal(12,2). Make the contract decimal(14,2).", column)
+	}
+
+	all := advice(20)
+	require.Len(t, all, 20)
+	assert.Equal(t, sentence(20), all[19])
+
+	first := advice(21)
+	require.Len(t, first, 20)
+	assert.Equal(t, sentence(19), first[18])
+	assert.Equal(t, "by_country: 2 more columns, which the log names", first[19])
 }
 
 func TestSizeAdvice_SaysNothingOfAnotherFailure(t *testing.T) {

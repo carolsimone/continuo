@@ -9,7 +9,7 @@ export default function ReleaseWarnings({ warnings = [] }: { warnings?: ReleaseW
   return (
     <div className="info-strip info-strip--warning info-strip--list">
       <span className="info-strip__icon">⚠</span>
-      <div>
+      <div className="info-strip__body">
         <div>
           {warnings.length === 1
             ? '1 release check warning. It does not stop the release.'

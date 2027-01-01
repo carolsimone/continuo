@@ -396,7 +396,7 @@ func aggregatePayload(mode model.Mode, releaseID string, perNode []map[string]an
 
 // nodeResult is what one settled node's row on the shared validation.result:v1
 // stream tells of the node; emitPerNodeResult adds the row's kind and stage. A
-// node that never ran, or a skipped one, has only the first three fields.
+// skipped node has only the first three fields.
 type nodeResult struct {
 	ReleaseID     string `json:"release_id"`
 	NodeID        string `json:"node_id"`

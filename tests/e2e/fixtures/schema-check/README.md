@@ -32,7 +32,7 @@ This one runs the whole stack.
    test.
 
 A warning is an entry of the list `warnings` in the answer of
-`GET /api/v1/releases/{id}`.
+`GET /api/v1/releases/{id}`. `continuo release warnings` must print the same list.
 
 ## The cases
 
