@@ -1946,8 +1946,10 @@ Rules:
     and reads `dbt and warehouse` on hover and in the legend. Its outline has no sides
     there, which would fill a short part with solid green.
   - Without a list, nobody knows when a query waited: the warehouse time then shows its
-    time and no bar, and the two green bars have no holes. A stage whose place nobody
-    knows has its time and no bar too, and one of unknown length stays hollow.
+    time and no bar. The queries waited somewhere in `dbt start` and `dbt work`, so
+    these two have no holes and read `dbt and warehouse` too: a green bar would say that
+    dbt worked all that time. A stage whose place nobody knows has its time and no bar,
+    and one of unknown length stays hollow.
 - **The live Stages card** stands above the live output on the node page, for the
   attempt that runs. Its runtime is split as the pod tells it, and one line under the
   head (`.stages-card__live`) says what the main container uses: `memory now 151.0 MiB`,

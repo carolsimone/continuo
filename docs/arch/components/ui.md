@@ -1017,7 +1017,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   The card reads the query list when it opens, one request for each open card, and shows the times at once and these three bars when the answer is there (`useAttemptQueries`); it asks nothing of an attempt that sent no query.
   A query can be missing from the list, because the attempt sent more than the list holds or was killed while one waited: then fewer are listed than were sent, or they waited more than 5 ms less than the warehouse time, and when the length of that time is unknown nobody can tell.
   In each of these cases the time outside the marks has the look of time with no breakdown and reads `dbt and warehouse`, in the runtime's start and work, in the card's legend and in the query list.
-  Without a list, because it was deleted, lost or could not be read, the warehouse time has its time and no bar, and the runtime's start and work are drawn without holes.
+  Without a list, because it was deleted, lost or could not be read, the warehouse time has its time and no bar, and the runtime's start and work, somewhere in which its queries waited, have no holes and that same look.
   When the code did start and the pod did not tell when, without a list or with one that may lack queries, nobody knows where the runtime's start ended, and its start and its work have their times and no bars.
   A stage of the runtime of unknown length keeps its hollow bar, as when nobody saw the end of the attempt.
   Once an attempt that got to its runtime has ended, the card also says the CPU time its main container used and its memory peak in MiB, or `not measured`.

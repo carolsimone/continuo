@@ -369,7 +369,8 @@ Good to know:
   faster queries can have waited in it.
 - **Without the list nobody knows when the queries ran.** That is so when continuo has
   deleted it, or never got it. The page then shows how long the warehouse time was and
-  draws no mark for it, and **dbt start** and **dbt work** have no holes.
+  draws no mark for it. **dbt start** and **dbt work** have no holes then and read
+  `dbt and warehouse`, because the queries waited somewhere in them.
 - **The numbers per kind can be more than the warehouse time.** Two queries that
   run at the same moment count twice in them, and once in the warehouse time.
 - **The last queries of a node that was killed or stopped can be missing** from the

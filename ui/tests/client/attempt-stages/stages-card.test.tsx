@@ -170,6 +170,8 @@ describe('StagesCard', () => {
     const seed = (over: Partial<TaskAttempt> = {}) => <KeptCard attempt={anAttempt({ telemetry: SEED_ENDED, ...over })} />;
     const lengthOf = (bars: (string | number)[][]) => bars.reduce((sum, [, start, end]) => sum + Number(end) - Number(start), 0);
     const warehouseBars = () => barsOf('warehouse time', WHOLE);
+    const legendOf = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll('.systems-legend .system-name'), name => name.textContent);
 
     it('with a hole in its start and its work where a query waited, and a mark for each query', async () => {
       serveQueryLists(SEED_QUERIES);
@@ -213,11 +215,16 @@ describe('StagesCard', () => {
       ['was deleted', { ...SEED_QUERIES, state: 'deleted' as const, queries: [] }],
       ['was lost', { ...SEED_QUERIES, state: 'lost' as const, queries: [] }],
       ['could not be read', 'fails' as const],
-    ])('with no bar for the warehouse time when the query list %s', async (_what, answer) => {
+    ])('with no bar for the warehouse time, and its start and its work as dbt and warehouse, when the query list %s', async (_what, answer) => {
       serveQueryLists(answer);
-      render(seed());
-      await waitFor(() => expect(barsOf('dbt start', WHOLE)).toEqual([['dbt start 4.601s', 19_056, 23_758]]));
-      expect(barsOf('dbt work', WHOLE)).toEqual([['dbt work 1.480s', 23_758, 25_344]]);
+      const { container } = render(seed());
+      // Until the answer is there, the legend names no colour the card may not need.
+      expect(legendOf(container)).toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse']);
+      await waitFor(() => expect(barsOf('dbt start', WHOLE)).toEqual([['dbt and warehouse 4.702s', 19_056, 23_758]]));
+      expect(barsOf('dbt work', WHOLE)).toEqual([['dbt and warehouse 1.586s', 23_758, 25_344]]);
+      expect(container.querySelectorAll('.stage-row__bar.stage-part--no-breakdown')).toHaveLength(2);
+      expect(container.querySelectorAll('.stage-row__bar.stage-part--runtime')).toHaveLength(0);
+      expect(legendOf(container)).toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse', 'dbt and warehouse']);
       expect(warehouseBars()).toEqual([]);
       expect(rows()[5]).toEqual(['warehouse time · 9 queries', '207ms', '']);
     });
@@ -233,8 +240,7 @@ describe('StagesCard', () => {
       expect(container.querySelectorAll('.stage-row__bar.stage-part--runtime')).toHaveLength(0);
       expect(container.querySelectorAll('.stage-row__bar.stage-part--no-breakdown')).toHaveLength(11);
       // The legend has the colour of that time.
-      const legend = Array.from(container.querySelectorAll('.systems-legend .system-name'), name => name.textContent);
-      expect(legend).toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse', 'dbt and warehouse']);
+      expect(legendOf(container)).toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse', 'dbt and warehouse']);
     });
 
     it('with the name of the runtime of a Python node', async () => {

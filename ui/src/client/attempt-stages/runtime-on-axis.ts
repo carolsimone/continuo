@@ -24,13 +24,13 @@ export interface RuntimeOnAxis {
   // When at least one query waited, in order, also when nobody told how long they waited together.
   waits: Stretch[];
   // What the time outside waits was: the runtime's own or, when queries may be missing from the
-  // list, time of the runtime and the warehouse that has no breakdown.
+  // list or there is no list, time of the runtime and the warehouse that has no breakdown.
   outsideWaits: Extract<PartKind, 'runtime' | 'no breakdown'>;
 }
 
 // runtimeOnAxis places the runtime of an attempt and the queries of list on the attempt's axis.
 // Without a list, or with one that was lost or deleted, nobody knows when a query waited: the
-// warehouse time then has no place, and the runtime's start and work are drawn whole. It gives
+// warehouse time then has no place, and lies somewhere in the runtime's start and work. It gives
 // null when nobody told how the time of the runtime splits up, or where it starts.
 export function runtimeOnAxis(telemetry: AttemptTelemetry, list: AttemptQueries | undefined): RuntimeOnAxis | null {
   const { stages, whole_milliseconds, live, main_container_started_at: started, code_started_at: codeStarted } = telemetry;
@@ -69,7 +69,7 @@ export function runtimeOnAxis(telemetry: AttemptTelemetry, list: AttemptQueries 
     runtime_work: codeStart === null ? [] : freeOf(waits, codeStart, end),
   };
   for (const stage of RUNTIME_STAGES) if (lengthOf(stage) === null) delete stretches[stage];
-  return { start, codeStart, stretches, waits, outsideWaits: listed && !isWhole ? 'no breakdown' : 'runtime' };
+  return { start, codeStart, stretches, waits, outsideWaits: isWhole ? 'runtime' : 'no breakdown' };
 }
 
 // codeStartOf is when the node's code started, null when nobody knows. told is that moment as
