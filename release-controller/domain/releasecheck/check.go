@@ -470,7 +470,9 @@ func (r *Check) RecordStageResults(stage string, results []NodeValidationResult)
 
 // UpsertStageResult adds or replaces a single per-node result identified by
 // (stage, node_id); it backs the incremental projection of validation.result:v1
-// kind:"node" messages. A re-delivery replaces in place, never appends.
+// kind:"node" messages. A re-delivery, and a message that arrives after
+// RecordValidationResults stored the node's result, replaces in place, never
+// appends.
 func (r *Check) UpsertStageResult(stage string, result NodeValidationResult) {
 	result.Stage = stage
 	for i, n := range r.perNodeResults {
@@ -482,7 +484,8 @@ func (r *Check) UpsertStageResult(stage string, result NodeValidationResult) {
 	r.perNodeResults = append(r.perNodeResults, result)
 }
 
-// RecordValidationResults stores the per-node validation outcomes.
+// RecordValidationResults stores the outcomes of every node of the validation
+// leg, in place of those UpsertStageResult projected while it ran.
 func (r *Check) RecordValidationResults(results []NodeValidationResult) {
 	r.RecordStageResults("validation", results)
 }

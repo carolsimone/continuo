@@ -329,7 +329,8 @@ const totalHasNoSize = "fct_orders.total: the SQL gives a number with no size, t
 // What the last step of an empty run warns about its node's dbt contract is
 // kept with the attempt and goes out on the node's own result, which stays ok.
 // A dbt contract that is too small fails the node with the step's sentence as
-// its detail, and the warnings about its other columns go out too.
+// its detail, and the warnings about its other columns go out too. The leg's
+// result tells both again, since the node's own can arrive after it.
 func TestExit_AnEmptyRunsWarningsGoOutOnItsNodesResult(t *testing.T) {
 	tooSmall := "fct_orders.code: the SQL gives varchar(50), the contract allows varchar(10). Make the size in the contract 50, or remove the size."
 	for name, tc := range map[string]struct {
@@ -351,9 +352,11 @@ func TestExit_AnEmptyRunsWarningsGoOutOnItsNodesResult(t *testing.T) {
 			assert.Equal(t, []string{totalHasNoSize}, f.load(t, d.ID()).Facts().Warnings)
 			results := f.legResultsOf(t, model.ModeValidation, d.ReleaseID())
 			require.Len(t, results, 2, "the node's result, then the leg's")
-			assert.Equal(t, tc.status, results[0]["status"])
-			assert.Equal(t, tc.detail, results[0]["detail"])
-			assert.Equal(t, []any{totalHasNoSize}, results[0]["warnings"])
+			for _, node := range []map[string]any{results[0], perNode(t, results[1])} {
+				assert.Equal(t, tc.status, node["status"])
+				assert.Equal(t, tc.detail, node["detail"])
+				assert.Equal(t, []any{totalHasNoSize}, node["warnings"])
+			}
 			assert.Equal(t, tc.status, results[1]["aggregate_status"], "a warning never changes how the leg ends")
 		})
 	}

@@ -35,7 +35,8 @@ func TestIntegration_FailedValidationKeepsLiveReleaseUnchanged(t *testing.T) {
 	}))
 
 	// Project each node's result via the per-node stream, node b failing, then
-	// deliver the slim terminal decision.
+	// deliver a terminal decision that holds no result, as an execution-controller
+	// that knows no per_node sends it.
 	for _, n := range []handlers.NodeValidationResultInput{
 		{ReleaseID: "rFAIL", Stage: "validation", NodeID: "a", Status: "ok"},
 		{ReleaseID: "rFAIL", Stage: "validation", NodeID: "b", Status: "failed", DBTLogURI: "s3://logs/b"},

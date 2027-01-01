@@ -873,11 +873,11 @@ sequenceDiagram
     R->>RC: consume kind=node → upsert per_node_results (read model)
   end
   Note over EC: per-release advisory lock + emission sentinel (exactly-once):<br/>when every node has an outcome (none still pending, blocked, reserved, starting, running or terminating) → build decision
-  EC->>R: publish validation.result:v1 kind=complete (emitted last — decision reads aggregate_status, order-independent)<br/>{kind:"complete", release_id, aggregate_status, candidate_schema} (decision only — no per-node array)
+  EC->>R: publish validation.result:v1 kind=complete (emitted last — it alone ends the release, so delivery order does not matter)<br/>{kind:"complete", release_id, aggregate_status, per_node[every node's result again, by node id], candidate_schema}
 
   Note over RC: Phase 5 — promote or reject
   R->>RC: consume kind=complete
-  Note over RC: load release FOR UPDATE — read stored per_node_results (stage="validation")<br/>in-order delivery ⇒ store already complete — a permanently-dropped node falls back to aggregate_status
+  Note over RC: load release FOR UPDATE — the message's per_node takes the place of the stored per_node_results (stage="validation")<br/>a kind=node message that arrives later changes nothing
   alt every stored node ok and aggregate_status=ok
     Note over RC: take next promotion_seq, the live release ← candidate topology artifact reference<br/>upsert the changed project's production pointer, transition Promoted
     RC->>R: publish release.promoted:v1 {release_id, promotion_seq, topology_uri, topology_sha256, changed_node_ids, ..., code_bundle_uri, contract_bundle_uri, contract_bundle_sha256, bootstrap, rebaseline}
@@ -979,7 +979,7 @@ For compile, the evidence-producing reasons extract `file_path` from the dbt log
 **Rejection detail.**
 `fail_detail` (public name `reject_detail`) is the operator-facing explanation stored beside `fail_reason`.
 Where release-controller knows the cause without a log (parse, `duplicate_table`, `job_size_over_maximum`, `unbuildable_cross_project_upstream`, the parse-export containers and the file steps of the compile leg) it writes that cause.
-For `validation_failed`, `seed_build_failed` and a plain `compile_failed`, execution-controller sends no error text, so it writes a summary built from the topology: which nodes failed, with their project, how many more were skipped because an upstream failed, and the changed upstream nodes that passed.
+For `validation_failed`, `seed_build_failed` and a plain `compile_failed`, execution-controller sends no error text for the leg as a whole, so it writes a summary built from the topology: which nodes failed, with their project, how many more were skipped because an upstream failed, and the changed upstream nodes that passed.
 A producer's own text, when one is sent, wins.
 
 **Failure-precedent case base.**

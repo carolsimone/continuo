@@ -1457,10 +1457,18 @@ result's `detail`.
 that passed or failed (see "The sizes of an enforced dbt contract" in
 `components/execution-controller.md`); release-controller keeps them as the
 node's per-node result's `warnings`, and no decision reads them.
+Its `kind=complete` row (`{kind, release_id, aggregate_status, per_node,
+candidate_schema}`, with the marks and the `error_detail` described below when
+they apply) is written last and tells in `per_node` every node's result again, by
+node id, with the fields of the node's own row but `kind`, `release_id` and
+`stage`.
+Each `kind=node` row is in an outbox lane of its own, so one that waits out a
+retry can arrive after the `kind=complete` row: release-controller shows the
+nodes' own rows while the leg runs, and ends the release from the
+`kind=complete` row alone.
 A node of any leg's result whose attempt wrote its full log to the customer's
 bucket carries `attempt_id`, the attempt's id in execution-controller (a
-`kind=node` row, and each `per_node` entry of `seed.build.completed:v1`,
-`compile.completed:v1` and `table.check.completed:v1`); release-controller
+`kind=node` row, and each `per_node` entry of a leg's result); release-controller
 keeps it as the node's per-node result's `attempt_id`, and the ui reads that
 log through the worker by it (execution-controller's `ReadLog`).
 

@@ -14,13 +14,15 @@ import (
 )
 
 // HandleValidationResultInput carries the terminal validation decision (the
-// kind=complete message on validation.result:v1). Per-node content is not
-// carried here: each node's outcome arrives earlier on the same stream as a
-// kind=node message and is projected into the release read model, then read back
-// from the store when this terminal message decides promote-or-reject.
+// kind=complete message on validation.result:v1) with every node's result.
+// Each result also travels on the same stream as a kind=node message of its
+// own, which shows it while the leg still runs.
 type HandleValidationResultInput struct {
 	ReleaseID       string `json:"release_id"`
 	AggregateStatus string `json:"aggregate_status"`
+	// PerNode holds the result of every node of the leg, by node id. It is
+	// absent from a message of an execution-controller that does not send it.
+	PerNode []NodeValidationResultInput `json:"per_node"`
 	// CandidateSchemaNotCreated is true when no node ran because the
 	// candidate schema could not be created; ErrorDetail then carries the
 	// schema Job's message. RecipeRefused is true when the worker refused the
@@ -36,16 +38,19 @@ type HandleValidationResultInput struct {
 }
 
 // HandleValidationResult decides the terminal outcome of a release's validation
-// leg from the per-node results already projected into the release read model.
+// leg and records its nodes' results.
 //
-// The kind=complete message is emitted last, after every per-node message on
-// validation.result:v1, so a single in-order consumer has normally stored every
-// node's outcome by the time this runs. The decision itself reads only
-// aggregate_status (which execution-controller computed from every node's terminal outcome),
-// so it is order-independent and needs no completeness barrier: if a node is
-// absent from the store — a projection write not yet delivered, or permanently
-// dropped — the decision still stands on aggregate_status and logs the missing
-// nodes rather than blocking.
+// The kind=complete message alone ends the release: aggregate_status, which
+// execution-controller computed from every node's terminal outcome, and every
+// node's result, which takes the place of what the nodes' own messages
+// projected. A node's own message can arrive after it, when the message's outbox
+// row or its handling waited out a retry, or not at all, and changes nothing
+// then. So the order of the messages does not matter, and no completeness
+// barrier is needed.
+//
+// A message without per_node leaves the results projected so far. A node absent
+// from them has sent no message yet, or never will: the decision then stands on
+// aggregate_status and logs the missing nodes rather than blocking.
 //
 // If every present validation node passed and the aggregate status is ok: a
 // candidate promotes to production (becomes the live release, upserts the
@@ -89,9 +94,21 @@ func HandleValidationResult(ctx context.Context, d *Deps, in HandleValidationRes
 
 	now := d.Clock.Now()
 
-	// Per-node content lives in the read model, projected from the earlier
-	// kind=node messages on validation.result:v1. Read the validation-stage
-	// results the stream already stored rather than re-carrying them here.
+	if in.PerNode != nil {
+		// Each result's node type is stamped from the candidate topology, as
+		// HandleNodeValidationResult does.
+		topo, err := candidateTopology(ctx, d, r)
+		if err != nil {
+			return err
+		}
+		nodes := topo.ByID()
+		results := make([]releasecheck.NodeValidationResult, len(in.PerNode))
+		for i, n := range in.PerNode {
+			results[i] = n.result(nodes[n.NodeID].NodeType)
+		}
+		r.RecordValidationResults(results)
+	}
+
 	stored := map[string]releasecheck.NodeValidationResult{}
 	for _, n := range r.PerNodeResults() {
 		if n.Stage == "validation" {
@@ -99,9 +116,8 @@ func HandleValidationResult(ctx context.Context, d *Deps, in HandleValidationRes
 		}
 	}
 
-	// With a single in-order consumer the store is already complete when the
-	// terminal message arrives, so no completeness barrier is needed. A node can
-	// only be absent if its projection write was permanently dropped. Do not block
+	// A node can only be absent when the message has no per_node and the node's
+	// own message has not arrived. Do not block
 	// or treat it as failing: log the gap and decide from the authoritative
 	// aggregate_status, which reflects that node's real outcome.
 	var missing []string
@@ -115,8 +131,8 @@ func HandleValidationResult(ctx context.Context, d *Deps, in HandleValidationRes
 			"release_id", in.ReleaseID, "missing", missing)
 	}
 
-	// Only flag nodes that ARE present and non-ok. A missing node (whose
-	// projection row was lost) has an absent/zero status; treating that as non-ok
+	// Only flag nodes that ARE present and non-ok. A missing node
+	// has an absent/zero status; treating that as non-ok
 	// would wrongly reject a good release when aggregate_status == "ok". With this
 	// guard, missing nodes neither block nor fail, and the decision rests on the
 	// aggregate. In the normal complete case every ValidationNodeID is present.
@@ -265,10 +281,10 @@ func handleValidationOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *relea
 // when only a non-ok aggregate_status triggered the rejection. The failing set
 // is persisted on the Release aggregate and surfaced in the outbox payload
 // alongside the raw aggregate_status so operators can distinguish why the release
-// was rejected. The per-node audit rows are sourced from the read model that the
-// kind=node messages projected, not from this terminal message. A node whose
-// projection write was permanently dropped may be absent from the read model, in
-// which case only present, non-ok nodes appear in failing.
+// was rejected. The per-node audit rows are sourced from the read model, which
+// holds every node's result unless the terminal message had none
+// (HandleValidationResult), in which case only present, non-ok nodes appear in
+// failing.
 //
 // A failed node that validation built from its production table, rather than
 // built from its own candidate code, did not fail on the release's code.
@@ -374,13 +390,13 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 		perNode = append(perNode, entry)
 	}
 
-	// execution-controller reports a node's outcome, never its error text
-	// (only the worker's sentence on a node a setting stopped, as the leg's
-	// error_detail), so,
-	// unless the candidate schema could not be created, the operator-facing
-	// detail is what the topology can say: which nodes failed,
+	// Why a node failed stays with the node, in its result's detail and its log.
+	// The release's own operator-facing detail says where to look, from what the
+	// topology can say: which nodes failed,
 	// how many were skipped because of them, and which changed nodes sit upstream
-	// of the failures. It reuses the ancestors gathered above, so explaining the
+	// of the failures. Only a leg that a setting or its candidate schema stopped
+	// has a text of its own (error_detail), which the switch below adds or takes
+	// instead. The summary reuses the ancestors gathered above, so explaining the
 	// rejection walks the graph once. A failed node built from production
 	// failed on its production table, not on the release's code, and the
 	// domain decides the reason, detail and failing nodes from that.

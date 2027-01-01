@@ -7,9 +7,10 @@ import (
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 )
 
-// NodeValidationResultInput is the wire shape of the kind:"node" message on
-// validation.result:v1: a single node's terminal outcome, projected into the
-// release read model as it settles.
+// NodeValidationResultInput is the wire shape of a single node's terminal
+// outcome on validation.result:v1: the kind:"node" message, projected into the
+// release read model as the node settles, and, without release_id and stage, an
+// entry of the kind:"complete" message's per_node.
 type NodeValidationResultInput struct {
 	ReleaseID     string `json:"release_id"`
 	Stage         string `json:"stage"`
@@ -31,6 +32,22 @@ type NodeValidationResultInput struct {
 	// does not stop the release (releasecheck.Warning), for a node that passed
 	// and for one that failed. Absent for a node with none.
 	Warnings []string `json:"warnings,omitempty"`
+}
+
+// result is in as the release read model keeps it, for a node of the kind
+// nodeType.
+func (in NodeValidationResultInput) result(nodeType string) releasecheck.NodeValidationResult {
+	return releasecheck.NodeValidationResult{
+		NodeID:        in.NodeID,
+		Status:        in.Status,
+		DBTLogURI:     in.DBTLogURI,
+		RunResultsURI: in.RunResultsURI,
+		AttemptID:     in.AttemptID,
+		DurationMS:    in.DurationMS,
+		NodeType:      nodeType,
+		Detail:        in.Detail,
+		Warnings:      in.Warnings,
+	}
 }
 
 // HandleNodeValidationResult upserts one node's outcome into the release's
@@ -72,17 +89,7 @@ func HandleNodeValidationResult(ctx context.Context, d *Deps, in NodeValidationR
 		}
 	}
 
-	r.UpsertStageResult(in.Stage, releasecheck.NodeValidationResult{
-		NodeID:        in.NodeID,
-		Status:        in.Status,
-		DBTLogURI:     in.DBTLogURI,
-		RunResultsURI: in.RunResultsURI,
-		AttemptID:     in.AttemptID,
-		DurationMS:    in.DurationMS,
-		NodeType:      nodeType,
-		Detail:        in.Detail,
-		Warnings:      in.Warnings,
-	})
+	r.UpsertStageResult(in.Stage, in.result(nodeType))
 	if err := u.ReleaseCheckRepo().Save(ctx, r); err != nil {
 		return fmt.Errorf("save release: %w", err)
 	}

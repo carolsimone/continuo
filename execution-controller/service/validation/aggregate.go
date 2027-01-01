@@ -10,9 +10,11 @@
 package validation
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -278,43 +280,13 @@ func emitAggregate(
 		return fmt.Errorf("the %s leg of release %s has no settled node to report", cfg.mode, check)
 	}
 
+	// By node id, so that the same outcomes give the same result whatever order
+	// the nodes ended in.
+	slices.SortFunc(results, func(a, b *model.Deployment) int { return cmp.Compare(a.NodeID(), b.NodeID()) })
 	perNode := make([]map[string]any, 0, len(results))
 	aggregate := "ok"
 	for _, r := range results {
-		node := map[string]any{
-			"node_id": r.NodeID(),
-			"status":  r.Outcome(),
-		}
-		if uri := r.DBTLogURI(); uri != "" { // omitempty: absent when no log was produced
-			node["dbt_log_uri"] = uri
-		}
-		if uri := r.DBTRunResultsURI(); uri != "" { // omitempty: absent when no structured block
-			node["run_results_uri"] = uri
-		}
-		if id := bucketLogAttemptID(r); id != "" { // omitempty: absent when the attempt wrote no log to the customer's bucket
-			node["attempt_id"] = id
-		}
-		if fc := r.FailedContainer(); fc != "" { // omitempty: only the compile leg ever sets this
-			node["failed_container"] = fc
-			if reason := r.Facts().Reason; model.NamedByContainer(reason) { // omitempty: only when the failed container named why
-				node["failure_reason"] = string(reason)
-			}
-		}
-		if f := pkgevents.DependentsCheckFindingsOf(r.Facts().DependentsCheck); f != nil { // omitempty: only a seed whose pod ran a dependents check
-			node["dependents_check"] = f
-		}
-		if took, ok := r.RunDuration(); ok { // omitempty: absent for a node whose Job never started
-			node["duration_ms"] = took.Milliseconds()
-		}
-		if cfg.mode == model.ModeTableCheck {
-			// A project's answer, table by table, and, for a Job that could not
-			// answer, its failure message, as in a validation node's own row.
-			node["tables"] = tableAnswers(r.Facts().Tables)
-			if message := reports.FailureMessage(r.Facts(), 0); r.Outcome() != "ok" && message != "" {
-				node["error_detail"] = message
-			}
-		}
-		perNode = append(perNode, node)
+		perNode = append(perNode, nodeEntry(cfg.mode, r))
 		if r.Outcome() != "ok" {
 			aggregate = "failed"
 		}
@@ -362,10 +334,9 @@ func emitAggregate(
 // aggregatePayload builds the leg-specific completion payload. The validation
 // leg shares its stream with the per-node projection (both publish to
 // validation.result:v1), so its payload carries "kind":"complete" to
-// distinguish it from a per-node "kind":"node" row; the rest is just the
-// decision ({release_id, aggregate_status, candidate_schema}) — per-node
-// content is projected into release-controller's read model incrementally by
-// the "kind":"node" rows, so the terminal event does not re-carry it. The
+// distinguish it from a per-node "kind":"node" row. Its per_node tells again
+// what those rows told: one of them that waits out a retry can arrive after
+// this row, so release-controller ends the release from this row alone. The
 // seed-build leg uses release-controller's HandleSeedBuildResult contract
 // ({release_id, status, per_node, candidate_schema}; it reads release_id,
 // status, per_node and an optional error_detail, which this payload leaves
@@ -390,32 +361,64 @@ func aggregatePayload(mode model.Mode, releaseID string, perNode []map[string]an
 		"kind":             "complete",
 		"release_id":       releaseID,
 		"aggregate_status": aggregate,
+		"per_node":         perNode,
 		"candidate_schema": candidateSchema,
 	}
 }
 
-// nodeResult is what one settled node's row on the shared validation.result:v1
-// stream tells of the node; emitPerNodeResult adds the row's kind and stage. A
-// skipped node has only the first three fields.
-type nodeResult struct {
-	ReleaseID     string `json:"release_id"`
-	NodeID        string `json:"node_id"`
-	Status        string `json:"status"`
-	DBTLogURI     string `json:"dbt_log_uri,omitempty"`
-	RunResultsURI string `json:"run_results_uri,omitempty"`
-	// AttemptID names the node's attempt when it wrote its log to the
-	// customer's bucket (bucketLogAttemptID).
-	AttemptID string `json:"attempt_id,omitempty"`
-	// DurationMS is left out when it is 0: a node that never ran has no run
-	// time, and one whose run took under a millisecond has a value that rounds
-	// down to 0.
-	DurationMS int64 `json:"duration_ms,omitempty"`
-	// Detail is what a failed node's Job said of the failure (its result
-	// block's message, such as a seed check's refusal).
-	Detail string `json:"detail,omitempty"`
-	// Warnings are what the node's Job warned about, one sentence each, of a
-	// node that passed or failed (model.AttemptFacts.Warnings).
-	Warnings []string `json:"warnings,omitempty"`
+// nodeEntry is what the leg mode tells of d, one of its settled nodes: the node's entry
+// in the per_node of the leg's result and, for the validation leg, the node's own row
+// too, sent as the node settles (emitPerNodeResult).
+func nodeEntry(mode model.Mode, d *model.Deployment) map[string]any {
+	node := map[string]any{
+		"node_id": d.NodeID(),
+		"status":  d.Outcome(),
+	}
+	if uri := d.DBTLogURI(); uri != "" { // omitempty: absent when no log was produced
+		node["dbt_log_uri"] = uri
+	}
+	if uri := d.DBTRunResultsURI(); uri != "" { // omitempty: absent when no structured block
+		node["run_results_uri"] = uri
+	}
+	if id := bucketLogAttemptID(d); id != "" { // omitempty: absent when the attempt wrote no log to the customer's bucket
+		node["attempt_id"] = id
+	}
+	if fc := d.FailedContainer(); fc != "" { // omitempty: only the compile leg ever sets this
+		node["failed_container"] = fc
+		if reason := d.Facts().Reason; model.NamedByContainer(reason) { // omitempty: only when the failed container named why
+			node["failure_reason"] = string(reason)
+		}
+	}
+	if f := pkgevents.DependentsCheckFindingsOf(d.Facts().DependentsCheck); f != nil { // omitempty: only a seed whose pod ran a dependents check
+		node["dependents_check"] = f
+	}
+	if took, ok := d.RunDuration(); ok { // omitempty: absent for a node whose Job never started
+		node["duration_ms"] = took.Milliseconds()
+	}
+	switch mode {
+	case model.ModeTableCheck:
+		// A project's answer, table by table, and, for a Job that could not
+		// answer, its failure message, as in a validation node's detail.
+		node["tables"] = tableAnswers(d.Facts().Tables)
+		if message := reports.FailureMessage(d.Facts(), 0); d.Outcome() != "ok" && message != "" {
+			node["error_detail"] = message
+		}
+	case model.ModeValidation:
+		// A failed node's detail is what its Job said of the failure: its log's
+		// message, else what the worker said, such as a node file the stage-in
+		// step found no object for, and, for a node stopped at its deadline, that
+		// it was, then its log's message. The log's message is cut to its length
+		// when recorded; the other message is short.
+		if message := reports.FailureMessage(d.Facts(), 0); d.Outcome() == "failed" && message != "" {
+			node["detail"] = message
+		}
+		// The warnings are of a node that passed or failed, one sentence each
+		// (model.AttemptFacts.Warnings).
+		if warnings := d.Facts().Warnings; len(warnings) > 0 {
+			node["warnings"] = warnings
+		}
+	}
+	return node
 }
 
 // tableAnswers renders a table check Job's answer for its leg's result:

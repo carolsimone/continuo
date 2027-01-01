@@ -18,11 +18,10 @@ import (
 // outcome into the release read model or decides the terminal promote-or-reject.
 //
 // execution-controller emits the kind=complete message last, after every kind=node row for
-// the release; the per-node rows publish in parallel and, in the normal case,
-// flush in the same created_at-ordered outbox batch as the terminal, so a single
-// in-order consumer has already projected every node by the time it decides. The
-// terminal decision reads only aggregate_status, so it does not depend on
-// delivery order and needs no completeness barrier. Call Start(ctx) in a
+// the release, but a kind=node row that waits out a retry can arrive after it. The
+// kind=complete message holds every node's result too, so neither the decision nor the
+// results of the ended release depend on delivery order, and no completeness barrier is
+// needed. Call Start(ctx) in a
 // goroutine to begin consuming; the consumer group is created idempotently by Start.
 func NewValidationResultConsumer(rc *goredis.Client, deps *handlers.Deps, logger *slog.Logger) *pkgredis.StreamConsumer {
 	handler := newValidationResultHandler(deps, logger)

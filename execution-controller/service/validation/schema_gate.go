@@ -85,8 +85,7 @@ func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, o
 	}
 	if leg == model.ModeValidation {
 		for _, d := range skipped {
-			if err := emitPerNodeResult(ctx, outboxRepo, d.TenantID(),
-				nodeResult{ReleaseID: check.ReleaseID, NodeID: d.NodeID(), Status: d.Outcome()}); err != nil {
+			if err := emitPerNodeResult(ctx, outboxRepo, d); err != nil {
 				return err
 			}
 		}

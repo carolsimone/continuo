@@ -86,8 +86,8 @@ Encoder: `release-controller/adapters/serialization/release_rejected.go`.
 
 The validation shape carries no `error_detail`, by design: its evidence is per
 node.
-execution-controller sends no error text, so release-controller writes the
-stored `fail_detail` (public name `reject_detail`) of a validation, compile or
+execution-controller sends no error text for the leg as a whole, so
+release-controller writes the stored `fail_detail` (public name `reject_detail`) of a validation, compile or
 seed rejection from the topology: the nodes that failed with their project, how
 many more were skipped because an upstream failed, and the changed upstream
 nodes that did not fail (validation: stored only, never on the event; seed and

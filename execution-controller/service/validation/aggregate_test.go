@@ -144,49 +144,23 @@ func TestEmitValidationAggregate_IncludesCandidateSchema(t *testing.T) {
 	require.Contains(t, string(outboxRepo.last.Payload), `"candidate_schema":"_candidate_rel"`)
 }
 
-// TestEmitValidationAggregate_CarriesDecisionOnly asserts the terminal
-// validation.result:v1 (kind=complete) payload carries only the decision
-// (aggregate_status) and candidate_schema — never per-node content. Per-node
-// results (including dbt_log_uri / run_results_uri) reach release-controller
-// through the same stream's separate kind=node projection rows, so re-carrying
-// them here would be redundant.
-func TestEmitValidationAggregate_CarriesDecisionOnly(t *testing.T) {
-	cmd := command.ValidationDeployTask{
-		TenantID:        legTenant,
-		ReleaseID:       "rel",
-		NodeID:          "n1",
-		CandidateSchema: "_candidate_rel",
-		JobName:         "j",
-		NodeType:        "dbt-model",
-		ImageTag:        "t",
+// The complete row of a validation leg carries the decision, the candidate schema and
+// every node's result, and is the same whatever order the nodes ended in.
+func TestEmitValidationAggregate_CarriesTheDecisionAndEveryNodesResult(t *testing.T) {
+	passed := validationNode(t, "rel", "n2", model.StatusRunning)
+	require.NoError(t, passed.RecordOutcome("ok", "", "", "", passed.DeployedAt().Add(time.Second)))
+	failed := validationNode(t, "rel", "n1", model.StatusRunning)
+	require.NoError(t, failed.RecordOutcome("failed", "s3://logs/n1", "run-results/n1.json", "", failed.DeployedAt().Add(2*time.Second)))
+
+	for _, results := range [][]*model.Deployment{{passed, failed}, {failed, passed}} {
+		require.Equal(t, map[string]any{
+			"kind": "complete", "release_id": "rel", "aggregate_status": "failed", "candidate_schema": "_cand_rel",
+			"per_node": []any{
+				map[string]any{"node_id": "n1", "status": "failed", "dbt_log_uri": "s3://logs/n1", "run_results_uri": "run-results/n1.json", "duration_ms": 2000.0},
+				map[string]any{"node_id": "n2", "status": "ok", "duration_ms": 1000.0},
+			},
+		}, resultOf(t, results...))
 	}
-	dep := model.NewValidationDeployment(cmd, nil, time.Now(), false)
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, handToWorker(dep, time.Now()))
-	require.NoError(t, dep.RecordOutcome("failed", "s3://logs/n1", "run-results/n1.json", "", time.Now()))
-
-	depRepo := &fakeDepRepo{pending: 0, results: []*model.Deployment{dep}}
-	outboxRepo := &captureOutbox{}
-	aggRepo := &fakeAggRepo{won: true}
-
-	err := validation.EmitValidationAggregateIfComplete(
-		context.Background(),
-		depRepo,
-		outboxRepo,
-		aggRepo,
-		validation.DedupNamespace,
-		model.ReleaseCheckKey{TenantID: "acme", ReleaseID: "rel"},
-		time.Now(),
-	)
-	require.NoError(t, err)
-	require.NotNil(t, outboxRepo.last, "expected an outbox entry to be created")
-	require.Equal(t, streams.ValidationResultV1, outboxRepo.last.StreamName)
-	payload := string(outboxRepo.last.Payload)
-	require.Contains(t, payload, `"kind":"complete"`, "terminal row is distinguished from per-node rows on the shared stream")
-	require.Contains(t, payload, `"aggregate_status":"failed"`, "terminal event carries the decision")
-	require.Contains(t, payload, `"candidate_schema":"_candidate_rel"`)
-	require.NotContains(t, payload, "per_node_results", "terminal event must not re-carry per-node content")
-	require.NotContains(t, payload, "run_results_uri", "per-node URIs travel on the projection stream, not the terminal event")
 }
 
 func (*fakeDepRepo) AddAttempt(context.Context, *model.Deployment) (bool, error) {
