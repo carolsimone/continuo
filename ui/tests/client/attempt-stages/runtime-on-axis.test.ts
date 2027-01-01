@@ -104,6 +104,15 @@ describe('runtimeOnAxis', () => {
       expect(ends(stretches.runtime_work)).toEqual([[1_450, 1_600], [1_800, 2_000]]);
     });
 
+    it.each([
+      ['too early', 200, 1_320],
+      ['too late', 690, 1_600],
+      ['between the two', 450, 1_450],
+    ])('keeps the start of the code between the queries sent before it and after it, when the told moment is %s', (_, told, codeStart) => {
+      const list = { ...listOf([query(1, 300, 50, true), query(2, 320, 50, true), query(4, 600, 100)]), total_count: 9 };
+      expect(runtimeOnAxis(ran(split(200, 500, 300), told), list)!.codeStart).toBe(codeStart);
+    });
+
     it('says so too when the listed ones waited less than the warehouse time, as after a kill while one waited', () => {
       expect(runtimeOnAxis(WHOLE, LIST)!.outsideWaits).toBe('no breakdown');
       // The times come in whole milliseconds, so they can differ by a few.
@@ -170,6 +179,16 @@ describe('runtimeOnAxis', () => {
       expect(codeStart).toBeNull();
       expect([stretches.runtime_start, stretches.runtime_work]).toEqual([[], []]);
       expect(ends(stretches.warehouse_time)).toEqual([[11_100, 11_351], [13_200, 23_000]]);
+    });
+
+    it('is the runtime\'s own time alone until the first query is sent', () => {
+      const noQuery = { warehouse_time_milliseconds: 0, waiting: null, query_totals: [], queries: [] };
+      const starts = live({ ...noQuery, stage: 'runtime_start', runtime_start_milliseconds: 2_600, runtime_work_milliseconds: null });
+      expect([ends(starts.stretches.runtime_start), starts.outsideWaits]).toEqual([[[9_000, 11_600]], 'runtime']);
+      // The code has started, and run-controller has not told when.
+      const works = live({ ...noQuery, stage: 'runtime_work', runtime_start_milliseconds: 2_600, runtime_work_milliseconds: 400 });
+      expect([ends(works.stretches.runtime_start), ends(works.stretches.runtime_work), works.outsideWaits])
+        .toEqual([[[9_000, 11_600]], [[11_600, 12_000]], 'runtime']);
     });
 
     it('runs the start to now while the code has not started', () => {

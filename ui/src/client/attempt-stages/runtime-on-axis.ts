@@ -40,7 +40,8 @@ export function runtimeOnAxis(telemetry: AttemptTelemetry, list: AttemptQueries 
   const own = stages.filter(({ stage }) => RUNTIME_STAGES.includes(stage));
   const end = own.some(({ milliseconds }) => milliseconds === null) ? whole_milliseconds : start + knownTime(own);
   const lengthOf = (name: AttemptStage) => own.find(({ stage }) => stage === name)?.milliseconds ?? null;
-  const warehouseTime = lengthOf('warehouse_time') ?? Infinity;
+  // An attempt that runs has no warehouse time until it sends its first query.
+  const warehouseTime = own.some(({ stage }) => stage === 'warehouse_time') ? lengthOf('warehouse_time') ?? Infinity : 0;
 
   const listed = list?.state === 'listed' ? list : null;
   const queries = listed?.queries ?? [];
@@ -56,7 +57,9 @@ export function runtimeOnAxis(telemetry: AttemptTelemetry, list: AttemptQueries 
   const codeStart = hasCode ? codeStartOf({
     told: started && codeStarted ? start + Date.parse(codeStarted) - Date.parse(started) : null,
     withoutQueries: start + (lengthOf('runtime_start') ?? 0),
-    before: isWhole ? together(placesOf(queries.filter(q => q.before_code_start)), end) : null,
+    before: placesOf(queries.filter(q => q.before_code_start)),
+    after: placesOf(queries.filter(q => !q.before_code_start)),
+    isWhole,
     warehouseTime,
   }) : null;
   const startsUntil = hasCode ? codeStart : end;
@@ -73,21 +76,29 @@ export function runtimeOnAxis(telemetry: AttemptTelemetry, list: AttemptQueries 
 // the attempt's pod told it. It and the start of the main container can come from different
 // messages of the pod, each with a clock offset of its own, so the time between the two can be
 // off. By one clock the pod measured how long the runtime took to start, which would have been
-// over at withoutQueries, and when its queries waited. So with before, the waits of all the
-// queries sent before the code, these tell when it started. When the last of them still waited
-// then, they add up to its answer, but for the part of a millisecond the times are rounded by,
-// and told says when in that query the code started. Without before, the code started at told, but no sooner
-// than withoutQueries, and no later than after all of the warehouse time.
-function codeStartOf({ told, withoutQueries, before, warehouseTime }: {
+// over at withoutQueries, and when its queries waited, those sent before the code (before) and
+// those sent after it. When every query is known (isWhole), these tell when the code started.
+// When the last one before it still waited then, they add up to its answer, but for the part of a
+// millisecond the times are rounded by, and told says when in that query the code started.
+// When queries may be missing, the code started at told, but no sooner than withoutQueries, no
+// later than after all of the warehouse time, and on the right side of every known query.
+function codeStartOf({ told, withoutQueries, before, after, isWhole, warehouseTime }: {
   told: number | null;
   withoutQueries: number;
-  before: Stretch[] | null;
+  before: Stretch[];
+  after: Stretch[];
+  isWhole: boolean;
   warehouseTime: number;
 }): number | null {
   const within = (moment: number, from: number, to: number) => Math.min(Math.max(moment, from), to);
-  if (!before) return told === null ? null : within(told, withoutQueries, withoutQueries + warehouseTime);
-  const at = withoutQueries + lengthOfAll(before);
-  const last = before[before.length - 1];
+  const sent = (queries: Stretch[]) => queries.map(({ start }) => start);
+  if (!isWhole) {
+    return told === null ? null
+      : within(told, Math.max(withoutQueries, ...sent(before)), Math.min(withoutQueries + warehouseTime, ...sent(after)));
+  }
+  const waitsBefore = together(before, Infinity);
+  const at = withoutQueries + lengthOfAll(waitsBefore);
+  const last = waitsBefore[waitsBefore.length - 1];
   const waitedThen = last && last.start + last.length > at - 1;
   return waitedThen && told !== null ? within(told, last.start, at) : at;
 }
