@@ -1,6 +1,5 @@
 import { NODE_TYPE_RUNTIME } from '../../server/generated/vocabulary.gen';
 import { isLiveAttempt } from '../detail-page-helpers';
-import { formatDuration } from '../node-helpers';
 import type { AttemptTelemetry, StageTime, TaskAttempt } from '../types';
 
 // The systems an attempt's time is split by: continuo, Kubernetes, the node's
@@ -64,6 +63,12 @@ export function gotToRuntime(stages: { stage: string }[]): boolean {
 export function formatMilliseconds(ms: number): string {
   if (ms < 1_000) return `${ms}ms`;
   return afterMinutes(Math.floor(ms / 60_000), `${((ms % 60_000) / 1_000).toFixed(3)}s`);
+}
+
+// formatQueryTime writes a time that can be a part of a millisecond: "<1ms", never "0ms",
+// for one that is.
+export function formatQueryTime(ms: number): string {
+  return ms > 0 && ms < 1 ? '<1ms' : formatMilliseconds(Math.round(ms));
 }
 
 // formatSeconds writes a duration to the second: 41s, 1m 22s, 1h 2m 3s. One under a second
@@ -217,6 +222,12 @@ export function systemTimeText(
 // still tell it.
 export function noBreakdownMark(yet: boolean): string {
   return yet ? 'no breakdown yet' : 'no breakdown';
+}
+
+// runtimeAndWarehouse names the time between two queries of a list that may lack others: nobody
+// knows how much of it the runtime worked, and how much a query waited.
+export function runtimeAndWarehouse(runtime: RuntimeName): string {
+  return `${runtime} and warehouse`;
 }
 
 // noBreakdownName is the name of a runtime that is one part: "dbt (no breakdown)".
@@ -404,15 +415,23 @@ export interface Stretch {
 // stages took together. null is a stage with no place to show: one that took no time,
 // the continuo lease wait nobody recorded, and a stage with unknown ones both before and
 // after it.
-export function stagesOnAxis({ stages, whole_milliseconds }: AttemptTelemetry): (Stretch | null)[] {
-  const unknown = whole_milliseconds - knownTime(stages);
+export function stagesOnAxis(telemetry: AttemptTelemetry): (Stretch | null)[] {
+  const { stages, whole_milliseconds } = telemetry;
   return stages.map((s, i) => {
-    const start = knownTime(stages.slice(0, i));
-    const length = isUnknownInside(s) ? unknown : s.milliseconds;
-    if (!length) return null;
-    if (isUnknownInside(s) || !stages.slice(0, i).some(isUnknownInside)) return { start, length };
-    return stages.slice(i).some(isUnknownInside) ? null : { start: start + unknown, length };
+    const isUnknown = isUnknownInside(s);
+    const start = isUnknown ? knownTime(stages.slice(0, i)) : startOnAxis(telemetry, i);
+    const length = isUnknown ? whole_milliseconds - knownTime(stages) : s.milliseconds;
+    return length && start !== null ? { start, length } : null;
   });
+}
+
+// startOnAxis tells when the stage at index i of an attempt starts in the whole time. It is null
+// when nobody knows: with unknown stages both before it and from it on, nobody told how long
+// those before it took.
+export function startOnAxis({ stages, whole_milliseconds }: AttemptTelemetry, i: number): number | null {
+  const start = knownTime(stages.slice(0, i));
+  if (!stages.slice(0, i).some(isUnknownInside)) return start;
+  return stages.slice(i).some(isUnknownInside) ? null : start + whole_milliseconds - knownTime(stages);
 }
 
 // knownTime adds up the stages of known length.
@@ -431,19 +450,27 @@ const AXIS_STEPS = [
   ...[1, 2, 3, 6, 12, 24].map(n => n * HOUR),
 ];
 
-// axisTicks places round times along the whole time, at most six with the one at 0,
-// step milliseconds apart.
-export function axisTicks(whole: number): { step: number; ticks: { at: number; label: string }[] } {
-  const step = AXIS_STEPS.find(s => whole / s <= 5) ?? DAY * Math.ceil(whole / (5 * DAY));
+// axisTicks places round times along the time up to end, at most six, step milliseconds apart.
+// The first one is 0, or the first one after from.
+export function axisTicks(end: number, from = 0): { step: number; ticks: { at: number; label: string }[] } {
+  const length = end - from;
+  const step = AXIS_STEPS.find(s => length / s <= 5) ?? DAY * Math.ceil(length / (5 * DAY));
   const ticks = [];
-  for (let at = 0; at <= whole; at += step) ticks.push({ at, label: tickLabel(at) });
+  for (let at = Math.ceil(from / step) * step; at <= end; at += step) ticks.push({ at, label: tickLabel(at) });
   return { step, ticks };
 }
 
-// tickLabel writes a round time with no part of 0: "1m", not "1m 0s".
+// tickLabel writes a round time with no part of 0 at its end: "1m", not "1m 0s", and "23.5s".
 function tickLabel(ms: number): string {
   if (ms === 0) return '0';
-  return ms < SECOND ? `${ms}ms` : formatDuration(ms / SECOND).replace(/ 0[ms]$/, '');
+  if (ms < SECOND) return `${ms}ms`;
+  return afterMinutes(Math.floor(ms / MINUTE), `${(ms % MINUTE) / SECOND}s`).replace(/( 0[ms])+$/, '');
+}
+
+// tickEdge keeps the label of a tick at either end of an axis from standing out of it.
+export function tickEdge(part: number, whole: number): string {
+  if (part <= 0.1 * whole) return ' axis-tick--start';
+  return part > 0.9 * whole ? ' axis-tick--end' : '';
 }
 
 // percent is part of whole as a CSS width or offset, 0 when there is no whole yet.

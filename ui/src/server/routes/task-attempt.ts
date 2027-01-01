@@ -26,11 +26,11 @@ export function toTaskAttempt(a: any) {
   };
 }
 
-// toTelemetry maps where an attempt's time went, where its pod ran, what it
-// used and how many queries it sent onto the HTTP response; an attempt that was
+// toTelemetry maps where an attempt's time went, the moments of its runtime, where its
+// pod ran, what it used and how many queries it sent onto the HTTP response; an attempt that was
 // refused has none (null). What nobody told crosses as null and never as 0, so
 // that a reader does not take it for a time or a number that is 0: the length of
-// an unknown stage, for which run-controller sends 0, a number that was not
+// an unknown stage, for which run-controller sends 0, a moment, a number that was not
 // measured, and the number of queries while no warehouse time is told.
 function toTelemetry(t: any) {
   if (!t) return null;
@@ -43,6 +43,9 @@ function toTelemetry(t: any) {
     })),
     whole_milliseconds: Number(t.whole_milliseconds ?? 0),
     end_recorded_at: toISO(t.end_recorded_at),
+    main_container_started_at: toISO(t.main_container_started_at),
+    code_started_at: toISO(t.code_started_at),
+    runtime_exited_at: toISO(t.runtime_exited_at),
     pod_name: t.pod_name || null,
     machine_name: t.machine_name || null,
     cpu_time_milliseconds: numberOrNull(t.cpu_time_milliseconds),

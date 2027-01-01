@@ -131,9 +131,10 @@ Split by system, continuo took 2.920s, Kubernetes 3.380s, the runtime 6.400s
 and the warehouse 35.600s. So the place to look is the node's queries, not its
 script and not the cluster.
 
-The three stages of the runtime are listed one after the other. In truth the
-queries lie inside the other two: dbt sends some while it starts, and the rest
-while it works. A stage says how long something took, not when.
+A page draws each stage where it happened in the whole time. The queries lie inside
+the other two stages of the runtime: dbt sends some while it starts, and the rest
+while it works. So **warehouse time** has a mark for each query, and **dbt start** and
+**dbt work** have a hole where a query waited.
 
 A `0ms` means that the stage took no time that continuo could measure: see
 [how exact the times are](#how-exact-the-times-are). A `—` in the column of a
@@ -306,6 +307,28 @@ long they took and their rows. The other lists them one by one, the slowest
 first. Choose **As sent** to see them in the order they were sent. An attempt that
 sent no query has no list to open.
 
+The list draws each query at its place between the first query and the last answer.
+In front of it, in the colour of dbt, stands the time in which no query waited. So you
+see when dbt or your script worked, and not the warehouse. Move the pointer over a part
+to read what it is and how long it took: `dbt 661ms`, `INSERT 42ms`. A dashed line shows
+where the model started. Take this small seed:
+
+```text
+                                   model starts
+#  Kind    Sent at   Took   23.5s              24s                 24.5s
+1  SELECT  23.465s  42ms   ██          ┊
+2  SELECT  23.612s  23ms     ▒▒▒▒█     ┊
+3  SELECT  23.675s  32ms          ▒█   ┊
+4  COMMIT  23.727s   3ms             █ ┊
+5  DROP    23.868s  19ms              ▒▒▒▒▒█
+6  CREATE  23.907s   5ms               ┊    ▒█
+7  INSERT  24.574s  42ms               ┊     ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒██
+8  COMMIT  24.673s  15ms               ┊                                 ▒▒█
+9  COMMIT  24.709s  26ms               ┊                                    ▒█
+```
+
+The warehouse needed 42 milliseconds for the `INSERT`, and dbt needed 661 to build it.
+
 **On the command line**, `continuo run attempts` adds the queries up per kind.
 `continuo run queries <task-id> <attempt>` lists them one by one, in the order
 they were sent. `<attempt>` is the number of the attempt, from 0: attempt 1 on a
@@ -324,27 +347,36 @@ A line, here and on a page, says:
 
 - the query's place among all queries of the attempt, and its kind
 - the table it writes, for a Python node. dbt does not tell the table of a query
-- when it was sent, counted from the start of the main container
+- when it was sent: on a page counted from the start of the attempt, as on the time
+  axis of its stages, and on the command line from the start of the main container
 - how long it took, and its rows when the warehouse tells them
-- whether it was sent before the model started, and whether it failed.
+- whether it failed, and on the command line whether it was sent before the model
+  started. On a page that is every query left of the dashed line.
 
 Good to know:
 
 - **dbt's own queries are warehouse time too.** dbt asks the warehouse which
-  schemas and tables it has before it builds the model. Such a query is marked
+  schemas and tables it has before it builds the model. On a page such a query stands
+  left of the line `model starts`, and the command line marks it
   `before the model started`. Many of them, or slow ones, mean that dbt's own
   questions cost the time, not your model.
 - **A query your model's template sends is the model's.** A template can ask the
   warehouse something, for example with `run_query`, before dbt builds the model.
-  The model has started then, so such a query has no mark.
+  The model has started then, so such a query stands right of the line, and has no mark.
 - **The list holds at most the 300 slowest queries.** It says so above the first
-  query. The numbers per kind count the faster ones too.
+  query. The numbers per kind count the faster ones too. On a page the time between two
+  listed queries then has a colour of its own and reads `dbt and warehouse`, because
+  faster queries can have waited in it.
+- **Without the list nobody knows when the queries ran.** That is so when continuo has
+  deleted it, or never got it. The page then shows how long the warehouse time was and
+  draws no mark for it, and **dbt start** and **dbt work** have no holes.
 - **The numbers per kind can be more than the warehouse time.** Two queries that
   run at the same moment count twice in them, and once in the warehouse time.
 - **The last queries of a node that was killed or stopped can be missing** from the
   list and from the numbers per kind. The pod sends its numbers to continuo once a
   second. When it is killed at once, for example because it took too much memory,
-  the queries after its last message are missing. When a node is stopped, the query
+  the queries after its last message are missing. Their time still counts as warehouse
+  time, so here too a page shows `dbt and warehouse` between the listed queries. When a node is stopped, the query
   that ran at that moment is in the list, marked `failed`. On a Python node this
   needs runtime 0.23.0 or later: on 0.22.0 that query is missing, and its time
   counts as **runtime work**.

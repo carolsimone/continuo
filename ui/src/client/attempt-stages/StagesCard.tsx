@@ -3,19 +3,23 @@ import { isLiveAttempt } from '../detail-page-helpers';
 import { formatCount } from '../node-helpers';
 import RowToggle from '../RowToggle';
 import type { AttemptTelemetry, LiveTelemetry, Median, NodeMedians, StageTime, TaskAttempt } from '../types';
-import { liveQueries } from './live-numbers';
 import { medianBeside, medianText, wholeMedianText } from './medians';
-import QueryList, { formatQueryTime } from './QueryList';
+import QueryList from './QueryList';
+import { runtimeOnAxis } from './runtime-on-axis';
 import SystemsLegend from './SystemsLegend';
 import {
-  axisTicks, formatMemory, formatMemoryLimit, formatMilliseconds, gotToRuntime, partClass, partKindOf, percent, splitTime, stageLabel,
-  stageName, stagesOnAxis, stageText, stageTimeText, wholeTimeText, type RuntimeName, type Stretch,
+  axisTicks, formatMemory, formatMemoryLimit, formatMilliseconds, formatQueryTime, gotToRuntime, partClass, partKindOf, percent,
+  runtimeAndWarehouse, splitTime, stageLabel, stageName, stagesOnAxis, stageText, stageTimeText, tickEdge, wholeTimeText,
+  type RuntimeName, type Stretch,
 } from './stages';
+import { useAttemptQueries } from './useAttemptQueries';
 import type { OpenQueryLists } from './useOpenAttempts';
 
 // StagesCard lists the stages of one attempt in the order they happened, each with
 // its time and a bar where it lies in the whole time, and names the attempt's pod and
-// the machine it ran on. Once an attempt that got to its runtime has ended, it also says
+// the machine it ran on. The start and the work of the runtime have a hole where a query
+// waited, and the warehouse time a mark for each query there, as runtimeOnAxis places them
+// once the card has read the attempt's queries. Once an attempt that got to its runtime has ended, it also says
 // what its main container used, and while its pod tells its live numbers, what it uses now
 // and the query it waits for. When the task's first attempt has a continuo lease wait,
 // the card of a later attempt says that only the first one has it. The line of the
@@ -32,15 +36,19 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
   medians?: NodeMedians;
 }) {
   const { telemetry } = attempt;
+  const queries = useAttemptQueries(attempt, open);
   const split = splitTime([attempt]);
   if (!telemetry || !split) return null;
   const { stages, whole_milliseconds: whole, query_count: queryCount, live: liveNumbers } = telemetry;
   const live = isLiveAttempt(attempt);
   const places = stagesOnAxis(telemetry);
+  const inRuntime = runtimeOnAxis(telemetry, queries.list);
+  const isReading = !queries.list && !queries.failed;
   const continuoLeaseWaitUnknown = stages.some(s => s.stage === 'continuo_lease_wait' && s.milliseconds === null);
   const { step, ticks } = axisTicks(whole);
   const hasQueries = queryCount !== null && queryCount > 0;
-  const queryList = open.queryLists.get(attempt.attempt);
+  const queryOrder = open.queryLists.get(attempt.attempt);
+  const between = inRuntime?.between === 'no breakdown' ? runtimeAndWarehouse(runtime) : undefined;
   const medians = ofNode && ofNode.runs > 0 ? ofNode : undefined;
   const stageMedian = (stage: string) =>
     medians && medianText(medians.stages.find(m => m.stage === stage)?.milliseconds, medians, formatMilliseconds);
@@ -51,7 +59,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
         <span className="section-header__count">{stages.length}</span>
         <span className="stages-card__what">{`attempt ${attempt.attempt + 1} · ${wholeTimeText(split, live)}`}</span>
         {medians && <span className="stages-card__median">{wholeMedianText(medians)}</span>}
-        <SystemsLegend split={split} runtime={runtime} />
+        <SystemsLegend split={split} runtime={runtime} betweenQueries={between !== undefined} />
       </div>
       {liveNumbers && <LiveLine numbers={liveNumbers} memoryLimit={telemetry.memory_limit_bytes} />}
       <div className="stages-grid">
@@ -61,7 +69,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
           {medians && <span className="stages-axis__median">median</span>}
           <div className="stages-axis__ticks">
             {ticks.map(({ at, label }) => (
-              <span key={at} className={`stages-axis__tick${tickEdge(at, whole)}`} style={{ left: percent(at, whole) }}>
+              <span key={at} className={`axis-tick${tickEdge(at, whole)}`} style={{ left: percent(at, whole) }}>
                 {label}
               </span>
             ))}
@@ -77,6 +85,8 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
           )}
           {stages.map((s, i) => {
             const opensQueries = hasQueries && s.stage === 'warehouse_time';
+            const stretches = inRuntime?.stretches[s.stage];
+            const place = places[i];
             return (
               <li key={s.stage} aria-current={s.state === 'current' ? 'step' : undefined}>
                 <StageLine
@@ -98,22 +108,34 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
                   toggle={opensQueries
                     ? {
                       label: `Queries of attempt ${attempt.attempt + 1}`,
-                      isOpen: queryList !== undefined,
-                      onToggle: () => open.toggleQueryList(attempt.attempt),
+                      isOpen: queryOrder !== undefined,
+                      onToggle: () => {
+                        if (!queryOrder) queries.retry();
+                        open.toggleQueryList(attempt.attempt);
+                      },
                     }
                     : undefined}
                 >
                   {s.stage === 'continuo_lease_wait' && s.milliseconds === null
                     ? 'not recorded, so the whole time leaves it out'
-                    : <StageOnAxis stage={s} place={places[i]} whole={whole} text={stageText(s, live, runtime)} />}
+                    : (
+                      <StageOnAxis
+                        stage={s}
+                        stretches={stretches ? (isReading ? [] : stretches) : place ? [place] : []}
+                        between={stretches && s.stage !== 'warehouse_time' ? between : undefined}
+                        whole={whole}
+                        text={stageText(s, live, runtime)}
+                      />
+                    )}
                 </StageLine>
-                {opensQueries && queryList && (
+                {opensQueries && queryOrder && (
                   <QueryList
-                    taskId={attempt.task_id}
-                    attempt={attempt.attempt}
-                    list={queryList}
-                    soFar={liveNumbers && liveQueries(liveNumbers)}
-                    onChange={changed => open.updateQueryList(attempt.attempt, changed)}
+                    queries={queries}
+                    goesOn={liveNumbers !== undefined}
+                    order={queryOrder}
+                    onOrder={order => open.orderQueryList(attempt.attempt, order)}
+                    inRuntime={inRuntime}
+                    runtime={runtime}
                   />
                 )}
               </li>
@@ -236,27 +258,27 @@ function Separator() {
   return <span className="stages-card__sep"> · </span>;
 }
 
-// StageOnAxis is a stage's bar, where it lies in the whole time. The bar of an unknown
-// stage is hollow: the stage lies somewhere in it.
-function StageOnAxis({ stage: { stage, state, milliseconds }, place, whole, text }: {
+// StageOnAxis draws a stage where it lies in the whole time, one bar for each of stretches. The
+// bar of an unknown stage is hollow: the stage lies somewhere in it. The last bar of the stage
+// the attempt is in goes on. between names the bars that stand between two queries of a list
+// that may lack others, which are then not the stage's alone.
+function StageOnAxis({ stage: { stage, state, milliseconds }, stretches, between, whole, text }: {
   stage: StageTime;
-  place: Stretch | null;
+  stretches: Stretch[];
+  between?: string;
   whole: number;
   text: string;
 }) {
-  if (!place) return null;
-  const colour = partClass(milliseconds === null ? 'unknown' : partKindOf(stage));
-  return (
-    <span
-      className={`stage-row__bar ${colour}${state === 'current' ? ' stage-part--current' : ''}`}
-      style={{ marginLeft: percent(place.start, whole), width: percent(place.length, whole) }}
-      title={text}
-    />
-  );
-}
-
-// tickEdge keeps the label of a tick at either end of the axis within the card.
-function tickEdge(at: number, whole: number): string {
-  if (at === 0) return ' stages-axis__tick--start';
-  return at > 0.9 * whole ? ' stages-axis__tick--end' : '';
+  const colour = partClass(milliseconds === null ? 'unknown' : between ? 'no breakdown' : partKindOf(stage));
+  return stretches.map(({ start, length }, i) => {
+    const isCurrent = state === 'current' && i === stretches.length - 1;
+    return (
+      <span
+        key={start}
+        className={`stage-row__bar${stretches.length > 1 ? ' stage-row__bar--one-of-many' : ''} ${colour}${isCurrent ? ' stage-part--current' : ''}`}
+        style={{ left: percent(start, whole), width: percent(length, whole) }}
+        title={between ? `${between} ${formatQueryTime(length)}` : text}
+      />
+    );
+  });
 }

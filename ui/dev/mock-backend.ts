@@ -189,6 +189,9 @@ function taskAttempt(task: MockTask, a: MockAttempt) {
     telemetry: {
       ...a.telemetry,
       end_recorded_at: timestamp(a.telemetry.end_recorded_at),
+      main_container_started_at: timestamp(a.telemetry.main_container_started_at),
+      code_started_at: timestamp(a.telemetry.code_started_at),
+      runtime_exited_at: timestamp(a.telemetry.runtime_exited_at),
       query_totals: totalsOf(a.queries),
     },
   };

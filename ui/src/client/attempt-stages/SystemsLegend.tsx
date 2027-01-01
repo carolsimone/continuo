@@ -1,5 +1,5 @@
 import {
-  hasUnknown, partClass, splitParts, unknownAmount, type PartKind, type RuntimeName, type TimeSplit, type TimeStyle,
+  hasUnknown, partClass, runtimeAndWarehouse, splitParts, unknownAmount, type PartKind, type RuntimeName, type TimeSplit, type TimeStyle,
 } from './stages';
 
 // SystemName is the name of a system, or of other time a bar shows, beside the swatch of
@@ -23,10 +23,12 @@ export function SystemName({ kind, name, time, share, title }: {
 
 // SystemsLegend says which colour is which part of split, and which is the unknown time when
 // split has some. amounts adds how much of split each took, written in that style.
-export default function SystemsLegend({ split, runtime, amounts }: {
+// betweenQueries adds the colour of the time between two queries of a list that may lack others.
+export default function SystemsLegend({ split, runtime, amounts, betweenQueries = false }: {
   split: TimeSplit;
   runtime: RuntimeName;
   amounts?: TimeStyle;
+  betweenQueries?: boolean;
 }) {
   const whyOnePart = `${runtime} and warehouse time together: `
     + (split.noBreakdown?.yet ? 'how it splits is not known yet' : 'nobody told how it splits');
@@ -42,6 +44,7 @@ export default function SystemsLegend({ split, runtime, amounts }: {
           title={kind === 'no breakdown' ? whyOnePart : undefined}
         />
       ))}
+      {betweenQueries && <SystemName kind="no breakdown" name={runtimeAndWarehouse(runtime)} />}
       {hasUnknown(split) && (
         <SystemName kind="unknown" name="unknown" {...(amounts && unknownAmount(split, amounts))} />
       )}

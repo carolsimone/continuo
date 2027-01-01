@@ -172,6 +172,13 @@ export interface AttemptTelemetry {
   // When run-controller recorded the attempt's end; null while the attempt goes on, and when
   // nobody recorded it: then whole_milliseconds stops at the last moment known.
   end_recorded_at: string | null;
+  // The moments of the runtime, as the attempt's pod told them: when its main container
+  // started, when the runtime handed over to the node's code, and when the runtime exited. null
+  // for one it did not tell, or not yet. A server of an earlier version, which answers a page
+  // while the ui is upgraded, leaves them out.
+  main_container_started_at?: string | null;
+  code_started_at?: string | null;
+  runtime_exited_at?: string | null;
   pod_name: string | null;
   machine_name: string | null;
   // What the attempt's main container used: the CPU time of all its cores together, and

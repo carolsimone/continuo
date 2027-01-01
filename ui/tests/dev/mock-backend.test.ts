@@ -392,6 +392,11 @@ describe('the mock of the ui API', () => {
       // Every query lies within the time the main container ran.
       const runtime = stage('runtime_start') + stage('warehouse_time') + stage('runtime_work');
       for (const q of answer.queries) expect(q.sent_after_milliseconds + q.milliseconds).toBeLessThanOrEqual(runtime);
+      // The pod told when the container started, when the runtime exited, and when the code started:
+      // after every query the runtime sent before it, and before every other one.
+      const [started, code, exited] = [telemetry.main_container_started_at, telemetry.code_started_at, telemetry.runtime_exited_at].map(Date.parse);
+      expect([started, exited - started]).toEqual([Date.parse(attempt.started_at), runtime]);
+      for (const q of answer.queries) expect(q.before_code_start).toBe(started + q.sent_after_milliseconds < code);
     }
   });
 

@@ -147,3 +147,15 @@ export const LIVE_NO_BREAKDOWN: LiveTelemetry = {
   runtime_start_milliseconds: null, warehouse_time_milliseconds: null, runtime_work_milliseconds: null,
   waiting: null, query_totals: [], queries: [],
 };
+
+// An attempt of a small seed, as it ran on a dev install: its main container started 19.056
+// seconds after the attempt did, its code 4.702 seconds after that, and its runtime exited 1.585
+// seconds later. SEED_QUERIES (query-list.ts) are its queries.
+export const SEED_ENDED = telemetryOf([
+  ended('continuo_lease_wait', 0), ended('continuo_wait', 14_794), ended('kubernetes_wait', 45), ended('kubernetes_start', 4_217),
+  ended('runtime_start', 4_601), ended('warehouse_time', 207), ended('runtime_work', 1_480), ended('continuo_end', 2_800),
+], 28_144, {
+  end_recorded_at: '2027-01-01T08:00:28.203Z',
+  main_container_started_at: '2027-01-01T08:00:19.115Z', code_started_at: '2027-01-01T08:00:23.817Z',
+  runtime_exited_at: '2027-01-01T08:00:25.402Z', query_count: 9,
+});

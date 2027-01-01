@@ -26,6 +26,8 @@ const START: Step[] = [
   { work: 900, kind: 'SELECT', wait: 420, rows: 46 },
   { work: 700, kind: 'BEGIN', wait: 2, rows: null },
 ];
+// How long after its main container the code of an attempt starts.
+export const CODE_STARTS_AFTER_MS = START.slice(0, BEFORE_CODE).reduce((sum, { work, wait }) => sum + work + wait, 0);
 const THEN: Record<LiveCase, Step> = {
   'query after query': { work: 1_400, kind: 'INSERT', wait: 3_100, rows: 5_000 },
   'one long query': { work: 15, kind: 'CREATE', wait: Infinity, rows: null },
