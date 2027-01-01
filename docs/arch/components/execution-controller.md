@@ -969,7 +969,7 @@ In a release check, the project's own dbt creates the table of a model or snapsh
    When they hold a message of the failed node, continuo-dbt prints it as a result block (`validationresult.Block`), which becomes the node's message.
    On DuckDB dbt also compares the sizes of numbers, and refuses every one that is not the enforced dbt contract's, a smaller one too.
    dbt's message names both types and not what to do, so continuo-dbt puts one line for each such column in front of it (`sizeAdvice`, `cmd/continuo-dbt/contract_sizes.go`): `Write decimal(38,2) in the contract.` for a number of 38 digits, `Make the contract decimal(14,2).` for another larger one, and a cast in the SQL to the contract's size for a smaller one.
-   It puts 10 lines there at most, and for more columns the last line only names the others, since a node's message is cut when it is long (`ERROR_MESSAGE_MAX_LENGTH`).
+   It puts 10 lines there at most, and for more columns the last line only names the others, up to 50 of them, since a node's message is cut when it is long (`ERROR_MESSAGE_MAX_LENGTH`).
    When dbt succeeded and its results do not hold the node, the project's command did not select it, and the run is refused.
    It is refused too when dbt succeeded and left no results continuo-dbt can read, as with `--no-write-json`: nothing then says that dbt ran the node, and a snapshot's table is there without dbt, as the copy of production's.
    It is refused too when the results say dbt ran other SQL than the select (`compiled_code`, which dbt writes from version 1.7 on): the project's command ran dbt on another project than the copy.

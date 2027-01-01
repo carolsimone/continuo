@@ -123,10 +123,13 @@ func TestSizeAdvice_OfManyColumnsNamesAllAndHasTheSentencesOfTheFirst(t *testing
 	require.Len(t, all, 10)
 	assert.Equal(t, sentence(10), all[9])
 
-	first := advice(12)
+	first := advice(11)
 	require.Len(t, first, 10)
 	assert.Equal(t, sentence(9), first[8])
-	assert.Equal(t, "by_country: 3 more columns like these: amount_10, amount_11, amount_12", first[9])
+	assert.Equal(t, "by_country: 2 more columns like these: amount_10, amount_11", first[9])
+
+	assert.True(t, strings.HasSuffix(advice(59)[9], ", amount_58, amount_59"), "50 names")
+	assert.Regexp(t, `^by_country: 51 more columns like these: amount_10, .*, amount_59, \.\.\.$`, advice(60)[9])
 }
 
 func TestSizeAdvice_SaysNothingOfAnotherFailure(t *testing.T) {

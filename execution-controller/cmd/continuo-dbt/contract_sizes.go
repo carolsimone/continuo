@@ -11,10 +11,15 @@ import (
 // size to a number whose size it does not know, such as a sum().
 const largestDigits = 38
 
-// maxLines is the most lines sizeAdvice gives. A node's message is cut when it
-// is long (ERROR_MESSAGE_MAX_LENGTH), so the sentences of a wide table may not
-// fill it.
-const maxLines = 10
+// maxLines is the most lines sizeAdvice gives, and maxOthers the most columns
+// the last of them names. A node's message is cut when it is long
+// (ERROR_MESSAGE_MAX_LENGTH), so a wide table may not fill it. read_columns of
+// continuo-python-runtime, which compares the sizes on the other engines, has
+// the same limits.
+const (
+	maxLines  = 10
+	maxOthers = 50
+)
 
 // decimal is the size of a number type: its digits, and how many of them come
 // after the point.
@@ -61,7 +66,11 @@ func sizeAdvice(table, message string) string {
 	}
 	if len(sentences) > maxLines {
 		others := columns[maxLines-1:]
-		sentences = append(sentences[:maxLines-1], fmt.Sprintf("%s: %d more columns like these: %s", table, len(others), strings.Join(others, ", ")))
+		names := strings.Join(others[:min(len(others), maxOthers)], ", ")
+		if len(others) > maxOthers {
+			names += ", ..."
+		}
+		sentences = append(sentences[:maxLines-1], fmt.Sprintf("%s: %d more columns like these: %s", table, len(others), names))
 	}
 	return strings.Join(sentences, "\n")
 }

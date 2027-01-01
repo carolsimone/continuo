@@ -230,7 +230,8 @@ func (x *GetReleaseWarningsResponse) GetWarnings() []*ReleaseWarning {
 }
 
 // ReleaseWarning is one warning of one node. message names the node's column,
-// what its SQL gives, what its dbt contract allows and what to do.
+// what its SQL gives, what its dbt contract allows and what to do; the last one
+// of a node with many such columns only names the others.
 type ReleaseWarning struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`

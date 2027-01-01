@@ -1035,8 +1035,8 @@ what the SQL gives with what the contract has:
   largest values one more digit, so those still fail: in a `decimal(12,2)`,
   9999999999.9999 would become 10000000000.00.
 
-**A rejection** has the reason `validation_failed`. The release page shows one
-line for each column, at the model that failed:
+**A rejection** has the reason `validation_failed`. The release page shows, at the
+model that failed, one line for each column:
 
 ```text
 payments.code: the SQL gives varchar(50), the contract allows varchar(10). Make the size in the contract 50, or remove the size. Do not cast: a cast cuts long values without an error.
@@ -1049,8 +1049,8 @@ to change:
 by_country.total: the SQL gives a number with no size, the contract allows decimal(12,2). Write decimal(38,2) in the contract.
 ```
 
-For a table with more than 10 such columns there are nine sentences, and one line
-that names the other columns.
+A rejected model, and a model with warnings, has 10 such lines at most. For more
+columns, the last line only names the others, up to 50 of them.
 
 You find the warnings of a release on its page, with
 `continuo release warnings <release-id>`, and in `warnings` of

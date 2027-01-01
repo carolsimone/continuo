@@ -3,9 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 // Each line of a release's strip of release check warnings starts with a node
-// id, `<project>.<schema>.<table>`, which has no space to break at. Without
-// these rules a long one makes the strip, and the whole page with it, wider
-// than the window. jsdom loads no stylesheet, so they are pinned here.
+// id, `<schema>.<table>`, which has no space to break at. Without these rules a
+// long one makes the strip, and the whole page with it, wider than the window.
+// jsdom loads no stylesheet, so they are pinned here.
 const css = readFileSync(fileURLToPath(new URL('../../src/client/styles.css', import.meta.url)), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '');
 

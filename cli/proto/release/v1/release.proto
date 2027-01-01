@@ -43,7 +43,8 @@ message GetReleaseWarningsResponse {
 }
 
 // ReleaseWarning is one warning of one node. message names the node's column,
-// what its SQL gives, what its dbt contract allows and what to do.
+// what its SQL gives, what its dbt contract allows and what to do; the last one
+// of a node with many such columns only names the others.
 message ReleaseWarning {
   string node_id = 1;
   string message = 2;

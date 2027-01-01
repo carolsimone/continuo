@@ -142,7 +142,7 @@ A node is one model, seed or python script. Node commands take it as `<project> 
 | Command | What it does | Changes state |
 |---|---|:--:|
 | `release notices <release-id>` | Lists the seeds whose load a candidate release changes: what each load does, the views it rebuilds (a dormant one included), what refreshes on its schedule (a dormant node, whose `schedule` is empty, only when run by hand), what the warehouse holds outside continuo, and whether the load is predicted to go ahead or stop. A notice predicts, the run's dependents check decides. | |
-| `release warnings <release-id>` | Lists what the check of a candidate release found that may fail a later run and did not stop the release: for each one the node and a sentence that names the column, the type its SQL gives, the type its enforced dbt contract allows and what to change. | |
+| `release warnings <release-id>` | Lists what the check of a candidate release found that may fail a later run and did not stop the release: for each one the node and a sentence that names the column, the type its SQL gives, the type its enforced dbt contract allows and what to change. The last sentence of a node with many such columns only names the others. | |
 
 ### Failures and dead letters
 

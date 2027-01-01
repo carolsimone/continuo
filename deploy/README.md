@@ -249,6 +249,7 @@ one entry for each release check warning (`[]` when the release has none), in no
 id order: `node_id` and `message`, one sentence that says what may fail a later run
 of that node and what to change, such as an
 [enforced dbt contract that can be too small for its SQL](../docs/contracts.md#the-sizes-of-an-enforced-dbt-contract).
+The last entry of a node with many such columns only names the others.
 A warning never stops a release, so a `promoted` release can have some, and a
 release that is still checked has those of the nodes checked so far. A CI token can read only releases of the
 projects its bindings grant; a release of any other project answers `404`

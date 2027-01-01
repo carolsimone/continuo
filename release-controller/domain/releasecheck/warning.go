@@ -8,7 +8,8 @@ import (
 // Warning is one release check warning: something about a node that may fail a later
 // run and does not stop the release, such as SQL that gives a text with no size for a
 // column whose dbt contract has one. Message names the node's column, what its SQL
-// gives, what its dbt contract allows and what to do.
+// gives, what its dbt contract allows and what to do; the last one of a node with many
+// such columns only names the others.
 type Warning struct {
 	NodeID  string
 	Message string

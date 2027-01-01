@@ -26,7 +26,8 @@ func NewWarningsCommand(factory ClientFactory, cfg *config.Config, stdout, stder
 		Long: `Show the release check warnings of one candidate release: what the check of the
 release found that may fail a later run of a node. A warning never stops a release, so
 a release goes live with its warnings. Each one names the column, the type the SQL gives
-it, the type the enforced dbt contract allows and what to change.
+it, the type the enforced dbt contract allows and what to change; the last one of a node
+with many such columns only names the others.
 
 Use when the user asks whether a release has warnings, what may fail after a release, or
 how to change a dbt contract whose column may be too small for its SQL. A rejected release
