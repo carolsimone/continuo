@@ -12,8 +12,9 @@
 #   python-spans/trino         e2e Python nodes, and the images of the same runtime for
 #   python-spans/duckdb        the other two engines
 #
-# A log of dbt is of one `dbt build` of dbt-logs/project, and a file of spans of
-# one run of the Python node in python-spans/node.
+# A log of dbt is of two `dbt build` of dbt-logs/project: the model templated, whose
+# template sends a query, and then the rest. A file of spans is of one run of the
+# Python node in python-spans/node.
 #
 # usage: record.sh FOLDER...
 set -eu
@@ -70,8 +71,11 @@ record_dbt() {
       -e DBT_LOG_PATH=/tmp/log -e DBT_LOG_FORMAT_FILE=json -e DBT_LOG_LEVEL_FILE=debug \
       -e DBT_SEND_ANONYMOUS_USAGE_STATS=false "$image" -c '
         mkdir /tmp/shop && cd /tmp/shop && tar xf -
-        # One table of the project fails, so dbt does too.
-        $DBT dbt build --profiles-dir . >&2 || true
+        # The rest starts with a seed, which has no template. So the model is built
+        # first: then dbt sends the query of its template before it executes a node.
+        $DBT dbt build --profiles-dir . --select templated >&2
+        # One table of the rest fails, so dbt does too.
+        $DBT dbt build --profiles-dir . --exclude templated >&2 || true
         $DBT python -c "
 from importlib.metadata import distributions
 names = {d.name.replace(\"_\", \"-\") + \"==\" + d.version for d in distributions()}

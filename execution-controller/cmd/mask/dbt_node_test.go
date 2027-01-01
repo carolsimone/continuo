@@ -105,7 +105,8 @@ func (n *dbtNode) lines() []byte {
 	return text
 }
 
-// dbtTime is how dbt writes the time of an event.
+// dbtTime is how dbt writes the time of an event, but for one whose last three digits
+// are zeros: it leaves them out.
 const dbtTime = "2006-01-02T15:04:05.000000Z"
 
 // rename makes room for a new log as dbt does when its log is full: the full

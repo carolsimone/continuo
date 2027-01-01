@@ -419,7 +419,7 @@ The stage from the moment an attempt's pod has a machine until its main containe
 _Avoid_: startup (a start-up check is the worker's own check), pod startup, boot
 
 **Runtime start**:
-The stage from the start of an attempt's main container until the node's code starts, outside its queries: dbt reads and compiles the project, or the Python runtime reads the data contract and loads the script. A query the runtime sends before the node's code starts, such as dbt listing the warehouse's schemas and tables, is warehouse time. It is named after the node's runtime: dbt start or Python start.
+The stage from the start of an attempt's main container until the node's code starts, outside its queries: dbt reads the project, or the Python runtime reads the data contract and loads the script. The node's code starts when dbt takes the node, just before it compiles it, or when the Python runtime runs the script. A query the runtime sends before the node's code starts, such as dbt listing the warehouse's schemas and tables, is warehouse time. It is named after the node's runtime: dbt start or Python start.
 _Avoid_: preparation, setup (`mask-setup` is an init step), compile (a Python node compiles nothing)
 
 **Warehouse time**:
@@ -427,7 +427,7 @@ The stage in which an attempt waits for the warehouse, before or after the node'
 _Avoid_: query time, execution time (execution is avoided for an attempt), SQL time
 
 **Runtime work**:
-The stage, after the runtime start, in which the node's runtime works inside the pod outside its queries: dbt between its statements, or a Python node's script computing and the Python runtime checking its result. It is named after the node's runtime: dbt work or Python work.
+The stage, after the runtime start, in which the node's runtime works inside the pod outside its queries: dbt compiling the node and working between its queries, or a Python node's script computing and the Python runtime checking its result. It is named after the node's runtime: dbt work or Python work.
 _Avoid_: local work, compute time (the warehouse computes too), run time (a run covers many nodes)
 
 **continuo end**:

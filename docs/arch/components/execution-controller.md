@@ -819,7 +819,7 @@ The process reads a file to its end and then goes on with the one dbt started af
 
 | dbt's event | What the process takes from it |
 |---|---|
-| the first `NodeExecuting` | The node's code started. |
+| the first `NodeStart` | dbt took the node, so the node's code started. |
 | `SQLQuery` | A thread of dbt sent a query. Its kind is the first keyword of its SQL, after the comments in front of it: one the span list names, otherwise `OTHER`, also when the first 64 KiB are all comments. |
 | `SQLQueryStatus` | The thread's query was answered. Its time is the event's `elapsed`, or the time between its two events when `elapsed` is a whole number, to which older versions of dbt round it. Its rows are the number at the end of the event's `status`, such as `INSERT 0 5`, `INSERT (5 rows)` or `OK 5`. |
 | `Rollback`, `ConnectionClosed`, `ConnectionLeftOpen`, `ConnectionUsed`, or another `SQLQuery` | The query the thread still waited for failed, since dbt has no event for a query that failed. |
@@ -827,6 +827,9 @@ The process reads a file to its end and then goes on with the one dbt started af
 
 A query that still waits counts as warehouse time so far, and when the command ends it failed at that moment.
 dbt names no table for a query, so no query of dbt has one.
+dbt writes `NodeStart` before it compiles the node, and a model's template, which it then turns into SQL, is the node's code.
+So a query the template sends, for example with `run_query`, comes after the code start, the time in which dbt compiles the node is runtime work, and a node that fails there has started.
+A dbt that ends before it takes a node, for example because it cannot read the project, has no code start.
 
 **Override of a seed's full refresh setting.**
 `model.DispatchProblem` records a dispatch with `overrides_full_refresh_setting` on a node type other than `dbt-seed`, on a seed without a `dependents_check` (whose relation is the one the macro matches, and which every full refresh of a seed carries), or with an operation other than `run`, failed `invalid` / `malformed_dispatch` at once, before any Job.

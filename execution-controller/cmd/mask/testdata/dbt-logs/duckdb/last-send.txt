@@ -1,42 +1,60 @@
 dbt
-code start at 1.23347s
-runtime start 1.2081s
-warehouse time 49.47ms
-runtime work 213.85ms
-ALTER: 2 queries, 3.41ms
-BEGIN: 8 queries, 4.09ms
-COMMIT: 6 queries, 7.53ms
-COPY: 1 queries, 2.96ms, 3 rows
-CREATE: 5 queries, 3.92ms, 6 rows
-DROP: 2 queries, 1.67ms
-SELECT: 6 queries, 27.82ms
-1 SELECT at 1.18768s for 20.52ms, before the code start
-2 SELECT at 1.21348s for 640µs, before the code start
-3 SELECT at 1.21511s for 360µs, before the code start
-4 BEGIN at 1.21697s for 350µs, before the code start
-5 CREATE at 1.21784s for 270µs, before the code start
-6 COMMIT at 1.21917s for 1.02ms, before the code start
-7 SELECT at 1.22396s for 1.52ms, before the code start
-8 BEGIN at 1.22741s for 550µs, before the code start
-9 COMMIT at 1.22867s for 140µs, before the code start
-10 SELECT at 1.23425s for 2.98ms
-11 BEGIN at 1.25626s for 270µs
-12 CREATE at 1.25724s for 360µs
-13 COPY at 1.26521s for 2.96ms, 3 rows
-14 COMMIT at 1.27886s for 970µs
-15 BEGIN at 1.38151s for 1.06ms
-16 BEGIN at 1.38218s for 620µs
-17 CREATE at 1.38378s for 1.17ms, 3 rows
-18 CREATE at 1.38405s for 730µs, 3 rows
-19 ALTER at 1.39057s for 3.03ms
-20 ALTER at 1.39082s for 380µs
-21 COMMIT at 1.39361s for 1.74ms
-22 COMMIT at 1.39512s for 3.54ms
-23 DROP at 1.39855s for 1.42ms
-24 DROP at 1.39988s for 240µs
-25 BEGIN at 1.42206s for 440µs
-26 SELECT at 1.42314s for 1.8ms
-27 BEGIN at 1.43343s for 410µs
-28 CREATE at 1.43428s for 1.39ms, failed
-29 BEGIN at 1.4409s for 400µs
-30 COMMIT at 1.44178s for 110µs
+code start at 1.53002s
+runtime start 1.46879s
+warehouse time 131.61ms
+runtime work 2.01365s
+ALTER: 3 queries, 5.73ms
+BEGIN: 12 queries, 13.28ms
+COMMIT: 10 queries, 11.72ms
+COPY: 1 queries, 3.82ms, 3 rows
+CREATE: 7 queries, 11.22ms, 7 rows
+DROP: 3 queries, 1.22ms
+SELECT: 12 queries, 86.21ms
+1 SELECT at 1.43125s for 49.52ms, before the code start
+2 SELECT at 1.49308s for 1.93ms, before the code start
+3 SELECT at 1.49747s for 800µs, before the code start
+4 BEGIN at 1.49956s for 540µs, before the code start
+5 CREATE at 1.50068s for 630µs, before the code start
+6 COMMIT at 1.50268s for 3.6ms, before the code start
+7 SELECT at 1.51377s for 3.62ms, before the code start
+8 BEGIN at 1.52151s for 450µs, before the code start
+9 COMMIT at 1.52245s for 140µs, before the code start
+10 SELECT at 1.53662s for 720µs
+11 SELECT at 1.53951s for 3.51ms
+12 BEGIN at 1.66086s for 780µs
+13 CREATE at 1.66244s for 790µs, 1 rows
+14 ALTER at 1.6673s for 480µs
+15 COMMIT at 1.67706s for 1.38ms
+16 DROP at 1.68292s for 520µs
+17 BEGIN at 1.68967s for 3.12ms
+18 COMMIT at 1.69355s for 190µs
+19 SELECT at 3.33445s for 17.55ms
+20 SELECT at 3.35784s for 610µs
+21 SELECT at 3.35958s for 570µs
+22 BEGIN at 3.36095s for 120µs
+23 CREATE at 3.36141s for 150µs
+24 COMMIT at 3.36228s for 160µs
+25 SELECT at 3.36741s for 3.25ms
+26 BEGIN at 3.37368s for 520µs
+27 COMMIT at 3.3749s for 160µs
+28 SELECT at 3.37969s for 3.46ms
+29 BEGIN at 3.40521s for 290µs
+30 CREATE at 3.40603s for 430µs
+31 COPY at 3.41327s for 3.82ms, 3 rows
+32 COMMIT at 3.42845s for 1.34ms
+33 BEGIN at 3.50399s for 4.76ms
+34 BEGIN at 3.5097s for 490µs
+35 CREATE at 3.50989s for 1.33ms, 3 rows
+36 CREATE at 3.51095s for 5.91ms, 3 rows
+37 ALTER at 3.51664s for 2.15ms
+38 ALTER at 3.51875s for 3.1ms
+39 COMMIT at 3.52143s for 1.78ms
+40 COMMIT at 3.52729s for 2.86ms
+41 DROP at 3.52755s for 350µs
+42 DROP at 3.53207s for 350µs
+43 BEGIN at 3.55258s for 480µs
+44 SELECT at 3.55358s for 650µs
+45 BEGIN at 3.56351s for 1.32ms
+46 CREATE at 3.56563s for 1.98ms, failed
+47 BEGIN at 3.57392s for 410µs
+48 COMMIT at 3.57485s for 100µs

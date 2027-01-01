@@ -15,11 +15,11 @@ const (
 	SpanKubernetesWait = "Kubernetes wait"
 	// SpanKubernetesStart — The machine downloads the pod's images and runs its init steps, continuo's own included. It starts when the attempt's pod has a machine and ends when the pod's main container starts. Missing: When the attempt ended before this stage.
 	SpanKubernetesStart = "Kubernetes start"
-	// SpanDbtStart — dbt reads the project and compiles the node. The queries it sends for that, such as the ones that list the warehouse's tables, are under this span. It starts when the pod's main container starts and ends when the node's code starts. Missing: On a Python node, and when the code start is missing.
+	// SpanDbtStart — dbt reads the project. The queries it sends before it takes the node, such as the ones that list the warehouse's tables, are under this span. It starts when the pod's main container starts and ends when the node's code starts. Missing: On a Python node, and when the code start is missing.
 	SpanDbtStart = "dbt start"
 	// SpanPythonStart — The Python runtime reads the data contract and loads the node's script. The queries it sends for that are under this span. It starts when the pod's main container starts and ends when the node's code starts. Missing: On a dbt node, and when the code start is missing.
 	SpanPythonStart = "Python start"
-	// SpanDbtWork — dbt builds or tests the node. Its queries are under this span, and the rest of the span is dbt's own work in the pod. It starts when the node's code starts and ends when the node's runtime exits. Missing: On a Python node, and when the code start is missing.
+	// SpanDbtWork — dbt compiles the node, and builds or tests it. The queries of both are under this span, such as the ones a model's template sends, and the rest of it is dbt's own work in the pod. It starts when the node's code starts and ends when the node's runtime exits. Missing: On a Python node, and when the code start is missing.
 	SpanDbtWork = "dbt work"
 	// SpanPythonWork — The node's script computes, and the Python runtime checks its result. The queries of both are under this span, and the rest of it is work in the pod. It starts when the node's code starts and ends when the node's runtime exits. Missing: On a dbt node, and when the code start is missing.
 	SpanPythonWork = "Python work"
@@ -222,7 +222,7 @@ var NodeRuntimeValues = []string{
 
 // The events.
 const (
-	// EventNodeCodeStart — The moment the node's code starts: dbt executes its first node, or the Python runtime runs the node's script. The event's time is that moment. Missing: Until that moment. A last send without it says that the code start is missing.
+	// EventNodeCodeStart — The moment the node's code starts: dbt takes its first node, just before it compiles it, or the Python runtime runs the node's script. The event's time is that moment. Missing: Until that moment. A last send without it says that the code start is missing.
 	EventNodeCodeStart = "continuo.node.code_start"
 	// EventQueryTotals — The queries of one kind that ended so far, added up, the ones with no query span included. Each kind has its own event, whose time is the time of the send. Missing: Until the attempt's first query ends, and when the queries are missing.
 	EventQueryTotals = "continuo.query.totals"
