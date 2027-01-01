@@ -22,14 +22,14 @@ function codeStartOn({ start, length }: Stretch, { codeStart }: RuntimeOnAxis): 
 // their places, and where the node's code started.
 export function QueryAxisHead({ axis, inRuntime }: { axis: Stretch; inRuntime: RuntimeOnAxis }) {
   const { start, length } = axis;
-  const labels = axisTicks(start + length, start).ticks.map(({ at, label }) => ({ after: at - start, label, name: '' }));
+  const labels = axisTicks(start + length, start).ticks.map(({ at, label }) => ({ after: at - start, label, ownClass: '' }));
   const codeStart = codeStartOn(axis, inRuntime);
-  if (codeStart !== null) labels.push({ after: codeStart, label: 'model starts', name: 'query-steps__model-name ' });
+  if (codeStart !== null) labels.push({ after: codeStart, label: 'model starts', ownClass: ' query-steps__model-name' });
   return (
     <th className="query-steps" aria-label="When">
       <div className="query-steps__axis" aria-hidden="true">
-        {labels.map(({ after, label, name }) => (
-          <span key={label} className={`${name}axis-tick${tickEdge(after, length)}`} style={{ left: percent(after, length) }}>{label}</span>
+        {labels.map(({ after, label, ownClass }) => (
+          <span key={label} className={`axis-tick${tickEdge(after, length)}${ownClass}`} style={{ left: percent(after, length) }}>{label}</span>
         ))}
       </div>
     </th>

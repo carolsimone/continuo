@@ -182,7 +182,7 @@ describe('QueryList', () => {
       ]));
       openList({ telemetry: telemetryOf([
         ended('kubernetes_start', 1_000), ended('runtime_start', 300), unknown('warehouse_time'), unknown('runtime_work'), unknown('continuo_end'),
-      ], 9_000, { end_recorded_at: null, query_count: 3 }) });
+      ], 9_000, { query_count: 3 }) });
       fireEvent.change(await screen.findByLabelText('Order'), { target: { value: 'sent' } });
       expect((await steps()).map(step => step.slice(1).map(([what]) => what))).toEqual([
         ['SELECT 100ms'], ['dbt and warehouse 600ms', 'SELECT 200ms'], ['dbt and warehouse 900ms', 'SELECT 500ms'],

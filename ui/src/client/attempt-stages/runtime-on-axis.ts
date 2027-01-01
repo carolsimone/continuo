@@ -74,9 +74,9 @@ export function runtimeOnAxis(telemetry: AttemptTelemetry, list: AttemptQueries 
 // messages of the pod, each with a clock offset of its own, so the time between the two can be
 // off. By one clock the pod measured how long the runtime took to start, which would have been
 // over at withoutQueries, and when its queries waited. So with before, the waits of all the
-// queries sent before the code, these tell when it started, and told only when in the last of
-// them, if that one still waited then: the code then starts with its answer, but for the part of
-// a millisecond the times are rounded by. Without before, the code started at told, but no sooner
+// queries sent before the code, these tell when it started. When the last of them still waited
+// then, they add up to its answer, but for the part of a millisecond the times are rounded by,
+// and told says when in that query the code started. Without before, the code started at told, but no sooner
 // than withoutQueries, and no later than after all of the warehouse time.
 function codeStartOf({ told, withoutQueries, before, warehouseTime }: {
   told: number | null;

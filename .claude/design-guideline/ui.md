@@ -1962,9 +1962,10 @@ Rules:
   wide (`.stage-row__bar--one-of-many`), and only the last one of the stage a running
   attempt is in pulses. The times show at once, and these three lines get their bars
   when the card has read the queries.
-  - Where a list may lack a query, the time outside the marks has the look of time with
-    no breakdown, and reads `dbt and warehouse` on hover and in the legend. Its
-    outline has no sides there, which would fill a short part with solid green.
+  - When the list holds fewer queries than were sent, or they waited less than the
+    warehouse time, the time outside the marks has the look of time with no breakdown,
+    and reads `dbt and warehouse` on hover and in the legend. Its outline has no sides
+    there, which would fill a short part with solid green.
   - Without a list, nobody knows when a query waited: the warehouse time then shows its
     time and no bar, and the two green bars have no holes. A stage whose place nobody
     knows has its time and no bar too, and one of unknown length stays hollow.
@@ -1999,7 +2000,8 @@ Rules:
   - Numbers stand at the right of their column, in tabular figures. A column no
     query fills, such as the table of a dbt query, is not there. `Sent at` is a moment
     on the axis of the card's stages (`23.465s`), and `Took` a length. Where nobody
-    knows the moment, `Sent at` has a `—` and the next column is not there.
+    knows the moment, `Sent at` has a `—` and the column that draws the queries is not
+    there.
   - One column draws the queries (`QuerySteps.tsx`, `.query-steps`), on an axis of its
     own from the first query sent to the last answer, under the round times of the
     card's axis. A row has the time before its query in which none waited, in the
