@@ -224,8 +224,9 @@ export function noBreakdownMark(yet: boolean): string {
   return yet ? 'no breakdown yet' : 'no breakdown';
 }
 
-// runtimeAndWarehouse names the time outside the queries of a list that may lack others: nobody
-// knows how much of it the runtime worked, and how much a query waited.
+// runtimeAndWarehouse names the time outside the queries of a list that may lack others, and all
+// of the runtime's time without a list: nobody knows how much of it the runtime worked, and how
+// much a query waited.
 export function runtimeAndWarehouse(runtime: RuntimeName): string {
   return `${runtime} and warehouse`;
 }

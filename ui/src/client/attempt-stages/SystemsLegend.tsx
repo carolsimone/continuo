@@ -23,7 +23,7 @@ export function SystemName({ kind, name, time, share, title }: {
 
 // SystemsLegend says which colour is which part of split, and which is the unknown time when
 // split has some. amounts adds how much of split each took, written in that style.
-// lacksQueries adds the colour of the time outside the queries of a list that may lack others.
+// lacksQueries adds the colour of the time in which queries nobody knows of may have waited.
 export default function SystemsLegend({ split, runtime, amounts, lacksQueries = false }: {
   split: TimeSplit;
   runtime: RuntimeName;

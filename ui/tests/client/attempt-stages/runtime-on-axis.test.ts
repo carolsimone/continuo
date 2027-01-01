@@ -129,12 +129,12 @@ describe('runtimeOnAxis', () => {
       ['lost', { ...LIST, state: 'lost', queries: [] }],
       ['deleted', { ...LIST, state: 'deleted', queries: [] }],
       ['not read', undefined],
-    ] as [string, AttemptQueries | undefined][])('has no place for the warehouse time, and the two green stages whole, when the list is %s', (_, list) => {
+    ] as [string, AttemptQueries | undefined][])('has no place for the warehouse time, which lies somewhere in the start and the work, when the list is %s', (_, list) => {
       const { stretches, outsideWaits } = runtimeOnAxis(WHOLE, list)!;
       expect(stretches.warehouse_time).toEqual([]);
       expect(ends(stretches.runtime_start)).toEqual([[1_000, 1_450]]);
       expect(ends(stretches.runtime_work)).toEqual([[1_450, 2_000]]);
-      expect(outsideWaits).toBe('runtime');
+      expect(outsideWaits).toBe('no breakdown');
     });
   });
 

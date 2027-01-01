@@ -48,7 +48,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
   const { step, ticks } = axisTicks(whole);
   const hasQueries = queryCount !== null && queryCount > 0;
   const queryOrder = open.queryLists.get(attempt.attempt);
-  const lacksQueries = inRuntime?.outsideWaits === 'no breakdown';
+  const lacksQueries = !isReading && inRuntime?.outsideWaits === 'no breakdown';
   const medians = ofNode && ofNode.runs > 0 ? ofNode : undefined;
   const stageMedian = (stage: string) =>
     medians && medianText(medians.stages.find(m => m.stage === stage)?.milliseconds, medians, formatMilliseconds);
