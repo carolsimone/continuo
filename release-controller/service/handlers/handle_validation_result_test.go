@@ -261,6 +261,32 @@ func TestHandleValidationResult_AllOK_Promotes(t *testing.T) {
 	assert.Equal(t, release.Image{Tag: "sha-a", Digest: testImageDigest}, pointer.Image())
 }
 
+// TestHandleValidationResult_AWarningNeverStopsARelease verifies a release whose every
+// node passed is promoted, also when each of them has a warning, and that the promoted
+// release still holds them.
+func TestHandleValidationResult_AWarningNeverStopsARelease(t *testing.T) {
+	deps, store := seedToValidating(t, "rA")
+	for _, id := range []string{"b", "a"} {
+		require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, handlers.NodeValidationResultInput{
+			ReleaseID: "rA", Stage: "validation", NodeID: id, Status: "ok", Warnings: []string{id + ".total: the SQL gives a number with no size"},
+		}))
+	}
+
+	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
+		ReleaseID: "rA", AggregateStatus: "ok",
+	}))
+
+	r, err := store.GetRelease("rA")
+	require.NoError(t, err)
+	assert.Equal(t, releasecheck.StatusPromoted, r.Status())
+	assert.Empty(t, r.FailingNodes())
+	assert.Equal(t, []releasecheck.Warning{
+		{NodeID: "a", Message: "a.total: the SQL gives a number with no size"},
+		{NodeID: "b", Message: "b.total: the SQL gives a number with no size"},
+	}, r.Warnings())
+	assert.Equal(t, "rA", store.GetLiveRelease().ReleaseID())
+}
+
 // seedToValidatingFix mirrors seedToValidating but seeds a
 // fix's release check, so promotion tests can assert a fix's release check stops
 // at StatusPassed instead of reaching the live release.

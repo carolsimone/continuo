@@ -11,6 +11,7 @@ import (
 // ReleaseClient is the narrow interface the release commands depend on.
 type ReleaseClient interface {
 	GetReleaseNotices(ctx context.Context, releaseID string) (*releasev1.GetReleaseNoticesResponse, error)
+	GetReleaseWarnings(ctx context.Context, releaseID string) (*releasev1.GetReleaseWarningsResponse, error)
 	Close() error
 }
 
@@ -32,6 +33,10 @@ type releaseGRPCClient struct {
 
 func (c *releaseGRPCClient) GetReleaseNotices(ctx context.Context, releaseID string) (*releasev1.GetReleaseNoticesResponse, error) {
 	return c.api.GetReleaseNotices(ctx, &releasev1.GetReleaseNoticesRequest{ReleaseId: releaseID})
+}
+
+func (c *releaseGRPCClient) GetReleaseWarnings(ctx context.Context, releaseID string) (*releasev1.GetReleaseWarningsResponse, error) {
+	return c.api.GetReleaseWarnings(ctx, &releasev1.GetReleaseWarningsRequest{ReleaseId: releaseID})
 }
 
 func (c *releaseGRPCClient) Close() error { return c.conn.Close() }

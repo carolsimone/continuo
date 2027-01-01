@@ -52,7 +52,7 @@ func TestDescribe_ListsEveryRunnableCommand(t *testing.T) {
 	for _, c := range p.Commands {
 		paths[c.Path] = true
 	}
-	for _, want := range []string{"schedule list", "schedule run", "schedule cancel", "schedule graph", "schedule status", "schedule runs", "schedule set-cron", "schedule remove-cron", "schedule pause", "schedule resume", "run show", "run graph", "run attempts", "run queries", "run cancel", "run rerun", "run rebase-preview", "run rebase", "dlq list", "dlq show", "dlq redrive", "release notices", "node data-contract", "node data-contract-history", "node data-contract-diff", "describe", "precedents", "erase tenant", "erase attempts", "erase precedents"} {
+	for _, want := range []string{"schedule list", "schedule run", "schedule cancel", "schedule graph", "schedule status", "schedule runs", "schedule set-cron", "schedule remove-cron", "schedule pause", "schedule resume", "run show", "run graph", "run attempts", "run queries", "run cancel", "run rerun", "run rebase-preview", "run rebase", "dlq list", "dlq show", "dlq redrive", "release notices", "release warnings", "node data-contract", "node data-contract-history", "node data-contract-diff", "describe", "precedents", "erase tenant", "erase attempts", "erase precedents"} {
 		assert.True(t, paths[want], "describe missing command %q", want)
 	}
 }

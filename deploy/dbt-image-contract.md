@@ -343,7 +343,14 @@ What this asks of your project:
   checked, and its release is rejected.
 
 When dbt cannot create the table, the release is rejected with dbt's own message,
-for example the one of an enforced contract that does not match the SQL.
+for example the one of an enforced dbt contract that does not match the SQL. On
+DuckDB, where dbt also compares the sizes of numbers, a line in front of that message
+says what to change.
+
+When dbt created the table of a model with an enforced dbt contract, continuo compares
+the declared sizes with the ones the model's SQL gives. A column that is too small for
+its SQL rejects the release or gives a warning: see
+[The sizes of an enforced dbt contract](../docs/contracts.md#the-sizes-of-an-enforced-dbt-contract).
 
 The check builds one node at a time. continuo cuts the `--select` you give `dbt` down
 to that node. It cannot do so inside a script or a program of your own. When that selects

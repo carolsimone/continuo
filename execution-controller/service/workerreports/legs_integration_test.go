@@ -5,6 +5,7 @@ package workerreports_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -306,6 +307,54 @@ func TestExit_AFailedStepOfAnEmptyRunFailsItsNodeWithWhatTheStepSaid(t *testing.
 			assert.Equal(t, tc.message, results[0]["detail"])
 			assert.Equal(t, location, results[0]["dbt_log_uri"])
 			assert.Equal(t, model.RunResultsKey(d), results[0]["run_results_uri"])
+		})
+	}
+}
+
+// readColumnsBlock is the result block of the last step of an empty run, which
+// compares the SQL of analytics.fct_orders with its dbt contract: it warns of one
+// column, and names message and reason when another is too small.
+func readColumnsBlock(message, reason string) string {
+	status, failures := "success", 0
+	if message != "" {
+		status, failures = "error", 1
+	}
+	return fmt.Sprintf(`{"schema_version":1,"status":%q,"message":%q,"failures":%d,"unique_id":"sales.analytics.fct_orders","reason":%q,`+
+		`"op":"read_columns","columns":[{"name":"total","data_type":"numeric(7,2)","nullable":true}],"warnings":[%q]}`,
+		status, message, failures, reason, totalHasNoSize)
+}
+
+const totalHasNoSize = "fct_orders.total: the SQL gives a number with no size, the contract allows decimal(7,2). Write decimal(38,2) in the contract."
+
+// What the last step of an empty run warns about its node's dbt contract is
+// kept with the attempt and goes out on the node's own result, which stays ok.
+// A dbt contract that is too small fails the node with the step's sentence as
+// its detail, and the warnings about its other columns go out too.
+func TestExit_AnEmptyRunsWarningsGoOutOnItsNodesResult(t *testing.T) {
+	tooSmall := "fct_orders.code: the SQL gives varchar(50), the contract allows varchar(10). Make the size in the contract 50, or remove the size."
+	for name, tc := range map[string]struct {
+		exit          int32
+		block, status string
+		detail        any
+	}{
+		"the node passes": {0, readColumnsBlock("", ""), "ok", nil},
+		"the node fails":  {1, readColumnsBlock(tooSmall, "contract_too_small"), "failed", tooSmall},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			d := f.handedLeg(t, model.ModeValidation, time.Now().Add(15*time.Minute))
+			rec := ended(tc.exit, "the step's log")
+			rec.ResultBlock = tc.block
+
+			require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+
+			assert.Equal(t, []string{totalHasNoSize}, f.load(t, d.ID()).Facts().Warnings)
+			results := f.legResultsOf(t, model.ModeValidation, d.ReleaseID())
+			require.Len(t, results, 2, "the node's result, then the leg's")
+			assert.Equal(t, tc.status, results[0]["status"])
+			assert.Equal(t, tc.detail, results[0]["detail"])
+			assert.Equal(t, []any{totalHasNoSize}, results[0]["warnings"])
+			assert.Equal(t, tc.status, results[1]["aggregate_status"], "a warning never changes how the leg ends")
 		})
 	}
 }

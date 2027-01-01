@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import ReleaseCheckDetailPage from './ReleaseCheckDetailPage';
 
@@ -51,6 +51,17 @@ describe('ReleaseCheckDetailPage', () => {
     renderAt('verify-rel-1-core-r1-t2');
     await screen.findAllByText('Validation');
     expect(document.querySelector('.info-strip--error')?.textContent).toContain('Validation');
+  });
+});
+
+describe('ReleaseCheckDetailPage — release check warnings', () => {
+  it('lists the warnings of the fix it checked', async () => {
+    const warnings = [{ node_id: 'sales.by_country', message: 'by_country.total: the SQL gives a number with no size' }];
+    global.fetch = vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ ...check, warnings }) })) as unknown as typeof fetch;
+    renderAt('verify-rel-1-core-r1-t2');
+    expect(await screen.findByText(/1 release check warning/)).toBeInTheDocument();
+    const strip = document.querySelector<HTMLElement>('.info-strip--warning')!;
+    expect(within(strip).getByRole('listitem')).toHaveTextContent('sales.by_countryby_country.total: the SQL gives a number with no size');
   });
 });
 

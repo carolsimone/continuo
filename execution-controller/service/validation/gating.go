@@ -46,22 +46,21 @@ func SettleNodeTerminal(
 	if err != nil {
 		return fmt.Errorf("get settled node for projection: %w", err)
 	}
-	var settledMS int64
+	result := nodeResult{ReleaseID: check.ReleaseID, NodeID: completedNodeID, Status: settled.Outcome(),
+		DBTLogURI: settled.DBTLogURI(), RunResultsURI: settled.DBTRunResultsURI(), AttemptID: bucketLogAttemptID(settled),
+		Warnings: settled.Facts().Warnings}
 	if took, ok := settled.RunDuration(); ok {
-		settledMS = took.Milliseconds()
+		result.DurationMS = took.Milliseconds()
 	}
 	// A failed node's detail is what its Job said of the failure: its log's
 	// message, else what the worker said, such as a node file the stage-in
 	// step found no object for, and, for a node stopped at its deadline, that
 	// it was, then its log's message. The log's message is cut to its length
 	// when recorded; the other message is short.
-	var detail string
 	if settled.Outcome() == "failed" {
-		detail = reports.FailureMessage(settled.Facts(), 0)
+		result.Detail = reports.FailureMessage(settled.Facts(), 0)
 	}
-	if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
-		perNodeResultPayload(check.ReleaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), bucketLogAttemptID(settled),
-			settledMS, detail)); err != nil {
+	if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(), result); err != nil {
 		return err
 	}
 	// Nodes this failure skipped never run through SettleNodeTerminal on their own,
@@ -73,16 +72,18 @@ func SettleNodeTerminal(
 	// has status != "ok", so it counts as failing).
 	for _, skippedID := range skipped {
 		if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
-			perNodeResultPayload(check.ReleaseID, skippedID, "skipped", "", "", "", 0, "")); err != nil {
+			nodeResult{ReleaseID: check.ReleaseID, NodeID: skippedID, Status: "skipped"}); err != nil {
 			return err
 		}
 	}
 	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, cfg, check, now)
 }
 
-// emitPerNodeResult writes one "kind":"node" row to the shared
-// validation.result:v1 stream from an already-built payload, stored under
-// tenantID, the tenant of the leg (outbox.WrapTenant). It gets its own
+// emitPerNodeResult writes one settled node's row to the shared
+// validation.result:v1 stream, stored under tenantID, the tenant of the leg
+// (outbox.WrapTenant). "kind":"node" distinguishes it from the terminal
+// "kind":"complete" row the same stream also carries, and its stage is
+// release-controller's name of the leg in its read model. The row gets its own
 // distinct AggregateID (uuid.New()) rather than sharing the terminal
 // "kind":"complete" row's deterministic id. The outbox publishes the rows of
 // one (aggregate_type, aggregate_id) lane in creation order, and a row that
@@ -101,8 +102,12 @@ func SettleNodeTerminal(
 // race a rejection could omit that node from the reject audit trail — the
 // promote/reject decision itself is still correct since it derives from
 // aggregate_status, not from the per-node stream. Acceptable.
-func emitPerNodeResult(ctx context.Context, outboxRepo outbox.Repository, tenantID string, payload map[string]any) error {
-	body, err := json.Marshal(payload)
+func emitPerNodeResult(ctx context.Context, outboxRepo outbox.Repository, tenantID string, result nodeResult) error {
+	body, err := json.Marshal(struct {
+		Kind  string `json:"kind"`
+		Stage string `json:"stage"`
+		nodeResult
+	}{"node", string(model.ModeValidation), result})
 	if err != nil {
 		return fmt.Errorf("marshal per-node projection: %w", err)
 	}

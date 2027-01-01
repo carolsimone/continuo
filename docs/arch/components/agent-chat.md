@@ -273,6 +273,7 @@ The `run` tools follow the same rule.
 `schedule_status` returns the `run show` shape for a schedule's latest run, each task with its own `operation` and `plan_reason`, so the model can say which views a seed reload rebuilt and why.
 
 `release_notices` (`release-id` required) is a read and runs at once: it returns the seed reload notices of a candidate release from release-controller's `release.v1.ReleaseQuery`, which lets the model say, before promotion, what a release will do to a seed's table and the views that read it.
+`release_warnings` (`release-id` required) is a read too: it returns the release check warnings of a candidate release from the same service, which lets the model say what may fail a later run and what to change.
 `node_full-refresh-preview` is a read and runs at once: it returns the plan `node_full-refresh` with the same arguments would create, so the model shows it to the operator before it asks to approve the full refresh, and it takes the same `acknowledge` chat flag.
 `node_full-refresh` is mutating and has a chat flag: its optional `acknowledge` list names the objects outside continuo that a seed's full refresh may drop, as `<schema>.<name>`, which the model reads from `node history`: on the seed task whose load stopped with `failure_reason` `unowned_dependents`, `blocking_objects` lists them.
 Its argv is `node full-refresh <project> <schema> <table> [<source-run-id>] --acknowledge <object> ...`, and the confirm prompt shows that argv, so the operator approves each object the refresh may drop.
@@ -315,7 +316,7 @@ They send no request id: the CLI sends none for a schedule edit, whatever `CONTI
 | `CONTINUO_RUN_CONTROLLER_ADDR` | `run-controller:50051` | gRPC address of the `run-controller` component (forwarded to CLI subprocess) |
 | `CONTINUO_CATALOG_ADDR` | `catalog:50052` | gRPC address of the `catalog` component (forwarded to CLI subprocess) |
 | `CONTINUO_DEAD_LETTER_ADDR` | `dead-letter-controller:50055` | gRPC address of the `dead-letter-controller` component (forwarded to CLI subprocess for `continuo dlq`) |
-| `CONTINUO_RELEASE_CONTROLLER_ADDR` | empty (not forwarded; the CLI then dials its own default, `localhost:20056`) | gRPC address of `release-controller`'s `ReleaseQuery` (forwarded to CLI subprocess for `continuo release notices`); the chart renders it from `global.releaseControllerGrpcAddr`, and docker-compose sets it |
+| `CONTINUO_RELEASE_CONTROLLER_ADDR` | empty (not forwarded; the CLI then dials its own default, `localhost:20056`) | gRPC address of `release-controller`'s `ReleaseQuery` (forwarded to CLI subprocess for `continuo release notices` and `continuo release warnings`); the chart renders it from `global.releaseControllerGrpcAddr`, and docker-compose sets it |
 | `RETENTION_DAYS` | `30` | Threads idle longer than this are deleted by the retention job |
 | `RETENTION_ARCHIVE_S3` | `false` | When `true`, each thread is archived to S3 (`S3_BUCKET`) before deletion |
 | `CHAT_RATE_LIMIT_PER_MINUTE` | `20` | Per-user message quota per rolling one-minute window |

@@ -59,13 +59,13 @@ describe('NodeResultsTable', () => {
     expect(screen.getAllByText('—').length).toBe(1); // duration only
   });
 
-  it('prefers the log viewer over the diagnostic when a row carries both', () => {
+  it('shows what a failed node said and its log when a row carries both', () => {
     render(<NodeResultsTable perNode={[node({
       dbt_log_uri: 's3://b/x.log',
-      detail: 'Expecting ). Line 3, Col: 12.',
+      detail: 'orders.code: the SQL gives varchar(50), the contract allows varchar(10). Make the size in the contract 50, or remove the size.',
     })]} />);
+    expect(screen.getByText(/the SQL gives varchar\(50\), the contract allows varchar\(10\)/)).toBeInTheDocument();
     expect(screen.getByText('view')).toBeInTheDocument();
-    expect(screen.queryByText(/Expecting/)).toBeNull();
   });
 
   it('labels a dbt-test row and words its failure as "does not bind", leaving a model row as ok', () => {

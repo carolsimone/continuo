@@ -302,7 +302,7 @@ for engine in postgres trino duckdb; do
     "[[ '$(validation_image_of "$engine")' == ghcr.io/carolsimone/continuo-python-runtime-${engine}:v* ]]"
 done
 
-runtime=ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.28.0
+runtime=ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.29.0
 reset_stubs
 echo "stale line" >"$RECORD"
 push_job_images "$RECORD" service-1:t1 service-2:t2 >/dev/null 2>&1; rc=$?

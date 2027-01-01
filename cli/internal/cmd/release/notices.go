@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"strings"
 
+	"github.com/carolsimone/continuo/cli/internal/client"
 	"github.com/carolsimone/continuo/cli/internal/config"
 	"github.com/carolsimone/continuo/cli/internal/output"
 	releasev1 "github.com/carolsimone/continuo/cli/proto/release/v1"
@@ -156,25 +156,13 @@ Errors:
 			"output_schema": `{"release_id":"string","status":"string","notices":"array"}`,
 			"exit_codes":    `[0,2,3,5,6]`,
 		},
-		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-				return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError("notices requires exactly one non-empty argument: <release-id>"))
-			}
-			return nil
-		},
+		Args: oneReleaseID(stdout, stderr),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, cancel := context.WithTimeout(cmd.Context(), cfg.Timeout)
-			defer cancel()
-
-			c, err := factory(ctx, cfg.ReleaseControllerEndpoint)
+			resp, err := read(cmd, factory, cfg, stdout, stderr, func(ctx context.Context, c client.ReleaseClient) (*releasev1.GetReleaseNoticesResponse, error) {
+				return c.GetReleaseNotices(ctx, args[0])
+			})
 			if err != nil {
-				return emit(stdout, stderr, cfg.Human, output.FromGRPC(err))
-			}
-			defer func() { _ = c.Close() }()
-
-			resp, err := c.GetReleaseNotices(ctx, args[0])
-			if err != nil {
-				return emit(stdout, stderr, cfg.Human, output.FromGRPC(err))
+				return err
 			}
 
 			if cfg.Human {

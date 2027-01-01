@@ -394,40 +394,28 @@ func aggregatePayload(mode model.Mode, releaseID string, perNode []map[string]an
 	}
 }
 
-// perNodeResultPayload builds one settled node's row on the shared
-// validation.result:v1 stream. "kind":"node" distinguishes it from the
-// terminal "kind":"complete" aggregate row the same stream also carries. URIs
-// are omitted when empty (omitempty parity with the aggregate event), and so is
-// duration_ms when it is 0: a node that never ran, or a skipped one, has no run
-// time to report, and a node whose measured run is under a millisecond has a
-// value that rounds down to 0. detail, what a failed node's Job said of the
-// failure (its result block's message, such as a seed check's refusal), is
-// omitted when empty. attempt_id names the node's attempt when it wrote its
-// log to the customer's bucket (bucketLogAttemptID), and is omitted otherwise.
-func perNodeResultPayload(releaseID, nodeID, status, dbtLogURI, runResultsURI, attemptID string, durationMS int64, detail string) map[string]any {
-	p := map[string]any{
-		"kind":       "node",
-		"release_id": releaseID,
-		"stage":      string(model.ModeValidation), // == "validation", release-controller's read-model stage label
-		"node_id":    nodeID,
-		"status":     status,
-	}
-	if dbtLogURI != "" {
-		p["dbt_log_uri"] = dbtLogURI
-	}
-	if runResultsURI != "" {
-		p["run_results_uri"] = runResultsURI
-	}
-	if attemptID != "" {
-		p["attempt_id"] = attemptID
-	}
-	if durationMS > 0 {
-		p["duration_ms"] = durationMS
-	}
-	if detail != "" {
-		p["detail"] = detail
-	}
-	return p
+// nodeResult is what one settled node's row on the shared validation.result:v1
+// stream tells of the node; emitPerNodeResult adds the row's kind and stage. A
+// node that never ran, or a skipped one, has only the first three fields.
+type nodeResult struct {
+	ReleaseID     string `json:"release_id"`
+	NodeID        string `json:"node_id"`
+	Status        string `json:"status"`
+	DBTLogURI     string `json:"dbt_log_uri,omitempty"`
+	RunResultsURI string `json:"run_results_uri,omitempty"`
+	// AttemptID names the node's attempt when it wrote its log to the
+	// customer's bucket (bucketLogAttemptID).
+	AttemptID string `json:"attempt_id,omitempty"`
+	// DurationMS is left out when it is 0: a node that never ran has no run
+	// time, and one whose run took under a millisecond has a value that rounds
+	// down to 0.
+	DurationMS int64 `json:"duration_ms,omitempty"`
+	// Detail is what a failed node's Job said of the failure (its result
+	// block's message, such as a seed check's refusal).
+	Detail string `json:"detail,omitempty"`
+	// Warnings are what the node's Job warned about, one sentence each, of a
+	// node that passed or failed (model.AttemptFacts.Warnings).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // tableAnswers renders a table check Job's answer for its leg's result:

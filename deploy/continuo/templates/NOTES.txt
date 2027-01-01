@@ -38,7 +38,7 @@ UPGRADE NOTES
   reloaded; a Python project is released as "python", built on
   continuo-python-runtime 0.13.0 or later. The steps are in deploy/README.md,
   "Re-baseline after a fingerprint change".
-  The default validation image is now v0.28.0.
+  The default validation image is now v0.29.0.
   An overridden dbt-commands file whose run commands parse with other --vars,
   --target, --profile, --profiles-dir or --project-dir values than its compile
   command stops execution-controller from starting, and so does one whose
@@ -81,7 +81,7 @@ UPGRADE NOTES
   buildx imagetools create, crane copy), to keep the digest. With
   global.imageRegistry "" (side-loaded images) images stay named by tag.
 
-  A validation.imageTag below v0.27.0 fails the render: a runner below v0.15.0
+  A validation.imageTag below v0.29.0 fails the render: a runner below v0.15.0
   knows neither the dependents check's op dependents_check nor build_from_prod,
   one below v0.17.0 exits 2 in a report-mode dependents check it cannot run,
   which fails the seed's load, and one below v0.18.0 cannot read the compiled
@@ -93,7 +93,9 @@ UPGRADE NOTES
   fails, and one below v0.20.0 knows no check_seed op, which checks a changed
   seed, so every release check of a changed seed fails, and one below v0.27.0
   knows none of the ops that run around a project's own dbt, so every release
-  check of a changed model or snapshot fails. Re-pin it to v0.27.0 or later,
+  check of a changed model or snapshot fails, and one below v0.29.0 does not
+  compare an enforced dbt contract with the model's SQL, so a release goes
+  live with one that is too small. Re-pin it to v0.29.0 or later,
   or drop the override to track the chart's default (an upgrade with --reuse-values keeps
   the earlier chart's default: use --reset-then-reuse-values). A components
   entry that sets VALIDATION_IMAGE to anything but __VALIDATION_IMAGE__ fails

@@ -15,6 +15,7 @@ import { NodeResultsTable } from './node-results';
 import ProjectTiles from './ProjectTiles';
 import ReleaseCheckTimeline from './ReleaseCheckTimeline';
 import SeedReloadNotices from './SeedReloadNotices';
+import ReleaseWarnings from './ReleaseWarnings';
 import ReleaseRunsPanel from './ReleaseRunsPanel';
 import CheckApprovalCard from './CheckApprovalCard';
 
@@ -621,6 +622,7 @@ export default function ReleaseDetailPage() {
         </div>
       )}
 
+      <ReleaseWarnings warnings={rel.warnings} />
       <SeedReloadNotices notices={rel.notices} seedBuildRan={seedBuildRan} />
 
       {rel.status === 'rejected' && deadEnd && rel.round < MAX_ROUNDS && (

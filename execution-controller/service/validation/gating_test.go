@@ -314,6 +314,34 @@ func TestSettleNodeTerminal_PerNodeRowNamesTheAttemptWhoseLogTheBucketHolds(t *t
 	assert.NotContains(t, p, "dbt_log_uri", "continuo keeps no copy of a succeeded node's log")
 }
 
+// A settled node's per-node row carries what its Job warned about, of a node
+// that passed and of one that failed; a node with no warning has no list.
+func TestSettleNodeTerminal_PerNodeRowCarriesTheNodesWarnings(t *testing.T) {
+	warnings := []string{"node.a.total: the SQL gives a number with no size, the contract allows decimal(7,2). Write decimal(38,2) in the contract."}
+	for _, outcome := range []string{"ok", "failed"} {
+		t.Run(outcome, func(t *testing.T) {
+			a := validationNode(t, "rel-1", "node.a", model.StatusRunning)
+			a.Observe(model.AttemptFacts{Warnings: warnings})
+			require.NoError(t, a.RecordOutcome(outcome, "", "", "", time.Now()))
+			b := validationNode(t, "rel-1", "node.b", model.StatusRunning)
+			markOk(t, b)
+			repo, outboxRepo := newChainDepRepo(&callLog{}, a, b, validationNode(t, "rel-1", "node.z", model.StatusPending)), &captureOutbox{}
+			agg := &orderedAggRepo{won: true, log: &callLog{}}
+
+			row := func(node, outcome string) map[string]any {
+				require.NoError(t, validation.SettleNodeTerminal(context.Background(), repo, outboxRepo, agg,
+					validation.DedupNamespace, legCheck("rel-1"), node, outcome, time.Now()))
+				var p map[string]any
+				require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.last), &p))
+				require.Equal(t, node, p["node_id"])
+				return p
+			}
+			assert.Equal(t, []any{warnings[0]}, row("node.a", outcome)["warnings"])
+			assert.NotContains(t, row("node.b", "ok"), "warnings")
+		})
+	}
+}
+
 // A settled node's per-node row carries the time its Job ran, from creation to
 // the recorded outcome, in whole milliseconds.
 func TestSettleNodeTerminal_PerNodeRowCarriesTheRunDuration(t *testing.T) {

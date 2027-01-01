@@ -13,6 +13,7 @@ import (
 	"github.com/carolsimone/continuo/cli/internal/config"
 	"github.com/carolsimone/continuo/cli/internal/output"
 	releasev1 "github.com/carolsimone/continuo/cli/proto/release/v1"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -20,8 +21,9 @@ import (
 )
 
 type fakeReleaseClient struct {
-	resp *releasev1.GetReleaseNoticesResponse
-	err  error
+	resp     *releasev1.GetReleaseNoticesResponse
+	warnings *releasev1.GetReleaseWarningsResponse
+	err      error
 
 	gotReleaseID string
 }
@@ -29,6 +31,11 @@ type fakeReleaseClient struct {
 func (f *fakeReleaseClient) GetReleaseNotices(_ context.Context, releaseID string) (*releasev1.GetReleaseNoticesResponse, error) {
 	f.gotReleaseID = releaseID
 	return f.resp, f.err
+}
+
+func (f *fakeReleaseClient) GetReleaseWarnings(_ context.Context, releaseID string) (*releasev1.GetReleaseWarningsResponse, error) {
+	f.gotReleaseID = releaseID
+	return f.warnings, f.err
 }
 
 func (f *fakeReleaseClient) Close() error { return nil }
@@ -55,9 +62,19 @@ func designNotice() *releasev1.ReleaseNotice {
 
 func runNotices(t *testing.T, fake client.ReleaseClient, args ...string) ([]byte, int) {
 	t.Helper()
+	out, _, exit := run(t, NewNoticesCommand, &config.Config{}, fake, args...)
+	return out, exit
+}
+
+// command builds one of the package's commands, such as NewNoticesCommand.
+type command func(ClientFactory, *config.Config, io.Writer, io.Writer) *cobra.Command
+
+// run executes a command over the fake and returns its stdout, its stderr and its exit code.
+func run(t *testing.T, build command, cfg *config.Config, fake client.ReleaseClient, args ...string) ([]byte, string, int) {
+	t.Helper()
 	var out, errb bytes.Buffer
-	cmd := NewNoticesCommand(func(context.Context, string) (client.ReleaseClient, error) { return fake, nil },
-		&config.Config{Timeout: 2 * time.Second}, &out, &errb)
+	cfg.Timeout = 2 * time.Second
+	cmd := build(func(context.Context, string) (client.ReleaseClient, error) { return fake, nil }, cfg, &out, &errb)
 	cmd.SetArgs(args)
 	cmd.SetOut(&out)
 	cmd.SetErr(&errb)
@@ -69,7 +86,7 @@ func runNotices(t *testing.T, fake client.ReleaseClient, args ...string) ([]byte
 	} else if err != nil {
 		exit = 1
 	}
-	return out.Bytes(), exit
+	return out.Bytes(), errb.String(), exit
 }
 
 func TestNotices_PrintsTheReleasesNotices(t *testing.T) {
@@ -112,7 +129,7 @@ func TestNotices_ANoticeWithNoNestedFindingsEncodesEmptyLists(t *testing.T) {
 	}
 }
 
-func TestNotices_MapsTheServersRefusals(t *testing.T) {
+func TestReleaseCommands_MapTheServersRefusals(t *testing.T) {
 	cases := []struct {
 		name     string
 		err      error
@@ -127,12 +144,14 @@ func TestNotices_MapsTheServersRefusals(t *testing.T) {
 		{"blank argument", nil, []string{" "}, 2, "usage"},
 		{"two arguments", nil, []string{"a", "b"}, 2, "usage"},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			out, code := runNotices(t, &fakeReleaseClient{err: tc.err}, tc.args...)
-			assert.Equal(t, tc.wantExit, code)
-			assert.Contains(t, string(out), `"`+tc.wantCode+`"`)
-		})
+	for command, build := range map[string]command{"notices": NewNoticesCommand, "warnings": NewWarningsCommand} {
+		for _, tc := range cases {
+			t.Run(command+"/"+tc.name, func(t *testing.T) {
+				out, _, code := run(t, build, &config.Config{}, &fakeReleaseClient{err: tc.err}, tc.args...)
+				assert.Equal(t, tc.wantExit, code)
+				assert.Contains(t, string(out), `"`+tc.wantCode+`"`)
+			})
+		}
 	}
 }
 

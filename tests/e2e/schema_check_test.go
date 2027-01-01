@@ -137,35 +137,30 @@ func schemaCheckCases() []schemaCheckCase {
 			},
 		},
 		{
-			name:     "contract-too-small",
-			waitsFor: 1437,
-			outcome:  isRejected("sc_customers", "amount", "(14,2)", "(12,2)"),
+			name:    "contract-too-small",
+			outcome: isRejected("sc_customers", "amount", "(14,2)", "(12,2)"),
 		},
 		{
 			// Only Postgres keeps the size of a text in a table.
-			name:     "text-without-size",
-			waitsFor: 1437,
-			only:     "postgres",
-			outcome:  goesLiveWithWarning("sc_customers", "code", "(10)"),
+			name:    "text-without-size",
+			only:    "postgres",
+			outcome: goesLiveWithWarning("sc_customers", "code", "(10)"),
 		},
 		{
 			name:      "sum-in-a-small-number",
-			waitsFor:  1437,
 			outcome:   goesLiveWithWarning("sc_by_country", "total", "(7,2)", "decimal(38,2)"),
 			outcomeOn: map[string]schemaCheckOutcome{"duckdb": isRejected("sc_by_country", "total", "(7,2)", "decimal(38,2)")},
 		},
 		{
-			name:     "sum-in-the-largest-number",
-			waitsFor: 1437,
-			outcome:  goesLive(),
+			name:    "sum-in-the-largest-number",
+			outcome: goesLive(),
 			afterRun: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
 				s.requireRows(t, ctx, `SELECT total FROM e2e_schema.sc_by_country WHERE country = 'DE'`, []string{"120000.00"})
 			},
 		},
 		{
-			name:     "node-below-too-small",
-			waitsFor: 1437,
-			outcome:  isRejected("sc_price_list", "unit_price", "(12,2)"),
+			name:    "node-below-too-small",
+			outcome: isRejected("sc_price_list", "unit_price", "(12,2)"),
 		},
 		{
 			name:     "filter",
@@ -552,11 +547,11 @@ func rejectionOf(detail map[string]any) string {
 }
 
 // warningsOf is the list warnings of what the public API answers about a
-// release, as JSON. It is "" when the list is empty, and when the answer has no
-// such list, as an API that knows no warnings gives.
+// release, as JSON, and "" when the list is empty.
 func warningsOf(t *testing.T, release map[string]any) string {
 	t.Helper()
-	warnings, _ := release["warnings"].([]any)
+	warnings, ok := release["warnings"].([]any)
+	require.True(t, ok, "the answer has the list warnings: %v", release)
 	if len(warnings) == 0 {
 		return ""
 	}

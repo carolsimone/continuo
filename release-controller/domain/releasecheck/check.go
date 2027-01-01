@@ -111,6 +111,10 @@ type NodeValidationResult struct {
 	// block, such as a seed check's refusal). Empty otherwise: the leg reports
 	// through a log.
 	Detail string
+	// Warnings lists the node's release check warnings, one sentence each. A
+	// node that passed can have them, and they never change the check's
+	// outcome.
+	Warnings []string
 }
 
 // Candidate holds the facts only a candidate release has: where its source

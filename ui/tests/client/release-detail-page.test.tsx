@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import ReleaseDetailPage from '../../src/client/ReleaseDetailPage';
 
@@ -569,6 +569,40 @@ function renderPage(path: string) {
 function strips(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll('.info-strip--warning')).map(s => s.textContent ?? '');
 }
+
+const TOTAL_HAS_NO_SIZE = 'by_country.total: the SQL gives a number with no size, the contract allows decimal(7,2). Write decimal(38,2) in the contract.';
+
+describe('ReleaseDetailPage — release check warnings', () => {
+  beforeEach(() => { runsResponse = []; });
+
+  it('lists the warnings of a promoted release in one strip, each under its node', async () => {
+    mockRelease({ ...promotedRelease, warnings: [
+      { node_id: 'sales.by_country', message: TOTAL_HAS_NO_SIZE },
+      { node_id: 'sales.invoices', message: 'invoices.code: the SQL gives text with no size, the contract allows varchar(10).' },
+    ] });
+    const { container } = renderPage('/releases/rel-a1b2c3d-201');
+    await screen.findByText(/2 release check warnings/);
+    expect(strips(container)).toHaveLength(1);
+    const strip = container.querySelector<HTMLElement>('.info-strip--warning')!;
+    expect(within(strip).getAllByRole('listitem').map(li => li.textContent)).toEqual([
+      `sales.by_country${TOTAL_HAS_NO_SIZE}`,
+      'sales.invoicesinvoices.code: the SQL gives text with no size, the contract allows varchar(10).',
+    ]);
+  });
+
+  it('says that one warning does not stop the release', async () => {
+    mockRelease({ ...promotedRelease, warnings: [{ node_id: 'sales.by_country', message: TOTAL_HAS_NO_SIZE }] });
+    renderPage('/releases/rel-a1b2c3d-201');
+    expect(await screen.findByText('1 release check warning. It does not stop the release.')).toBeInTheDocument();
+  });
+
+  it.each([['no list', undefined], ['an empty list', []]])('draws no strip for a release with %s', async (_label, warnings) => {
+    mockRelease({ ...promotedRelease, warnings });
+    const { container } = renderPage('/releases/rel-a1b2c3d-201');
+    await screen.findByText('rel-a1b2c3d-201');
+    expect(strips(container)).toEqual([]);
+  });
+});
 
 describe('ReleaseDetailPage — seed reload notices', () => {
   beforeEach(() => { runsResponse = []; });

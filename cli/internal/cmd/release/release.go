@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/carolsimone/continuo/cli/internal/client"
 	"github.com/carolsimone/continuo/cli/internal/config"
@@ -35,11 +36,42 @@ func NewCommand(cfg *config.Config, stdout, stderr io.Writer) *cobra.Command {
 		},
 	}
 	cmd.AddCommand(NewNoticesCommand(defaultFactory, cfg, stdout, stderr))
+	cmd.AddCommand(NewWarningsCommand(defaultFactory, cfg, stdout, stderr))
 	return cmd
 }
 
 func defaultFactory(ctx context.Context, endpoint string) (client.ReleaseClient, error) {
 	return client.NewReleaseClient(ctx, endpoint)
+}
+
+// oneReleaseID accepts exactly one argument, a release id that is not blank.
+func oneReleaseID(stdout, stderr io.Writer) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+			return emit(stdout, stderr, humanOutput(cmd), output.NewUsageError(cmd.Name()+" requires exactly one non-empty argument: <release-id>"))
+		}
+		return nil
+	}
+}
+
+// read makes one call to release-controller within the command's timeout and returns its
+// answer. A failure is written as the CLIError envelope and returned.
+func read[T any](cmd *cobra.Command, factory ClientFactory, cfg *config.Config, stdout, stderr io.Writer, call func(context.Context, client.ReleaseClient) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(cmd.Context(), cfg.Timeout)
+	defer cancel()
+
+	var none T
+	c, err := factory(ctx, cfg.ReleaseControllerEndpoint)
+	if err != nil {
+		return none, emit(stdout, stderr, cfg.Human, output.FromGRPC(err))
+	}
+	defer func() { _ = c.Close() }()
+
+	resp, err := call(ctx, c)
+	if err != nil {
+		return none, emit(stdout, stderr, cfg.Human, output.FromGRPC(err))
+	}
+	return resp, nil
 }
 
 // emit writes the CLIError envelope (stdout JSON, or stderr in human mode) and

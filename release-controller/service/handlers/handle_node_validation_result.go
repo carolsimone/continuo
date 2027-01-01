@@ -27,6 +27,10 @@ type NodeValidationResultInput struct {
 	// result block, such as a seed check's refusal naming the column, the CSV
 	// line and the value. Absent for a node that passed or was skipped.
 	Detail string `json:"detail,omitempty"`
+	// Warnings lists what the node's Job found that may fail a later run and
+	// does not stop the release (releasecheck.Warning), for a node that passed
+	// and for one that failed. Absent for a node with none.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // HandleNodeValidationResult upserts one node's outcome into the release's
@@ -77,6 +81,7 @@ func HandleNodeValidationResult(ctx context.Context, d *Deps, in NodeValidationR
 		DurationMS:    in.DurationMS,
 		NodeType:      nodeType,
 		Detail:        in.Detail,
+		Warnings:      in.Warnings,
 	})
 	if err := u.ReleaseCheckRepo().Save(ctx, r); err != nil {
 		return fmt.Errorf("save release: %w", err)

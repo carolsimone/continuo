@@ -50,6 +50,7 @@ export interface PublicRelease {
   reject_detail: string;
   ui_url: string | null;
   notices: PublicNotice[];
+  warnings: PublicWarning[];
   continuo_contracts: string;
 }
 
@@ -67,6 +68,14 @@ interface PublicNotice {
   columns: { added: string[]; removed: string[]; retyped: string[] };
   rebuilds: { node_id: string; operation: string }[];
   stops_on: string[];
+}
+
+// A release check warning of a release as GET /api/v1/releases/:id answers it:
+// a node and one sentence about what may fail a later run of it. A warning
+// never stops a release, so a promoted release can have some.
+interface PublicWarning {
+  node_id: string;
+  message: string;
 }
 
 // The live release as GET /api/v1/live-release answers it.
@@ -170,6 +179,7 @@ export function projectRelease(rel: Record<string, unknown>, publicUrl?: string)
     reject_detail: str(rel.reject_detail),
     ui_url: publicUrl ? `${publicUrl}/releases/${encodeURIComponent(id)}` : null,
     notices: asArray(rel.notices).filter(isObject).map(projectNotice),
+    warnings: asArray(rel.warnings).filter(isObject).map((w) => ({ node_id: str(w.node_id), message: str(w.message) })),
     continuo_contracts: str(rel.continuo_contracts),
   };
 }

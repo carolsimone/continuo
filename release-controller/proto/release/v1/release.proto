@@ -12,6 +12,14 @@ service ReleaseQuery {
   // Errors: INVALID_ARGUMENT for an empty release_id, NOT_FOUND when no
   // candidate release has that id (a fix's release check id is not one).
   rpc GetReleaseNotices(GetReleaseNoticesRequest) returns (GetReleaseNoticesResponse);
+
+  // GetReleaseWarnings returns the release check warnings of a candidate
+  // release, in node-id order, with the release's status. A warning says what
+  // may fail a later run of a node and never stops a release: a release goes
+  // live with warnings, and a rejected one can have some too.
+  // Errors: INVALID_ARGUMENT for an empty release_id, NOT_FOUND when no
+  // candidate release has that id (a fix's release check id is not one).
+  rpc GetReleaseWarnings(GetReleaseWarningsRequest) returns (GetReleaseWarningsResponse);
 }
 
 message GetReleaseNoticesRequest {
@@ -22,6 +30,23 @@ message GetReleaseNoticesResponse {
   string release_id = 1;
   string status = 2;
   repeated ReleaseNotice notices = 3;
+}
+
+message GetReleaseWarningsRequest {
+  string release_id = 1;
+}
+
+message GetReleaseWarningsResponse {
+  string release_id = 1;
+  string status = 2;
+  repeated ReleaseWarning warnings = 3;
+}
+
+// ReleaseWarning is one warning of one node. message names the node's column,
+// what its SQL gives, what its dbt contract allows and what to do.
+message ReleaseWarning {
+  string node_id = 1;
+  string message = 2;
 }
 
 // ReleaseNotice is one seed whose load a release changes.

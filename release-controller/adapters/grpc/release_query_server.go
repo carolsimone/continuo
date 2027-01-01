@@ -80,10 +80,41 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return nil
 }
 
-// GetReleaseNotices returns the notices of a candidate release. A fix's release
-// check id is unknown here, as it is to GET /releases/{id}.
+// GetReleaseNotices returns the notices of a candidate release.
 func (s *Server) GetReleaseNotices(ctx context.Context, req *releasev1.GetReleaseNoticesRequest) (*releasev1.GetReleaseNoticesResponse, error) {
-	id := req.GetReleaseId()
+	rel, err := s.candidate(ctx, req.GetReleaseId())
+	if err != nil {
+		return nil, err
+	}
+	return &releasev1.GetReleaseNoticesResponse{
+		ReleaseId: rel.ID(),
+		Status:    string(rel.Status()),
+		Notices:   noticesToProto(serialization.NoticesFromDomain(rel.Notices())),
+	}, nil
+}
+
+// GetReleaseWarnings returns the release check warnings of a candidate release.
+func (s *Server) GetReleaseWarnings(ctx context.Context, req *releasev1.GetReleaseWarningsRequest) (*releasev1.GetReleaseWarningsResponse, error) {
+	rel, err := s.candidate(ctx, req.GetReleaseId())
+	if err != nil {
+		return nil, err
+	}
+	warnings := make([]*releasev1.ReleaseWarning, 0, len(rel.Warnings()))
+	for _, w := range rel.Warnings() {
+		warnings = append(warnings, &releasev1.ReleaseWarning{NodeId: w.NodeID, Message: w.Message})
+	}
+	return &releasev1.GetReleaseWarningsResponse{
+		ReleaseId: rel.ID(),
+		Status:    string(rel.Status()),
+		Warnings:  warnings,
+	}, nil
+}
+
+// candidate reads the candidate release a call names, or returns the gRPC status its
+// caller answers with: INVALID_ARGUMENT for an empty id, INTERNAL for a failed read and
+// NOT_FOUND for an unknown id. A fix's release check id is unknown here, as it is to
+// GET /releases/{id}.
+func (s *Server) candidate(ctx context.Context, id string) (*releasecheck.Check, error) {
 	if id == "" {
 		return nil, status.Error(codes.InvalidArgument, "release_id is required")
 	}
@@ -94,11 +125,7 @@ func (s *Server) GetReleaseNotices(ctx context.Context, req *releasev1.GetReleas
 	if rel == nil || rel.Kind() != releasecheck.KindCandidate {
 		return nil, status.Errorf(codes.NotFound, "release %q not found", id)
 	}
-	return &releasev1.GetReleaseNoticesResponse{
-		ReleaseId: rel.ID(),
-		Status:    string(rel.Status()),
-		Notices:   noticesToProto(serialization.NoticesFromDomain(rel.Notices())),
-	}, nil
+	return rel, nil
 }
 
 // noticesToProto maps the notices' wire DTOs, which already carry the wire

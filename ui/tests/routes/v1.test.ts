@@ -399,7 +399,7 @@ describe('GET /api/v1/releases/:id', () => {
     expect(res.body).toEqual({
       release_id: 'r.1', project: 'core', status: 'rejected', terminal: true, bootstrap: false, rebaseline: false,
       repo: 'carolsimone/continuo-demo', commit_sha: 'abc', reject_reason: 'validation_failed', reject_detail: 'x',
-      ui_url: 'https://continuo.example.com/releases/r.1', notices: [], continuo_contracts: '',
+      ui_url: 'https://continuo.example.com/releases/r.1', notices: [], warnings: [], continuo_contracts: '',
     });
   });
 
@@ -416,7 +416,7 @@ describe('GET /api/v1/releases/:id', () => {
       release_id: 'rel-4e5f6a7-213', project: 'service-py', status: 'rejected', terminal: true, bootstrap: false, rebaseline: false,
       repo: 'carolsimone/continuo-demo', commit_sha: '4e5f6a7', reject_reason: 'invalid_contract',
       reject_detail: '1 node failed to parse: analytics.py_daily_kpis',
-      ui_url: 'https://continuo.example.com/releases/rel-4e5f6a7-213', notices: [], continuo_contracts: '0.2.0',
+      ui_url: 'https://continuo.example.com/releases/rel-4e5f6a7-213', notices: [], warnings: [], continuo_contracts: '0.2.0',
     });
   });
 
@@ -505,6 +505,26 @@ describe('GET /api/v1/releases/:id', () => {
     }]);
   });
 
+  it('lists the release check warnings, each as its node and one sentence', async () => {
+    const warnings = [
+      { node_id: 'sales.by_country', message: 'by_country.total: the SQL gives a number with no size, the contract allows decimal(7,2). Write decimal(38,2) in the contract.', extra_key: 'x' },
+      { node_id: 'sales.invoices', message: 'invoices.code: the SQL gives text with no size, the contract allows varchar(10).' },
+    ];
+    const client = fakeClient({ getRelease: vi.fn(async () => ({ ...rel, status: 'promoted', warnings })) });
+    const res = await request(appAs(ci(), client)).get('/api/v1/releases/r.1');
+    expect(res.body.status).toBe('promoted');
+    expect(res.body.warnings).toEqual(warnings.map(({ node_id, message }) => ({ node_id, message })));
+  });
+
+  it.each([
+    ['absent', undefined, []],
+    ['a string', 'oops', []],
+    ['null', null, []],
+    ['a list with a wrong entry', [1, null, { node_id: 7, message: [] }], [{ node_id: '', message: '' }]],
+  ])('warnings that are %s never change the shape', (_label, warnings, want) => {
+    expect(projectRelease({ ...rel, warnings }).warnings).toEqual(want);
+  });
+
   it('a release of a project the CI identity is not bound to reads as not found, without naming the project', async () => {
     const other = fakeClient({ getRelease: vi.fn(async () => ({ ...rel, changed_project: 'marketing' })) });
     const res = await request(appAs(ci(), other)).get('/api/v1/releases/x');
@@ -543,7 +563,7 @@ describe('GET /api/v1/releases/:id', () => {
     const odd = { release_id: 7, status: null, changed_project: ['core'], bootstrap: 'true', repo: 1, commit_sha: {}, reject_reason: false, reject_detail: { msg: 'x' } };
     expect(projectRelease(odd)).toEqual({
       release_id: '', project: '', status: '', terminal: false, bootstrap: false, rebaseline: false,
-      repo: '', commit_sha: '', reject_reason: '', reject_detail: '', ui_url: null, notices: [], continuo_contracts: '',
+      repo: '', commit_sha: '', reject_reason: '', reject_detail: '', ui_url: null, notices: [], warnings: [], continuo_contracts: '',
     });
   });
 
