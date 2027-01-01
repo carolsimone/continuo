@@ -70,6 +70,18 @@ func ResultBlockFailure(block string) (message string, reason pkgmodel.FailureRe
 	return strings.TrimSpace(r.Message), ReasonFromResultBlock(r.Reason)
 }
 
+// ResultBlockWarnings returns what the result block a container printed warns
+// about its node, one sentence each, whatever the status of the block, block
+// being the text between the markers. A block that does not parse, or that
+// warns of nothing, gives nil.
+func ResultBlockWarnings(block string) []string {
+	r, err := validationresult.Parse([]byte(block))
+	if err != nil || len(r.Warnings) == 0 {
+		return nil
+	}
+	return r.Warnings
+}
+
 // nothingToDo is what dbt prints when its selector matched no node.
 const nothingToDo = "Nothing to do"
 

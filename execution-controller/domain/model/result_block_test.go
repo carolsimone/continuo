@@ -31,3 +31,16 @@ func TestReasonFromResultBlock_MapsARefusedEmptyRun(t *testing.T) {
 	assert.Equal(t, pkgmodel.FailureReasonEmptyRunRefused, reason)
 	assert.Equal(t, "the project defines a macro named run_hooks", message)
 }
+
+// The warnings of a node's Job are read from its result block, of a Job that
+// failed too, and a block that warns of nothing gives none.
+func TestResultBlockWarnings(t *testing.T) {
+	warnings := []string{"fct_orders.total: the SQL gives a number with no size, the contract allows decimal(7,2). Write decimal(38,2) in the contract."}
+	for _, status := range []string{"success", "error"} {
+		assert.Equal(t, warnings, model.ResultBlockWarnings(validationresult.Block(validationresult.Result{Status: status, Warnings: warnings})))
+	}
+	assert.Nil(t, model.ResultBlockWarnings(validationresult.Block(validationresult.Result{Status: "success"})))
+	assert.Nil(t, model.ResultBlockWarnings(`{"schema_version":1,"status":"success","warnings":[]}`))
+	assert.Nil(t, model.ResultBlockWarnings("no block"))
+	assert.Nil(t, model.ResultBlockWarnings(""))
+}

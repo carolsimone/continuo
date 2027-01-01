@@ -31,7 +31,8 @@ func emptyRunOf(t *testing.T, spec deploy.ValidationJobSpec) recipe.Recipe {
 // runtime turns the node's compiled SQL into a select that returns no row, with
 // no login; the project's own dbt runs the project's own run command in the
 // team's image, under continuo-dbt, with the candidate schema as its target;
-// and the runtime reads the new table's columns. A snapshot's Job also copies
+// and the runtime reads the new table's columns, and for a model compares them
+// with the columns of the SQL dbt ran. A snapshot's Job also copies
 // production's table, empty, before dbt runs, so the snapshot adds to it.
 func TestAnEmptyRunBuildsTheNodeWithTheProjectsOwnDbt(t *testing.T) {
 	r := emptyRunOf(t, goldenEmptyRun(t))
@@ -62,8 +63,11 @@ func TestAnEmptyRunBuildsTheNodeWithTheProjectsOwnDbt(t *testing.T) {
 	read := r.Main()
 	assert.Equal(t, append([]string{maskPath, "--"}, recipe.ValidationCommand()...), read.Command)
 	assert.Equal(t, testValidationImage(), read.Image)
-	assert.Equal(t, "read_columns", envOf(read, "VALIDATION_OP"))
-	assert.Equal(t, "fct_orders", envOf(read, "TABLE_NAME"))
+	assert.Equal(t, map[string]string{
+		"VALIDATION_OP": "read_columns", "NODE_ID": "sales.analytics.fct_orders", "TABLE_NAME": "fct_orders",
+		"DBT_TARGET_SCHEMA": "_candidate_e2e_rel_669e6eb5", "EMPTY_SQL_PATH": "/empty-run/node.sql",
+	}, envMap(read.Env))
+	assert.Equal(t, []string{"empty-run /empty-run ro", "continuo-bin /continuo-bin ro"}, mountsOf(read), "the SQL dbt ran, whose columns the dbt contract must hold")
 	assert.Equal(t, []recipe.Role{warehouseRole}, read.Roles)
 
 	snapshot := emptyRunOf(t, goldenSnapshotRun(t))
@@ -78,6 +82,11 @@ func TestAnEmptyRunBuildsTheNodeWithTheProjectsOwnDbt(t *testing.T) {
 	}, envMap(copied.Env))
 	run := containerNamed(t, snapshot, "dbt-empty-run")
 	assert.Equal(t, []string{"dbt", "snapshot", "--select", "orders_hist"}, run.Command[slices.Index(run.Command[2:], "--")+3:])
+	assert.Equal(t, map[string]string{
+		"VALIDATION_OP": "read_columns", "NODE_ID": "sales.history.orders_hist", "TABLE_NAME": "orders_hist",
+		"DBT_TARGET_SCHEMA": "_candidate_e2e_rel_669e6eb5",
+	}, envMap(snapshot.Main().Env), "a snapshot's table is a copy of production's, and has no dbt contract")
+	assert.Equal(t, []string{"continuo-bin /continuo-bin ro"}, mountsOf(snapshot.Main()))
 }
 
 // testValidationImage is the validation image of the test's install.

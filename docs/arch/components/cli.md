@@ -35,6 +35,7 @@ It provides:
   A seed's full refresh also rebuilds the continuo views that read it, in the same run, and the repeatable `--acknowledge <schema>.<name>` names an object outside continuo that the refresh may drop
 - `node full-refresh-preview <project> <schema> <table> [source-run-id]` — what `node full-refresh` with the same arguments (and `--acknowledge`) would run: the tasks with their operations and plan reasons, the continuo views a seed's full refresh rebuilds, the nodes below that refresh only on their own schedule, and a refusal; creates no run
 - `release notices <release-id>` — the seed reload notices of a candidate release: for each seed whose load the release changes, what the load does, the views it rebuilds, what refreshes on its schedule, what the warehouse holds outside continuo, and whether the load is predicted to go ahead or stop
+- `release warnings <release-id>` — the release check warnings of a candidate release: what may fail a later run of a node and did not stop the release, each as a node id and one sentence
 - `erase tenant <tenant-id>`, `erase attempts <task-id>/<attempt>...` and `erase precedents <release-id>/<node-id>...`, each with `--reason` and an optional `--dry-run` — failed-log erasure, an admin's command: it removes, for good, the failed-log copies continuo keeps and the failure messages and failure lines taken from them, for the whole tenant or for the named attempts or failure precedents (flow 24 of `docs/arch/03-sequence-flows.md`).
 - `node versions <project> <schema> <table>` — the node's recorded code-version history, newest first; `--include-code` (default off) opts into fetching `raw_code`/`compiled_code`
 - `node diff <project> <schema> <table> <from> <to>` — a server-rendered diff between two recorded versions of the node
@@ -76,7 +77,7 @@ None.
 | `--endpoint` | `CONTINUO_RUN_CONTROLLER_ADDR` | gRPC address of the `run-controller` component |
 | `--catalog-endpoint` | `CONTINUO_CATALOG_ADDR` | gRPC address of the `catalog` component. The catalog client dials with `grpc.MaxCallRecvMsgSize(32 MiB)`, sized to match the server's largest legitimate response (`GetNodeVersions` with `include_code=true` at the default page size), well above the gRPC library's 4 MiB default. |
 | `--dead-letter-endpoint` | `CONTINUO_DEAD_LETTER_ADDR` | gRPC address of `dead-letter-controller` |
-| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | gRPC address of `release-controller` (default `localhost:20056`), read by `release notices` |
+| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | gRPC address of `release-controller` (default `localhost:20056`), read by `release notices` and `release warnings`. The release client takes answers up to 32 MiB too, since the warnings of a large release are over gRPC's default of 4 MiB |
 | `--execution-endpoint` | `CONTINUO_EXECUTION_CONTROLLER_ADDR` | gRPC address of `execution-controller`'s internal port (default `localhost:20058`), called by `erase` |
 | `--agent-remediation-endpoint` | `CONTINUO_AGENT_REMEDIATION_ADDR` | gRPC address of `agent-remediation` (default `localhost:20054`), called by `erase` |
 | `--timeout` | `CONTINUO_TIMEOUT` | gRPC deadline applied to each call |
@@ -116,6 +117,7 @@ None.
 | `node full-refresh <project> <schema> <table> [source-run-id] [--acknowledge <schema>.<name>]...` | `run-controller` | `StartSingleNodeRun` (`operation=full_refresh`, same metadata-source mapping, `acknowledged_dependents` from each `--acknowledge`) |
 | `node full-refresh-preview <project> <schema> <table> [source-run-id] [--acknowledge <schema>.<name>]...` | `run-controller` | `PreviewSingleNodeRun` (read-only; the request `node full-refresh` sends, without a request id) |
 | `release notices <release-id>` | `release-controller` | `GetReleaseNotices` (read-only; prints `{release_id, status, notices}`, each notice with `kind`, `node_id`, `project`, `engine_family`, `change`, `columns`, `load`, `rebuilds`, `refresh_on_schedule`, `warehouse`, `prediction`, `stop_reason`, `unvalidated`, every list `[]` when empty, and a `schedule` of `""` in `rebuilds` or `refresh_on_schedule` naming a dormant node; exits 2 for a missing, blank or extra id, 3 when no candidate release has the id, 5 when release-controller is unreachable, 6 otherwise; `--human` prints one line per notice on stderr) |
+| `release warnings <release-id>` | `release-controller` | `GetReleaseWarnings` (read-only; prints `{release_id, status, warnings}`, each warning with `node_id` and `message`, `[]` when there is none; the exit codes of `release notices`; `--human` prints one line per warning on stderr) |
 | `node versions <project> <schema> <table>` | `catalog` | `GetNodeVersions` |
 | `node diff <project> <schema> <table> <from> <to>` | `catalog` | `GetNodeVersionDiff` |
 | `node upstream-changes <project> <schema> <table>` | `catalog` | `GetUpstreamChanges` |
@@ -366,6 +368,6 @@ The CLI runs no server and consumes no Redis streams.
 |---|---|
 | `run-controller` | `ListSchedules`, `GetScheduleGraph`, `GetRun`, `ListRuns`, `GetRunGraph`, `ListRunAttempts`, `ListAttemptQueries`, `ListTasks`, `CancelRun`, `StartRerun`, `PreviewRebase`, `StartRebase`, `StartRun` (`operation` in `{"", "test", "build"}`), `CancelActiveRun`, `UpsertSchedule`, `DeleteSchedule`, `PreviewSchedule`, `ListNodes`, `ListNodeTasks`, `StartSingleNodeRun` (`operation` in `{"", "test", "build", "full_refresh"}`); `EraseTenant`, `EraseAttempts` (`run.v1.FailedLogErasure`) |
 | `catalog` | `GetNodeVersions`, `GetNodeVersionDiff`, `GetUpstreamChanges`, `GetCodeUnitVersions`, `GetPrecedents`, `GetNodeDataContract`, `ListNodeDataContractVersions`, `GetNodeDataContractDiff`; `EraseTenant`, `ErasePrecedents` (`catalog.v1.FailedLogErasure`) |
-| `release-controller` | `GetReleaseNotices` (`release.v1.ReleaseQuery`); `EraseTenant`, `ErasePrecedents` (`release.v1.FailedLogErasure`) |
+| `release-controller` | `GetReleaseNotices`, `GetReleaseWarnings` (`release.v1.ReleaseQuery`); `EraseTenant`, `ErasePrecedents` (`release.v1.FailedLogErasure`) |
 | `execution-controller` | `EraseTenant`, `EraseAttempts`, `ErasePrecedents` (`execution.v1.FailedLogErasure`, the internal port) |
 | `agent-remediation` | `EraseTenant`, `ErasePrecedents` (`remediation.v1.FailedLogErasure`) |

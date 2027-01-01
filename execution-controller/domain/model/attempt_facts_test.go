@@ -99,3 +99,11 @@ func TestAttemptFacts_MergeKeepsTheFirstFindings(t *testing.T) {
 	assert.False(t, changed)
 	assert.Same(t, first, merged.DependentsCheck, "the first findings stand")
 }
+
+func TestAttemptFacts_MergeKeepsTheFirstWarnings(t *testing.T) {
+	merged, changed := model.AttemptFacts{}.Merge(model.AttemptFacts{Warnings: []string{"first"}})
+	assert.True(t, changed)
+	merged, changed = merged.Merge(model.AttemptFacts{Warnings: []string{"second"}})
+	assert.False(t, changed)
+	assert.Equal(t, []string{"first"}, merged.Warnings)
+}

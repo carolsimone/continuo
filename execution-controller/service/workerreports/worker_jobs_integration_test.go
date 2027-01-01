@@ -215,6 +215,10 @@ func TestExit_ACreateThatFailsEveryTryFailsItsLegWithTheJobsMessage(t *testing.T
 	assert.Equal(t, "failed", leg["aggregate_status"])
 	assert.Equal(t, true, leg["candidate_schema_not_created"])
 	assert.Equal(t, denied, leg["error_detail"])
+	assert.Equal(t, []any{
+		map[string]any{"node_id": "model.shop.daily", "status": "skipped"},
+		map[string]any{"node_id": "model.shop.orders", "status": "skipped"},
+	}, leg["per_node"])
 	assert.Empty(t, f.reports(t))
 }
 

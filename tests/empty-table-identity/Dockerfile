@@ -20,7 +20,7 @@ WORKDIR /build
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-cache --group "${ENGINE}"
 
-FROM ghcr.io/carolsimone/continuo-python-runtime-${ENGINE}:v0.28.0
+FROM ghcr.io/carolsimone/continuo-python-runtime-${ENGINE}:v0.29.0
 ARG ENGINE
 COPY --from=team /opt/team /opt/team
 COPY --from=program /continuo-dbt /usr/local/bin/continuo-dbt

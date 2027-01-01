@@ -8,7 +8,7 @@ import { createGrpcGraphClient } from '../../src/server/clients/grpc-graph-clien
 import { createRemediationClient } from '../../src/server/clients/remediation-client';
 import { createExecutionClient } from '../../src/server/clients/execution-client';
 import { startMockBackend, type MockBackend } from '../../dev/mock-backend';
-import { buildMockState, MOCK_RELEASE_ID, type MockState } from '../../dev/mock-scenarios';
+import { buildMockState, MOCK_REJECTED_RELEASE_ID, MOCK_RELEASE_ID, type MockState } from '../../dev/mock-scenarios';
 import { EXTERNAL_INTO_ONE_BOX_GRAPH } from '../client/fixtures/schedule-graphs';
 
 // The mock of the ui's API, read the way `npm run dev:mock` reads it: the
@@ -535,7 +535,9 @@ describe('the mock of the ui API', () => {
   it('serves the Releases tab and the release page of the live release', async () => {
     const list = await request(app).get('/api/releases');
     expect(list.status).toBe(200);
-    expect(list.body.releases.map((r: any) => [r.release_id, r.status])).toEqual([[MOCK_RELEASE_ID, 'promoted']]);
+    expect(list.body.releases.map((r: any) => [r.release_id, r.status, r.reject_reason])).toEqual([
+      [MOCK_REJECTED_RELEASE_ID, 'rejected', 'validation_failed'], [MOCK_RELEASE_ID, 'promoted', ''],
+    ]);
     const live = await request(app).get('/api/live-release');
     expect(live.body.live_release_id).toBe(MOCK_RELEASE_ID);
     const queue = await request(app).get('/api/release-queue');
@@ -548,5 +550,26 @@ describe('the mock of the ui API', () => {
     const seedRuns = await request(app).get(`/api/runs?release_id=${MOCK_RELEASE_ID}&kind=promote_seed`);
     expect(seedRuns.body).toEqual({ total_count: 0, runs: [] });
     expect((await request(app).get('/api/releases/rel-unknown')).status).toBe(404);
+  });
+
+  it('serves a rejected release with what its nodes said, and the warnings of both releases', async () => {
+    const live = (await request(app).get(`/api/releases/${MOCK_RELEASE_ID}`)).body;
+    const rejected = (await request(app).get(`/api/releases/${MOCK_REJECTED_RELEASE_ID}`)).body;
+    expect(rejected.per_node_results.map((n: any) => [n.node_id, n.status])).toEqual([
+      ['finance.analytics.ltv_cac_by_channel_cohort', 'skipped'],
+      ['marketing.analytics.channel_spend_summary', 'failed'],
+      ['marketing.analytics.marketing_spend_monthly', 'ok'],
+    ]);
+    expect(rejected.failing_nodes).toEqual([
+      'finance.analytics.ltv_cac_by_channel_cohort', 'marketing.analytics.channel_spend_summary',
+    ]);
+    // One line for each column of the node, as its check says it.
+    expect(rejected.per_node_results[1].detail.split('\n')).toHaveLength(2);
+    expect([live.warnings.length, rejected.warnings.length]).toEqual([2, 1]);
+    for (const rel of [live, rejected]) {
+      expect(rel.warnings).toEqual(
+        rel.per_node_results.flatMap((n: any) => (n.warnings ?? []).map((message: string) => ({ node_id: n.node_id, message }))),
+      );
+    }
   });
 });

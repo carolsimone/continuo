@@ -148,3 +148,25 @@ func TestAttemptFactsDTO_StoresTheTableAnswers(t *testing.T) {
 		t.Fatalf("toDomain:\n got %+v\nwant %+v", got, want)
 	}
 }
+
+// What a node's Job warned about is stored sentence by sentence, and read back
+// as it was.
+func TestAttemptFactsDTO_StoresTheWarnings(t *testing.T) {
+	want := model.AttemptFacts{Warnings: []string{"fct_orders.total: one", "fct_orders.code: two"}}
+
+	out, err := json.Marshal(AttemptFactsFromDomain(want))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	const golden = `{"warnings":["fct_orders.total: one","fct_orders.code: two"]}`
+	if string(out) != golden {
+		t.Fatalf("bytes changed:\n got %s\nwant %s", out, golden)
+	}
+	var dto AttemptFactsDTO
+	if err := json.Unmarshal(out, &dto); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got := dto.ToDomain(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("toDomain:\n got %+v\nwant %+v", got, want)
+	}
+}

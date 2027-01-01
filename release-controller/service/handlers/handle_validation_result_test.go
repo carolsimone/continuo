@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,15 @@ type rejectedPayload struct {
 // Returns the shared deps and fakeStore.
 func seedToValidating(t *testing.T, releaseID string) (*handlers.Deps, *fakeStore) {
 	t.Helper()
+	return seedToValidatingNodes(t, releaseID, release.Topology{
+		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
+		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}},
+	})
+}
+
+// seedToValidatingNodes is seedToValidating for a release of the nodes of topo.
+func seedToValidatingNodes(t *testing.T, releaseID string, topo release.Topology) (*handlers.Deps, *fakeStore) {
+	t.Helper()
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 
@@ -51,10 +61,6 @@ func seedToValidating(t *testing.T, releaseID string) (*handlers.Deps, *fakeStor
 		ReleaseID: releaseID, Status: "ok",
 	}))
 
-	topo := release.Topology{
-		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
-		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}},
-	}
 	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   releaseID,
 		Status:      "ok",
@@ -65,9 +71,9 @@ func seedToValidating(t *testing.T, releaseID string) (*handlers.Deps, *fakeStor
 
 // seedValidationNodes projects each per-node validation result into the release
 // read model through HandleNodeValidationResult, exactly as the
-// validation.result:v1 (kind=node) rows do at runtime. The slim
-// validation.result:v1 (kind=complete) terminal event no longer carries per-node content, so
-// the results its decision reads must already be stored before it is invoked.
+// validation.result:v1 (kind=node) rows do at runtime. A terminal message with no
+// per_node, as an execution-controller that knows no per_node sends it, decides from
+// the results stored this way.
 func seedValidationNodes(t *testing.T, deps *handlers.Deps, releaseID string, nodes []handlers.NodeResult) {
 	t.Helper()
 	for _, n := range nodes {
@@ -83,10 +89,11 @@ func seedValidationNodes(t *testing.T, deps *handlers.Deps, releaseID string, no
 }
 
 // TestHandleValidationResult_MissingNode_AggregateOK_Promotes covers the only
-// way a node can be absent from the store under a single in-order consumer: its
-// projection write was permanently dropped. The decision must not block or treat
+// way a node can be absent from the store: the terminal message has no per_node
+// (an execution-controller that knows none sent it), and the node's own message
+// has not arrived. The decision must not block or treat
 // the absent node as failing. Node "b" is never stored; because the authoritative
-// aggregate_status is "ok" (the dropped row's node actually passed), the release
+// aggregate_status is "ok" (the node actually passed), the release
 // must PROMOTE and the missing node must not be fabricated as failing.
 func TestHandleValidationResult_MissingNode_AggregateOK_Promotes(t *testing.T) {
 	deps, store := seedToValidating(t, "rA")
@@ -96,7 +103,7 @@ func TestHandleValidationResult_MissingNode_AggregateOK_Promotes(t *testing.T) {
 	var logBuf bytes.Buffer
 	deps.Logger = slog.New(slog.NewTextHandler(&logBuf, nil))
 
-	// Only node "a" projected; "b"'s projection write was permanently dropped.
+	// Only node "a" projected; "b"'s own message has not arrived.
 	seedValidationNodes(t, deps, "rA", []handlers.NodeResult{{NodeID: "a", Status: "ok"}})
 
 	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
@@ -157,7 +164,7 @@ func TestHandleValidationResult_CompleteProjection_Promotes(t *testing.T) {
 
 // TestHandleValidationResult_FailedNodeInStore_Rejects verifies that a failed
 // per-node result already stored in the read model drives a rejection naming
-// that node, even though the terminal event itself carries only the aggregate.
+// that node, when the terminal event carries only the aggregate.
 func TestHandleValidationResult_FailedNodeInStore_Rejects(t *testing.T) {
 	deps, store := seedToValidating(t, "rA")
 	seedValidationNodes(t, deps, "rA", []handlers.NodeResult{
@@ -204,6 +211,140 @@ func TestHandleValidationResult_SkippedNodeInStore_Rejects(t *testing.T) {
 	assert.Equal(t, releasecheck.StatusRejected, r.Status())
 	// Both the failed node and the skipped node are non-ok, so both are failing.
 	assert.Equal(t, []string{"a", "b"}, r.FailingNodes())
+}
+
+// permutations returns every order of 0..n-1.
+func permutations(n int) [][]int {
+	if n == 0 {
+		return [][]int{{}}
+	}
+	var out [][]int
+	for _, p := range permutations(n - 1) {
+		for at := 0; at <= len(p); at++ {
+			out = append(out, slices.Insert(slices.Clone(p), at, n-1))
+		}
+	}
+	return out
+}
+
+// TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing delivers the messages
+// of a leg, each node's own one and the terminal one, in every order. The moment the
+// terminal message is handled the release check has ended, with the same status, texts,
+// failing nodes, results and warnings and the same event in each order, and an own
+// message that comes later changes none of it.
+func TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing(t *testing.T) {
+	topo := release.Topology{
+		{UniqueID: "a", ProjectName: "svc-a", NodeType: "dbt-model", UpstreamUniqueIDs: []string{}},
+		{UniqueID: "b", ProjectName: "svc-a", NodeType: "dbt-model", UpstreamUniqueIDs: []string{"a"}},
+		{UniqueID: "c", ProjectName: "svc-a", NodeType: "dbt-model", UpstreamUniqueIDs: []string{}},
+		{UniqueID: "d", ProjectName: "svc-a", NodeType: "dbt-test", UpstreamUniqueIDs: []string{"c"}},
+	}
+	stored := func(id, status, nodeType string) releasecheck.NodeValidationResult {
+		return releasecheck.NodeValidationResult{Stage: "validation", NodeID: id, Status: status, NodeType: nodeType}
+	}
+	const noSize, tooSmall = "c.total: the SQL gives a number with no size", "a.code: the SQL gives varchar(50), the contract allows varchar(10)"
+	warned := handlers.NodeValidationResultInput{NodeID: "c", Status: "ok", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", DurationMS: 2000, Warnings: []string{noSize}}
+	storedWarned := stored("c", "ok", "dbt-model")
+	storedWarned.AttemptID, storedWarned.DurationMS, storedWarned.Warnings = warned.AttemptID, warned.DurationMS, warned.Warnings
+	storedFailed := stored("a", "failed", "dbt-model")
+	storedFailed.DBTLogURI, storedFailed.RunResultsURI, storedFailed.Detail = "s3://logs/a", "run-results/a.json", tooSmall
+
+	passing := handlers.HandleValidationResultInput{AggregateStatus: "ok", PerNode: []handlers.NodeValidationResultInput{
+		{NodeID: "a", Status: "ok"}, {NodeID: "b", Status: "ok"}, warned, {NodeID: "d", Status: "ok"}}}
+	failing := handlers.HandleValidationResultInput{AggregateStatus: "failed", PerNode: []handlers.NodeValidationResultInput{
+		{NodeID: "a", Status: "failed", DBTLogURI: "s3://logs/a", RunResultsURI: "run-results/a.json", Detail: tooSmall},
+		{NodeID: "b", Status: "skipped"}, warned, {NodeID: "d", Status: "failed"}}}
+	noSchema := handlers.HandleValidationResultInput{AggregateStatus: "failed", CandidateSchemaNotCreated: true, ErrorDetail: "permission denied",
+		PerNode: []handlers.NodeValidationResultInput{{NodeID: "a", Status: "skipped"}, {NodeID: "b", Status: "skipped"}, {NodeID: "c", Status: "skipped"}, {NodeID: "d", Status: "skipped"}}}
+
+	type ending struct {
+		status         releasecheck.Status
+		reason, detail string
+		failing        []string
+		results        []releasecheck.NodeValidationResult
+		warnings       []releasecheck.Warning
+	}
+	warning := []releasecheck.Warning{{NodeID: "c", Message: noSize}}
+	passed := ending{results: []releasecheck.NodeValidationResult{
+		stored("a", "ok", "dbt-model"), stored("b", "ok", "dbt-model"), storedWarned, stored("d", "ok", "dbt-test")}, warnings: warning}
+	failed := ending{reason: "validation_failed",
+		detail:  "2 of 4 nodes failed validation: a (svc-a) and d (svc-a); 1 was skipped because an upstream failed; changed upstream of the failing nodes: c (svc-a)",
+		failing: []string{"a", "b", "d"},
+		results: []releasecheck.NodeValidationResult{
+			storedFailed, stored("b", "skipped", "dbt-model"), storedWarned, stored("d", "failed", "dbt-test")}, warnings: warning}
+	withStatus := func(status releasecheck.Status, e ending) ending {
+		e.status = status
+		return e
+	}
+
+	for name, tc := range map[string]struct {
+		seed     func(*testing.T, string, release.Topology) (*handlers.Deps, *fakeStore)
+		complete handlers.HandleValidationResultInput
+		event    string
+		want     ending
+	}{
+		"a release that goes live":   {seedToValidatingNodes, passing, streams.ReleasePromotedV1, withStatus(releasecheck.StatusPromoted, passed)},
+		"a release that is rejected": {seedToValidatingNodes, failing, streams.ReleaseRejectedV1, withStatus(releasecheck.StatusRejected, failed)},
+		"a release whose candidate schema was not created": {seedToValidatingNodes, noSchema, streams.ReleaseRejectedV1, ending{
+			status: releasecheck.StatusRejected, reason: "candidate_schema_not_created", detail: "permission denied", failing: []string{"a", "b", "c", "d"},
+			results: []releasecheck.NodeValidationResult{stored("a", "skipped", "dbt-model"), stored("b", "skipped", "dbt-model"),
+				stored("c", "skipped", "dbt-model"), stored("d", "skipped", "dbt-test")}}},
+		"a fix that passes": {seedToValidatingFixNodes, passing, streams.ReleaseCheckFinishedV1, withStatus(releasecheck.StatusPassed, passed)},
+		"a fix that fails":  {seedToValidatingFixNodes, failing, streams.ReleaseCheckFinishedV1, withStatus(releasecheck.StatusFailed, failed)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var event string
+			for _, order := range permutations(len(tc.complete.PerNode) + 1) {
+				deps, store := tc.seed(t, "rA", topo)
+				var ended bool
+				for _, i := range order {
+					if i < len(tc.complete.PerNode) {
+						own := tc.complete.PerNode[i]
+						own.ReleaseID, own.Stage = "rA", "validation"
+						require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, own))
+					} else {
+						complete := tc.complete
+						complete.ReleaseID = "rA"
+						require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, complete))
+						ended = true
+					}
+					if !ended {
+						continue
+					}
+					r, err := store.GetRelease("rA")
+					require.NoError(t, err)
+					require.Equal(t, tc.want, ending{r.Status(), r.FailReason(), r.FailDetail(), r.FailingNodes(), r.PerNodeResults(), r.Warnings()},
+						"in the order %v, after message %d", order, i)
+				}
+				told := string(findEntry(t, store, tc.event).Payload)
+				if event == "" {
+					event = told
+				}
+				require.JSONEq(t, event, told, "in the order %v", order)
+			}
+		})
+	}
+}
+
+// TestHandleValidationResultInput_DecodesEveryNodesResult pins the wire key
+// execution-controller tells the nodes' results under, each entry with the fields of the
+// node's own message, and that a message of an execution-controller that knows no
+// per_node has none.
+func TestHandleValidationResultInput_DecodesEveryNodesResult(t *testing.T) {
+	var in handlers.HandleValidationResultInput
+	require.NoError(t, json.Unmarshal([]byte(`{"kind":"complete","release_id":"rA","aggregate_status":"failed","candidate_schema":"_candidate_rA","per_node":[`+
+		`{"node_id":"a","status":"ok","duration_ms":2000,"warnings":["a.total: no size"]},`+
+		`{"node_id":"b","status":"failed","dbt_log_uri":"s3://logs/b","run_results_uri":"run-results/b.json","attempt_id":"8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21","detail":"b.code: too small"},`+
+		`{"node_id":"c","status":"skipped"}]}`), &in))
+	assert.Equal(t, []handlers.NodeValidationResultInput{
+		{NodeID: "a", Status: "ok", DurationMS: 2000, Warnings: []string{"a.total: no size"}},
+		{NodeID: "b", Status: "failed", DBTLogURI: "s3://logs/b", RunResultsURI: "run-results/b.json", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", Detail: "b.code: too small"},
+		{NodeID: "c", Status: "skipped"},
+	}, in.PerNode)
+
+	var older handlers.HandleValidationResultInput
+	require.NoError(t, json.Unmarshal([]byte(`{"kind":"complete","release_id":"rA","aggregate_status":"ok","candidate_schema":"_candidate_rA"}`), &older))
+	assert.Empty(t, older.PerNode)
 }
 
 // TestHandleValidationResult_UnknownRelease_DropsWithoutPanic guards against a
@@ -261,10 +402,46 @@ func TestHandleValidationResult_AllOK_Promotes(t *testing.T) {
 	assert.Equal(t, release.Image{Tag: "sha-a", Digest: testImageDigest}, pointer.Image())
 }
 
+// TestHandleValidationResult_AWarningNeverStopsARelease verifies a release whose every
+// node passed is promoted, also when each of them has a warning, and that the promoted
+// release still holds them.
+func TestHandleValidationResult_AWarningNeverStopsARelease(t *testing.T) {
+	deps, store := seedToValidating(t, "rA")
+	for _, id := range []string{"b", "a"} {
+		require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, handlers.NodeValidationResultInput{
+			ReleaseID: "rA", Stage: "validation", NodeID: id, Status: "ok", Warnings: []string{id + ".total: the SQL gives a number with no size"},
+		}))
+	}
+
+	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
+		ReleaseID: "rA", AggregateStatus: "ok",
+	}))
+
+	r, err := store.GetRelease("rA")
+	require.NoError(t, err)
+	assert.Equal(t, releasecheck.StatusPromoted, r.Status())
+	assert.Empty(t, r.FailingNodes())
+	assert.Equal(t, []releasecheck.Warning{
+		{NodeID: "a", Message: "a.total: the SQL gives a number with no size"},
+		{NodeID: "b", Message: "b.total: the SQL gives a number with no size"},
+	}, r.Warnings())
+	assert.Equal(t, "rA", store.GetLiveRelease().ReleaseID())
+}
+
 // seedToValidatingFix mirrors seedToValidating but seeds a
 // fix's release check, so promotion tests can assert a fix's release check stops
 // at StatusPassed instead of reaching the live release.
 func seedToValidatingFix(t *testing.T, releaseID string) (*handlers.Deps, *fakeStore) {
+	t.Helper()
+	return seedToValidatingFixNodes(t, releaseID, release.Topology{
+		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
+		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}},
+	})
+}
+
+// seedToValidatingFixNodes is seedToValidatingFix for a fix's release check of the
+// nodes of topo.
+func seedToValidatingFixNodes(t *testing.T, releaseID string, topo release.Topology) (*handlers.Deps, *fakeStore) {
 	t.Helper()
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
@@ -275,10 +452,6 @@ func seedToValidatingFix(t *testing.T, releaseID string) (*handlers.Deps, *fakeS
 		ReleaseID: releaseID, Status: "ok",
 	}))
 
-	topo := release.Topology{
-		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
-		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}},
-	}
 	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   releaseID,
 		Status:      "ok",

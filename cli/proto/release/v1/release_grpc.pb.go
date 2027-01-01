@@ -19,7 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ReleaseQuery_GetReleaseNotices_FullMethodName = "/release.v1.ReleaseQuery/GetReleaseNotices"
+	ReleaseQuery_GetReleaseNotices_FullMethodName  = "/release.v1.ReleaseQuery/GetReleaseNotices"
+	ReleaseQuery_GetReleaseWarnings_FullMethodName = "/release.v1.ReleaseQuery/GetReleaseWarnings"
 )
 
 // ReleaseQueryClient is the client API for ReleaseQuery service.
@@ -34,6 +35,13 @@ type ReleaseQueryClient interface {
 	// Errors: INVALID_ARGUMENT for an empty release_id, NOT_FOUND when no
 	// candidate release has that id (a fix's release check id is not one).
 	GetReleaseNotices(ctx context.Context, in *GetReleaseNoticesRequest, opts ...grpc.CallOption) (*GetReleaseNoticesResponse, error)
+	// GetReleaseWarnings returns the release check warnings of a candidate
+	// release, in node-id order, with the release's status. A warning says what
+	// may fail a later run of a node and never stops a release: a release goes
+	// live with warnings, and a rejected one can have some too.
+	// Errors: INVALID_ARGUMENT for an empty release_id, NOT_FOUND when no
+	// candidate release has that id (a fix's release check id is not one).
+	GetReleaseWarnings(ctx context.Context, in *GetReleaseWarningsRequest, opts ...grpc.CallOption) (*GetReleaseWarningsResponse, error)
 }
 
 type releaseQueryClient struct {
@@ -54,6 +62,16 @@ func (c *releaseQueryClient) GetReleaseNotices(ctx context.Context, in *GetRelea
 	return out, nil
 }
 
+func (c *releaseQueryClient) GetReleaseWarnings(ctx context.Context, in *GetReleaseWarningsRequest, opts ...grpc.CallOption) (*GetReleaseWarningsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetReleaseWarningsResponse)
+	err := c.cc.Invoke(ctx, ReleaseQuery_GetReleaseWarnings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ReleaseQueryServer is the server API for ReleaseQuery service.
 // All implementations must embed UnimplementedReleaseQueryServer
 // for forward compatibility.
@@ -66,6 +84,13 @@ type ReleaseQueryServer interface {
 	// Errors: INVALID_ARGUMENT for an empty release_id, NOT_FOUND when no
 	// candidate release has that id (a fix's release check id is not one).
 	GetReleaseNotices(context.Context, *GetReleaseNoticesRequest) (*GetReleaseNoticesResponse, error)
+	// GetReleaseWarnings returns the release check warnings of a candidate
+	// release, in node-id order, with the release's status. A warning says what
+	// may fail a later run of a node and never stops a release: a release goes
+	// live with warnings, and a rejected one can have some too.
+	// Errors: INVALID_ARGUMENT for an empty release_id, NOT_FOUND when no
+	// candidate release has that id (a fix's release check id is not one).
+	GetReleaseWarnings(context.Context, *GetReleaseWarningsRequest) (*GetReleaseWarningsResponse, error)
 	mustEmbedUnimplementedReleaseQueryServer()
 }
 
@@ -78,6 +103,9 @@ type UnimplementedReleaseQueryServer struct{}
 
 func (UnimplementedReleaseQueryServer) GetReleaseNotices(context.Context, *GetReleaseNoticesRequest) (*GetReleaseNoticesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetReleaseNotices not implemented")
+}
+func (UnimplementedReleaseQueryServer) GetReleaseWarnings(context.Context, *GetReleaseWarningsRequest) (*GetReleaseWarningsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetReleaseWarnings not implemented")
 }
 func (UnimplementedReleaseQueryServer) mustEmbedUnimplementedReleaseQueryServer() {}
 func (UnimplementedReleaseQueryServer) testEmbeddedByValue()                      {}
@@ -118,6 +146,24 @@ func _ReleaseQuery_GetReleaseNotices_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ReleaseQuery_GetReleaseWarnings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetReleaseWarningsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReleaseQueryServer).GetReleaseWarnings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReleaseQuery_GetReleaseWarnings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReleaseQueryServer).GetReleaseWarnings(ctx, req.(*GetReleaseWarningsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ReleaseQuery_ServiceDesc is the grpc.ServiceDesc for ReleaseQuery service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -128,6 +174,10 @@ var ReleaseQuery_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetReleaseNotices",
 			Handler:    _ReleaseQuery_GetReleaseNotices_Handler,
+		},
+		{
+			MethodName: "GetReleaseWarnings",
+			Handler:    _ReleaseQuery_GetReleaseWarnings_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

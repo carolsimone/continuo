@@ -86,14 +86,15 @@ Encoder: `release-controller/adapters/serialization/release_rejected.go`.
 
 The validation shape carries no `error_detail`, by design: its evidence is per
 node.
-execution-controller sends no error text, so release-controller writes the
-stored `fail_detail` (public name `reject_detail`) of a validation, compile or
+execution-controller sends an error text for the whole leg only when a setting,
+a memory limit or the candidate schema stopped it, so release-controller writes
+the stored `fail_detail` (public name `reject_detail`) of a validation, compile or
 seed rejection from the topology: the nodes that failed with their project, how
 many more were skipped because an upstream failed, and the changed upstream
 nodes that did not fail (validation: stored only, never on the event; seed and
 compile: also on the event's `error_detail`).
 The why of each node stays in its
-dbt or runner log.
+dbt or runner log and, for a validation node, in its result's `detail`.
 
 `validation_op`, a value of the contract's `validation_op` vocabulary, says
 how the validation leg prepared each node: `build_from_sql` (by the project's own dbt or the validation runtime),

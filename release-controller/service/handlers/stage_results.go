@@ -8,8 +8,8 @@ import (
 )
 
 // NodeResult is one per-node result carried by the compile and seed-build
-// aggregate events (the validation leg instead streams per-node content as
-// kind:"node" messages on the unified validation.result:v1 stream). The Redis
+// aggregate events (the validation leg tells its nodes' results on
+// validation.result:v1 in a shape of its own, NodeValidationResultInput). The Redis
 // adapter decodes the wire entries into it; it is kept separate from the
 // domain value object releasecheck.NodeValidationResult so the transport shape
 // stays decoupled from the domain, and the handlers map NodeResult →

@@ -64,7 +64,7 @@ global:
   agentRemediationGrpcAddr: agent-remediation:50054  # in-cluster gRPC address release-controller uses to read remediation attempts before starting a retry round
   agentChatGrpcAddr: agent-chat:50053
   deadLetterControllerGrpcAddr: dead-letter-controller:50055  # in-cluster gRPC address of dead-letter-controller's DeadLetterService (`continuo dlq`)
-  releaseControllerGrpcAddr: release-controller:50056  # in-cluster gRPC address of release-controller's ReleaseQuery (`continuo release notices`)
+  releaseControllerGrpcAddr: release-controller:50056  # in-cluster gRPC address of release-controller's ReleaseQuery (`continuo release notices`, `continuo release warnings`)
 
   # Pod-level shutdown budget (kubectl/kubelet SIGTERM-to-SIGKILL window) for
   # every Deployment. Each component also bounds its own graceful-shutdown
@@ -544,7 +544,7 @@ validation:
   # `continuo.validation.image` (charts/continuo-lib/templates/_common.tpl)
   # that must be kept equal to the default below —
   # scripts/check-validation-image-pin.sh guards the two staying in sync.
-  imageTag: "v0.28.0"
+  imageTag: "v0.29.0"
   # POSTGRES-ONLY, bundled quickstart. When true (default) the chart builds the
   # warehouse Secret <release>-warehouse-validation for the bundled Postgres's
   # warehouse login, with the keys the POSTGRES runner and dbt profiles read:
@@ -1642,7 +1642,7 @@ components:
       POSTGRES_DB: continuo_execution
       ERROR_MESSAGE_MAX_LENGTH: "4096"
       # The chart fills it from validation.engine and validation.imageTag, whose
-      # gate refuses a runner older than v0.27.0; any other value fails the render.
+      # gate refuses a runner older than v0.29.0; any other value fails the render.
       VALIDATION_IMAGE: __VALIDATION_IMAGE__
       S3_SIDECAR_IMAGE: __S3_SIDECAR_IMAGE__
       HTTP_PORT: "8084"

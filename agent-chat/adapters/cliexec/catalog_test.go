@@ -241,16 +241,18 @@ func TestCatalog_RunMutatingCommandsNeedApproval(t *testing.T) {
 	}
 }
 
-// release notices only reads what release-controller stored, so the chat runs
-// it without asking the user to approve it.
-func TestCatalog_ReleaseNoticesIsAReadWithOneRequiredPositional(t *testing.T) {
+// release notices and release warnings only read what release-controller stored, so
+// the chat runs them without asking the user to approve them.
+func TestCatalog_TheReleaseCommandsAreReadsWithOneRequiredPositional(t *testing.T) {
 	c := loadCatalog(t)
 
-	tool, ok := c.Lookup("release_notices")
-	require.True(t, ok, "tool release_notices must be in the catalog")
-	assert.Equal(t, []string{"release", "notices"}, tool.CLIPath)
-	assert.Equal(t, []string{"release-id"}, tool.ParamOrder)
-	assert.False(t, tool.Mutating, "release_notices is a read")
+	for _, name := range []string{"notices", "warnings"} {
+		tool, ok := c.Lookup("release_" + name)
+		require.True(t, ok, "tool release_%s must be in the catalog", name)
+		assert.Equal(t, []string{"release", name}, tool.CLIPath)
+		assert.Equal(t, []string{"release-id"}, tool.ParamOrder)
+		assert.False(t, tool.Mutating, "release_%s is a read", name)
+	}
 }
 
 // node full-refresh and its preview mark --acknowledge as a chat flag, so the

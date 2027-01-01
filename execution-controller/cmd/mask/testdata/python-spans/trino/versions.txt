@@ -1,7 +1,7 @@
 continuo-contracts==0.6.0
-continuo-engine-contract==0.18.0
-continuo-python-runtime==0.28.0
-continuo-trino-adapter==0.10.1
+continuo-engine-contract==0.19.0
+continuo-python-runtime==0.29.0
+continuo-trino-adapter==0.11.0
 opentelemetry-api==1.46.2
 opentelemetry-exporter-otlp-common==0.67b2
 opentelemetry-exporter-otlp-json-common==0.67b2

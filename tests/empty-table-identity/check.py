@@ -18,8 +18,10 @@ class ReleaseCheck:
         self._engine = engine
         self._folder = folder
         self.schema = schema
-        # Why each table that could not be built was not.
+        # Why each node that did not pass was rejected.
         self.failed: dict[str, str] = {}
+        # What the check warns about each model and snapshot that passed.
+        self.warnings: dict[str, list[str]] = {}
         self._schema_operation("drop_schema")
         self._schema_operation("ensure_schema")
 
@@ -28,7 +30,7 @@ class ReleaseCheck:
 
     def run(self) -> None:
         """Build every node of both projects, each after the nodes it reads. A
-        node that cannot be built is left out, as its Job's failure leaves it."""
+        node whose Job fails is in failed, and the next node is built."""
         for node, compiled in self._compile():
             self._attempt(node["alias"], self._build_seed if node["resource_type"] == "seed" else self._build_from_sql, node, compiled)
         for python_node in python_project.NODES:
@@ -72,7 +74,8 @@ class ReleaseCheck:
         """Build a model or a snapshot with the steps of its Job
         (execution-controller/adapters/recipes/empty_run.go): the SQL that returns
         no row, for a snapshot the copy of production's table, the team's dbt, and
-        the read of the new table's columns."""
+        the read of the new table's columns, which a model's Job compares with the
+        ones its SQL gives."""
         table, folder, snapshot = node["alias"], self._folder / f"empty-run-{node['alias']}", node["resource_type"] == "snapshot"
         folder.mkdir()
         sql, empty_sql = folder / "compiled.sql", folder / "node.sql"
@@ -84,7 +87,8 @@ class ReleaseCheck:
         dbt(["continuo-dbt", f"--workdir={folder / 'work'}", f"--empty-run={empty_sql}", f"--node={node['unique_id']}",
              f"--node-file={node['original_file_path']}", "--", "dbt", "snapshot" if snapshot else "run", "--select", node["name"]],
             folder, {"DBT_TARGET_SCHEMA": self.schema})
-        self._validation("read_columns", table, {}, [])
+        block = self._validation("read_columns", table, {} if snapshot else {"EMPTY_SQL_PATH": str(empty_sql)}, [])
+        self.warnings[table] = block["warnings"]
 
     def _attempt(self, table: str, build, *arguments) -> None:
         try:
@@ -92,8 +96,8 @@ class ReleaseCheck:
         except CommandFailed as failure:
             self.failed[table] = str(failure).strip()
 
-    def _validation(self, operation: str, table: str, staged: Mapping[str, str], reads: Sequence[tuple[str, str]]) -> None:
-        runtime(["validation-op"], {
+    def _validation(self, operation: str, table: str, staged: Mapping[str, str], reads: Sequence[tuple[str, str]]) -> dict:
+        return runtime(["validation-op"], {
             "VALIDATION_OP": operation, "DBT_TARGET_SCHEMA": self.schema, "NODE_ID": f"{python_project.SCHEMA}.{table}",
             "TABLE_NAME": table, "CANDIDATE_TABLES": json.dumps(reads), **staged})
 

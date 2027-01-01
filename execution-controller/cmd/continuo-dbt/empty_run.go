@@ -221,7 +221,7 @@ func (r emptyRun) narrowed(command []string, file string) []string {
 }
 
 // nodeFailure is dbt failing on the node of an empty run: the status it exited
-// with, and its own message of the node.
+// with, and its own message of the node, below what sizeAdvice says of it.
 type nodeFailure struct {
 	status  int
 	message string
@@ -246,7 +246,7 @@ func printFailure(node string, reason pkgmodel.FailureReason, message string) {
 // it, so the command selected none, or dbt left no results it can read. A dbt that
 // failed and left none decides by its status.
 func (r emptyRun) ended(project string, command []string, status int) (int, error) {
-	results, _, err := loadRunResults(project)
+	results, relations, err := loadRunResults(project)
 	if err != nil && status == 0 {
 		return 0, refusal{emptyRunRefused, "dbt ran without an error, and continuo cannot tell whether it built " + r.node + ": " +
 			err.Error() + "; the project's command must let dbt write its run results in the DBT_TARGET_PATH it is given, so it must not name" +
@@ -273,13 +273,26 @@ func (r emptyRun) ended(project string, command []string, status int) (int, erro
 		if result.Message == "" {
 			return failed, nil
 		}
-		return 0, nodeFailure{failed, result.Message}
+		message := result.Message
+		if advice := sizeAdvice(r.table(result, relations), message); advice != "" {
+			message = advice + "\n\n" + message
+		}
+		return 0, nodeFailure{failed, message}
 	}
 	if status == 0 {
 		return 0, refusal{emptyRunRefused, "dbt ran without an error and did not build " + r.node +
 			": the project's command does not select it (" + strings.Join(command, " ") + ")"}
 	}
 	return status, nil
+}
+
+// table is the name of the table r's node builds: as result, dbt's own of the
+// node, or relations, those of dbt's manifest, name it, else the node's name.
+func (r emptyRun) table(result runResult, relations map[string]string) string {
+	if _, table, named := strings.Cut(result.relation(relations), "."); named {
+		return table
+	}
+	return r.name
 }
 
 // packageFolder is the folder of the node's package: project, or the one of

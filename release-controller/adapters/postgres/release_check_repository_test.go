@@ -398,7 +398,7 @@ func TestReleaseCheckRepository_PerNodeResultsRoundTrip(t *testing.T) {
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(102, 0).UTC()))
 	r.RecordValidationResults([]releasecheck.NodeValidationResult{
 		{NodeID: "a", Status: "failed", DBTLogURI: "k/a.log", DurationMS: 9},
-		{NodeID: "c", Status: "ok", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", DurationMS: 4},
+		{NodeID: "c", Status: "ok", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", DurationMS: 4, Warnings: []string{"c.total: the SQL gives a number with no size"}},
 	})
 	// A parse-leg result reports through its own Detail rather than a log, so
 	// the column has to carry that text back out of JSONB unchanged.
@@ -419,6 +419,24 @@ func TestReleaseCheckRepository_PerNodeResultsRoundTrip(t *testing.T) {
 	assert.Equal(t, "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", got.PerNodeResults()[1].AttemptID)
 	assert.Empty(t, got.PerNodeResults()[1].DBTLogURI)
 	assert.Equal(t, "Expecting ). Line 3, Col: 12.", got.PerNodeResults()[2].Detail)
+	assert.Equal(t, []releasecheck.Warning{{NodeID: "c", Message: "c.total: the SQL gives a number with no size"}}, got.Warnings())
+}
+
+// A row written before release checks had warnings reads as one with none.
+func TestReleaseCheckRepository_ARowWithoutWarningsHasNone(t *testing.T) {
+	db := openTestDB(t)
+	repo := postgres.NewReleaseCheckRepository(db, nil)
+	ctx := context.Background()
+	r := releasecheck.NewCandidate("rOLD", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	require.NoError(t, repo.Save(ctx, r))
+	_, err := db.ExecContext(ctx, `UPDATE release_checks SET per_node_results = '[{"stage":"validation","node_id":"a","status":"ok"}]' WHERE check_id = 'rOLD'`)
+	require.NoError(t, err)
+
+	got, err := repo.Get(ctx, "rOLD")
+
+	require.NoError(t, err)
+	require.Len(t, got.PerNodeResults(), 1)
+	assert.Empty(t, got.Warnings())
 }
 
 func TestReleaseCheckRepository_RoundTripsFailDetail(t *testing.T) {

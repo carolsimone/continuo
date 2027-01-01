@@ -25,6 +25,10 @@ type Result struct {
 	// hash to the dispatched content_hash, and continuo-dbt empty_run_refused
 	// when a release check cannot run the project's dbt with no rows.
 	Reason string `json:"reason"`
+	// Warnings are what the pod warns about its node, one sentence each. They
+	// fail nothing, and a block of any status can carry them; read_columns names
+	// each column of a dbt contract that can be too small for its model's SQL.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // supportedRunStatuses is the structured-result contract's status

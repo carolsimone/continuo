@@ -43,6 +43,8 @@ func settledLeg(t *testing.T, mode model.Mode, nodeID, outcome string) *model.De
 		d = model.NewSeedBuildDeployment(cmd, nil, now)
 	case model.ModeCompile:
 		d = model.NewCompileDeployment(cmd, nil, now)
+	case model.ModeTableCheck:
+		d = model.NewTableCheckDeployment(cmd, nil, now)
 	}
 	require.NoError(t, d.Reserve())
 	require.NoError(t, handToWorker(d, now))
@@ -50,28 +52,47 @@ func settledLeg(t *testing.T, mode model.Mode, nodeID, outcome string) *model.De
 	return d
 }
 
+// emitLeg emits the combined result of the leg mode whose settled nodes dep lists.
+func emitLeg(mode model.Mode, dep *fakeDepRepo, out *captureOutbox) error {
+	ctx, agg, check, now := context.Background(), &fakeAggRepo{won: true}, legCheck("rel"), time.Now()
+	switch mode {
+	case model.ModeValidation:
+		return validation.EmitValidationAggregateIfComplete(ctx, dep, out, agg, validation.DedupNamespace, check, now)
+	case model.ModeSeedBuild:
+		return validation.EmitSeedBuildAggregateIfComplete(ctx, dep, out, agg, check, now)
+	default:
+		return validation.SettleLegNodeTerminal(ctx, dep, out, agg, mode, check, dep.results[0].NodeID(), dep.results[0].Outcome(), now)
+	}
+}
+
 // Each leg's combined result is stored under the tenant its deployments carry,
 // so it is published under the tenant that asked for the leg.
 func TestLegResults_TheCombinedResultIsStoredUnderTheLegsTenant(t *testing.T) {
-	ctx := context.Background()
-	cases := map[model.Mode]func(dep *fakeDepRepo, out *captureOutbox) error{
-		model.ModeValidation: func(dep *fakeDepRepo, out *captureOutbox) error {
-			return validation.EmitValidationAggregateIfComplete(ctx, dep, out, &fakeAggRepo{won: true}, validation.DedupNamespace, legCheck("rel"), time.Now())
-		},
-		model.ModeSeedBuild: func(dep *fakeDepRepo, out *captureOutbox) error {
-			return validation.EmitSeedBuildAggregateIfComplete(ctx, dep, out, &fakeAggRepo{won: true}, legCheck("rel"), time.Now())
-		},
-		model.ModeCompile: func(dep *fakeDepRepo, out *captureOutbox) error {
-			return validation.SettleCompileNodeTerminal(ctx, dep, out, &fakeAggRepo{won: true}, legCheck("rel"), "shop", "ok", time.Now())
-		},
-	}
-	for mode, emit := range cases {
+	for _, mode := range model.LegModes() {
 		t.Run(string(mode), func(t *testing.T) {
 			dep := &fakeDepRepo{results: []*model.Deployment{settledLeg(t, mode, "shop", "ok")}}
 			out := &captureOutbox{}
-			require.NoError(t, emit(dep, out))
+			require.NoError(t, emitLeg(mode, dep, out))
 			require.Len(t, out.all, 1)
 			assert.Contains(t, string(legResultBody(t, out.last)), `"release_id":"rel"`)
+		})
+	}
+}
+
+// Each leg's combined result lists the nodes by their id, whatever order they ended in,
+// so the same outcomes always give the same result.
+func TestLegResults_TheCombinedResultListsTheNodesByTheirID(t *testing.T) {
+	for _, mode := range model.LegModes() {
+		t.Run(string(mode), func(t *testing.T) {
+			a, b := settledLeg(t, mode, "a", "failed"), settledLeg(t, mode, "b", "ok")
+			for _, ended := range [][]*model.Deployment{{a, b}, {b, a}} {
+				out := &captureOutbox{}
+				require.NoError(t, emitLeg(mode, &fakeDepRepo{results: ended}, out))
+				nodes := perNodeOf(t, legResultBody(t, out.last))
+				require.Len(t, nodes, 2)
+				assert.Equal(t, "a", nodes[0]["node_id"])
+				assert.Equal(t, "b", nodes[1]["node_id"])
+			}
 		})
 	}
 }

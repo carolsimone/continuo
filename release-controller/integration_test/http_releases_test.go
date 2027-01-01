@@ -85,7 +85,7 @@ func TestIntegration_GetReleaseIncludesPerNode(t *testing.T) {
 		}),
 	}))
 	// Project each node's result via the per-node stream (node b failing) so the
-	// per_node_results are stored, then deliver the slim terminal decision.
+	// per_node_results are stored, then deliver the terminal decision.
 	for _, n := range []handlers.NodeValidationResultInput{
 		{ReleaseID: "rd1", Stage: "validation", NodeID: "a", Status: "ok"},
 		{ReleaseID: "rd1", Stage: "validation", NodeID: "b", Status: "failed", DBTLogURI: "s3://logs/b"},

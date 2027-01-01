@@ -111,6 +111,10 @@ type NodeValidationResult struct {
 	// block, such as a seed check's refusal). Empty otherwise: the leg reports
 	// through a log.
 	Detail string
+	// Warnings lists the node's release check warnings, one sentence each. A
+	// node that passed can have them, and they never change the check's
+	// outcome.
+	Warnings []string
 }
 
 // Candidate holds the facts only a candidate release has: where its source
@@ -465,20 +469,29 @@ func (r *Check) RecordStageResults(stage string, results []NodeValidationResult)
 }
 
 // UpsertStageResult adds or replaces a single per-node result identified by
-// (stage, node_id); it backs the incremental projection of validation.result:v1
-// kind:"node" messages. A re-delivery replaces in place, never appends.
-func (r *Check) UpsertStageResult(stage string, result NodeValidationResult) {
+// (stage, node_id), and reports whether it did; it backs the incremental
+// projection of validation.result:v1 kind:"node" messages. A re-delivery
+// replaces in place, never appends. A check that ended and holds the node's
+// result takes no other: EraseFailureText may have blanked the result's failure
+// text since, and a late message would bring it back.
+func (r *Check) UpsertStageResult(stage string, result NodeValidationResult) bool {
 	result.Stage = stage
 	for i, n := range r.perNodeResults {
-		if n.Stage == stage && n.NodeID == result.NodeID {
-			r.perNodeResults[i] = result
-			return
+		if n.Stage != stage || n.NodeID != result.NodeID {
+			continue
 		}
+		if r.status.IsTerminal() {
+			return false
+		}
+		r.perNodeResults[i] = result
+		return true
 	}
 	r.perNodeResults = append(r.perNodeResults, result)
+	return true
 }
 
-// RecordValidationResults stores the per-node validation outcomes.
+// RecordValidationResults stores the outcomes of every node of the validation
+// leg, in place of those UpsertStageResult projected while it ran.
 func (r *Check) RecordValidationResults(results []NodeValidationResult) {
 	r.RecordStageResults("validation", results)
 }

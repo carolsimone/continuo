@@ -520,6 +520,10 @@
               {
                 "name": "DBT_TARGET_SCHEMA",
                 "value": "_candidate_e2e_rel_669e6eb5"
+              },
+              {
+                "name": "EMPTY_SQL_PATH",
+                "value": "/empty-run/node.sql"
               }
             ],
             "resources": {
@@ -532,6 +536,11 @@
               }
             },
             "volumeMounts": [
+              {
+                "name": "empty-run",
+                "readOnly": true,
+                "mountPath": "/empty-run"
+              },
               {
                 "name": "continuo-bin",
                 "readOnly": true,

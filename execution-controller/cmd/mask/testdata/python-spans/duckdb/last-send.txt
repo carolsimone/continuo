@@ -1,30 +1,30 @@
 python
-code start at 179.7ms
-runtime start 2.66ms
-warehouse time 198.61ms
-runtime work 24.31ms
-ATTACH: 1 queries, 68.59ms
-BEGIN: 1 queries, 100µs
-COMMIT: 1 queries, 2.61ms
-CREATE: 2 queries, 2.61ms
-DROP: 1 queries, 12.59ms
-INSERT: 1 queries, 1.1ms, 3 rows
-LOAD: 3 queries, 82.66ms
-SELECT: 2 queries, 2.56ms, 3 rows
-SET: 2 queries, 880µs
-USE: 1 queries, 24.92ms
-1 SET at 0s for 700µs, before the code start
-2 SET at 1.18ms for 180µs, before the code start
-3 LOAD at 1.53ms for 35.69ms, before the code start
-4 LOAD at 37.47ms for 31.96ms, before the code start
-5 LOAD at 69.73ms for 15.01ms, before the code start
-6 ATTACH at 85.11ms for 68.59ms, before the code start
-7 USE at 153.99ms for 24.92ms, before the code start
-8 SELECT at 179.8ms for 1.59ms, failed
-9 SELECT at 203.07ms for 970µs, 3 rows
-10 CREATE at 204.79ms for 2.36ms
-11 BEGIN at 207.35ms for 100µs
-12 DROP analytics.orders at 207.59ms for 12.59ms
-13 CREATE analytics.orders at 220.44ms for 250µs
-14 INSERT analytics.orders at 221.38ms for 1.1ms, 3 rows
-15 COMMIT at 222.98ms for 2.61ms
+code start at 615.53ms
+runtime start 3.34ms
+warehouse time 655.97ms
+runtime work 29.55ms
+ATTACH: 1 queries, 293.11ms
+BEGIN: 1 queries, 710µs
+COMMIT: 1 queries, 2.9ms
+CREATE: 2 queries, 5.36ms
+DROP: 1 queries, 22.84ms
+INSERT: 1 queries, 3.33ms, 3 rows
+LOAD: 3 queries, 224.08ms
+SELECT: 2 queries, 8.63ms, 3 rows
+SET: 2 queries, 5.87ms
+USE: 1 queries, 89.14ms
+1 SET at 0s for 5.35ms, before the code start
+2 SET at 5.92ms for 520µs, before the code start
+3 LOAD at 6.7ms for 87.84ms, before the code start
+4 LOAD at 94.84ms for 97.62ms, before the code start
+5 LOAD at 192.82ms for 38.62ms, before the code start
+6 ATTACH at 231.85ms for 293.11ms, before the code start
+7 USE at 525.47ms for 89.14ms, before the code start
+8 SELECT at 615.65ms for 5.07ms, failed
+9 SELECT at 641.33ms for 3.55ms, 3 rows
+10 CREATE at 647.54ms for 4.62ms
+11 BEGIN at 652.56ms for 710µs
+12 DROP analytics.orders at 653.49ms for 22.84ms
+13 CREATE analytics.orders at 676.63ms for 750µs
+14 INSERT analytics.orders at 681.78ms for 3.33ms, 3 rows
+15 COMMIT at 685.97ms for 2.9ms
