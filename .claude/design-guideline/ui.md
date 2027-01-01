@@ -1934,6 +1934,20 @@ Rules:
   attempt has a continuo lease wait, a later attempt keeps its line, which reads
   `—` and `first attempt only`. The hollow bar of an unknown stage covers the time
   it lies in, and a note says how long the unknown stages took together.
+- **The card draws when, and its picture says so without a sentence.** The queries lie
+  inside the runtime's other two stages, so the line of the warehouse time has a mark
+  for each query at its place, and `dbt start` and `dbt work` a hole there. The green
+  parts and the marks add up to the times beside their names. Marks are at least 2px
+  wide (`.stage-row__bar--one-of-many`), and only the last one of the stage a running
+  attempt is in pulses. The times show at once, and these three lines get their bars
+  when the card has read the queries.
+  - When the list holds fewer queries than were sent, or they waited less than the
+    warehouse time, the time outside the marks has the look of time with no breakdown,
+    and reads `dbt and warehouse` on hover and in the legend. Its outline has no sides
+    there, which would fill a short part with solid green.
+  - Without a list, nobody knows when a query waited: the warehouse time then shows its
+    time and no bar, and the two green bars have no holes. A stage whose place nobody
+    knows has its time and no bar too, and one of unknown length stays hollow.
 - **The live Stages card** stands above the live output on the node page, for the
   attempt that runs. Its runtime is split as the pod tells it, and one line under the
   head (`.stages-card__live`) says what the main container uses: `memory now 151.0 MiB`,
@@ -1963,17 +1977,29 @@ Rules:
   - The second box scrolls by itself (`max-height: min(52vh, 420px)`) under a head
     that stays, so 300 queries leave the rest of the card in reach.
   - Numbers stand at the right of their column, in tabular figures. A column no
-    query fills, such as the table of a dbt query, is not there.
+    query fills, such as the table of a dbt query, is not there. `Sent at` is a moment
+    on the axis of the card's stages (`23.465s`), and `Took` a length. Where nobody
+    knows the moment, `Sent at` has a `—` and the column that draws the queries is not
+    there.
+  - One column draws the queries (`QuerySteps.tsx`, `.query-steps`), on an axis of its
+    own from the first query sent to the last answer, under the round times of the
+    card's axis. A row has the time before its query in which none waited, in the
+    runtime's green, and then the query in the warehouse's amber, so that `As sent` makes
+    a staircase; a query keeps its place in both orders. A dashed line through all rows,
+    `model starts`, stands where the node's code started. Each part says what it is and
+    how long it took on hover: `dbt 661ms`, `INSERT 42ms`. The column takes the width
+    the others leave, and is never narrower than 300px: on a phone the box scrolls
+    sideways.
   - Both tables start with what took longest. An `Order` select beside the heading
     (`Slowest first`, `As sent`) orders the second, and keeps its choice while
     another view hides the list, on the live Stages card also while the list is closed.
-  - A mark is a `.pill-sm`: `failed`, and in grey `before the model started`. A
-    query with neither has a `—`.
+  - A query that failed has the `.pill-sm` `failed`, and another one in the same list
+    a `—`.
   - A list that is not whole says so beside the count, `300 of 312 queries shown:
     the slowest`. A list that is not there leaves a neutral `.info-strip` in its
     place that says why, and the numbers per kind stay.
-  - No SQL stands anywhere. One line under the list says what `At` counts from and
-    that continuo never keeps the SQL.
+  - No SQL stands anywhere. One line under the list says that continuo never keeps it.
+    No line explains the drawing.
 - **The run's node time** (`NodeTime`) stands under the counts of the run's status
   bar, below a hairline: the run's length once the run has completed, the node time,
   a bar 12px high over the whole width, the legend with each system's time, and one

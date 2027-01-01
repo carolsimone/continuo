@@ -356,6 +356,7 @@ describe('proto wire: run.proto', () => {
           ],
           whole_milliseconds: 3_000_003_500, end_recorded_at: { seconds: 1798178414, nanos: 500_000_000 },
           pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+          main_container_started_at: { seconds: 1798178403, nanos: 0 },
           cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800, memory_limit_bytes: 8_589_934_592,
         },
       },
@@ -373,6 +374,9 @@ describe('proto wire: run.proto', () => {
             { stage: 'runtime_work', state: 'ended', milliseconds: 3300 },
           ],
           whole_milliseconds: 42000, cpu_time_milliseconds: 0,
+          main_container_started_at: { seconds: 1798178416, nanos: 0 },
+          code_started_at: { seconds: 1798178419, nanos: 351_999_000 },
+          runtime_exited_at: { seconds: 1798178458, nanos: 0 },
           query_totals: [{ kind: 'SELECT', count: 311, milliseconds: 19600.5 }, { kind: 'CREATE', count: 1, milliseconds: 16000, rows: 0 }],
         },
       },
@@ -394,6 +398,8 @@ describe('proto wire: run.proto', () => {
           ],
           whole_milliseconds: 3_000_003_500, end_recorded_at: '2026-12-25T06:00:14.500Z',
           pod_name: 'orders-t1-x7k2m', machine_name: 'machine-1',
+          // Nobody told when the node's code started, or when the runtime exited.
+          main_container_started_at: '2026-12-25T06:00:03.000Z', code_started_at: null, runtime_exited_at: null,
           // Nobody told how the runtime splits, so nothing is known of its queries.
           cpu_time_milliseconds: 3_000_000_001, memory_peak_bytes: 412_876_800, memory_limit_bytes: 8_589_934_592, query_count: null,
         },
@@ -405,6 +411,7 @@ describe('proto wire: run.proto', () => {
         telemetry: {
           stages: [{ stage: 'continuo_wait', state: 'current', milliseconds: 90 }],
           whole_milliseconds: 90, end_recorded_at: null, pod_name: null, machine_name: null,
+          main_container_started_at: null, code_started_at: null, runtime_exited_at: null,
           cpu_time_milliseconds: null, memory_peak_bytes: null, memory_limit_bytes: null, query_count: null,
         },
       },
@@ -425,6 +432,8 @@ describe('proto wire: run.proto', () => {
             { stage: 'runtime_work', state: 'ended', milliseconds: 3300 },
           ],
           whole_milliseconds: 42000, end_recorded_at: null, pod_name: null, machine_name: null,
+          main_container_started_at: '2026-12-25T06:00:16.000Z', code_started_at: '2026-12-25T06:00:19.351Z',
+          runtime_exited_at: '2026-12-25T06:00:58.000Z',
           cpu_time_milliseconds: 0, memory_peak_bytes: null, memory_limit_bytes: null, query_count: 312,
         },
       },

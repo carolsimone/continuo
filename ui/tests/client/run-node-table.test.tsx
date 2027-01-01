@@ -281,7 +281,7 @@ describe('RunNodeTable', () => {
     expect(cards()).toEqual(['attempt 1 · 48.300s']);
   });
 
-  it('reads the queries of an attempt once a person opens them, and leaves them open while the run is polled', async () => {
+  it('reads the queries of an attempt once its card is open, and leaves their list open while the run is polled', async () => {
     const asked = serveQueryLists(DBT_QUERIES);
     const props = {
       tasks: [task('retried', 'running')], edges: [], expandedProjects: new Set(['core']), onProjectToggle: vi.fn(),
@@ -289,8 +289,9 @@ describe('RunNodeTable', () => {
     const failed = attempt('retried', 0, { status: 'failed', telemetry: EVERY_STAGE_KNOWN });
     const { container, rerender } = render(<RunTable {...props} attemptsByTask={groupAttemptsByTask([failed])} />);
     const row = screen.getByText('retried').closest('tr')!;
-    fireEvent.click(row);
     expect(asked).toEqual([]);
+    fireEvent.click(row);
+    expect(asked).toEqual(['/api/attempts/retried/0/queries']);
 
     fireEvent.click(screen.getByRole('button', { name: 'Queries of attempt 1' }));
     expect(await screen.findByRole('table', { name: 'Queries' })).toBeInTheDocument();

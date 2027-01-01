@@ -9,6 +9,7 @@ import type {
 import { ATTEMPT_STAGES, NODE_TYPE_RUNTIME, WORKER_CHECKS } from '../src/server/generated/vocabulary.gen';
 import { isWatched } from '../src/client/worker-helpers';
 import type { LiveCase } from './mock-live-numbers';
+import { CODE_STARTS_AFTER_MS } from './mock-live-numbers';
 import { buildQueries, type MockQuery } from './mock-queries';
 import {
   DAILY_GRAPH,
@@ -35,6 +36,9 @@ export interface MockTelemetry {
   stages: { stage: AttemptStage; state: AttemptStageState; milliseconds: number }[];
   whole_milliseconds: number;
   end_recorded_at: Date | null;
+  main_container_started_at: Date | null;
+  code_started_at: Date | null;
+  runtime_exited_at: Date | null;
   pod_name: string;
   machine_name: string;
   cpu_time_milliseconds: number | null;
@@ -346,19 +350,28 @@ function buildAttempt(
   const finishedAt = ended ? until('continuo_end') : null;
   const measured = ended && !how.unknown;
   const whole = stages.reduce((sum, s) => sum + s.milliseconds, how.unknown?.milliseconds ?? 0);
+  const startedAt = ran ? until(runtime[0]) : null;
+  const queries = split ? buildQueries(
+    { id: nodeId, type: nodeType, rows: 1_000 + (hashOf(nodeId) % 1_500_000), oneForEachPartition: nodeId === MANY_QUERIES },
+    lengths,
+    how.failure?.reason === 'exit_code',
+  ) : [];
   return {
     attempt,
     status: how.status,
     failure_class: how.failure?.class ?? '',
     failure_reason: how.failure?.reason ?? '',
     dispatched_at: new Date(readyAt + (attempt === 0 ? lengthOf('continuo_lease_wait') : 0)),
-    started_at: ran ? new Date(until(runtime[0])) : null,
+    started_at: startedAt === null ? null : new Date(startedAt),
     finished_at: finishedAt === null ? null : new Date(finishedAt),
     error_message: how.failure?.message ?? '',
     telemetry: {
       stages,
       whole_milliseconds: whole,
       end_recorded_at: how.current ? null : new Date(readyAt + whole),
+      main_container_started_at: startedAt === null || unknown('kubernetes_wait') ? null : new Date(startedAt),
+      code_started_at: startedAt === null ? null : codeStartOf(startedAt, split ? { lengths, queries } : null, how.live ? now : null),
+      runtime_exited_at: measured ? new Date(finishedAt!) : null,
       pod_name: hasMachine ? `${jobName(nodeId)}-${attempt + 1}-x7k2m` : '',
       machine_name: hasMachine ? `worker-${1 + (lengths.runtime % 3)}` : '',
       ...(measured ? usesOf(nodeId, nodeType, lengths, how) : { cpu_time_milliseconds: null, memory_peak_bytes: null }),
@@ -366,13 +379,22 @@ function buildAttempt(
       memory_limit_bytes: reached.includes('kubernetes_wait') && !unknown('continuo_wait') ? MEMORY_LIMIT_BYTES * 2 ** memoryKills : null,
     },
     query_list: queryListOf(how, split, finishedAt, now),
-    queries: split ? buildQueries(
-      { id: nodeId, type: nodeType, rows: 1_000 + (hashOf(nodeId) % 1_500_000), oneForEachPartition: nodeId === MANY_QUERIES },
-      lengths,
-      how.failure?.reason === 'exit_code',
-    ) : [],
+    queries,
     live: how.live ?? null,
   };
+}
+
+// codeStartOf is when the code of an attempt started whose main container started at startedAt,
+// null when run-controller does not know it: nobody told how its runtime splits, or it runs and
+// its code had not started at now.
+function codeStartOf(
+  startedAt: number, ended: { lengths: Record<AttemptStage, number>; queries: MockQuery[] } | null, now: number | null,
+): Date | null {
+  if (ended) {
+    const waited = ended.queries.filter((q) => q.before_code_start).reduce((sum, q) => sum + q.milliseconds, 0);
+    return new Date(startedAt + ended.lengths.runtime_start + waited);
+  }
+  return now !== null && startedAt + CODE_STARTS_AFTER_MS <= now ? new Date(startedAt + CODE_STARTS_AFTER_MS) : null;
 }
 
 // queryListOf is what became of the query list of an attempt.

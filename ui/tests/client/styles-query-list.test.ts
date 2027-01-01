@@ -40,4 +40,28 @@ describe('styles.css query list', () => {
     expect(attempts.filter(s => !own.test(s))).toEqual([]);
     expect(declarationOf('.nodes-table thead th')).toContain('position: sticky; top: 0;');
   });
+
+  it('places the parts of a step and the bars of a stage on a track, whatever else the track holds', () => {
+    for (const [track, part] of [['.query-steps__track', '.query-steps__part'], ['.stage-row__track', '.stage-row__bar']]) {
+      expect(declarationOf(track)).toContain('position: relative;');
+      expect(declarationOf(part)).toContain('position: absolute;');
+    }
+  });
+
+  it('gives the steps the width the other columns leave, and never less than a length worth reading', () => {
+    expect(declarationOf('.query-table tbody td.query-steps')).toContain('width: 100%; min-width: 300px;');
+  });
+
+  it('runs the line where the model started through every row, over the padding of its cells', () => {
+    const [, padding] = /padding: (\d+)px/.exec(declarationOf('.query-table tbody td'))!;
+    const [, top, bottom] = /top: -(\d+)px; bottom: -(\d+)px;/.exec(declarationOf('.query-steps__model'))!;
+    expect([Number(top), Number(bottom)]).toEqual([Number(padding) + 1, Number(padding) + 1]);
+  });
+
+  // A short part whose outline had sides would be the runtime's own green, and nothing else.
+  it('keeps a short part between two queries of a cut list apart from the time of the runtime', () => {
+    for (const part of ['.stage-row__bar--one-of-many.stage-part--no-breakdown', '.query-steps__part.stage-part--no-breakdown']) {
+      expect(declarationOf(part)).toBe('box-shadow: inset 0 1.5px #00b894, inset 0 -1.5px #00b894;');
+    }
+  });
 });

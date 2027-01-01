@@ -9,15 +9,17 @@ import type { LiveTelemetry, NodeMedians, TaskAttempt } from '../../../src/clien
 import {
   anAttempt, CONTINUO_LEASE_WAIT_UNKNOWN, END_NOT_RECORDED, END_UNSEEN, ended, EVERY_STAGE_KNOWN, IN_CONTINUO_END,
   IN_KUBERNETES_START, IN_RUNTIME, LIVE_NO_BREAKDOWN, LIVE_NUMBERS, MEDIANS, NEVER_STARTED, NO_BREAKDOWN, NOTHING_KEPT,
-  telemetryOf, unknown,
+  SEED_ENDED, telemetryOf, unknown,
 } from '../fixtures/attempt-telemetry';
-import { aQuery, DBT_QUERIES, serveQueryLists } from '../fixtures/query-list';
+import KeptCard from '../fixtures/KeptCard';
+import { aQuery, DBT_QUERIES, listOf, SEED_QUERIES, serveQueryLists } from '../fixtures/query-list';
 import { cellsOf } from '../fixtures/table';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
 // The card of an attempt, of a dbt node unless a test says otherwise, whose task has a
-// continuo lease wait. Its query list is closed, unless a test opens it.
+// continuo lease wait. Its queries were read, and their list is closed, unless a test says
+// otherwise.
 const card = (
   over: Partial<TaskAttempt>, open: Partial<OpenTask> = {}, runtime: RuntimeName = 'dbt', medians?: NodeMedians,
 ) => (
@@ -27,19 +29,27 @@ const card = (
     taskHasContinuoLeaseWait
     runtime={runtime}
     open={{
-      cards: new Set([0]), queryLists: new Map(),
-      toggleCard: () => {}, toggleQueryList: () => {}, updateQueryList: () => {}, ...open,
+      cards: new Set([0]), queryLists: new Map(), answers: new Map([[0, DBT_QUERIES]]),
+      toggleCard: () => {}, toggleQueryList: () => {}, orderQueryList: () => {}, keepAnswer: () => {}, ...open,
     }}
   />
 );
-const QUERIES_OPEN: Partial<OpenTask> = { queryLists: new Map([[0, { order: 'slowest' }]]) };
+const QUERIES_OPEN: Partial<OpenTask> = { queryLists: new Map([[0, 'slowest']]) };
 
 // Each line of the card: its stage, its time and the note in the place of its bar.
 const rows = () => screen.getAllByRole('listitem').map(item => cellsOf(item.querySelector('.stage-row')!));
 // Where a stage's bar starts and how long it is, on the axis of the whole time.
 const barOf = (stage: string) => {
   const bar = within(screen.getByRole('list')).getByTitle(new RegExp(`^${stage} `));
-  return [bar.style.marginLeft, bar.style.width];
+  return [bar.style.left, bar.style.width];
+};
+// Every bar on a stage's line, as [what it is, start, end] in milliseconds of a whole time.
+const barsOf = (stage: string, whole: number) => {
+  const line = screen.getByText(stage).closest('.stage-row')!;
+  return Array.from(line.querySelectorAll<HTMLElement>('.stage-row__bar'), (bar) => {
+    const [start, length] = [bar.style.left, bar.style.width].map(part => (Number.parseFloat(part) * whole) / 100);
+    return [bar.title, Math.round(start), Math.round(start + length)];
+  });
 };
 
 describe('StagesCard', () => {
@@ -96,8 +106,9 @@ describe('StagesCard', () => {
     const telemetry = telemetryOf([
       ended('continuo_wait', 1_000), ended('kubernetes_wait', 0), ended('kubernetes_start', 3_000),
       ended('runtime_start', 2_000), ended('warehouse_time', 3_000), ended('runtime_work', 0), ended('continuo_end', 1_000),
-    ], 10_000);
-    const { container } = render(card({ telemetry }));
+    ], 10_000, { query_count: 1 });
+    const oneQuery = listOf([aQuery(1, 'SELECT', 3_000, { sent_after_milliseconds: 2_000, before_code_start: true })]);
+    const { container } = render(card({ telemetry }, { answers: new Map([[0, oneQuery]]) }));
     expect(barOf('continuo wait')).toEqual(['0%', '10%']);
     expect(barOf('Kubernetes start')).toEqual(['10%', '30%']);
     expect(barOf('dbt start')).toEqual(['40%', '20%']);
@@ -106,7 +117,7 @@ describe('StagesCard', () => {
     // A stage that took no time has no bar, and says 0ms.
     expect(rows()[1]).toEqual(['Kubernetes wait', '0ms', '']);
     expect(screen.queryByTitle(/^Kubernetes wait/)).toBeNull();
-    expect(Array.from(container.querySelectorAll('.stages-axis__tick'), t => t.textContent)).toEqual(['0', '2s', '4s', '6s', '8s', '10s']);
+    expect(Array.from(container.querySelectorAll('.stages-axis__ticks .axis-tick'), t => t.textContent)).toEqual(['0', '2s', '4s', '6s', '8s', '10s']);
   });
 
   it('marks the stage a running attempt is in, and gives a later attempt no continuo lease wait', () => {
@@ -138,27 +149,111 @@ describe('StagesCard', () => {
 
   it('opens the queries of the attempt under the line of its warehouse time', async () => {
     serveQueryLists(DBT_QUERIES);
-    const toggleQueryList = vi.fn();
-    const updateQueryList = vi.fn();
-    const { container, rerender } = render(card({ telemetry: EVERY_STAGE_KNOWN }, { toggleQueryList }));
-    const button = () => screen.getByRole('button', { name: 'Queries of attempt 1' });
-    const line = () => button().closest('.stage-row')!;
-    expect(cellsOf(line())[0]).toBe('warehouse time · 312 queries');
-    expect(button()).toHaveAttribute('aria-expanded', 'false');
+    const { container } = render(<KeptCard attempt={anAttempt({ telemetry: EVERY_STAGE_KNOWN })} />);
+    const button = screen.getByRole('button', { name: 'Queries of attempt 1' });
+    const line = button.closest('.stage-row')!;
+    expect(cellsOf(line)[0]).toBe('warehouse time · 312 queries');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
     expect(container.querySelector('.query-list')).toBeNull();
     // The whole line opens it, and the button in it only once.
-    fireEvent.click(line());
-    expect(toggleQueryList.mock.calls).toEqual([[0]]);
-    fireEvent.click(button());
-    expect(toggleQueryList.mock.calls).toEqual([[0], [0]]);
+    fireEvent.click(line);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(within(line.closest('li')!).getByText('Reading the queries…')).toBeInTheDocument();
+    expect(await within(line.closest('li')!).findByRole('table', { name: 'Queries' })).toBeInTheDocument();
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(container.querySelector('.query-list')).toBeNull();
+  });
 
-    rerender(card({ telemetry: EVERY_STAGE_KNOWN }, { ...QUERIES_OPEN, updateQueryList }));
-    expect(button()).toHaveAttribute('aria-expanded', 'true');
-    expect(within(line().closest('li')!).getByText('Reading the queries…')).toBeInTheDocument();
-    await waitFor(() => expect(updateQueryList.mock.calls).toEqual([[0, { answer: DBT_QUERIES }]]));
+  describe('draws the runtime where it happened', () => {
+    const WHOLE = SEED_ENDED.whole_milliseconds;
+    const seed = (over: Partial<TaskAttempt> = {}) => <KeptCard attempt={anAttempt({ telemetry: SEED_ENDED, ...over })} />;
+    const lengthOf = (bars: (string | number)[][]) => bars.reduce((sum, [, start, end]) => sum + Number(end) - Number(start), 0);
+    const warehouseBars = () => barsOf('warehouse time', WHOLE);
 
-    rerender(card({ telemetry: EVERY_STAGE_KNOWN }, { queryLists: new Map([[0, { order: 'sent', answer: DBT_QUERIES }]]) }));
-    expect(within(line().closest('li')!).getByRole('table', { name: 'Queries' })).toBeInTheDocument();
+    it('with a hole in its start and its work where a query waited, and a mark for each query', async () => {
+      serveQueryLists(SEED_QUERIES);
+      const { container } = render(seed());
+      await waitFor(() => expect(warehouseBars()).toHaveLength(9));
+      expect(barsOf('dbt start', WHOLE)).toEqual([
+        ['dbt start 4.601s', 19_056, 23_465], ['dbt start 4.601s', 23_507, 23_612], ['dbt start 4.601s', 23_635, 23_675],
+        ['dbt start 4.601s', 23_707, 23_727], ['dbt start 4.601s', 23_730, 23_758],
+      ]);
+      const work = barsOf('dbt work', WHOLE);
+      expect(work).toContainEqual(['dbt work 1.480s', 23_912, 24_574]);
+      expect([work[0][1], work.at(-1)![2]]).toEqual([23_758, 25_344]);
+      expect(barsOf('continuo end', WHOLE)).toEqual([['continuo end 2.800s', 25_344, 28_144]]);
+      // The bars of a stage add up to the time beside its name, but for what each was rounded by.
+      for (const [stage, time] of [['dbt start', 4_601], ['warehouse time', 207], ['dbt work', 1_480]] as const) {
+        expect(Math.abs(lengthOf(barsOf(stage, WHOLE)) - time)).toBeLessThanOrEqual(5);
+      }
+      expect(rows().slice(4, 7)).toEqual([
+        ['dbt start', '4.601s', ''], ['warehouse time · 9 queries', '207ms', ''], ['dbt work', '1.480s', ''],
+      ]);
+      expect(container.querySelector('.stage-part--no-breakdown')).toBeNull();
+    });
+
+    it('with its times at once, and its places once the queries were read, which takes one request', async () => {
+      const asked = serveQueryLists(SEED_QUERIES);
+      render(seed());
+      expect(rows()[5]).toEqual(['warehouse time · 9 queries', '207ms', '']);
+      for (const stage of ['dbt start', 'warehouse time', 'dbt work']) expect(barsOf(stage, WHOLE)).toEqual([]);
+      expect(barsOf('Kubernetes start', WHOLE)).toHaveLength(1);
+
+      await waitFor(() => expect(barsOf('dbt start', WHOLE)).toHaveLength(5));
+      const button = screen.getByRole('button', { name: 'Queries of attempt 1' });
+      fireEvent.click(button);
+      expect(screen.getByRole('table', { name: 'Queries' })).toBeInTheDocument();
+      fireEvent.click(button);
+      fireEvent.click(button);
+      expect(asked).toEqual(['/api/attempts/t1/0/queries']);
+    });
+
+    it.each([
+      ['was deleted', { ...SEED_QUERIES, state: 'deleted' as const, queries: [] }],
+      ['was lost', { ...SEED_QUERIES, state: 'lost' as const, queries: [] }],
+      ['could not be read', 'fails' as const],
+    ])('with no bar for the warehouse time when the query list %s', async (_what, answer) => {
+      serveQueryLists(answer);
+      render(seed());
+      await waitFor(() => expect(barsOf('dbt start', WHOLE)).toEqual([['dbt start 4.601s', 19_056, 23_758]]));
+      expect(barsOf('dbt work', WHOLE)).toEqual([['dbt work 1.480s', 23_758, 25_344]]);
+      expect(warehouseBars()).toEqual([]);
+      expect(rows()[5]).toEqual(['warehouse time · 9 queries', '207ms', '']);
+    });
+
+    it('with the time between the queries neither as dbt nor as the warehouse when the list lacks some of them', async () => {
+      serveQueryLists({ ...SEED_QUERIES, total_count: 312 });
+      const { container } = render(seed());
+      await waitFor(() => expect(warehouseBars()).toHaveLength(9));
+      const start = barsOf('dbt start', WHOLE);
+      expect(start[0]).toEqual(['dbt and warehouse 4.409s', 19_056, 23_465]);
+      for (const [name] of [...start, ...barsOf('dbt work', WHOLE)]) expect(name).toMatch(/^dbt and warehouse /);
+      expect(warehouseBars()[0][0]).toBe('warehouse time 207ms');
+      expect(container.querySelectorAll('.stage-row__bar.stage-part--runtime')).toHaveLength(0);
+      expect(container.querySelectorAll('.stage-row__bar.stage-part--no-breakdown')).toHaveLength(11);
+      // The legend has the colour of that time.
+      const legend = Array.from(container.querySelectorAll('.systems-legend .system-name'), name => name.textContent);
+      expect(legend).toEqual(['continuo', 'Kubernetes', 'dbt', 'warehouse', 'dbt and warehouse']);
+    });
+
+    it('with the name of the runtime of a Python node', async () => {
+      serveQueryLists({ ...SEED_QUERIES, total_count: 312 });
+      render(<KeptCard attempt={anAttempt({ telemetry: SEED_ENDED })} runtime="Python" />);
+      await waitFor(() => expect(barsOf('Python start', WHOLE)[0][0]).toBe('Python and warehouse 4.409s'));
+    });
+
+    it('asks nothing of an attempt that sent no query', () => {
+      const asked = serveQueryLists('fails');
+      const telemetry = {
+        ...SEED_ENDED, query_count: 0,
+        stages: SEED_ENDED.stages.map(s => (s.stage === 'warehouse_time' ? ended('warehouse_time', 0) : s)), whole_milliseconds: WHOLE - 207,
+      };
+      render(seed({ telemetry }));
+      expect(barsOf('dbt start', WHOLE - 207)).toEqual([['dbt start 4.601s', 19_056, 23_657]]);
+      expect(barsOf('dbt work', WHOLE - 207)).toEqual([['dbt work 1.480s', 23_657, 25_137]]);
+      expect(asked).toEqual([]);
+    });
   });
 
   it('has no queries to open when the attempt sent none or nothing is known of them', () => {
@@ -176,7 +271,7 @@ describe('StagesCard', () => {
     // A second attempt whose runtime goes on, with what its pod tells.
     const live = (over: Partial<LiveTelemetry> = {}): Partial<TaskAttempt> =>
       withLiveNumbers(anAttempt({ attempt: 1, status: 'running', telemetry: IN_RUNTIME }), { ...LIVE_NUMBERS, ...over });
-    const SECOND_OPEN: Partial<OpenTask> = { queryLists: new Map([[1, { order: 'slowest' }]]) };
+    const SECOND_OPEN: Partial<OpenTask> = { queryLists: new Map([[1, 'slowest']]) };
     // What the attempt uses now, as the places of the line say it, without the time it was read at.
     const now = (container: HTMLElement) => {
       const line = container.querySelector('.stages-card__live')?.cloneNode(true) as Element | undefined;
@@ -240,6 +335,27 @@ describe('StagesCard', () => {
       expect(listed()).toEqual([['2', 'CREATE'], ['1', 'SELECT']]);
       expect(rows()[5][0]).toBe('warehouse time · 2 queries');
       expect(asked).toEqual([]);
+    });
+
+    it('draws the queries as they end, and the one that waits now, which goes on', () => {
+      const { container, rerender } = render(card(live()));
+      expect(barsOf('warehouse time', 23_000)).toEqual([
+        ['warehouse time 10.051s so far', 11_100, 11_351], ['warehouse time 10.051s so far', 13_200, 23_000],
+      ]);
+      expect(barsOf('dbt start', 23_000).map(([, ...at]) => at)).toEqual([[9_000, 11_100], [11_351, 12_351]]);
+      expect(barsOf('dbt work', 23_000).map(([, ...at]) => at)).toEqual([[12_351, 13_200]]);
+      const pulsing = () => Array.from(container.querySelectorAll<HTMLElement>('.stage-part--current'), bar => bar.title);
+      expect(pulsing()).toEqual(['warehouse time 10.051s so far']);
+
+      // The CREATE has ended, and dbt has worked for a second since.
+      rerender(card(live({
+        stage: 'runtime_work', runtime_work_milliseconds: 1_849, waiting: null,
+        queries: [...LIVE_NUMBERS.queries, aQuery(2, 'CREATE', 9_800, { sent_after_milliseconds: 4_200 })],
+        query_totals: [...LIVE_NUMBERS.query_totals, { kind: 'CREATE', count: 1, milliseconds: 9_800, rows: null }],
+      })));
+      expect(barsOf('warehouse time', 24_000).map(([, ...at]) => at)).toEqual([[11_100, 11_351], [13_200, 23_000]]);
+      expect(barsOf('dbt work', 24_000).map(([, ...at]) => at)).toEqual([[12_351, 13_200], [23_000, 24_000]]);
+      expect(pulsing()).toEqual(['dbt work 1.849s so far']);
     });
 
     it('says why it lists no query when the list may lack some of them', () => {
@@ -420,6 +536,6 @@ describe('StagesCard', () => {
     [7_200_000, ['0', '30m', '1h', '1h 30m', '2h']],
   ])('puts at most six round times on the axis of %i ms', (whole, ticks) => {
     const { container } = render(card({ telemetry: { ...END_UNSEEN, whole_milliseconds: whole } }));
-    expect(Array.from(container.querySelectorAll('.stages-axis__tick'), t => t.textContent)).toEqual(ticks);
+    expect(Array.from(container.querySelectorAll('.stages-axis__ticks .axis-tick'), t => t.textContent)).toEqual(ticks);
   });
 });

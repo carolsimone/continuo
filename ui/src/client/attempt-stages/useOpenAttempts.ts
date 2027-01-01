@@ -2,27 +2,28 @@ import { useState } from 'react';
 import { toggled } from '../toggled';
 import type { AttemptQueries } from '../types';
 
-// OpenQueryList is an open query list: how its queries follow each other, the slowest first
-// or as they were sent, and the answer it shows, once that was read.
-export interface OpenQueryList {
-  order: 'slowest' | 'sent';
-  answer?: AttemptQueries;
-}
+// QueryOrder is how the queries of a list follow each other: the slowest first or as they were
+// sent.
+export type QueryOrder = 'slowest' | 'sent';
 
-// Opened is what a person opened of one task: the attempts whose Stages card is shown, and
-// the query lists on those cards, by attempt.
+// Opened is what a person opened of one task: the attempts whose Stages card is shown, and the
+// order of each query list that is open on those cards, by attempt. answers are the query lists
+// the cards read, by attempt, also of a list that is closed: the card draws its queries.
 interface Opened {
   cards: ReadonlySet<number>;
-  queryLists: ReadonlyMap<number, OpenQueryList>;
+  queryLists: ReadonlyMap<number, QueryOrder>;
+  answers: ReadonlyMap<number, AttemptQueries>;
 }
 
-// OpenQueryLists are the query lists that are open on Stages cards, by attempt, and how to
-// change them.
-export interface OpenQueryLists extends Pick<Opened, 'queryLists'> {
+// OpenQueryLists are the query lists of the attempts of a task, by attempt: which are open and
+// what was read of them, and how to change that.
+export interface OpenQueryLists extends Pick<Opened, 'queryLists' | 'answers'> {
   // toggleQueryList closes the query list of an attempt, or opens it.
   toggleQueryList: (attempt: number) => void;
-  // updateQueryList changes the query list of an attempt while it is open.
-  updateQueryList: (attempt: number, changed: Partial<OpenQueryList>) => void;
+  // orderQueryList changes the order of the query list of an attempt while it is open.
+  orderQueryList: (attempt: number, order: QueryOrder) => void;
+  // keepAnswer keeps the query list that was read of an attempt.
+  keepAnswer: (attempt: number, answer: AttemptQueries) => void;
 }
 
 // OpenTask is a task whose attempts are listed: what is open of it, and how to change that
@@ -56,24 +57,24 @@ export function useOpenAttempts(): OpenAttempts {
         ...task,
         toggleCard: attempt => change(taskId, ({ cards }) => ({ cards: toggled(cards, attempt) })),
         toggleQueryList: attempt => change(taskId, ({ queryLists }) => ({
-          queryLists: withOrWithout(queryLists, attempt, { order: 'slowest' }),
+          queryLists: withOrWithout(queryLists, attempt, 'slowest'),
         })),
-        updateQueryList: (attempt, changed) => change(taskId, ({ queryLists }) => {
-          const list = queryLists.get(attempt);
-          return list ? { queryLists: new Map(queryLists).set(attempt, { ...list, ...changed }) } : {};
-        }),
+        orderQueryList: (attempt, order) => change(taskId, ({ queryLists }) => (
+          queryLists.has(attempt) ? { queryLists: new Map(queryLists).set(attempt, order) } : {}
+        )),
+        keepAnswer: (attempt, answer) => change(taskId, ({ answers }) => ({ answers: new Map(answers).set(attempt, answer) })),
       };
     },
     toggleTask: (taskId, newest) => setOpen(prev => (
-      withOrWithout(prev, taskId, { cards: new Set([newest]), queryLists: new Map() })
+      withOrWithout(prev, taskId, { cards: new Set([newest]), queryLists: new Map(), answers: new Map() })
     )),
   };
 }
 
-// WatchedQueryList is how a person left the query list of an attempt a page watches. Its
-// queries are the ones the attempt's pod tells, so there is no answer to keep.
-interface WatchedQueryList extends Pick<OpenQueryList, 'order'> {
+// WatchedQueryList is how a person left the query list of an attempt a page watches.
+interface WatchedQueryList {
   isOpen: boolean;
+  order: QueryOrder;
 }
 
 const UNTOUCHED: WatchedQueryList = { isOpen: true, order: 'slowest' };
@@ -81,6 +82,7 @@ const UNTOUCHED: WatchedQueryList = { isOpen: true, order: 'slowest' };
 // useLiveQueryList keeps the query list on the card of the attempt a page watches: open, the
 // slowest first, until a person closes it or changes its order. What they did holds for that
 // attempt alone. Like useOpenAttempts it is called by the component that holds the page's tabs.
+// Its queries are the ones the attempt's pod tells, so there is no answer to keep.
 export function useLiveQueryList(): (taskId: string, attempt: number) => OpenQueryLists {
   const [touched, setTouched] = useState<ReadonlyMap<string, WatchedQueryList>>(new Map());
   return (taskId, attempt) => {
@@ -90,9 +92,11 @@ export function useLiveQueryList(): (taskId: string, attempt: number) => OpenQue
       setTouched(prev => new Map(prev).set(key, { ...list, ...changed }))
     );
     return {
-      queryLists: new Map(list.isOpen ? [[attempt, list]] : []),
+      queryLists: new Map(list.isOpen ? [[attempt, list.order]] : []),
+      answers: new Map(),
       toggleQueryList: () => change({ isOpen: !list.isOpen }),
-      updateQueryList: (_, changed) => change(changed),
+      orderQueryList: (_, order) => change({ order }),
+      keepAnswer: () => {},
     };
   };
 }

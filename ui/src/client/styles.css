@@ -2315,9 +2315,10 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 .stages-axis { height: 18px; font-size: 10.5px; color: #64748b; }
 .stages-axis__time, .stages-axis__median { text-align: right; }
 .stages-axis__ticks { position: relative; }
-.stages-axis__tick { position: absolute; transform: translateX(-50%); white-space: nowrap; }
-.stages-axis__tick--start { transform: none; }
-.stages-axis__tick--end { transform: translateX(-100%); }
+/* A label stands over its place on an axis, and within it at either end. */
+.axis-tick { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.axis-tick--start { transform: none; }
+.axis-tick--end { transform: translateX(-100%); }
 .stages-list { margin: 0; padding: 0; list-style: none; }
 .stage-row { align-items: center; height: 24px; font-size: 12px; color: #334155; }
 .stage-row--current { background: #f5f3ff; font-weight: 600; }
@@ -2333,6 +2334,7 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 .stage-row__median-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* The track draws the axis's grid lines: StagesCard sets how far apart they are. */
 .stage-row__track {
+  position: relative;
   display: flex;
   align-items: center;
   height: 100%;
@@ -2340,7 +2342,13 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
   font-size: 11.5px;
   color: #64748b;
 }
-.stage-row__bar { flex: none; height: 10px; min-width: 3px; border-radius: 4px; }
+/* A stage of the runtime has a bar for each time the attempt was in it. */
+.stage-row__bar { position: absolute; top: 50%; height: 10px; min-width: 3px; border-radius: 4px; transform: translateY(-50%); }
+.stage-row__bar--one-of-many { min-width: 2px; border-radius: 1px; }
+/* Between two queries the outline of time with no breakdown has no sides, which would fill a
+   short part with the runtime's own green. */
+.stage-row__bar--one-of-many.stage-part--no-breakdown,
+.query-steps__part.stage-part--no-breakdown { box-shadow: inset 0 1.5px #00b894, inset 0 -1.5px #00b894; }
 .stages-card__note { margin: 8px 0 0; font-size: 12px; color: #64748b; }
 .stages-card__where {
   margin-top: 10px;
@@ -2379,7 +2387,23 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 .query-table tbody tr:last-child { border-bottom: none; }
 .query-table thead th.query-table__number, .query-table__number { text-align: right; font-variant-numeric: tabular-nums; }
 .query-table code { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 11.5px; }
-.query-table .pill-sm + .pill-sm { margin-left: 6px; }
+
+/* The column that draws the queries of a list, each where it lies between the first query and
+   the last answer: the time before it in which none waited, and then the query. It takes the
+   width the other columns leave. The dashed line where the node's code started runs through all
+   rows, over their padding and the hairline between them. */
+.query-list__box--steps { flex: 1 1 760px; }
+.query-list__box--steps .query-table { width: 100%; }
+.query-table thead th.query-steps, .query-table tbody td.query-steps { width: 100%; min-width: 300px; padding-left: 20px; padding-right: 20px; }
+.query-steps__axis { position: relative; height: 28px; font-weight: 500; text-transform: none; letter-spacing: 0; color: #64748b; }
+.query-steps__axis > .axis-tick { bottom: 0; }
+.query-steps__axis > .query-steps__model-name { bottom: 14px; color: #475569; }
+.query-steps__track { position: relative; height: 16px; }
+.query-steps__model { position: absolute; top: -7px; bottom: -7px; border-left: 1px dashed #94a3b8; }
+.query-steps__part { position: absolute; top: 3px; height: 10px; min-width: 3px; border-radius: 2px; }
+/* The query follows the time before it with no space between them. */
+.query-steps__part:not(:last-child) { min-width: 0; border-radius: 2px 0 0 2px; }
+.query-steps__part + .query-steps__part { border-radius: 0 2px 2px 0; }
 
 /* ---- Run swimlane (status graph: lane = project, column = dependency depth) ----
    The lane/node grid itself is laid out with inline styles from
