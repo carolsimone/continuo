@@ -275,10 +275,6 @@
         {
           "name": "DBT_TARGET_SCHEMA",
           "value": "_candidate_e2e_rel_669e6eb5"
-        },
-        {
-          "name": "EMPTY_SQL_PATH",
-          "value": "/empty-run/node.sql"
         }
       ],
       "roles": [
@@ -287,11 +283,6 @@
         }
       ],
       "mounts": [
-        {
-          "scratch": "empty-run",
-          "path": "/empty-run",
-          "read_only": true
-        },
         {
           "scratch": "continuo-bin",
           "path": "/continuo-bin",

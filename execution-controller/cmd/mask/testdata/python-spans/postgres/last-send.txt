@@ -1,26 +1,26 @@
 python
 code start at 0s
 runtime start 0s
-warehouse time 17.32ms
-runtime work 51.24ms
-ALTER: 1 queries, 140µs
-BEGIN: 1 queries, 50µs
-COMMIT: 1 queries, 290µs
-CREATE: 2 queries, 4.18ms
-INSERT: 1 queries, 210µs, 3 rows
-OTHER: 1 queries, 50µs
-SELECT: 7 queries, 12.4ms, 6 rows
-1 SELECT at 240µs for 190µs, failed
-2 SELECT at 20.87ms for 1.93ms, 3 rows
-3 SELECT pg_catalog.pg_namespace at 50.41ms for 1.61ms, 0 rows
-4 SELECT at 52.41ms for 5.99ms, 1 rows
-5 CREATE at 58.84ms for 820µs
-6 SELECT at 59.89ms for 160µs, 1 rows
-7 BEGIN at 60.24ms for 50µs
-8 CREATE analytics.orders at 60.41ms for 3.36ms
-9 INSERT analytics.orders at 64.38ms for 210µs, 3 rows
-10 SELECT at 64.79ms for 130µs, 1 rows
-11 OTHER analytics.orders at 65.1ms for 50µs
-12 SELECT at 65.33ms for 2.39ms, 0 rows
-13 ALTER analytics.orders at 67.96ms for 140µs
-14 COMMIT at 68.27ms for 290µs
+warehouse time 3.96ms
+runtime work 24.33ms
+ALTER: 1 queries, 130µs
+BEGIN: 1 queries, 80µs
+COMMIT: 1 queries, 310µs
+CREATE: 2 queries, 1.16ms
+INSERT: 1 queries, 150µs, 3 rows
+OTHER: 1 queries, 60µs
+SELECT: 7 queries, 2.07ms, 6 rows
+1 SELECT at 310µs for 240µs, failed
+2 SELECT at 21.05ms for 410µs, 3 rows
+3 SELECT pg_catalog.pg_namespace at 22.9ms for 560µs, 0 rows
+4 SELECT at 23.72ms for 250µs, 1 rows
+5 CREATE at 24.26ms for 540µs
+6 SELECT at 24.97ms for 140µs, 1 rows
+7 BEGIN at 25.3ms for 80µs
+8 CREATE analytics.orders at 25.57ms for 620µs
+9 INSERT analytics.orders at 26.5ms for 150µs, 3 rows
+10 SELECT at 26.79ms for 100µs, 1 rows
+11 OTHER analytics.orders at 27.01ms for 60µs
+12 SELECT at 27.21ms for 360µs, 0 rows
+13 ALTER analytics.orders at 27.74ms for 130µs
+14 COMMIT at 27.97ms for 310µs

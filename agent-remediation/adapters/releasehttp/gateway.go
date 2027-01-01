@@ -18,12 +18,12 @@ import (
 
 // maxReleaseBodyBytes bounds how much of a release-controller response this
 // gateway reads. A release holds the result of every node its release check
-// validated, with the node's failure message and its release check warnings, so
-// the answer grows with the project: a node with the longest message and the most
-// warnings takes about 10 KiB of it, and the cap leaves room for 3,000 of those, or
-// for 25,000 nodes with three warnings each. Reading an answer takes about four times
-// its size in memory, and two can be read at once, which the cap keeps well inside
-// the 512 MiB the chart gives the pod. An answer over the cap is an error (getJSON).
+// validated, with a failed node's message, so the answer grows with the project: a
+// node that passed takes about 230 bytes of it, and one with the longest message about
+// 4.3 KiB, so the cap leaves room for 140,000 of the first or 7,000 of the second.
+// Reading an answer takes about four times its size in memory, and two can be read at
+// once, which the cap keeps well inside the 512 MiB the chart gives the pod. An answer
+// over the cap is an error (getJSON).
 const maxReleaseBodyBytes = 32 << 20 // 32 MiB
 
 // Gateway implements ports.ReleaseChecks and ports.ReleaseReader

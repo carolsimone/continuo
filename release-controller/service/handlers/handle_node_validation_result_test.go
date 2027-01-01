@@ -70,41 +70,6 @@ func TestNodeValidationResultInput_DecodesDurationMS(t *testing.T) {
 	assert.Equal(t, int64(2000), in.DurationMS)
 }
 
-// TestHandleNodeValidationResult_KeepsTheNodesWarnings verifies the warnings a
-// node's Job gave are stored on the node's result, for a node that passed and
-// for one that failed.
-func TestHandleNodeValidationResult_KeepsTheNodesWarnings(t *testing.T) {
-	warnings := []string{"a.total: the SQL gives a number with no size, the contract allows decimal(7,2). Write decimal(38,2) in the contract."}
-	for _, status := range []string{"ok", "failed"} {
-		t.Run(status, func(t *testing.T) {
-			deps, store := seedToValidating(t, "rA")
-
-			require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, handlers.NodeValidationResultInput{
-				ReleaseID: "rA", Stage: "validation", NodeID: "a", Status: status, Warnings: warnings,
-			}))
-
-			r, err := store.GetRelease("rA")
-			require.NoError(t, err)
-			got := r.PerNodeResults()
-			require.Len(t, got, 1)
-			assert.Equal(t, warnings, got[0].Warnings)
-		})
-	}
-}
-
-// TestNodeValidationResultInput_DecodesWarnings pins the wire key execution-controller
-// writes a node's warnings under, and that a message of an execution-controller that
-// knows no warnings has none.
-func TestNodeValidationResultInput_DecodesWarnings(t *testing.T) {
-	var in handlers.NodeValidationResultInput
-	require.NoError(t, json.Unmarshal([]byte(`{"kind":"node","release_id":"rA","node_id":"a","status":"ok","warnings":["a.total: no size"]}`), &in))
-	assert.Equal(t, []string{"a.total: no size"}, in.Warnings)
-
-	var older handlers.NodeValidationResultInput
-	require.NoError(t, json.Unmarshal([]byte(`{"kind":"node","release_id":"rA","node_id":"a","status":"ok"}`), &older))
-	assert.Empty(t, older.Warnings)
-}
-
 // TestHandleNodeValidationResult_ANodeThatNeverRanHasNoDuration verifies a
 // message with no duration (a skipped node, or one that failed before its Job
 // started) stores zero.

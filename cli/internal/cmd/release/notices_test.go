@@ -13,7 +13,6 @@ import (
 	"github.com/carolsimone/continuo/cli/internal/config"
 	"github.com/carolsimone/continuo/cli/internal/output"
 	releasev1 "github.com/carolsimone/continuo/cli/proto/release/v1"
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -47,19 +46,9 @@ func holding(notices *releasev1.GetReleaseNoticesResponse) *fakeReleaseClient {
 
 func runNotices(t *testing.T, fake client.ReleaseClient, args ...string) ([]byte, int) {
 	t.Helper()
-	out, _, exit := run(t, NewNoticesCommand, &config.Config{}, fake, args...)
-	return out, exit
-}
-
-// command builds one of the package's commands, such as NewNoticesCommand.
-type command func(ClientFactory, *config.Config, io.Writer, io.Writer) *cobra.Command
-
-// run executes a command over the fake and returns its stdout, its stderr and its exit code.
-func run(t *testing.T, build command, cfg *config.Config, fake client.ReleaseClient, args ...string) ([]byte, string, int) {
-	t.Helper()
 	var out, errb bytes.Buffer
-	cfg.Timeout = 2 * time.Second
-	cmd := build(func(context.Context, string) (client.ReleaseClient, error) { return fake, nil }, cfg, &out, &errb)
+	cmd := NewNoticesCommand(func(context.Context, string) (client.ReleaseClient, error) { return fake, nil },
+		&config.Config{Timeout: 2 * time.Second}, &out, &errb)
 	cmd.SetArgs(args)
 	cmd.SetOut(&out)
 	cmd.SetErr(&errb)
@@ -71,7 +60,7 @@ func run(t *testing.T, build command, cfg *config.Config, fake client.ReleaseCli
 	} else if err != nil {
 		exit = 1
 	}
-	return out.Bytes(), errb.String(), exit
+	return out.Bytes(), exit
 }
 
 func TestNotices_PrintsTheReleasesNotices(t *testing.T) {
@@ -113,7 +102,7 @@ func TestNotices_ANoticeWithNoNestedFindingsEncodesEmptyLists(t *testing.T) {
 	}
 }
 
-func TestReleaseCommands_MapTheServersRefusals(t *testing.T) {
+func TestNotices_MapsTheServersRefusals(t *testing.T) {
 	cases := []struct {
 		name     string
 		err      error
@@ -128,14 +117,12 @@ func TestReleaseCommands_MapTheServersRefusals(t *testing.T) {
 		{"blank argument", nil, []string{" "}, 2, "usage"},
 		{"two arguments", nil, []string{"a", "b"}, 2, "usage"},
 	}
-	for command, build := range map[string]command{"notices": NewNoticesCommand, "warnings": NewWarningsCommand} {
-		for _, tc := range cases {
-			t.Run(command+"/"+tc.name, func(t *testing.T) {
-				out, _, code := run(t, build, &config.Config{}, &fakeReleaseClient{err: tc.err}, tc.args...)
-				assert.Equal(t, tc.wantExit, code)
-				assert.Contains(t, string(out), `"`+tc.wantCode+`"`)
-			})
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, code := runNotices(t, &fakeReleaseClient{err: tc.err}, tc.args...)
+			assert.Equal(t, tc.wantExit, code)
+			assert.Contains(t, string(out), `"`+tc.wantCode+`"`)
+		})
 	}
 }
 

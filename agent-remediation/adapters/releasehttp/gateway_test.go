@@ -431,26 +431,21 @@ func TestContractBundle_AFailedReadIsAnError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// A release and a fix's release check hold the result of every node, each with its
-// release check warnings, so the answer for a large project is several MiB. The gateway
-// reads all of it: a part of it would be no JSON, and the release would get no fix.
+// A release and a fix's release check hold the result of every node, so the answer for a
+// large project is several MiB. The gateway reads all of it: a part of it would be no
+// JSON, and the release would get no fix.
 func TestGateway_ReadsTheAnswerOfALargeProject(t *testing.T) {
-	const nodes, warningsEach = 5000, 3
-	var perNode, warnings []map[string]any
-	for i := range nodes {
+	var perNode []map[string]any
+	for i := range 10_000 {
 		id := "analytics.model_" + strconv.Itoa(i)
-		var own []string
-		for c := range warningsEach {
-			own = append(own, id+".column_"+strconv.Itoa(c)+": the SQL gives a number with no size, the contract allows decimal(12,2). Write decimal(38,2) in the contract.")
-			warnings = append(warnings, map[string]any{"node_id": id, "message": own[c]})
-		}
-		perNode = append(perNode, map[string]any{"stage": "validation", "node_id": id, "status": "ok", "warnings": own})
+		perNode = append(perNode, map[string]any{"stage": "validation", "node_id": id, "node_type": "dbt-model", "status": "ok", "duration_ms": 12345,
+			"dbt_log_uri": "s3://logs/validation/rel-1/" + id + "/dbt-job.log", "run_results_uri": "run-results/validation/rel-1/" + id + ".json"})
 	}
 	const last = "analytics.the_last_one"
 	perNode = append(perNode, map[string]any{"stage": "validation", "node_id": last, "status": "failed", "run_results_uri": "s3://r/last.json"})
-	body, err := json.Marshal(map[string]any{"status": "failed", "failing_nodes": []string{last}, "per_node_results": perNode, "warnings": warnings})
+	body, err := json.Marshal(map[string]any{"status": "failed", "failing_nodes": []string{last}, "per_node_results": perNode})
 	require.NoError(t, err)
-	require.Greater(t, len(body), 4<<20)
+	require.Greater(t, len(body), 2<<20)
 	ev := &fakeEvidence{byURI: map[string]string{"s3://r/last.json": `{"status":"error","message":"column x does not exist"}`}}
 	want := map[string]string{last: "column x does not exist"}
 

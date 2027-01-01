@@ -4,4 +4,3 @@ sources:
     schema: e2e_raw
     tables:
       - name: schema_check_orders
-      - name: schema_check_prices

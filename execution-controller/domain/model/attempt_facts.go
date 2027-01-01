@@ -71,12 +71,6 @@ type AttemptFacts struct {
 	// Tables is a table check Job's answer, table by table; nil for every
 	// other attempt and for a table check that printed no answer.
 	Tables []TableAnswer
-	// Warnings are what a validation Job of a release check warned about its
-	// node, one sentence each, such as a column of the node's dbt contract that
-	// can be too small for its SQL; nil for every other attempt and for a Job
-	// that warned of nothing. They name columns and their types and hold no
-	// value, so failed-log erasure keeps them.
-	Warnings []string
 	// StopRequestedAt is when run-controller asked for the attempt to stop because its
 	// run was cancelled.
 	StopRequestedAt *time.Time
@@ -149,9 +143,6 @@ func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
 	}
 	if f.Tables == nil && next.Tables != nil {
 		f.Tables, changed = next.Tables, true
-	}
-	if f.Warnings == nil && next.Warnings != nil {
-		f.Warnings, changed = next.Warnings, true
 	}
 	if f.Reason == "" && next.Reason != "" {
 		f.Reason, changed = next.Reason, true

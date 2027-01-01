@@ -147,63 +147,6 @@ func TestGetReleaseNotices_Refusals(t *testing.T) {
 	assert.Equal(t, codes.Internal, status.Code(err))
 }
 
-const totalHasNoSize = "by_country.total: the SQL gives a number with no size, the contract allows decimal(7,2). Write decimal(38,2) in the contract."
-
-// candidateWithWarnings is a candidate release whose validation nodes ended ok, each
-// with the warnings named for it.
-func candidateWithWarnings(id string, warnings map[string][]string) *releasecheck.Check {
-	r := candidateWithNotices(id)
-	for node, w := range warnings {
-		r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: node, Status: "ok", Warnings: w})
-	}
-	return r
-}
-
-func TestGetReleaseWarnings_ReturnsTheStoredWarningsInNodeOrder(t *testing.T) {
-	c := startServer(t, fakeReleaseCheckRepo{checks: map[string]*releasecheck.Check{
-		"rel-a1b2c3d-201": candidateWithWarnings("rel-a1b2c3d-201", map[string][]string{
-			"shop.sales.invoices":   {"invoices.code: the SQL gives text with no size, the contract allows varchar(10)."},
-			"shop.sales.by_country": {totalHasNoSize},
-			"shop.sales.customers":  nil,
-		}),
-	}})
-
-	resp, err := c.GetReleaseWarnings(context.Background(), &releasev1.GetReleaseWarningsRequest{ReleaseId: "rel-a1b2c3d-201"})
-
-	require.NoError(t, err)
-	assert.Equal(t, "rel-a1b2c3d-201", resp.ReleaseId)
-	assert.Equal(t, string(releasecheck.StatusReceived), resp.Status)
-	require.Len(t, resp.Warnings, 2)
-	assert.Equal(t, "shop.sales.by_country", resp.Warnings[0].NodeId)
-	assert.Equal(t, totalHasNoSize, resp.Warnings[0].Message)
-	assert.Equal(t, "shop.sales.invoices", resp.Warnings[1].NodeId)
-}
-
-func TestGetReleaseWarnings_ACandidateWithoutWarningsAnswersNone(t *testing.T) {
-	c := startServer(t, fakeReleaseCheckRepo{checks: map[string]*releasecheck.Check{"rel-clean": candidateWithWarnings("rel-clean", nil)}})
-
-	resp, err := c.GetReleaseWarnings(context.Background(), &releasev1.GetReleaseWarningsRequest{ReleaseId: "rel-clean"})
-
-	require.NoError(t, err)
-	assert.Equal(t, "rel-clean", resp.ReleaseId)
-	assert.Empty(t, resp.Warnings)
-}
-
-func TestGetReleaseWarnings_Refusals(t *testing.T) {
-	fix := releasecheck.NewFix("verify-1", "finance", release.Image{Tag: "tag"}, "rel-orig", 1, 1, "", release.ManifestKindDbt, time.Unix(1, 0).UTC())
-	c := startServer(t, fakeReleaseCheckRepo{checks: map[string]*releasecheck.Check{"verify-1": fix}, errID: "rel-broken"})
-
-	for id, want := range map[string]codes.Code{
-		"":           codes.InvalidArgument,
-		"rel-none":   codes.NotFound,
-		"verify-1":   codes.NotFound, // a fix's check, as GET /releases/{id} answers 404 for it
-		"rel-broken": codes.Internal, // a failed read is the server's failure, not a missing release
-	} {
-		_, err := c.GetReleaseWarnings(context.Background(), &releasev1.GetReleaseWarningsRequest{ReleaseId: id})
-		assert.Equal(t, want, status.Code(err), "release_id %q", id)
-	}
-}
-
 // Start returns nil once Shutdown stops a serving server, and an error
 // wrapping grpc.ErrServerStopped when Shutdown came first; main exits on any
 // other error of Start.

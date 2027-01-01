@@ -4,10 +4,10 @@
 team's CI does, and checks how each one ends against a result written by hand.
 It runs on the three warehouse engines continuo supports.
 
-It is one of the two tests of the schema check.
+It is one of the two tests of the empty tables a release check builds.
 [`tests/empty-table-identity`](../../../empty-table-identity/README.md) compares
-the empty tables of a release check with production's, with no continuo running.
-This one runs the whole stack.
+them with production's tables, with no continuo running. This one runs the whole
+stack.
 
 ## What it does
 
@@ -26,37 +26,20 @@ This one runs the whole stack.
 4. It goes through the cases below, in order. Each is one release of one project:
    the live files with the files of `releases/<case>` on top, in an image of its
    own.
-5. After each release that goes live without a warning, the whole schedule runs
-   again, and every node must be green. A rejected release changes nothing. Each
-   release builds on the ones before it, so the first case that fails ends the
-   test.
-
-A warning is an entry of the list `warnings` in the answer of
-`GET /api/v1/releases/{id}`. `continuo release warnings` must print the same list.
+5. After each release that goes live, the whole schedule runs again, and every
+   node must be green. A rejected release changes nothing. Each release builds on
+   the ones before it, so the first case that fails ends the test.
 
 ## The cases
 
-| Case (`releases/<case>`) | The release | Expected result | Waits for |
-|---|---|---|---|
-| `enforced-contract` | A model with an enforced contract, and a model that reads it through an `ephemeral` model | goes live | — |
-| `snapshot` | A changed snapshot, and a model that reads `dbt_valid_to` | goes live | — |
-| `hooks` | The project gets hooks | goes live, and no hook ran in the check | — |
-| `contract-too-small` | The SQL gives a larger size than the dbt contract | rejected; the message names the column and both sizes | — |
-| `text-without-size` | Text with no size, and the dbt contract has a size | Postgres: goes live with a warning. The other two engines keep no size of a text, so the case is skipped there. | — |
-| `sum-in-a-small-number` | A `sum()`, and the dbt contract says `decimal(7,2)` | Postgres and Trino: goes live with a warning. DuckDB: rejected. The message says to write `decimal(38,2)`. | — |
-| `sum-in-the-largest-number` | A `sum()`, and the dbt contract says `decimal(38,2)` | goes live, no warning; the next run stores a sum over 99,999.99 | — |
-| `node-below-too-small` | A number gets bigger, and an unchanged node below still allows the old size | rejected; the message names that node, its column and the size it needs | — |
-| `filter` | Only a filter changes, in a table and in an incremental table | goes live, no schema warning; after the next run the table has no `TEST` row, and the incremental table keeps its old one | #1438 |
-| `new-column-in-an-incremental-table` | A new column in an incremental table | goes live with a warning that the table needs a backfill and names the column | #1438 |
-| `views-on-a-python-table` | The dbt project gets a view on the table of a Python node that replaces all its rows, and a view on that view. Both are on another schedule. | goes live; after each run of the Python node both views return the new rows | — |
-| `python-replace` | The same Python node gets a bigger number and a new column | goes live, no warning; the next run's table has the columns written in the test, and both views return its rows, the first one with the new column | — |
-| `longer-text-during-a-run` | A Python contract gets a longer text, while a run of the old code is in progress | goes live; the old run finishes, and the next run loads a long value | #1439 |
-| `view-made-by-hand` | A column gets bigger, and a person made a view on the table by hand | goes live; on Postgres the view is deleted and the log names it, on Trino and DuckDB it still works | #1439 |
-
-A case that waits for an issue is skipped, and the skip names the issue. The
-issue that makes a case pass removes the case's `waitsFor` in
-`schemaCheckCases`, which turns it on for every engine, and its entry in the
-last column here.
+| Case (`releases/<case>`) | The release | Expected result |
+|---|---|---|
+| `enforced-contract` | A model with an enforced contract, and a model that reads it through an `ephemeral` model | goes live |
+| `another-type-than-the-contract` | The SQL of that model gives a column another type than its contract | rejected: the project's own dbt refuses it, and the message names the model |
+| `snapshot` | A changed snapshot, and a model that reads `dbt_valid_to` | goes live |
+| `hooks` | The project gets hooks | goes live, and no hook ran in the check |
+| `views-on-a-python-table` | The dbt project gets a view on the table of a Python node that replaces all its rows, and a view on that view. Both are on another schedule. | goes live; after each run of the Python node both views return the new rows |
+| `python-replace` | The same Python node gets a bigger number and a new column | goes live; the next run's table has the columns written in the test, and both views return its rows, the first one with the new column |
 
 ## Run it
 

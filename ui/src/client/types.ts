@@ -493,13 +493,6 @@ export interface NodeValidationResult {
   detail?: string;
 }
 
-// One release check warning: what may fail a later run of a node. It never
-// stops a release.
-export interface ReleaseWarning {
-  node_id: string;
-  message: string;
-}
-
 export interface ReleaseTransition {
   to: string;
   at: string;
@@ -583,9 +576,6 @@ export interface ReleaseDetail {
   // The seed reloads the release's seed changes cause. Absent on a release
   // recorded before notices existed.
   notices?: ReleaseNotice[];
-  // The release check warnings of its nodes, in node-id order. Absent on the
-  // answer of a release-controller that knows none.
-  warnings?: ReleaseWarning[];
 }
 
 // One node of the live release, with the stats of its recent runs. A node
@@ -829,8 +819,6 @@ export interface ReleaseCheckDetail {
   parse_ms?: number;
   contracts_ms?: number;
   contracts_by_family?: Record<string, number>;
-  // The release check warnings of its nodes, as on a release.
-  warnings?: ReleaseWarning[];
 }
 
 // One row of a release's release-check list, newest first.

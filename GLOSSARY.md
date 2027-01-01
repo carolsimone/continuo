@@ -122,10 +122,6 @@ _Avoid_: blue/green, staging release, pending release
 The checks a release's code passes through before it can reach production: parse, build and validate. A fix passes through the same release check before it becomes a pull request.
 _Avoid_: pipeline run, release pipeline, verification run, validation run
 
-**Release check warning**:
-What a release check found about a node that may fail a later run and does not stop the release, such as a column of an enforced dbt contract that can be too small for the model's SQL. The release goes live with it.
-_Avoid_: notice (a seed reload notice is another thing), soft failure, alert
-
 **Live release**:
 The release production is on now. A new run uses it unless it repeats an earlier run's release.
 _Avoid_: latest snapshot, current topology, current prod

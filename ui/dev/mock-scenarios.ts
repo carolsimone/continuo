@@ -29,9 +29,6 @@ const MIB = 1024 * 1024;
 // The release every mock run executes on, which is the live release.
 export const MOCK_RELEASE_ID = 'rel-mock-0014';
 
-// The release after it, which its release check rejected.
-export const MOCK_REJECTED_RELEASE_ID = 'rel-mock-0015';
-
 // Where an attempt's time went, as run-controller works it out, what its main container used
 // and how much memory it could use: the length of an unknown stage is 0, and what was not
 // measured or told is null.

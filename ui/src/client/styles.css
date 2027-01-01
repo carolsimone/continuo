@@ -1390,15 +1390,6 @@ a.release-author:hover { text-decoration: underline; }
 }
 .info-strip__icon { flex-shrink: 0; font-size: 13px; }
 .info-strip__action { margin-left: auto; }
-/* The strips under a page's header, such as why a release is rejected and its warnings. */
-.page > .info-strip + .info-strip { margin-top: 8px; }
-/* A strip that lists several facts under one line: a long list scrolls inside it,
-   and a long node id breaks instead of making the page wider. */
-.info-strip--list { align-items: flex-start; }
-.info-strip__body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.info-strip__list { margin: 4px 0 0; padding: 0; list-style: none; max-height: 220px; overflow: auto; }
-.info-strip__list > li + li { margin-top: 4px; }
-.info-strip__id { margin-right: 8px; font-family: 'SF Mono', 'Fira Mono', monospace; font-weight: 600; }
 
 .info-strip--warning { background: #fef3c7; border-color: #fde68a; color: #92400e; }
 .info-strip--error   { background: #fef2f2; border-color: #fca5a5; color: #dc2626; }

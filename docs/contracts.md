@@ -24,9 +24,7 @@ dbt project reads [dbt nodes](#dbt-nodes) at the end. It covers:
 - [the contract bundle](#the-contract-bundle)
 - [binding a contract to the company ontology](ontology.md)
 - [moving from `contract.yaml`](#moving-from-contractyaml)
-- [dbt nodes](#dbt-nodes),
-  [the sizes of an enforced dbt contract](#the-sizes-of-an-enforced-dbt-contract),
-  [what makes a dbt contract invalid](#what-makes-a-dbt-contract-invalid)
+- [dbt nodes](#dbt-nodes), [what makes a dbt contract invalid](#what-makes-a-dbt-contract-invalid)
   and [how to check a dbt project in CI](#check-a-dbt-project-in-ci)
 
 A dbt node has a contract too, but no contract file. continuo generates it from
@@ -164,7 +162,7 @@ customProperties:
 
 The project's Dockerfile must then build on the image base of
 `continuo-python-runtime` 0.25.0 or later
-(`FROM ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.29.0`). An older
+(`FROM ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.28.0`). An older
 one does not know the two properties, and every run of the project fails when it
 loads its contracts.
 
@@ -379,7 +377,7 @@ Your pipeline does these steps, in this order.
    checked against it with `--project <name> --ontology <file>` (see
    [the company ontology](ontology.md#checking-bindings-in-ci)).
 2. **Build the image** and push it. The image base is
-   `ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.29.0`.
+   `ghcr.io/carolsimone/continuo-python-runtime-<engine>:v0.28.0`.
 3. **Pack the contracts.** `pack` checks the files again, lints the scripts and
    writes one bundle:
 
@@ -442,7 +440,7 @@ install's. Three places tell you the version:
   another version. continuo's own CI fails a change of that version that has
   no such line.
 - The runtime's own CHANGELOG names the library version each runtime release
-  carries. `continuo-python-runtime` 0.29.0 carries `continuo-contracts` 0.6.0.
+  carries. `continuo-python-runtime` 0.28.0 carries `continuo-contracts` 0.6.0.
 - `GET /api/v1/releases/<id>` has the field `continuo_contracts`: the version
   that read this release's contracts. It is `""` until the parse ends. It is set
   for a rejected release too, so a rejection tells you which version said no.
@@ -973,8 +971,6 @@ has none in its contract.
 When a model enforces its dbt contract (`contract: {enforced: true}`), its
 declared columns and its model constraints are also part of its code version.
 Each declared column counts with its name, `data_type`, constraints and `quote`.
-A release check also compares the declared sizes with the ones the model's SQL
-gives (see [The sizes of an enforced dbt contract](#the-sizes-of-an-enforced-dbt-contract)).
 
 A seed's contract lists the columns its YAML declares, with the type of
 `config.column_types` when the seed sets one. The compile also writes the seed's
@@ -1006,82 +1002,6 @@ seed.shop.countries: name is in the CSV header but not declared; code is declare
   `compile-extras.json`, or when it leaves the seed out. continuo keeps the seed
   and logs one warning per release, with the number of such seeds in each
   project.
-
-### The sizes of an enforced dbt contract
-
-When a model enforces its dbt contract, dbt creates the model's table with the
-types of the contract, not with the types the SQL gives. So a column can be too
-small for its own SQL, and nothing fails until a run loads the first value that
-does not fit. A release check finds such a column before the release goes live.
-For each `table` and `incremental` model it builds from its code, it compares
-what the SQL gives with what the contract has:
-
-| The SQL gives | The contract has | Result |
-|---|---|---|
-| a larger size: `varchar(50)`, `decimal(12,2)` | `varchar(10)`, `decimal(5,2)` | the release is rejected |
-| a text with no size, as `upper(code)` gives on Postgres | `varchar(10)` | a warning |
-| a number with no known size, as the `sum()` of a decimal gives | `decimal(12,2)` | a warning |
-| the same number | the largest size, `decimal(38,2)` | passes |
-| a number that only has more decimals, as `amount * 0.19` gives on Trino | `decimal(12,2)` | a warning: the table keeps rounded values |
-| an `integer` or a `double precision`, on Postgres | `smallint`, `real` | a warning |
-| an equal or a smaller size: `varchar(2)` | `varchar(10)` | passes |
-
-- A number is larger when it has more digits before the point. `decimal(12,2)`
-  has ten, and `decimal(5,2)` has three.
-- A number has no known size when its type has none, as a `sum()` on Postgres, or
-  when it has 38 digits, as a `sum()` on Trino and DuckDB. Those engines store no
-  number with more digits, so 38 says nothing about the values.
-- A number with more decimals is rounded when it is loaded. Rounding gives the very
-  largest values one more digit, so those still fail: in a `decimal(12,2)`,
-  9999999999.9999 would become 10000000000.00.
-
-**A rejection** has the reason `validation_failed`. The release page shows, at the
-model that failed, one line for each column:
-
-```text
-payments.code: the SQL gives varchar(50), the contract allows varchar(10). Make the size in the contract 50, or remove the size. Do not cast: a cast cuts long values without an error.
-```
-
-**A warning** never stops a release. It says what may fail a later run and what
-to change:
-
-```text
-by_country.total: the SQL gives a number with no size, the contract allows decimal(12,2). Write decimal(38,2) in the contract.
-```
-
-A rejected model, and a model with warnings, has 10 such lines at most. For more
-columns, the last line only names the others, up to 50 of them.
-
-You find the warnings of a release on its page, with
-`continuo release warnings <release-id>`, and in `warnings` of
-`GET /api/v1/releases/{id}`.
-
-Change the contract as the message says. Do not cast a text to make it fit.
-Postgres and Trino cut a long text in a cast and give no error, so the run
-succeeds and the table holds wrong data.
-
-What else to know:
-
-- A release check also builds each node below a changed one, so it compares those
-  too. When you make a column larger in one model, the release can be rejected for
-  the contract of a model below it, which you did not change. The message names
-  that model and its column.
-- On DuckDB, dbt itself refuses each number whose size is not the one in the
-  contract, a smaller one too. So the release is rejected for every number of the
-  table above whose size differs. A line in front of dbt's message says what to do,
-  such as `Write decimal(38,2) in the contract.` for a `sum()`.
-- Iceberg and DuckLake keep no text size, so every text fits there.
-- dbt itself refuses a column whose type is of another kind, such as a text for a
-  number, on every warehouse.
-- Dates, times, booleans, arrays and rows are not compared.
-- A view, and a model that does not enforce its dbt contract, get the types of
-  their own SQL, so there is nothing to compare.
-- Some SQL only dbt's own session can read: SQL that needs a `sql_header`, the
-  `search_path` of your profile, a database your profile attaches or a file of your
-  project. continuo does not compare it, and the log of the node's check says so.
-- continuo asks in a session of its own. When your SQL names a table without its
-  schema, that session can find another table of the same name, with other sizes.
-  `ref()` and `source()` always write the schema.
 
 ### The code version of a dbt node
 

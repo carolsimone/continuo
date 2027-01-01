@@ -1,8 +1,6 @@
 package validationresult
 
 import (
-	"reflect"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -300,25 +298,10 @@ func TestBlock_IsReadBackAsItWasWritten(t *testing.T) {
 		t.Errorf("the log keeps %q", log)
 	}
 	got, err := Parse([]byte(block))
-	if err != nil || !reflect.DeepEqual(*got, want) {
+	if err != nil || *got != want {
 		t.Errorf("got %+v, %v, want %+v", got, err, want)
 	}
 	if !strings.Contains(block, `< 'b' & ===`) {
 		t.Errorf("the message is escaped for HTML, which hides a secret from the masking: %s", block)
-	}
-}
-
-// An op's warnings travel in its block, whether the op failed or not, and a
-// block with none has no list.
-func TestParse_ReadsTheWarnings(t *testing.T) {
-	for _, status := range []string{"success", "error"} {
-		r, err := Parse([]byte(`{"schema_version":1,"status":"` + status + `","message":"","failures":0,"unique_id":"analytics.orders",` +
-			`"op":"read_columns","columns":[{"name":"total","data_type":"numeric(7,2)","nullable":true}],"warnings":["orders.total: one","orders.code: two"]}`))
-		if err != nil || !slices.Equal(r.Warnings, []string{"orders.total: one", "orders.code: two"}) {
-			t.Errorf("%s: parsed = %+v, err = %v", status, r, err)
-		}
-	}
-	if block := Block(Result{Status: "success"}); strings.Contains(block, "warnings") {
-		t.Errorf("a block with no warning names the list: %s", block)
 	}
 }
