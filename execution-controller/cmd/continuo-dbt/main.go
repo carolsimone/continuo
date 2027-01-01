@@ -91,8 +91,8 @@
 //	              that message as a result block (pkg/validationresult), which
 //	              execution-controller reports as the node's failure. When dbt
 //	              refused an enforced dbt contract for the size of a number,
-//	              which only dbt-duckdb does, a sentence for each such column
-//	              stands in front of dbt's message and says what to change.
+//	              which only dbt-duckdb does, a few lines in front of dbt's
+//	              message name each such column and say what to change.
 //	archive       --compiled-code removes an archive an earlier run left at FILE
 //	              before any other step, so a failed run leaves none (a FILE
 //	              that is no regular file is refused), and once COMMAND

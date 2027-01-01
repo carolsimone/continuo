@@ -16,7 +16,9 @@ import (
 
 // fakeReleaseClient answers from the releases it holds and, like
 // release-controller, refuses the id of any other one. err, when set, is what
-// every read returns instead.
+// every read returns instead. release-controller's own server needs its
+// database and is another module's, so the contract test below holds the fake
+// to the real client only; release-controller's suite tests what it answers.
 type fakeReleaseClient struct {
 	notices  []*releasev1.GetReleaseNoticesResponse
 	warnings []*releasev1.GetReleaseWarningsResponse

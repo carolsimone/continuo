@@ -1049,6 +1049,9 @@ to change:
 by_country.total: the SQL gives a number with no size, the contract allows decimal(12,2). Write decimal(38,2) in the contract.
 ```
 
+For a table with more than 10 such columns there are nine sentences, and one line
+that names the other columns.
+
 You find the warnings of a release on its page, with
 `continuo release warnings <release-id>`, and in `warnings` of
 `GET /api/v1/releases/{id}`.

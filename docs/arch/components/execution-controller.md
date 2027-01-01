@@ -969,7 +969,7 @@ In a release check, the project's own dbt creates the table of a model or snapsh
    When they hold a message of the failed node, continuo-dbt prints it as a result block (`validationresult.Block`), which becomes the node's message.
    On DuckDB dbt also compares the sizes of numbers, and refuses every one that is not the enforced dbt contract's, a smaller one too.
    dbt's message names both types and not what to do, so continuo-dbt puts one line for each such column in front of it (`sizeAdvice`, `cmd/continuo-dbt/contract_sizes.go`): `Write decimal(38,2) in the contract.` for a number of 38 digits, `Make the contract decimal(14,2).` for another larger one, and a cast in the SQL to the contract's size for a smaller one.
-   It puts 20 lines there at most, and the last one then counts the columns it leaves out, which dbt's message in the log names.
+   It puts 10 lines there at most, and for more columns the last line only names the others, since a node's message is cut when it is long (`ERROR_MESSAGE_MAX_LENGTH`).
    When dbt succeeded and its results do not hold the node, the project's command did not select it, and the run is refused.
    It is refused too when dbt succeeded and left no results continuo-dbt can read, as with `--no-write-json`: nothing then says that dbt ran the node, and a snapshot's table is there without dbt, as the copy of production's.
    It is refused too when the results say dbt ran other SQL than the select (`compiled_code`, which dbt writes from version 1.7 on): the project's command ran dbt on another project than the copy.
@@ -1146,7 +1146,8 @@ execution-controller reads no warehouse or storage Secret name, so an install se
   The runtime asks in a session of its own: SQL that only dbt's own session can read (it needs a `sql_header`, the profile's `search_path`, a database the profile attaches or a file of the project) is not compared, and the Job's log says so.
   A table the SQL names without its schema is read where that session finds it, which can be another schema than dbt's.
   A warehouse that gives no answer about the SQL, as after a lost connection or a timeout, fails the node.
-  The warnings are sentences in the result block's `warnings` (`validationresult.Result.Warnings`), each naming the column, both types and what to do, 20 at most, the last then counting the rest; a node that passed and one that failed can both have some.
+  The warnings are sentences in the result block's `warnings` (`validationresult.Result.Warnings`), each naming the column, both types and what to do; a node that passed and one that failed can both have some.
+  A refusal and the warnings have 10 lines each at most: for more columns the last line only names the others, up to 50 of them.
   The block's `columns` is empty for a table whose list would take more than 64 KiB, so that the block stays below the 96 KiB the worker stores of one and the warnings of a very wide table are not lost with it.
   They become the attempt's (`model.ResultBlockWarnings`, kept as `warnings` in its `facts`) and go to release-controller on the node's `validation.result:v1` `kind=node` row.
 

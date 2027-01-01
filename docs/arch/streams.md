@@ -1454,8 +1454,9 @@ the `detail` of a node stopped at its deadline starts with
 worker's sentence; release-controller keeps it as the node's per-node
 result's `detail`.
 `warnings` holds the node's release check warnings, one sentence each, of a node
-that passed or failed, 20 at most; release-controller keeps them as the node's
-per-node result's `warnings`, and no decision reads them.
+that passed or failed, 10 at most, the last of which can name several columns;
+release-controller keeps them as the node's per-node result's `warnings`, and no
+decision reads them.
 A node of any leg's result whose attempt wrote its full log to the customer's
 bucket carries `attempt_id`, the attempt's id in execution-controller (a
 `kind=node` row, and each `per_node` entry of `seed.build.completed:v1`,

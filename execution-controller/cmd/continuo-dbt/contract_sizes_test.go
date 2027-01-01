@@ -104,9 +104,10 @@ func TestSizeAdvice_SaysWhichOfTheTwoSizesToChange(t *testing.T) {
 	}
 }
 
-// The release page shows the start of a node's message, so the sentences of a
-// wide table leave room for dbt's own.
-func TestSizeAdvice_OfVeryManyColumnsNamesTheFirstAndCountsTheOthers(t *testing.T) {
+// A node's message is cut when it is long, and so are the long tables in the
+// log that the release page opens of a failed node. So a wide table's message
+// names every column itself, and has the sentences of the first ones only.
+func TestSizeAdvice_OfManyColumnsNamesAllAndHasTheSentencesOfTheFirst(t *testing.T) {
 	advice := func(columns int) []string {
 		var rows strings.Builder
 		for i := range columns {
@@ -118,14 +119,14 @@ func TestSizeAdvice_OfVeryManyColumnsNamesTheFirstAndCountsTheOthers(t *testing.
 		return fmt.Sprintf("by_country.amount_%d: the SQL gives decimal(14,2), the contract allows decimal(12,2). Make the contract decimal(14,2).", column)
 	}
 
-	all := advice(20)
-	require.Len(t, all, 20)
-	assert.Equal(t, sentence(20), all[19])
+	all := advice(10)
+	require.Len(t, all, 10)
+	assert.Equal(t, sentence(10), all[9])
 
-	first := advice(21)
-	require.Len(t, first, 20)
-	assert.Equal(t, sentence(19), first[18])
-	assert.Equal(t, "by_country: 2 more columns, which the log names", first[19])
+	first := advice(12)
+	require.Len(t, first, 10)
+	assert.Equal(t, sentence(9), first[8])
+	assert.Equal(t, "by_country: 3 more columns like these: amount_10, amount_11, amount_12", first[9])
 }
 
 func TestSizeAdvice_SaysNothingOfAnotherFailure(t *testing.T) {
