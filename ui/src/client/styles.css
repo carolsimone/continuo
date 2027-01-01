@@ -2396,7 +2396,6 @@ tr:hover > td > .row-toggle .row-toggle__chevron { color: #1e293b; }
 .query-table tbody tr:last-child { border-bottom: none; }
 .query-table thead th.query-table__number, .query-table__number { text-align: right; font-variant-numeric: tabular-nums; }
 .query-table code { font-family: 'SF Mono', 'Fira Mono', monospace; font-size: 11.5px; }
-.query-table .pill-sm + .pill-sm { margin-left: 6px; }
 
 /* The column that draws the queries of a list, each where it lies between the first query and
    the last answer: the time before it in which none waited, and then the query. It takes the

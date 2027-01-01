@@ -28,7 +28,7 @@ const split = (start: number, warehouse: number, work: number) =>
 
 describe('runtimeOnAxis', () => {
   it('puts the stages of the runtime where they were: the green parts and the queries add up to the times of their stages', () => {
-    const { start, codeStart, stretches, between } = runtimeOnAxis(SEED_ENDED, SEED_QUERIES)!;
+    const { start, codeStart, stretches, outsideWaits } = runtimeOnAxis(SEED_ENDED, SEED_QUERIES)!;
     expect([start, Math.round(codeStart!)]).toEqual([19_056, 23_758]);
     expect(ends(stretches.runtime_start)).toEqual([
       [19_056, 23_465], [23_507, 23_612], [23_635, 23_675], [23_707, 23_727], [23_730, 23_758],
@@ -43,7 +43,7 @@ describe('runtimeOnAxis', () => {
     const told = SEED_ENDED.stages.slice(4, 7).map(({ milliseconds }) => milliseconds!);
     const drawn = [stretches.runtime_start, stretches.warehouse_time, stretches.runtime_work].map(sum);
     drawn.forEach((milliseconds, i) => expect(Math.abs(milliseconds - told[i])).toBeLessThanOrEqual(1));
-    expect(between).toBe('runtime');
+    expect(outsideWaits).toBe('runtime');
   });
 
   it('makes queries that waited at the same time one stretch, in whatever order they are listed', () => {
@@ -77,6 +77,12 @@ describe('runtimeOnAxis', () => {
     expect(runtimeOnAxis(telemetry, undefined)!.codeStart).toBe(1_000 + Math.min(Math.max(300 + off, 200), 500));
   });
 
+  it('starts the code after a query that ended just before, when the told moment is off', () => {
+    // The code started 3ms after the answer, and the pod told it 300ms too early.
+    const telemetry = ran(split(303, 400, 297), 403);
+    expect(runtimeOnAxis(telemetry, listOf([query(1, 300, 400, true)]))!.codeStart).toBe(1_703);
+  });
+
   it('runs the start to the exit of a runtime whose code never started', () => {
     const { codeStart, stretches } = runtimeOnAxis(
       ran([ended('runtime_start', 900), ended('warehouse_time', 100)], null), listOf([query(1, 400, 100, true)]),
@@ -91,17 +97,17 @@ describe('runtimeOnAxis', () => {
     const WHOLE = ran(split(150, 520, 330), 450);
 
     it('says that a query can have waited between the listed ones, when the attempt sent more of them', () => {
-      const { stretches, between } = runtimeOnAxis(ran(split(200, 500, 300), 450), { ...LIST, total_count: 3 })!;
-      expect(between).toBe('no breakdown');
+      const { stretches, outsideWaits } = runtimeOnAxis(ran(split(200, 500, 300), 450), { ...LIST, total_count: 3 })!;
+      expect(outsideWaits).toBe('no breakdown');
       expect(ends(stretches.runtime_start)).toEqual([[1_000, 1_100], [1_400, 1_450]]);
       expect(ends(stretches.warehouse_time)).toEqual([[1_100, 1_400], [1_600, 1_800]]);
       expect(ends(stretches.runtime_work)).toEqual([[1_450, 1_600], [1_800, 2_000]]);
     });
 
     it('says so too when the listed ones waited less than the warehouse time, as after a kill while one waited', () => {
-      expect(runtimeOnAxis(WHOLE, LIST)!.between).toBe('no breakdown');
+      expect(runtimeOnAxis(WHOLE, LIST)!.outsideWaits).toBe('no breakdown');
       // The times come in whole milliseconds, so they can differ by a few.
-      expect(runtimeOnAxis(ran(split(200, 502, 298), 450), LIST)!.between).toBe('runtime');
+      expect(runtimeOnAxis(ran(split(200, 502, 298), 450), LIST)!.outsideWaits).toBe('runtime');
     });
 
     it.each([
@@ -109,11 +115,11 @@ describe('runtimeOnAxis', () => {
       ['deleted', { ...LIST, state: 'deleted', queries: [] }],
       ['not read', undefined],
     ] as [string, AttemptQueries | undefined][])('has no place for the warehouse time, and the two green stages whole, when the list is %s', (_, list) => {
-      const { stretches, between } = runtimeOnAxis(WHOLE, list)!;
+      const { stretches, outsideWaits } = runtimeOnAxis(WHOLE, list)!;
       expect(stretches.warehouse_time).toEqual([]);
       expect(ends(stretches.runtime_start)).toEqual([[1_000, 1_450]]);
       expect(ends(stretches.runtime_work)).toEqual([[1_450, 2_000]]);
-      expect(between).toBe('runtime');
+      expect(outsideWaits).toBe('runtime');
     });
   });
 
@@ -147,11 +153,11 @@ describe('runtimeOnAxis', () => {
     const CODE_TOLD = { main_container_started_at: new Date(AT).toISOString(), code_started_at: new Date(AT + 3_351).toISOString() };
 
     it('has the queries that ended and the one that waits now', () => {
-      const { stretches, between } = live({}, CODE_TOLD);
+      const { stretches, outsideWaits } = live({}, CODE_TOLD);
       expect(ends(stretches.warehouse_time)).toEqual([[11_100, 11_351], [13_200, 23_000]]);
       expect(ends(stretches.runtime_start)).toEqual([[9_000, 11_100], [11_351, 12_351]]);
       expect(ends(stretches.runtime_work)).toEqual([[12_351, 13_200]]);
-      expect(between).toBe('runtime');
+      expect(outsideWaits).toBe('runtime');
     });
 
     it('works the start of the code out until run-controller tells it', () => {

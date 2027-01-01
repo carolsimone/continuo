@@ -175,6 +175,20 @@ describe('QueryList', () => {
         .toEqual([['SELECT 500ms'], ['SELECT 100ms'], ['dbt 50ms', 'SELECT 300ms']]);
     });
 
+    it('also of an attempt whose end nobody saw, of which nobody knows how long its queries waited together', async () => {
+      serveQueryLists(listOf([
+        aQuery(1, 'SELECT', 100, { sent_after_milliseconds: 200, before_code_start: true }),
+        aQuery(2, 'SELECT', 200, { sent_after_milliseconds: 900 }), aQuery(3, 'SELECT', 500, { sent_after_milliseconds: 2_000 }),
+      ]));
+      openList({ telemetry: telemetryOf([
+        ended('kubernetes_start', 1_000), ended('runtime_start', 300), unknown('warehouse_time'), unknown('runtime_work'), unknown('continuo_end'),
+      ], 9_000, { end_recorded_at: null, query_count: 3 }) });
+      fireEvent.change(await screen.findByLabelText('Order'), { target: { value: 'sent' } });
+      expect((await steps()).map(step => step.slice(1).map(([what]) => what))).toEqual([
+        ['SELECT 100ms'], ['dbt and warehouse 600ms', 'SELECT 200ms'], ['dbt and warehouse 900ms', 'SELECT 500ms'],
+      ]);
+    });
+
     it('with the time between them neither as dbt nor as the warehouse when the list lacks some', async () => {
       serveQueryLists({ ...SEED_QUERIES, total_count: 312 });
       const { container } = openList({ telemetry: SEED_ENDED });

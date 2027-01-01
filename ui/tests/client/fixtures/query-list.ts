@@ -52,12 +52,11 @@ export const SEED_QUERIES: AttemptQueries = listOf(SEED_SENT.map(([kind, at, mil
   aQuery(i + 1, kind, milliseconds, { sent_after_milliseconds: at, rows, before_code_start: i < 4 })
 )));
 
-// listOf is the query list of an attempt that sent queries and no others, or total in all, of
-// which these are the slowest.
-export function listOf(queries: ListedQuery[], total = queries.length): AttemptQueries {
+// listOf is the query list of an attempt that sent queries and no others.
+export function listOf(queries: ListedQuery[]): AttemptQueries {
   const totals = [...new Set(queries.map(({ kind }) => kind))].map((kind) => {
     const own = queries.filter(q => q.kind === kind);
     return { kind, count: own.length, milliseconds: own.reduce((sum, q) => sum + q.milliseconds, 0), rows: null };
   });
-  return { state: 'listed', queries, total_count: total, totals };
+  return { state: 'listed', queries, total_count: queries.length, totals };
 }

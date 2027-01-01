@@ -48,7 +48,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
   const { step, ticks } = axisTicks(whole);
   const hasQueries = queryCount !== null && queryCount > 0;
   const queryOrder = open.queryLists.get(attempt.attempt);
-  const between = inRuntime?.between === 'no breakdown' ? runtimeAndWarehouse(runtime) : undefined;
+  const lacksQueries = inRuntime?.outsideWaits === 'no breakdown';
   const medians = ofNode && ofNode.runs > 0 ? ofNode : undefined;
   const stageMedian = (stage: string) =>
     medians && medianText(medians.stages.find(m => m.stage === stage)?.milliseconds, medians, formatMilliseconds);
@@ -59,7 +59,7 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
         <span className="section-header__count">{stages.length}</span>
         <span className="stages-card__what">{`attempt ${attempt.attempt + 1} · ${wholeTimeText(split, live)}`}</span>
         {medians && <span className="stages-card__median">{wholeMedianText(medians)}</span>}
-        <SystemsLegend split={split} runtime={runtime} betweenQueries={between !== undefined} />
+        <SystemsLegend split={split} runtime={runtime} lacksQueries={lacksQueries} />
       </div>
       {liveNumbers && <LiveLine numbers={liveNumbers} memoryLimit={telemetry.memory_limit_bytes} />}
       <div className="stages-grid">
@@ -85,8 +85,10 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
           )}
           {stages.map((s, i) => {
             const opensQueries = hasQueries && s.stage === 'warehouse_time';
-            const stretches = inRuntime?.stretches[s.stage];
+            // Until the queries are read, nobody knows where the stages of the runtime were.
+            const ofRuntime = inRuntime?.stretches[s.stage];
             const place = places[i];
+            const stretches = (ofRuntime && isReading ? [] : ofRuntime) ?? (place ? [place] : []);
             return (
               <li key={s.stage} aria-current={s.state === 'current' ? 'step' : undefined}>
                 <StageLine
@@ -121,8 +123,8 @@ export default function StagesCard({ attempt, taskHasContinuoLeaseWait, runtime,
                     : (
                       <StageOnAxis
                         stage={s}
-                        stretches={stretches ? (isReading ? [] : stretches) : place ? [place] : []}
-                        between={stretches && s.stage !== 'warehouse_time' ? between : undefined}
+                        stretches={stretches}
+                        sharedName={ofRuntime && lacksQueries && s.stage !== 'warehouse_time' ? runtimeAndWarehouse(runtime) : undefined}
                         whole={whole}
                         text={stageText(s, live, runtime)}
                       />
@@ -260,16 +262,16 @@ function Separator() {
 
 // StageOnAxis draws a stage where it lies in the whole time, one bar for each of stretches. The
 // bar of an unknown stage is hollow: the stage lies somewhere in it. The last bar of the stage
-// the attempt is in goes on. between names the bars that stand between two queries of a list
-// that may lack others, which are then not the stage's alone.
-function StageOnAxis({ stage: { stage, state, milliseconds }, stretches, between, whole, text }: {
+// the attempt is in goes on. sharedName names time that is not the stage's alone, as queries
+// that are not listed may have waited in it.
+function StageOnAxis({ stage: { stage, state, milliseconds }, stretches, sharedName, whole, text }: {
   stage: StageTime;
   stretches: Stretch[];
-  between?: string;
+  sharedName?: string;
   whole: number;
   text: string;
 }) {
-  const colour = partClass(milliseconds === null ? 'unknown' : between ? 'no breakdown' : partKindOf(stage));
+  const colour = partClass(milliseconds === null ? 'unknown' : sharedName ? 'no breakdown' : partKindOf(stage));
   return stretches.map(({ start, length }, i) => {
     const isCurrent = state === 'current' && i === stretches.length - 1;
     return (
@@ -277,7 +279,7 @@ function StageOnAxis({ stage: { stage, state, milliseconds }, stretches, between
         key={start}
         className={`stage-row__bar${stretches.length > 1 ? ' stage-row__bar--one-of-many' : ''} ${colour}${isCurrent ? ' stage-part--current' : ''}`}
         style={{ left: percent(start, whole), width: percent(length, whole) }}
-        title={between ? `${between} ${formatQueryTime(length)}` : text}
+        title={sharedName ? `${sharedName} ${formatQueryTime(length)}` : text}
       />
     );
   });

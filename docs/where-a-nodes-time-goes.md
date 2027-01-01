@@ -364,7 +364,7 @@ Good to know:
   warehouse something, for example with `run_query`, before dbt builds the model.
   The model has started then, so such a query stands right of the line, and has no mark.
 - **The list holds at most the 300 slowest queries.** It says so above the first
-  query. The numbers per kind count the faster ones too. On a page the time between two
+  query. The numbers per kind count the faster ones too. On a page the time outside the
   listed queries then has a colour of its own and reads `dbt and warehouse`, because
   faster queries can have waited in it.
 - **Without the list nobody knows when the queries ran.** That is so when continuo has
@@ -375,8 +375,9 @@ Good to know:
 - **The last queries of a node that was killed or stopped can be missing** from the
   list and from the numbers per kind. The pod sends its numbers to continuo once a
   second. When it is killed at once, for example because it took too much memory,
-  the queries after its last message are missing. Their time still counts as warehouse
-  time, so here too a page shows `dbt and warehouse` between the listed queries. When a node is stopped, the query
+  the queries after its last message are missing. A query that waited at that last
+  message is missing too, but its time up to then is in the warehouse time. Then a page
+  shows `dbt and warehouse` outside the listed queries here too. When a node is stopped, the query
   that ran at that moment is in the list, marked `failed`. On a Python node this
   needs runtime 0.23.0 or later: on 0.22.0 that query is missing, and its time
   counts as **runtime work**.

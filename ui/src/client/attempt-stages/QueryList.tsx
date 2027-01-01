@@ -43,7 +43,7 @@ interface Shown {
   runtime: RuntimeName;
 }
 
-function Queries({ list: { state, queries, total_count: total, totals }, goesOn, order, onOrder, ...places }: Shown & {
+function Queries({ list: { state, queries, total_count: total, totals }, goesOn, order, onOrder, inRuntime, runtime }: Shown & {
   list: AttemptQueries;
 }) {
   const orderId = useId();
@@ -70,7 +70,7 @@ function Queries({ list: { state, queries, total_count: total, totals }, goesOn,
       <div className="query-list__tables">
         <TotalsTable totals={totals} />
         {state === 'listed'
-          ? <ListTable queries={order === 'slowest' ? bySlowest(queries) : queries} {...places} />
+          ? <ListTable queries={order === 'slowest' ? bySlowest(queries) : queries} inRuntime={inRuntime} runtime={runtime} />
           : <div className="info-strip info-strip--neutral">{NO_LIST[state]}</div>}
       </div>
       {state === 'listed' && (
@@ -117,9 +117,9 @@ function TotalsTable({ totals }: { totals: QueryTotals[] }) {
 function ListTable({ queries, inRuntime, runtime }: { queries: ListedQuery[] } & Pick<Shown, 'inRuntime' | 'runtime'>) {
   const namesTables = queries.some(q => q.table !== null);
   const hasNotes = queries.some(q => q.failed);
-  const places = inRuntime && queries.length > 0 && { inRuntime, axis: queryAxis(queries, inRuntime) };
+  const steps = inRuntime && queries.length > 0 && { inRuntime, axis: queryAxis(queries, inRuntime) };
   return (
-    <div className={`query-list__box query-list__box--list${places ? ' query-list__box--steps' : ''}`}>
+    <div className={`query-list__box query-list__box--list${steps ? ' query-list__box--steps' : ''}`}>
       <table className="nodes-table query-table" aria-label="Queries">
         <thead>
           <tr>
@@ -128,7 +128,7 @@ function ListTable({ queries, inRuntime, runtime }: { queries: ListedQuery[] } &
             {namesTables && <th>Table</th>}
             <th className="query-table__number">Sent at</th>
             <th className="query-table__number">Took</th>
-            {places && <QueryAxisHead {...places} />}
+            {steps && <QueryAxisHead {...steps} />}
             <th className="query-table__number">Rows</th>
             {hasNotes && <th>Note</th>}
           </tr>
@@ -143,7 +143,7 @@ function ListTable({ queries, inRuntime, runtime }: { queries: ListedQuery[] } &
                 {inRuntime ? formatMilliseconds(Math.round(placeOf(q, inRuntime.start).start)) : <Dash />}
               </td>
               <td className="query-table__number">{formatQueryTime(q.milliseconds)}</td>
-              {places && <QueryStep query={q} runtime={runtime} {...places} />}
+              {steps && <QueryStep query={q} runtime={runtime} {...steps} />}
               <Rows rows={q.rows} />
               {hasNotes && <td>{q.failed ? <span className="pill-sm pill-sm--failed">failed</span> : <Dash />}</td>}
             </tr>

@@ -1,7 +1,7 @@
 import type { ListedQuery } from '../types';
 import { gapBefore, placeOf, type RuntimeOnAxis } from './runtime-on-axis';
 import {
-  axisTicks, formatQueryTime, partClass, percent, runtimeAndWarehouse, systemLabel, tickEdge, type PartKind, type RuntimeName, type Stretch,
+  axisTicks, formatQueryTime, partClass, percent, runtimeAndWarehouse, tickEdge, type PartKind, type RuntimeName, type Stretch,
 } from './stages';
 
 // queryAxis is the time the queries of a list are drawn on: from the first one sent to the last
@@ -12,51 +12,52 @@ export function queryAxis(queries: ListedQuery[], { start }: RuntimeOnAxis): Str
   return { start: from, length: Math.max(...places.map(place => place.start + place.length)) - from };
 }
 
-// codeStartOn is where the node's code started on axis, null when that is not known or lies
-// outside of it.
-function codeStartOn({ start, length }: Stretch, { codeStart }: RuntimeOnAxis): string | null {
-  return codeStart !== null && codeStart >= start && codeStart <= start + length ? percent(codeStart - start, length) : null;
+// codeStartOn is how long after the start of axis the node's code started, null when nobody knows
+// or it did outside of axis.
+function codeStartOn({ start, length }: Stretch, { codeStart }: RuntimeOnAxis): number | null {
+  return codeStart !== null && codeStart >= start && codeStart <= start + length ? codeStart - start : null;
 }
 
 // QueryAxisHead is the head of the column that draws the queries of a list: round times over
 // their places, and where the node's code started.
 export function QueryAxisHead({ axis, inRuntime }: { axis: Stretch; inRuntime: RuntimeOnAxis }) {
+  const { start, length } = axis;
+  const labels = axisTicks(start + length, start).ticks.map(({ at, label }) => ({ after: at - start, label, name: '' }));
   const codeStart = codeStartOn(axis, inRuntime);
-  const tick = (at: number) => ({ edge: tickEdge(at - axis.start, axis.length), style: { left: percent(at - axis.start, axis.length) } });
+  if (codeStart !== null) labels.push({ after: codeStart, label: 'model starts', name: 'query-steps__model-name ' });
   return (
     <th className="query-steps" aria-label="When">
       <div className="query-steps__axis" aria-hidden="true">
-        {axisTicks(axis.start + axis.length, axis.start).ticks.map(({ at, label }) => (
-          <span key={at} className={`axis-tick${tick(at).edge}`} style={tick(at).style}>{label}</span>
+        {labels.map(({ after, label, name }) => (
+          <span key={label} className={`${name}axis-tick${tickEdge(after, length)}`} style={{ left: percent(after, length) }}>{label}</span>
         ))}
-        {codeStart !== null && (
-          <span className={`query-steps__model-name axis-tick${tick(inRuntime.codeStart!).edge}`} style={{ left: codeStart }}>model starts</span>
-        )}
       </div>
     </th>
   );
 }
 
-// QueryStep draws one query of a list on the axis of the list: the time before it in which no query waited, and then the
-// query, so that the rows of a list in the order its queries were sent make a staircase.
+// QueryStep draws one query of a list on the axis of the list: the time before it in which no
+// query waited, and then the query, so that the rows of a list in the order its queries were sent
+// make a staircase.
 export function QueryStep({ query, axis, inRuntime, runtime }: {
   query: ListedQuery;
   axis: Stretch;
   inRuntime: RuntimeOnAxis;
   runtime: RuntimeName;
 }) {
+  const { start, waits, outsideWaits } = inRuntime;
   const codeStart = codeStartOn(axis, inRuntime);
-  const place = placeOf(query, inRuntime.start);
-  const gap = gapBefore(place, inRuntime.stretches.warehouse_time ?? []);
-  const gapName = inRuntime.between === 'runtime' ? systemLabel('runtime', runtime) : runtimeAndWarehouse(runtime);
+  const place = placeOf(query, start);
+  const gap = gapBefore(place, waits);
+  const gapName = outsideWaits === 'runtime' ? runtime : runtimeAndWarehouse(runtime);
   const parts: { kind: PartKind; at: Stretch; text: string }[] = [
     { kind: 'warehouse', at: place, text: `${query.kind} ${formatQueryTime(query.milliseconds)}` },
   ];
-  if (gap) parts.unshift({ kind: inRuntime.between, at: gap, text: `${gapName} ${formatQueryTime(gap.length)}` });
+  if (gap) parts.unshift({ kind: outsideWaits, at: gap, text: `${gapName} ${formatQueryTime(gap.length)}` });
   return (
     <td className="query-steps">
       <div className="query-steps__track">
-        {codeStart !== null && <span className="query-steps__model" style={{ left: codeStart }} />}
+        {codeStart !== null && <span className="query-steps__model" style={{ left: percent(codeStart, axis.length) }} />}
         <div role="img" aria-label={parts.map(({ text }) => text).join('; ')}>
           {parts.map(({ kind, at, text }) => (
             <span

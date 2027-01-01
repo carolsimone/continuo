@@ -156,6 +156,5 @@ export const SEED_ENDED = telemetryOf([
   ended('runtime_start', 4_601), ended('warehouse_time', 207), ended('runtime_work', 1_480), ended('continuo_end', 2_800),
 ], 28_144, {
   end_recorded_at: '2027-01-01T08:00:28.203Z',
-  main_container_started_at: '2027-01-01T08:00:19.115Z', code_started_at: '2027-01-01T08:00:23.817Z',
-  runtime_exited_at: '2027-01-01T08:00:25.402Z', query_count: 9,
+  main_container_started_at: '2027-01-01T08:00:19.115Z', code_started_at: '2027-01-01T08:00:23.817Z', query_count: 9,
 });

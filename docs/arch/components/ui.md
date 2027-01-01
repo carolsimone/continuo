@@ -1016,8 +1016,10 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   When every query is known, the start of the code is worked out from the runtime's start and the queries sent in it, which the pod measured by one clock; otherwise it is `code_started_at`, no sooner than the runtime's start allows and no later than all of the warehouse time after it, because that moment and the start of the main container can come from messages of the pod with different clock offsets.
   The card reads the query list when it opens, one request for each open card, and shows the times at once and these three bars when the answer is there (`useAttemptQueries`); it asks nothing of an attempt that sent no query.
   A query can be missing from the list, because the attempt sent more than the list holds or was killed while one waited: then fewer are listed than were sent, or they waited more than 5 ms less than the warehouse time.
-  The time between the marks then has the look of time with no breakdown and reads `dbt and warehouse`, on the card, in its legend and in the query list.
+  The time outside the marks then has the look of time with no breakdown and reads `dbt and warehouse`, in the runtime's start and work, in the card's legend and in the query list.
   Without a list, because it was deleted, lost or could not be read, the warehouse time has its time and no bar, and the runtime's start and work are drawn without holes.
+  When then, or with a list that may lack queries, the pod did not tell when the code started, nobody knows where the runtime's start ended, and both have their times and no bars.
+  A stage of the runtime of unknown length keeps its hollow bar, as when nobody saw the end of the attempt.
   Once an attempt that got to its runtime has ended, the card also says the CPU time its main container used and its memory peak in MiB, or `not measured`.
   Behind the memory peak stands the memory limit of that attempt's Job, `memory peak 217.0 MiB of 1 GiB` (`formatMemoryLimit`), also while the attempt runs; an attempt whose limit nobody told, or whose limit a server of an earlier version leaves out of its answer, shows the peak alone, and a peak that was not measured has no limit behind it.
   The median of the node's memory peaks has no limit, as each run can have had another one.
@@ -1040,6 +1042,7 @@ Beyond the session keyspace above, `ui` reaches backends through gRPC (`run-cont
   A column draws each query where it lies between the first query sent and the last answer (`QuerySteps.tsx`), under round times of the card's axis: first the time before it in which no query waited, in the runtime's colour, and then the query, so that the queries in the order they were sent make a staircase.
   A dashed line through the rows, `model starts`, stands where the node's code started, and is not there when it never did or did outside the time the column draws.
   Each part says what it is and how long it took on hover and to a screen reader, `dbt 661ms` and `INSERT 42ms`.
+  When nobody knows where the runtime starts on the axis, because stages before and after that moment are unknown, the list has no such column and reads `—` under `Sent at`.
   When the attempt sent more queries than the list holds, a line says so: `300 of 312 queries shown: the slowest`.
   While an attempt runs, its card counts, draws and lists the queries that ended so far, as its pod tells them, and draws the one that waits now up to now: the browser reads no query list, and the list says that a query is listed once it has ended.
   When continuo no longer has the list, or never got it, a sentence stands in its place that says which, and the numbers per kind stay.

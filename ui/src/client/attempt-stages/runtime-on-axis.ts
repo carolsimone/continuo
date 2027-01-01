@@ -21,9 +21,11 @@ export interface RuntimeOnAxis {
   // in order, and none when nobody knows when that was. A stage whose length nobody told is not
   // there.
   stretches: Partial<Record<AttemptStage, Stretch[]>>;
-  // What the time between two listed queries was: the runtime's own or, when queries may be
-  // missing from the list, time of the runtime and the warehouse that has no breakdown.
-  between: Extract<PartKind, 'runtime' | 'no breakdown'>;
+  // When at least one query waited, in order, also when nobody told how long they waited together.
+  waits: Stretch[];
+  // What the time outside waits was: the runtime's own or, when queries may be missing from the
+  // list, time of the runtime and the warehouse that has no breakdown.
+  outsideWaits: Extract<PartKind, 'runtime' | 'no breakdown'>;
 }
 
 // runtimeOnAxis places the runtime of an attempt and the queries of list on the attempt's axis.
@@ -64,7 +66,7 @@ export function runtimeOnAxis(telemetry: AttemptTelemetry, list: AttemptQueries 
     runtime_work: codeStart === null ? [] : freeOf(waits, codeStart, end),
   };
   for (const stage of RUNTIME_STAGES) if (lengthOf(stage) === null) delete stretches[stage];
-  return { start, codeStart, stretches, between: listed && !isWhole ? 'no breakdown' : 'runtime' };
+  return { start, codeStart, stretches, waits, outsideWaits: listed && !isWhole ? 'no breakdown' : 'runtime' };
 }
 
 // codeStartOf is when the node's code started, null when nobody knows. told is that moment as
@@ -73,7 +75,8 @@ export function runtimeOnAxis(telemetry: AttemptTelemetry, list: AttemptQueries 
 // off. By one clock the pod measured how long the runtime took to start, which would have been
 // over at withoutQueries, and when its queries waited. So with before, the waits of all the
 // queries sent before the code, these tell when it started, and told only when in the last of
-// them, if that one still waited then. Without before, the code started at told, but no sooner
+// them, if that one still waited then: the code then starts with its answer, but for the part of
+// a millisecond the times are rounded by. Without before, the code started at told, but no sooner
 // than withoutQueries, and no later than after all of the warehouse time.
 function codeStartOf({ told, withoutQueries, before, warehouseTime }: {
   told: number | null;
@@ -85,7 +88,7 @@ function codeStartOf({ told, withoutQueries, before, warehouseTime }: {
   if (!before) return told === null ? null : within(told, withoutQueries, withoutQueries + warehouseTime);
   const at = withoutQueries + lengthOfAll(before);
   const last = before[before.length - 1];
-  const waitedThen = last && last.start + last.length >= at - ROUNDING_MS;
+  const waitedThen = last && last.start + last.length > at - 1;
   return waitedThen && told !== null ? within(told, last.start, at) : at;
 }
 

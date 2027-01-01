@@ -23,12 +23,12 @@ export function SystemName({ kind, name, time, share, title }: {
 
 // SystemsLegend says which colour is which part of split, and which is the unknown time when
 // split has some. amounts adds how much of split each took, written in that style.
-// betweenQueries adds the colour of the time between two queries of a list that may lack others.
-export default function SystemsLegend({ split, runtime, amounts, betweenQueries = false }: {
+// lacksQueries adds the colour of the time outside the queries of a list that may lack others.
+export default function SystemsLegend({ split, runtime, amounts, lacksQueries = false }: {
   split: TimeSplit;
   runtime: RuntimeName;
   amounts?: TimeStyle;
-  betweenQueries?: boolean;
+  lacksQueries?: boolean;
 }) {
   const whyOnePart = `${runtime} and warehouse time together: `
     + (split.noBreakdown?.yet ? 'how it splits is not known yet' : 'nobody told how it splits');
@@ -44,7 +44,7 @@ export default function SystemsLegend({ split, runtime, amounts, betweenQueries 
           title={kind === 'no breakdown' ? whyOnePart : undefined}
         />
       ))}
-      {betweenQueries && <SystemName kind="no breakdown" name={runtimeAndWarehouse(runtime)} />}
+      {lacksQueries && <SystemName kind="no breakdown" name={runtimeAndWarehouse(runtime)} />}
       {hasUnknown(split) && (
         <SystemName kind="unknown" name="unknown" {...(amounts && unknownAmount(split, amounts))} />
       )}
