@@ -40,13 +40,13 @@ type HandleValidationResultInput struct {
 // HandleValidationResult decides the terminal outcome of a release's validation
 // leg and records its nodes' results.
 //
-// The kind=complete message alone ends the release: aggregate_status, which
+// The kind=complete message alone ends the check: aggregate_status, which
 // execution-controller computed from every node's terminal outcome, and every
 // node's result, which takes the place of what the nodes' own messages
 // projected. A node's own message can arrive after it, when the message's outbox
-// row or its handling waited out a retry, or not at all, and changes nothing
-// then. So the order of the messages does not matter, and no completeness
-// barrier is needed.
+// row or its handling waited out a retry, and is dropped then, or not at all. So
+// the order of the messages does not matter, and no completeness barrier is
+// needed.
 //
 // A message without per_node leaves the results projected so far. A node absent
 // from them has sent no message yet, or never will: the decision then stands on

@@ -77,7 +77,7 @@ None.
 | `--endpoint` | `CONTINUO_RUN_CONTROLLER_ADDR` | gRPC address of the `run-controller` component |
 | `--catalog-endpoint` | `CONTINUO_CATALOG_ADDR` | gRPC address of the `catalog` component. The catalog client dials with `grpc.MaxCallRecvMsgSize(32 MiB)`, sized to match the server's largest legitimate response (`GetNodeVersions` with `include_code=true` at the default page size), well above the gRPC library's 4 MiB default. |
 | `--dead-letter-endpoint` | `CONTINUO_DEAD_LETTER_ADDR` | gRPC address of `dead-letter-controller` |
-| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | gRPC address of `release-controller` (default `localhost:20056`), read by `release notices` and `release warnings` |
+| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | gRPC address of `release-controller` (default `localhost:20056`), read by `release notices` and `release warnings`. The release client takes answers up to 32 MiB too, since the warnings of a large release are over gRPC's default of 4 MiB |
 | `--execution-endpoint` | `CONTINUO_EXECUTION_CONTROLLER_ADDR` | gRPC address of `execution-controller`'s internal port (default `localhost:20058`), called by `erase` |
 | `--agent-remediation-endpoint` | `CONTINUO_AGENT_REMEDIATION_ADDR` | gRPC address of `agent-remediation` (default `localhost:20054`), called by `erase` |
 | `--timeout` | `CONTINUO_TIMEOUT` | gRPC deadline applied to each call |

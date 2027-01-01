@@ -20,8 +20,8 @@ import (
 // execution-controller emits the kind=complete message last, after every kind=node row for
 // the release, but a kind=node row that waits out a retry can arrive after it. The
 // kind=complete message holds every node's result too, so neither the decision nor the
-// results of the ended release depend on delivery order, and no completeness barrier is
-// needed. Call Start(ctx) in a
+// results the release check ends with depend on delivery order, and no completeness
+// barrier is needed. Call Start(ctx) in a
 // goroutine to begin consuming; the consumer group is created idempotently by Start.
 func NewValidationResultConsumer(rc *goredis.Client, deps *handlers.Deps, logger *slog.Logger) *pkgredis.StreamConsumer {
 	handler := newValidationResultHandler(deps, logger)

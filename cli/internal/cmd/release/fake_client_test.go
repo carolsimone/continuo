@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // fakeReleaseClient answers from the releases it holds and, like
@@ -62,6 +63,36 @@ func (s releaseQueryServer) GetReleaseWarnings(ctx context.Context, req *release
 	return s.releases.GetReleaseWarnings(ctx, req.GetReleaseId())
 }
 
+// dialReleases is the client the CLI dials release-controller with, connected to a
+// gRPC server that serves the releases fake holds.
+func dialReleases(t *testing.T, fake *fakeReleaseClient) client.ReleaseClient {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer()
+	releasev1.RegisterReleaseQueryServer(server, releaseQueryServer{releases: fake})
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	dialled, err := client.NewReleaseClient(t.Context(), listener.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = dialled.Close() })
+	return dialled
+}
+
+// TestReleaseClient_ReadsTheWarningsOfALargeRelease reads 30,000 warnings, an answer
+// larger than the 4 MiB a gRPC client takes by default.
+func TestReleaseClient_ReadsTheWarningsOfALargeRelease(t *testing.T) {
+	large := &releasev1.GetReleaseWarningsResponse{ReleaseId: "rel-large", Status: "promoted"}
+	for range 30000 {
+		large.Warnings = append(large.Warnings, &releasev1.ReleaseWarning{NodeId: "sales.by_country", Message: totalHasNoSize})
+	}
+	require.Greater(t, proto.Size(large), 4<<20)
+
+	got, err := dialReleases(t, &fakeReleaseClient{warnings: []*releasev1.GetReleaseWarningsResponse{large}}).GetReleaseWarnings(t.Context(), "rel-large")
+	require.NoError(t, err)
+	assert.Len(t, got.GetWarnings(), 30000)
+}
+
 // TestReleaseClient_TheFakeAnswersAsTheRealClient makes the same reads through
 // the fake of the command tests and through the client the CLI dials
 // release-controller with, which reads the same releases from a gRPC server.
@@ -76,17 +107,7 @@ func TestReleaseClient_TheFakeAnswersAsTheRealClient(t *testing.T) {
 			{ReleaseId: "rel-b", Status: "promoted", Warnings: []*releasev1.ReleaseWarning{{NodeId: "sales.by_country", Message: totalHasNoSize}}},
 		},
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	server := grpc.NewServer()
-	releasev1.RegisterReleaseQueryServer(server, releaseQueryServer{releases: fake})
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
-	dialled, err := client.NewReleaseClient(t.Context(), listener.Addr().String())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = dialled.Close() })
-
-	for name, c := range map[string]client.ReleaseClient{"fake": fake, "real": dialled} {
+	for name, c := range map[string]client.ReleaseClient{"fake": fake, "real": dialReleases(t, fake)} {
 		t.Run(name, func(t *testing.T) {
 			notices, err := c.GetReleaseNotices(t.Context(), "rel-b")
 			require.NoError(t, err)

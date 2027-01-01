@@ -229,9 +229,9 @@ func permutations(n int) [][]int {
 
 // TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing delivers the messages
 // of a leg, each node's own one and the terminal one, in every order. The moment the
-// terminal message is handled the release has ended, with the same status, results,
-// warnings, failing nodes and texts and the same event in each order, and an own message
-// that comes later changes none of it.
+// terminal message is handled the release check has ended, with the same status, texts,
+// failing nodes, results and warnings and the same event in each order, and an own
+// message that comes later changes none of it.
 func TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing(t *testing.T) {
 	topo := release.Topology{
 		{UniqueID: "a", ProjectName: "svc-a", NodeType: "dbt-model", UpstreamUniqueIDs: []string{}},
@@ -239,56 +239,73 @@ func TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing(t *testing.T
 		{UniqueID: "c", ProjectName: "svc-a", NodeType: "dbt-model", UpstreamUniqueIDs: []string{}},
 		{UniqueID: "d", ProjectName: "svc-a", NodeType: "dbt-test", UpstreamUniqueIDs: []string{"c"}},
 	}
-	noSize := []string{"c.total: the SQL gives a number with no size"}
-	warned := handlers.NodeValidationResultInput{NodeID: "c", Status: "ok", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", DurationMS: 2000, Warnings: noSize}
 	stored := func(id, status, nodeType string) releasecheck.NodeValidationResult {
 		return releasecheck.NodeValidationResult{Stage: "validation", NodeID: id, Status: status, NodeType: nodeType}
 	}
+	const noSize, tooSmall = "c.total: the SQL gives a number with no size", "a.code: the SQL gives varchar(50), the contract allows varchar(10)"
+	warned := handlers.NodeValidationResultInput{NodeID: "c", Status: "ok", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", DurationMS: 2000, Warnings: []string{noSize}}
 	storedWarned := stored("c", "ok", "dbt-model")
-	storedWarned.AttemptID, storedWarned.DurationMS, storedWarned.Warnings = warned.AttemptID, 2000, noSize
+	storedWarned.AttemptID, storedWarned.DurationMS, storedWarned.Warnings = warned.AttemptID, warned.DurationMS, warned.Warnings
 	storedFailed := stored("a", "failed", "dbt-model")
-	storedFailed.DBTLogURI, storedFailed.RunResultsURI, storedFailed.Detail = "s3://logs/a", "run-results/a.json", "a.code: too small"
+	storedFailed.DBTLogURI, storedFailed.RunResultsURI, storedFailed.Detail = "s3://logs/a", "run-results/a.json", tooSmall
+
+	passing := handlers.HandleValidationResultInput{AggregateStatus: "ok", PerNode: []handlers.NodeValidationResultInput{
+		{NodeID: "a", Status: "ok"}, {NodeID: "b", Status: "ok"}, warned, {NodeID: "d", Status: "ok"}}}
+	failing := handlers.HandleValidationResultInput{AggregateStatus: "failed", PerNode: []handlers.NodeValidationResultInput{
+		{NodeID: "a", Status: "failed", DBTLogURI: "s3://logs/a", RunResultsURI: "run-results/a.json", Detail: tooSmall},
+		{NodeID: "b", Status: "skipped"}, warned, {NodeID: "d", Status: "failed"}}}
+	noSchema := handlers.HandleValidationResultInput{AggregateStatus: "failed", CandidateSchemaNotCreated: true, ErrorDetail: "permission denied",
+		PerNode: []handlers.NodeValidationResultInput{{NodeID: "a", Status: "skipped"}, {NodeID: "b", Status: "skipped"}, {NodeID: "c", Status: "skipped"}, {NodeID: "d", Status: "skipped"}}}
 
 	type ending struct {
-		status  releasecheck.Status
-		detail  string
-		failing []string
-		results []releasecheck.NodeValidationResult
+		status         releasecheck.Status
+		reason, detail string
+		failing        []string
+		results        []releasecheck.NodeValidationResult
+		warnings       []releasecheck.Warning
 	}
+	warning := []releasecheck.Warning{{NodeID: "c", Message: noSize}}
+	passed := ending{results: []releasecheck.NodeValidationResult{
+		stored("a", "ok", "dbt-model"), stored("b", "ok", "dbt-model"), storedWarned, stored("d", "ok", "dbt-test")}, warnings: warning}
+	failed := ending{reason: "validation_failed",
+		detail:  "2 of 4 nodes failed validation: a (svc-a) and d (svc-a); 1 was skipped because an upstream failed; changed upstream of the failing nodes: c (svc-a)",
+		failing: []string{"a", "b", "d"},
+		results: []releasecheck.NodeValidationResult{
+			storedFailed, stored("b", "skipped", "dbt-model"), storedWarned, stored("d", "failed", "dbt-test")}, warnings: warning}
+	withStatus := func(status releasecheck.Status, e ending) ending {
+		e.status = status
+		return e
+	}
+
 	for name, tc := range map[string]struct {
-		aggregateStatus string
-		nodes           []handlers.NodeValidationResultInput
-		event           string
-		want            ending
+		seed     func(*testing.T, string, release.Topology) (*handlers.Deps, *fakeStore)
+		complete handlers.HandleValidationResultInput
+		event    string
+		want     ending
 	}{
-		"a release that goes live": {"ok",
-			[]handlers.NodeValidationResultInput{{NodeID: "a", Status: "ok"}, {NodeID: "b", Status: "ok"}, warned, {NodeID: "d", Status: "ok"}},
-			streams.ReleasePromotedV1,
-			ending{releasecheck.StatusPromoted, "", nil, []releasecheck.NodeValidationResult{
-				stored("a", "ok", "dbt-model"), stored("b", "ok", "dbt-model"), storedWarned, stored("d", "ok", "dbt-test")}}},
-		"a release that is rejected": {"failed",
-			[]handlers.NodeValidationResultInput{
-				{NodeID: "a", Status: "failed", DBTLogURI: "s3://logs/a", RunResultsURI: "run-results/a.json", Detail: "a.code: too small"},
-				{NodeID: "b", Status: "skipped"}, warned, {NodeID: "d", Status: "failed"}},
-			streams.ReleaseRejectedV1,
-			ending{releasecheck.StatusRejected,
-				"2 of 4 nodes failed validation: a (svc-a) and d (svc-a); 1 was skipped because an upstream failed; changed upstream of the failing nodes: c (svc-a)",
-				[]string{"a", "b", "d"}, []releasecheck.NodeValidationResult{
-					storedFailed, stored("b", "skipped", "dbt-model"), storedWarned, stored("d", "failed", "dbt-test")}}},
+		"a release that goes live":   {seedToValidatingNodes, passing, streams.ReleasePromotedV1, withStatus(releasecheck.StatusPromoted, passed)},
+		"a release that is rejected": {seedToValidatingNodes, failing, streams.ReleaseRejectedV1, withStatus(releasecheck.StatusRejected, failed)},
+		"a release whose candidate schema was not created": {seedToValidatingNodes, noSchema, streams.ReleaseRejectedV1, ending{
+			status: releasecheck.StatusRejected, reason: "candidate_schema_not_created", detail: "permission denied", failing: []string{"a", "b", "c", "d"},
+			results: []releasecheck.NodeValidationResult{stored("a", "skipped", "dbt-model"), stored("b", "skipped", "dbt-model"),
+				stored("c", "skipped", "dbt-model"), stored("d", "skipped", "dbt-test")}}},
+		"a fix that passes": {seedToValidatingFixNodes, passing, streams.ReleaseCheckFinishedV1, withStatus(releasecheck.StatusPassed, passed)},
+		"a fix that fails":  {seedToValidatingFixNodes, failing, streams.ReleaseCheckFinishedV1, withStatus(releasecheck.StatusFailed, failed)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var event string
-			for _, order := range permutations(len(tc.nodes) + 1) {
-				deps, store := seedToValidatingNodes(t, "rA", topo)
+			for _, order := range permutations(len(tc.complete.PerNode) + 1) {
+				deps, store := tc.seed(t, "rA", topo)
 				var ended bool
 				for _, i := range order {
-					if i < len(tc.nodes) {
-						own := tc.nodes[i]
+					if i < len(tc.complete.PerNode) {
+						own := tc.complete.PerNode[i]
 						own.ReleaseID, own.Stage = "rA", "validation"
 						require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, own))
 					} else {
-						require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
-							ReleaseID: "rA", AggregateStatus: tc.aggregateStatus, PerNode: tc.nodes}))
+						complete := tc.complete
+						complete.ReleaseID = "rA"
+						require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, complete))
 						ended = true
 					}
 					if !ended {
@@ -296,8 +313,8 @@ func TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing(t *testing.T
 					}
 					r, err := store.GetRelease("rA")
 					require.NoError(t, err)
-					require.Equal(t, tc.want, ending{r.Status(), r.FailDetail(), r.FailingNodes(), r.PerNodeResults()}, "in the order %v, after message %d", order, i)
-					require.Equal(t, []releasecheck.Warning{{NodeID: "c", Message: noSize[0]}}, r.Warnings())
+					require.Equal(t, tc.want, ending{r.Status(), r.FailReason(), r.FailDetail(), r.FailingNodes(), r.PerNodeResults(), r.Warnings()},
+						"in the order %v, after message %d", order, i)
 				}
 				told := string(findEntry(t, store, tc.event).Payload)
 				if event == "" {
@@ -416,6 +433,16 @@ func TestHandleValidationResult_AWarningNeverStopsARelease(t *testing.T) {
 // at StatusPassed instead of reaching the live release.
 func seedToValidatingFix(t *testing.T, releaseID string) (*handlers.Deps, *fakeStore) {
 	t.Helper()
+	return seedToValidatingFixNodes(t, releaseID, release.Topology{
+		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
+		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}},
+	})
+}
+
+// seedToValidatingFixNodes is seedToValidatingFix for a fix's release check of the
+// nodes of topo.
+func seedToValidatingFixNodes(t *testing.T, releaseID string, topo release.Topology) (*handlers.Deps, *fakeStore) {
+	t.Helper()
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 
@@ -425,10 +452,6 @@ func seedToValidatingFix(t *testing.T, releaseID string) (*handlers.Deps, *fakeS
 		ReleaseID: releaseID, Status: "ok",
 	}))
 
-	topo := release.Topology{
-		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}},
-		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"}},
-	}
 	require.NoError(t, parseHoldingEveryTable(context.Background(), deps, handlers.HandleParsedManifestInput{
 		ReleaseID:   releaseID,
 		Status:      "ok",

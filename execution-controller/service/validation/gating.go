@@ -74,11 +74,12 @@ func SettleNodeTerminal(
 //
 // So a per-node row can reach release-controller after the terminal, or not at
 // all. It shows the node's result while the leg runs, and nothing else rests on
-// it: the terminal tells every node's result again (aggregatePayload). The
-// projection is an idempotent last-write upsert keyed by node_id, so the same
-// result told twice, in either order, leaves the same read model.
+// it: the terminal tells every node's result again (aggregatePayload).
+// Release-controller keeps one result per node_id and drops a row that comes
+// after its check ended, so the same result told twice, in either order, leaves
+// the same read model.
 func emitPerNodeResult(ctx context.Context, outboxRepo outbox.Repository, d *model.Deployment) error {
-	row := nodeEntry(model.ModeValidation, d)
+	row := nodeEntry(d)
 	row["kind"], row["stage"], row["release_id"] = "node", string(model.ModeValidation), d.ReleaseID()
 	body, err := json.Marshal(row)
 	if err != nil {

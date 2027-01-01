@@ -8,6 +8,11 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
+// maxReleaseRecvMsgSize is the largest answer the client takes from
+// release-controller. A release has up to ten release check warnings per node, so
+// the list of a large one is over the 4 MiB a gRPC client takes by default.
+const maxReleaseRecvMsgSize = 32 * 1024 * 1024
+
 // ReleaseClient is the narrow interface the release commands depend on.
 type ReleaseClient interface {
 	GetReleaseNotices(ctx context.Context, releaseID string) (*releasev1.GetReleaseNoticesResponse, error)
@@ -19,7 +24,8 @@ type ReleaseClient interface {
 // Closed by the caller.
 func NewReleaseClient(_ context.Context, endpoint string) (ReleaseClient, error) {
 	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithUnaryInterceptor(maintenanceInterceptor))
+		grpc.WithUnaryInterceptor(maintenanceInterceptor),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxReleaseRecvMsgSize)))
 	if err != nil {
 		return nil, err
 	}

@@ -286,7 +286,7 @@ func emitAggregate(
 	perNode := make([]map[string]any, 0, len(results))
 	aggregate := "ok"
 	for _, r := range results {
-		perNode = append(perNode, nodeEntry(cfg.mode, r))
+		perNode = append(perNode, nodeEntry(r))
 		if r.Outcome() != "ok" {
 			aggregate = "failed"
 		}
@@ -336,7 +336,7 @@ func emitAggregate(
 // validation.result:v1), so its payload carries "kind":"complete" to
 // distinguish it from a per-node "kind":"node" row. Its per_node tells again
 // what those rows told: one of them that waits out a retry can arrive after
-// this row, so release-controller ends the release from this row alone. The
+// this row, so release-controller ends the check from this row alone. The
 // seed-build leg uses release-controller's HandleSeedBuildResult contract
 // ({release_id, status, per_node, candidate_schema}; it reads release_id,
 // status, per_node and an optional error_detail, which this payload leaves
@@ -366,10 +366,10 @@ func aggregatePayload(mode model.Mode, releaseID string, perNode []map[string]an
 	}
 }
 
-// nodeEntry is what the leg mode tells of d, one of its settled nodes: the node's entry
-// in the per_node of the leg's result and, for the validation leg, the node's own row
-// too, sent as the node settles (emitPerNodeResult).
-func nodeEntry(mode model.Mode, d *model.Deployment) map[string]any {
+// nodeEntry is what the leg of d, one of its settled nodes, tells of the node: the
+// node's entry in the per_node of the leg's result and, for the validation leg, the
+// node's own row too, sent as the node settles (emitPerNodeResult).
+func nodeEntry(d *model.Deployment) map[string]any {
 	node := map[string]any{
 		"node_id": d.NodeID(),
 		"status":  d.Outcome(),
@@ -395,7 +395,7 @@ func nodeEntry(mode model.Mode, d *model.Deployment) map[string]any {
 	if took, ok := d.RunDuration(); ok { // omitempty: absent for a node whose Job never started
 		node["duration_ms"] = took.Milliseconds()
 	}
-	switch mode {
+	switch d.Mode() {
 	case model.ModeTableCheck:
 		// A project's answer, table by table, and, for a Job that could not
 		// answer, its failure message, as in a validation node's detail.

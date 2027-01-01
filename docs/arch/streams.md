@@ -1443,6 +1443,8 @@ The seed-build Job creates each seed's candidate table with no rows, and the
 validation request that follows names each built seed with `validation_op`
 `check_seed`.
 
+**`validation.result:v1`** — the results of the validation leg, from
+execution-controller to release-controller.
 A validation result's `kind=node` row (`{kind, release_id, stage, node_id,
 status, dbt_log_uri?, run_results_uri?, attempt_id?, duration_ms?, detail?,
 warnings?}`) of a node that
@@ -1464,7 +1466,7 @@ node id, with the fields of the node's own row but `kind`, `release_id` and
 `stage`.
 Each `kind=node` row is in an outbox lane of its own, so one that waits out a
 retry can arrive after the `kind=complete` row: release-controller shows the
-nodes' own rows while the leg runs, and ends the release from the
+nodes' own rows while the leg runs, and ends the release check from the
 `kind=complete` row alone.
 A node of any leg's result whose attempt wrote its full log to the customer's
 bucket carries `attempt_id`, the attempt's id in execution-controller (a

@@ -55,7 +55,8 @@ func (in NodeValidationResultInput) result(nodeType string) releasecheck.NodeVal
 // before the kind:"complete" terminal message arrives. It loads the release
 // FOR UPDATE so concurrent per-node upserts (and the terminal handler)
 // serialize on the row. An unknown release is acked and dropped: a
-// stale/duplicate for a pruned release has nothing to project.
+// stale/duplicate for a pruned release has nothing to project. So is the
+// message of a node whose result an ended check already holds.
 func HandleNodeValidationResult(ctx context.Context, d *Deps, in NodeValidationResultInput) error {
 	u := d.NewUoW()
 	if err := u.Begin(ctx); err != nil {
@@ -89,7 +90,11 @@ func HandleNodeValidationResult(ctx context.Context, d *Deps, in NodeValidationR
 		}
 	}
 
-	r.UpsertStageResult(in.Stage, in.result(nodeType))
+	if !r.UpsertStageResult(in.Stage, in.result(nodeType)) {
+		d.Logger.Info("per-node validation result after its check ended; dropping",
+			"release_id", in.ReleaseID, "node_id", in.NodeID)
+		return nil
+	}
 	if err := u.ReleaseCheckRepo().Save(ctx, r); err != nil {
 		return fmt.Errorf("save release: %w", err)
 	}

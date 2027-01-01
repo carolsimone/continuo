@@ -245,6 +245,7 @@ This is the only GitHub write-adjacent surface agent-remediation reads from besi
 
 The `ReleaseGateway` port (`adapters/releasehttp`), which implements `ports.ReleaseChecks` and `ports.ReleaseReader` (whose `ContractBundleReader` part reads a release's `contract_bundle_uri` and `contract_bundle_sha256`), is the gate's client of release-controller's cluster-internal HTTP API (which carries no authentication of its own).
 It is the only place in this component that issues a non-GET request to another component, and everything it can create is the release check of a fix, which never promotes.
+It reads at most 32 MiB of an answer (`maxReleaseBodyBytes`), and a larger one is an error that says so: a release holds the result of every node its release check validated, with the node's failure message and its release check warnings, so the answer grows with the project.
 Submitting and polling belong to the gate and the gate poller; a context step only ever *reads* a verdict through `ports.ReleaseReader` (the `failing_siblings` step, to check whether a sibling node it would package alongside its own also failed).
 On a cluster whose CNI enforces NetworkPolicy the chart's default-deny would block this edge, so the `allow-release-controller-http` policy admits `agent-remediation → release-controller:8088` explicitly.
 
