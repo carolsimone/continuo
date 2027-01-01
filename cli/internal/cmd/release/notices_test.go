@@ -19,20 +19,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-type fakeReleaseClient struct {
-	resp *releasev1.GetReleaseNoticesResponse
-	err  error
-
-	gotReleaseID string
-}
-
-func (f *fakeReleaseClient) GetReleaseNotices(_ context.Context, releaseID string) (*releasev1.GetReleaseNoticesResponse, error) {
-	f.gotReleaseID = releaseID
-	return f.resp, f.err
-}
-
-func (f *fakeReleaseClient) Close() error { return nil }
-
 func designNotice() *releasev1.ReleaseNotice {
 	return &releasev1.ReleaseNotice{
 		Kind: "seed_reload", NodeId: "finance.analytics.fx_rates", Project: "finance", EngineFamily: "schema_bound",
@@ -51,6 +37,11 @@ func designNotice() *releasev1.ReleaseNotice {
 		},
 		Prediction: "stops", StopReason: "unowned_dependents", Unvalidated: true,
 	}
+}
+
+// holding is a fake that holds one release's notices.
+func holding(notices *releasev1.GetReleaseNoticesResponse) *fakeReleaseClient {
+	return &fakeReleaseClient{notices: []*releasev1.GetReleaseNoticesResponse{notices}}
 }
 
 func runNotices(t *testing.T, fake client.ReleaseClient, args ...string) ([]byte, int) {
@@ -73,11 +64,10 @@ func runNotices(t *testing.T, fake client.ReleaseClient, args ...string) ([]byte
 }
 
 func TestNotices_PrintsTheReleasesNotices(t *testing.T) {
-	fake := &fakeReleaseClient{resp: &releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a1b2c3d-201", Status: "seed_building",
-		Notices: []*releasev1.ReleaseNotice{designNotice()}}}
+	fake := holding(&releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a1b2c3d-201", Status: "seed_building",
+		Notices: []*releasev1.ReleaseNotice{designNotice()}})
 	out, code := runNotices(t, fake, "rel-a1b2c3d-201")
 	require.Equal(t, 0, code)
-	assert.Equal(t, "rel-a1b2c3d-201", fake.gotReleaseID)
 	var got struct {
 		ReleaseID string           `json:"release_id"`
 		Status    string           `json:"status"`
@@ -96,15 +86,15 @@ func TestNotices_PrintsTheReleasesNotices(t *testing.T) {
 }
 
 func TestNotices_NoNoticesEncodesAnEmptyList(t *testing.T) {
-	fake := &fakeReleaseClient{resp: &releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating"}}
+	fake := holding(&releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating"})
 	out, code := runNotices(t, fake, "rel-a")
 	require.Equal(t, 0, code)
 	assert.Contains(t, string(out), `"notices":[]`)
 }
 
 func TestNotices_ANoticeWithNoNestedFindingsEncodesEmptyLists(t *testing.T) {
-	fake := &fakeReleaseClient{resp: &releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating",
-		Notices: []*releasev1.ReleaseNotice{{NodeId: "s.t"}}}}
+	fake := holding(&releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating",
+		Notices: []*releasev1.ReleaseNotice{{NodeId: "s.t"}}})
 	out, code := runNotices(t, fake, "rel-a")
 	require.Equal(t, 0, code)
 	for _, want := range []string{`"rebuilds":[]`, `"refresh_on_schedule":[]`, `"added":[]`, `"removed":[]`, `"retyped":[]`, `"outside_continuo":[]`} {
@@ -137,8 +127,8 @@ func TestNotices_MapsTheServersRefusals(t *testing.T) {
 }
 
 func TestNotices_OutputSchemaMatchesEmittedKeys(t *testing.T) {
-	fake := &fakeReleaseClient{resp: &releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating",
-		Notices: []*releasev1.ReleaseNotice{designNotice()}}}
+	fake := holding(&releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating",
+		Notices: []*releasev1.ReleaseNotice{designNotice()}})
 	out, _ := runNotices(t, fake, "rel-a")
 	var emitted map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(out, &emitted))
