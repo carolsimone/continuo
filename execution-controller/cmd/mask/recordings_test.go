@@ -89,9 +89,9 @@ func (r recording) check(t *testing.T, told []string) string {
 // lockedPackage is a package of dbt in a uv.lock.
 var lockedPackage = regexp.MustCompile(`name = "(dbt-[^"]+)"\nversion = "([^"]+)"`)
 
-// Each recorded log is of a real dbt that built dbt-logs/project: a seed of 3
-// rows, two tables of it, a test, and a table that fails. dbt writes it here once
-// more, each line at its time.
+// Each recorded log is of a real dbt that built dbt-logs/project: first a table whose
+// template sends a query, and then a seed of 3 rows, two tables of it, a test, and a
+// table that fails. dbt writes it here once more, each line at its time.
 func TestTheLastSendTellsWhatARecordedLogOfDbtHolds(t *testing.T) {
 	t.Parallel()
 	for _, recorded := range []recording{
@@ -110,13 +110,17 @@ func TestTheLastSendTellsWhatARecordedLogOfDbtHolds(t *testing.T) {
 
 			told := recorded.check(t, last.told(t, from, dbt.started.Add(dbt.until)))
 			// This holds for every engine and version, so -update cannot hide it.
-			queries := last.queries(t, from)
+			queries, sent := last.queries(t, from), eventsOf(events, "SQLQuery")
 			assert.Contains(t, told, "\ncode start at ")
-			assert.Len(t, queries, events["SQLQuery"])
+			require.Len(t, queries, len(sent))
 			assert.NotEmpty(t, having(queries, "before the code start"))
 			assert.Len(t, having(queries, ", 3 rows"), 3, "the seed and the two tables")
 			require.Len(t, having(queries, ", failed"), 1)
 			assert.Regexp(t, `^\d+ CREATE at \S+ for \S+, failed$`, having(queries, ", failed")[0])
+			ofTemplate := slices.IndexFunc(sent, func(e dbtEvent) bool { return strings.Contains(fmt.Sprint(e.data["sql"]), "of_the_template") })
+			require.NotEqual(t, -1, ofTemplate)
+			assert.Less(t, sent[ofTemplate].at, eventsOf(events, "NodeExecuting")[0].at, "dbt sends the query of a template before it executes the node")
+			assert.NotContains(t, queries[ofTemplate], "before the code start", "the query of a template is the model's")
 			dbt.port.gotOnly(namesOfTheSpanList)
 		})
 	}
@@ -166,24 +170,32 @@ func having(lines []string, part string) []string {
 	return slices.DeleteFunc(slices.Clone(lines), func(line string) bool { return !strings.Contains(line, part) })
 }
 
+// eventsOf are the events with the name.
+func eventsOf(events []dbtEvent, name string) []dbtEvent {
+	return slices.DeleteFunc(slices.Clone(events), func(e dbtEvent) bool { return e.name != name })
+}
+
 // replay has dbt write the log at path once more, as if it started now: each
 // line at its time, and with the new time in it. It returns the time of the
-// first line, and how many events of each name the log has.
-func (n *dbtNode) replay(path string) (time.Time, map[string]int) {
+// first line, and the events of the log.
+func (n *dbtNode) replay(path string) (time.Time, []dbtEvent) {
 	n.pod.t.Helper()
 	recorded, err := os.ReadFile(path) //nolint:gosec // G304: a log of this package's testdata
 	require.NoError(n.pod.t, err)
 	n.events = nil // The recorded log has the version of its own dbt.
-	from, first, events := time.Now().UTC().Truncate(time.Microsecond), time.Time{}, map[string]int{}
+	from, first := time.Now().UTC().Truncate(time.Microsecond), time.Time{}
+	var events []dbtEvent
 	for line := range strings.Lines(string(recorded)) {
 		var event struct {
 			Info struct {
 				Name string `json:"name"`
 				At   string `json:"ts"`
 			} `json:"info"`
+			Data map[string]any `json:"data"`
 		}
 		require.NoError(n.pod.t, json.Unmarshal([]byte(line), &event))
-		written, err := time.Parse(dbtTime, event.Info.At)
+		// dbt leaves the last three digits of a time out when they are zeros.
+		written, err := time.Parse(time.RFC3339Nano, event.Info.At)
 		require.NoError(n.pod.t, err)
 		if first.IsZero() {
 			first = written
@@ -191,7 +203,7 @@ func (n *dbtNode) replay(path string) (time.Time, map[string]int) {
 		at := from.Add(written.Sub(first))
 		n.until = max(n.until, at.Sub(n.started))
 		n.appendInTime([]byte(strings.ReplaceAll(line, event.Info.At, at.Format(dbtTime))))
-		events[event.Info.Name]++
+		events = append(events, dbtEvent{name: event.Info.Name, at: at.Sub(n.started), data: event.Data})
 	}
 	return from, events
 }

@@ -72,7 +72,9 @@ func (l *dbtLog) start(e *dbtEvent, b *breakdown, at time.Duration) {
 func (e *dbtEvent) addTo(b *breakdown, at time.Duration) {
 	thread := e.Info.Thread
 	switch e.Info.Name {
-	case "NodeExecuting":
+	case "NodeStart":
+		// dbt takes a node, and next turns its template into SQL. The template is the
+		// node's code, and can send queries of its own.
 		b.startCode(at)
 	case "SQLQuery":
 		var data struct {

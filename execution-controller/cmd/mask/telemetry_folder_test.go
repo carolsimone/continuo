@@ -50,7 +50,7 @@ func TestWithoutAFileOfTheRuntimeThereIsNoBreakdown(t *testing.T) {
 		"a log in other JSON": {".", holds("dbt.log", "{\"message\": \"select 1\"}\n[]\n1\n")},
 		// It writes the event of a query once the query ended, and none for its
 		// answer.
-		"a log of dbt v2":     {".", holds("dbt.log", event("MainReportVersion", `{"version": "=2.0.15"}`)+event("NodeExecuting", "{}")+event("SQLQuery", `{"sql": "select 1"}`))},
+		"a log of dbt v2":     {".", holds("dbt.log", event("MainReportVersion", `{"version": "=2.0.15"}`)+event("NodeStart", "{}")+event("SQLQuery", `{"sql": "select 1"}`))},
 		"spans in text":       {".", holds(spansFile, "10:00:00  SELECT, 1 row\n10:00:01  node code starts\n")},
 		"spans in other JSON": {".", holds(spansFile, "{\"message\": \"select 1\"}\n{\"resourceSpans\": []}\n[]\n1\n")},
 		"half a span":         {".", holds(spansFile, "{\"resourceSpans\": [{\"scopeSpans\": [")},
@@ -128,7 +128,7 @@ func TestTheFileOfASecondRuntimeCountsForNothing(t *testing.T) {
 		python := startPython(t)
 		dbt := &dbtNode{runtimeNode: python.beside("dbt.log"), pid: 8}
 		dbt.version(5*ms, "=1.12.8")
-		dbt.event("NodeExecuting", "Thread-1", 6*ms)
+		dbt.event("NodeStart", "Thread-1", 6*ms)
 		dbt.query("Thread-1", 10*ms, 10*ms, "drop table orders", "DROP TABLE")
 		dbt.write()
 		python.codeStart(30 * ms)

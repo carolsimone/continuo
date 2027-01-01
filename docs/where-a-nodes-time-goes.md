@@ -94,9 +94,9 @@ sends it off to run.
 | **continuo wait** | continuo | the attempt is dispatched | its Kubernetes Job is created | The most Jobs that may run at once are running, so this one waits for its turn. Or the worker is not connected. |
 | **Kubernetes wait** | Kubernetes | the Job is created | Kubernetes has given its pod a machine | No machine has enough free CPU or memory for the pod, or the cluster first has to add a machine. |
 | **Kubernetes start** | Kubernetes | the pod has a machine | the pod's main container starts | The machine downloads the node's image, which takes longest the first time. The first steps of the pod, such as copying the node's files into it, count too. |
-| **runtime start** | the node's runtime | the main container starts | the node's code starts | dbt reads and compiles a large project, or the Python runtime loads the script. |
+| **runtime start** | the node's runtime | the main container starts | the node's code starts | dbt reads a large project, or the Python runtime loads the script. |
 | **warehouse time** | the warehouse | a query is sent | its answer is back; dbt's own queries count too, and time that several share counts once | A query reads or writes many rows, or the warehouse is busy. |
-| **runtime work** | the node's runtime | the node's code starts | the runtime ends; queries do not count | A Python script computes a lot in the pod. |
+| **runtime work** | the node's runtime | the node's code starts | the runtime ends; queries do not count | A Python script computes a lot in the pod, or dbt needs long to turn the model's template into SQL. |
 | **continuo end** | continuo | the node's runtime ends | continuo has recorded the end of the attempt | The log is large, or the bucket is slow: the worker saves the log before it reports the end. |
 
 The node's runtime is what builds the node: dbt for a dbt node, continuo's
@@ -334,6 +334,9 @@ Good to know:
   schemas and tables it has before it builds the model. Such a query is marked
   `before the model started`. Many of them, or slow ones, mean that dbt's own
   questions cost the time, not your model.
+- **A query your model's template sends is the model's.** A template can ask the
+  warehouse something, for example with `run_query`, before dbt builds the model.
+  The model has started then, so such a query has no mark.
 - **The list holds at most the 300 slowest queries.** It says so above the first
   query. The numbers per kind count the faster ones too.
 - **The numbers per kind can be more than the warehouse time.** Two queries that

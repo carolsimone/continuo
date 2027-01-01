@@ -37,16 +37,18 @@ func TestTheLastSendLeavesTheQueriesOfDbtInTheOrderOfItsLog(t *testing.T) {
 }
 
 // The last send tells when the node's code started, how the time splits up and
-// what each query did. dbt runs each of its nodes on a thread, and the first
-// one's code start counts. The two threads wait from 60 ms to 110 ms here, 50
-// ms of warehouse time for 80 ms of queries.
+// what each query did. dbt runs each of its nodes on a thread, and the code starts
+// with the node dbt takes first, also when dbt executes the other one first. The two
+// threads wait from 60 ms to 110 ms here, 50 ms of warehouse time for 80 ms of
+// queries.
 func TestTheLastSendTellsWhatDbtDidWithTheTime(t *testing.T) {
 	t.Parallel()
 	dbt := startDbt(t)
 	dbt.query("MainThread", 10*ms, 20*ms, "select * from pg_tables", "SELECT 4")
-	dbt.event("NodeStart", "Thread-1 (worker)", 35*ms)
-	dbt.event("NodeExecuting", "Thread-1 (worker)", 40*ms)
-	dbt.event("NodeExecuting", "Thread-2 (worker)", 55*ms)
+	dbt.event("NodeStart", "Thread-1 (worker)", 40*ms)
+	dbt.event("NodeStart", "Thread-2 (worker)", 45*ms)
+	dbt.event("NodeExecuting", "Thread-2 (worker)", 50*ms)
+	dbt.event("NodeExecuting", "Thread-1 (worker)", 55*ms)
 	dbt.query("Thread-1 (worker)", 60*ms, 40*ms, "create table orders as (select 1)", "SELECT 3")
 	dbt.query("Thread-2 (worker)", 70*ms, 40*ms, "create table customers as (select 1)", "SELECT 5")
 	dbt.query("Thread-1 (worker)", 115*ms, 5*ms, "commit", "COMMIT")
@@ -70,8 +72,65 @@ func TestTheLastSendTellsWhatDbtDidWithTheTime(t *testing.T) {
 	}, dbt.told(last))
 }
 
-// dbt can fail before it executes a node. Then every query came before the
-// node's code started, and there is no runtime work.
+// The template of a model is the node's code, and dbt turns it into SQL before it
+// executes the node. So a query the template sends is the model's, and the time dbt
+// works on the template is runtime work.
+func TestAQueryOfAModelsTemplateIsTheModels(t *testing.T) {
+	t.Parallel()
+	dbt := startDbt(t)
+	dbt.query("MainThread", 10*ms, 20*ms, "select * from pg_tables", "SELECT 4")
+	dbt.event("NodeStart", "Thread-1 (worker)", 40*ms)
+	dbt.event("NodeCompiling", "Thread-1 (worker)", 42*ms)
+	dbt.query("Thread-1 (worker)", 50*ms, 10*ms, "select count(*) from orders", "SELECT 1")
+	dbt.event("NodeExecuting", "Thread-1 (worker)", 75*ms)
+	dbt.query("Thread-1 (worker)", 80*ms, 30*ms, "create table totals as (select 3)", "SELECT 1")
+	dbt.event("CommandCompleted", "MainThread", 130*ms)
+
+	last := dbt.end()
+
+	assert.Equal(t, []string{
+		"dbt",
+		"code start at 40ms",
+		"runtime start 20ms",
+		"warehouse time 60ms",
+		"runtime work 50ms",
+		"CREATE: 1 queries, 30ms, 1 rows",
+		"SELECT: 2 queries, 30ms, 5 rows",
+		"1 SELECT at 10ms for 20ms, 4 rows, before the code start",
+		"2 SELECT at 50ms for 10ms, 1 rows",
+		"3 CREATE at 80ms for 30ms, 1 rows",
+	}, dbt.told(last))
+}
+
+// A node can fail while dbt turns its template into SQL, here because a query of the
+// template fails. Its code has started, so it has runtime work, and the query is the
+// model's.
+func TestANodeThatFailsInItsTemplateHasStarted(t *testing.T) {
+	t.Parallel()
+	dbt := startDbt(t)
+	dbt.query("MainThread", 10*ms, 10*ms, "select * from pg_tables", "SELECT 4")
+	dbt.event("NodeStart", "Thread-1 (worker)", 30*ms)
+	dbt.event("NodeCompiling", "Thread-1 (worker)", 32*ms)
+	dbt.send("Thread-1 (worker)", 35*ms, "select count(*) from no_such_table")
+	dbt.event("Rollback", "Thread-1 (worker)", 40*ms)
+	dbt.event("CommandCompleted", "MainThread", 60*ms)
+
+	last := dbt.end()
+
+	assert.Equal(t, []string{
+		"dbt",
+		"code start at 30ms",
+		"runtime start 20ms",
+		"warehouse time 15ms",
+		"runtime work 25ms",
+		"SELECT: 2 queries, 15ms, 4 rows",
+		"1 SELECT at 10ms for 10ms, 4 rows, before the code start",
+		"2 SELECT at 35ms for 5ms, failed",
+	}, dbt.told(last))
+}
+
+// dbt can fail before it takes a node, such as when it cannot read the project. Then
+// every query came before the node's code started, and there is no runtime work.
 func TestWithoutACodeStartEveryQueryCameBeforeIt(t *testing.T) {
 	t.Parallel()
 	dbt := startDbt(t)
@@ -229,7 +288,7 @@ func TestARunningNodeSendsItsNumbersSoFar(t *testing.T) {
 	dbt.query("MainThread", 10*ms, 20*ms, "select 1", "SELECT 4")
 	dbt.write()
 	starting := dbt.firstWith(1)
-	dbt.event("NodeExecuting", "Thread-1", 1100*ms)
+	dbt.event("NodeStart", "Thread-1", 1100*ms)
 	dbt.send("Thread-1", 1200*ms, "create table orders as (select 1)")
 	dbt.write()
 	working := dbt.port.first(func(s *sent) bool { return s.split(t).work != nil })
@@ -274,7 +333,7 @@ func TestASendNamesTheQueryThatHasWaitedLongest(t *testing.T) {
 	dbt.write()
 	naming("1 SELECT since 10ms")
 	dbt.answer("MainThread", 1100*ms, 1.09, "SELECT 1")
-	dbt.event("NodeExecuting", "Thread-1", 1110*ms)
+	dbt.event("NodeStart", "Thread-1", 1110*ms)
 	dbt.send("Thread-2", 1120*ms, "insert into orders select 1")
 	dbt.send("Thread-1", 1130*ms, "create table customers as (select 1)")
 	dbt.write()
@@ -534,7 +593,7 @@ func TestWhatDbtV2WritesBesideDbtV1CountsForNothing(t *testing.T) {
 	dbt.send("Thread-1", 10*ms, "select 1")
 	dbt.pid = v2
 	dbt.version(12*ms, "=2.0.15")
-	dbt.event("NodeExecuting", "Thread-1", 13*ms)
+	dbt.event("NodeStart", "Thread-1", 13*ms)
 	dbt.sql("Thread-1", 14*ms, "insert into orders values (1)")
 	dbt.pid = v1
 	dbt.answer("Thread-1", 21*ms, 0.01, "SELECT 1")
@@ -566,7 +625,7 @@ func TestWhatDbtV2WritesBesideDbtV1CountsForNothing(t *testing.T) {
 func TestACodeStartAfterTheExitLeavesNoRuntimeWork(t *testing.T) {
 	t.Parallel()
 	dbt := startDbt(t)
-	dbt.event("NodeExecuting", "Thread-1", time.Minute)
+	dbt.event("NodeStart", "Thread-1", time.Minute)
 	dbt.append(dbt.lines())
 	dbt.until = 0
 
