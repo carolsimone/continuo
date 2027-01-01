@@ -32,7 +32,8 @@ This one runs the whole stack.
    test.
 
 A warning is an entry of the list `warnings` in the answer of
-`GET /api/v1/releases/{id}`. `continuo release warnings` must print the same list.
+`GET /api/v1/releases/{id}`. The API has no such list until #1437, so until then
+the test sees no warning.
 
 ## The cases
 
@@ -41,15 +42,15 @@ A warning is an entry of the list `warnings` in the answer of
 | `enforced-contract` | A model with an enforced contract, and a model that reads it through an `ephemeral` model | goes live | — |
 | `snapshot` | A changed snapshot, and a model that reads `dbt_valid_to` | goes live | — |
 | `hooks` | The project gets hooks | goes live, and no hook ran in the check | — |
-| `contract-too-small` | The SQL gives a larger size than the dbt contract | rejected; the message names the column and both sizes | — |
-| `text-without-size` | Text with no size, and the dbt contract has a size | Postgres: goes live with a warning. The other two engines keep no size of a text, so the case is skipped there. | — |
-| `sum-in-a-small-number` | A `sum()`, and the dbt contract says `decimal(7,2)` | Postgres and Trino: goes live with a warning. DuckDB: rejected. The message says to write `decimal(38,2)`. | — |
-| `sum-in-the-largest-number` | A `sum()`, and the dbt contract says `decimal(38,2)` | goes live, no warning; the next run stores a sum over 99,999.99 | — |
-| `node-below-too-small` | A number gets bigger, and an unchanged node below still allows the old size | rejected; the message names that node, its column and the size it needs | — |
+| `contract-too-small` | The SQL gives a larger size than the contract | rejected; the message names the column and both sizes | #1437 |
+| `text-without-size` | Text with no size, and the contract has a size | Postgres: goes live with a warning. The other two engines keep no size of a text, so the case is skipped there. | #1437 |
+| `sum-in-a-small-number` | A `sum()`, and the contract says `decimal(7,2)` | Postgres and Trino: goes live with a warning. DuckDB: rejected. The message says to write `decimal(38,2)`. | #1437 |
+| `sum-in-the-largest-number` | A `sum()`, and the contract says `decimal(38,2)` | goes live, no warning; the next run stores a sum over 99,999.99 | #1437 |
+| `node-below-too-small` | A number gets bigger, and an unchanged node below still allows the old size | rejected; the message names that node, its column and the size it needs | #1437 |
 | `filter` | Only a filter changes, in a table and in an incremental table | goes live, no schema warning; after the next run the table has no `TEST` row, and the incremental table keeps its old one | #1438 |
 | `new-column-in-an-incremental-table` | A new column in an incremental table | goes live with a warning that the table needs a backfill and names the column | #1438 |
-| `views-on-a-python-table` | The dbt project gets a view on the table of a Python node that replaces all its rows, and a view on that view. Both are on another schedule. | goes live; after each run of the Python node both views return the new rows | — |
-| `python-replace` | The same Python node gets a bigger number and a new column | goes live, no warning; the next run's table has the columns written in the test, and both views return its rows, the first one with the new column | — |
+| `views-on-a-python-table` | The dbt project gets a view on the table of a Python node that replaces all its rows, and a view on that view. Both are on another schedule. | goes live; after each run of the Python node both views return the new rows | |
+| `python-replace` | The same Python node gets a bigger number and a new column | goes live, no warning; the next run's table has the columns written in the test, and both views return its rows, the first one with the new column | |
 | `longer-text-during-a-run` | A Python contract gets a longer text, while a run of the old code is in progress | goes live; the old run finishes, and the next run loads a long value | #1439 |
 | `view-made-by-hand` | A column gets bigger, and a person made a view on the table by hand | goes live; on Postgres the view is deleted and the log names it, on Trino and DuckDB it still works | #1439 |
 

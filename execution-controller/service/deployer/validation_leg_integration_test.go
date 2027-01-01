@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
-	"slices"
 	"testing"
 	"time"
 
@@ -377,10 +376,11 @@ func TestValidationLeg_FailurePath(t *testing.T) {
 }
 
 // assertAggregate reads the single validation.result:v1 (kind=complete) outbox
-// row for a release and asserts its decision (release_id + aggregate_status)
-// and that it tells the result of every expected node, by node id. Each node's
-// result travels on a (kind=node) row of its own too, as the node settles; this
-// checks one such row was emitted per expected node.
+// row for a release and asserts its slim decision payload (release_id +
+// aggregate_status, no per-node content). Per-node results reach
+// release-controller through the same stream's (kind=node) rows; this checks
+// one such row was emitted per expected node so the read model can reconstruct
+// the set.
 func assertAggregate(t *testing.T, db *sqlx.DB, releaseID, wantStatus string, wantNodeIDs []string) {
 	t.Helper()
 	var payload []byte
@@ -399,18 +399,15 @@ func assertAggregate(t *testing.T, db *sqlx.DB, releaseID, wantStatus string, wa
 	var got struct {
 		ReleaseID       string `json:"release_id"`
 		AggregateStatus string `json:"aggregate_status"`
-		PerNode         []struct {
-			NodeID string `json:"node_id"`
-		} `json:"per_node"`
 	}
 	require.NoError(t, json.Unmarshal(payload, &got))
 	assert.Equal(t, releaseID, got.ReleaseID)
 	assert.Equal(t, wantStatus, got.AggregateStatus)
-	var told []string
-	for _, n := range got.PerNode {
-		told = append(told, n.NodeID)
-	}
-	assert.Equal(t, slices.Sorted(slices.Values(wantNodeIDs)), told)
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(payload, &raw))
+	_, present := raw["per_node_results"]
+	assert.False(t, present, "terminal event must not re-carry per-node content")
 
 	assert.Equal(t, len(wantNodeIDs), countByStreamAndKind(t, db, streams.ValidationResultV1, "node"),
 		"one per-node projection row emitted per settled node")

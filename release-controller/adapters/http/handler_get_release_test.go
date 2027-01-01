@@ -67,11 +67,11 @@ func TestGetReleaseResponse_IncludesProvenance(t *testing.T) {
 	assert.Equal(t, "deadbeefcafe1234", decoded["commit_sha"])
 	// Guard the full response shape so an accidental field drop in the extracted
 	// helper is caught: 11 pre-existing keys plus image_digests + repo +
-	// commit_sha + round + rebaseline + notices + warnings +
-	// continuo_contracts + contract_bundle_uri + contract_bundle_sha256. There
-	// is no shadow key: a candidate response never carries one, since
-	// GET /releases/{id} only ever returns a candidate.
-	assert.Len(t, decoded, 22)
+	// commit_sha + round + rebaseline + notices + continuo_contracts +
+	// contract_bundle_uri + contract_bundle_sha256. There is no shadow key: a
+	// candidate response never carries one, since GET /releases/{id} only ever
+	// returns a candidate.
+	assert.Len(t, decoded, 21)
 	assert.Equal(t, "rPROV", decoded["release_id"])
 	_, hasShadow := decoded["shadow"]
 	assert.False(t, hasShadow, "a candidate response must not carry a shadow key")
@@ -202,36 +202,6 @@ func TestGetRelease_ReturnsTheNotices(t *testing.T) {
 	assert.Equal(t, "analytics.fx_rates_latest_eur", n["rebuilds"].([]any)[1].(map[string]any)["node_id"])
 
 	assert.Equal(t, []any{}, get("rel-none")["notices"])
-}
-
-// GET /releases/{id} lists the release check warnings of every node, in node-id order,
-// and an empty list for a release with none.
-func TestGetRelease_ReturnsTheWarnings(t *testing.T) {
-	now := time.Unix(1, 0).UTC()
-	candidate := func(id string) *releasecheck.Check {
-		return releasecheck.NewCandidate(id, "sales", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
-	}
-	warned := candidate("rel-warned")
-	warned.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "shop.sales.invoices", Status: "ok", Warnings: []string{"invoices.code: the SQL gives text with no size"}})
-	warned.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "shop.sales.by_country", Status: "ok", Warnings: []string{"by_country.total: the SQL gives a number with no size"}})
-	deps, releases := newRetryRemediationDeps(now)
-	releases.releases["rel-warned"] = warned
-	releases.releases["rel-clean"] = candidate("rel-clean")
-
-	get := func(id string) any {
-		rec := httptest.NewRecorder()
-		newTestServer(deps).Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/releases/"+id, nil))
-		require.Equal(t, http.StatusOK, rec.Code)
-		var body map[string]any
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-		return body["warnings"]
-	}
-
-	assert.Equal(t, []any{
-		map[string]any{"node_id": "shop.sales.by_country", "message": "by_country.total: the SQL gives a number with no size"},
-		map[string]any{"node_id": "shop.sales.invoices", "message": "invoices.code: the SQL gives text with no size"},
-	}, get("rel-warned"))
-	assert.Equal(t, []any{}, get("rel-clean"))
 }
 
 // GET /releases/{id} names the continuo-contracts version that read the

@@ -8,8 +8,8 @@ import (
 
 // stageNodeResultDTO is the JSON shape of one per_node entry on the aggregate
 // events of the compile and seed-build legs (compile.completed:v1 and
-// seed.build.completed:v1). The validation leg tells its nodes' results on
-// validation.result:v1 in a shape of its own (handlers.NodeValidationResultInput).
+// seed.build.completed:v1). The validation leg instead streams per-node
+// content as kind:"node" messages on validation.result:v1 and has its own DTO.
 type stageNodeResultDTO struct {
 	NodeID        string `json:"node_id"`
 	Status        string `json:"status"` // "ok" or "failed"

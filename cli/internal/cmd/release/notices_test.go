@@ -13,12 +13,25 @@ import (
 	"github.com/carolsimone/continuo/cli/internal/config"
 	"github.com/carolsimone/continuo/cli/internal/output"
 	releasev1 "github.com/carolsimone/continuo/cli/proto/release/v1"
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+type fakeReleaseClient struct {
+	resp *releasev1.GetReleaseNoticesResponse
+	err  error
+
+	gotReleaseID string
+}
+
+func (f *fakeReleaseClient) GetReleaseNotices(_ context.Context, releaseID string) (*releasev1.GetReleaseNoticesResponse, error) {
+	f.gotReleaseID = releaseID
+	return f.resp, f.err
+}
+
+func (f *fakeReleaseClient) Close() error { return nil }
 
 func designNotice() *releasev1.ReleaseNotice {
 	return &releasev1.ReleaseNotice{
@@ -40,26 +53,11 @@ func designNotice() *releasev1.ReleaseNotice {
 	}
 }
 
-// holding is a fake that holds one release's notices.
-func holding(notices *releasev1.GetReleaseNoticesResponse) *fakeReleaseClient {
-	return &fakeReleaseClient{notices: []*releasev1.GetReleaseNoticesResponse{notices}}
-}
-
 func runNotices(t *testing.T, fake client.ReleaseClient, args ...string) ([]byte, int) {
 	t.Helper()
-	out, _, exit := run(t, NewNoticesCommand, &config.Config{}, fake, args...)
-	return out, exit
-}
-
-// command builds one of the package's commands, such as NewNoticesCommand.
-type command func(ClientFactory, *config.Config, io.Writer, io.Writer) *cobra.Command
-
-// run executes a command over the fake and returns its stdout, its stderr and its exit code.
-func run(t *testing.T, build command, cfg *config.Config, fake client.ReleaseClient, args ...string) ([]byte, string, int) {
-	t.Helper()
 	var out, errb bytes.Buffer
-	cfg.Timeout = 2 * time.Second
-	cmd := build(func(context.Context, string) (client.ReleaseClient, error) { return fake, nil }, cfg, &out, &errb)
+	cmd := NewNoticesCommand(func(context.Context, string) (client.ReleaseClient, error) { return fake, nil },
+		&config.Config{Timeout: 2 * time.Second}, &out, &errb)
 	cmd.SetArgs(args)
 	cmd.SetOut(&out)
 	cmd.SetErr(&errb)
@@ -71,14 +69,15 @@ func run(t *testing.T, build command, cfg *config.Config, fake client.ReleaseCli
 	} else if err != nil {
 		exit = 1
 	}
-	return out.Bytes(), errb.String(), exit
+	return out.Bytes(), exit
 }
 
 func TestNotices_PrintsTheReleasesNotices(t *testing.T) {
-	fake := holding(&releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a1b2c3d-201", Status: "seed_building",
-		Notices: []*releasev1.ReleaseNotice{designNotice()}})
+	fake := &fakeReleaseClient{resp: &releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a1b2c3d-201", Status: "seed_building",
+		Notices: []*releasev1.ReleaseNotice{designNotice()}}}
 	out, code := runNotices(t, fake, "rel-a1b2c3d-201")
 	require.Equal(t, 0, code)
+	assert.Equal(t, "rel-a1b2c3d-201", fake.gotReleaseID)
 	var got struct {
 		ReleaseID string           `json:"release_id"`
 		Status    string           `json:"status"`
@@ -97,15 +96,15 @@ func TestNotices_PrintsTheReleasesNotices(t *testing.T) {
 }
 
 func TestNotices_NoNoticesEncodesAnEmptyList(t *testing.T) {
-	fake := holding(&releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating"})
+	fake := &fakeReleaseClient{resp: &releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating"}}
 	out, code := runNotices(t, fake, "rel-a")
 	require.Equal(t, 0, code)
 	assert.Contains(t, string(out), `"notices":[]`)
 }
 
 func TestNotices_ANoticeWithNoNestedFindingsEncodesEmptyLists(t *testing.T) {
-	fake := holding(&releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating",
-		Notices: []*releasev1.ReleaseNotice{{NodeId: "s.t"}}})
+	fake := &fakeReleaseClient{resp: &releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating",
+		Notices: []*releasev1.ReleaseNotice{{NodeId: "s.t"}}}}
 	out, code := runNotices(t, fake, "rel-a")
 	require.Equal(t, 0, code)
 	for _, want := range []string{`"rebuilds":[]`, `"refresh_on_schedule":[]`, `"added":[]`, `"removed":[]`, `"retyped":[]`, `"outside_continuo":[]`} {
@@ -113,7 +112,7 @@ func TestNotices_ANoticeWithNoNestedFindingsEncodesEmptyLists(t *testing.T) {
 	}
 }
 
-func TestReleaseCommands_MapTheServersRefusals(t *testing.T) {
+func TestNotices_MapsTheServersRefusals(t *testing.T) {
 	cases := []struct {
 		name     string
 		err      error
@@ -128,20 +127,18 @@ func TestReleaseCommands_MapTheServersRefusals(t *testing.T) {
 		{"blank argument", nil, []string{" "}, 2, "usage"},
 		{"two arguments", nil, []string{"a", "b"}, 2, "usage"},
 	}
-	for command, build := range map[string]command{"notices": NewNoticesCommand, "warnings": NewWarningsCommand} {
-		for _, tc := range cases {
-			t.Run(command+"/"+tc.name, func(t *testing.T) {
-				out, _, code := run(t, build, &config.Config{}, &fakeReleaseClient{err: tc.err}, tc.args...)
-				assert.Equal(t, tc.wantExit, code)
-				assert.Contains(t, string(out), `"`+tc.wantCode+`"`)
-			})
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, code := runNotices(t, &fakeReleaseClient{err: tc.err}, tc.args...)
+			assert.Equal(t, tc.wantExit, code)
+			assert.Contains(t, string(out), `"`+tc.wantCode+`"`)
+		})
 	}
 }
 
 func TestNotices_OutputSchemaMatchesEmittedKeys(t *testing.T) {
-	fake := holding(&releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating",
-		Notices: []*releasev1.ReleaseNotice{designNotice()}})
+	fake := &fakeReleaseClient{resp: &releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-a", Status: "validating",
+		Notices: []*releasev1.ReleaseNotice{designNotice()}}}
 	out, _ := runNotices(t, fake, "rel-a")
 	var emitted map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(out, &emitted))

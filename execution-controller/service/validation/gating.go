@@ -8,6 +8,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/google/uuid"
@@ -45,47 +46,67 @@ func SettleNodeTerminal(
 	if err != nil {
 		return fmt.Errorf("get settled node for projection: %w", err)
 	}
-	if err := emitPerNodeResult(ctx, outboxRepo, settled); err != nil {
+	var settledMS int64
+	if took, ok := settled.RunDuration(); ok {
+		settledMS = took.Milliseconds()
+	}
+	// A failed node's detail is what its Job said of the failure: its log's
+	// message, else what the worker said, such as a node file the stage-in
+	// step found no object for, and, for a node stopped at its deadline, that
+	// it was, then its log's message. The log's message is cut to its length
+	// when recorded; the other message is short.
+	var detail string
+	if settled.Outcome() == "failed" {
+		detail = reports.FailureMessage(settled.Facts(), 0)
+	}
+	if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
+		perNodeResultPayload(check.ReleaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), bucketLogAttemptID(settled),
+			settledMS, detail)); err != nil {
 		return err
 	}
-	// Nodes this failure skipped never run through SettleNodeTerminal on their own.
-	// Emit one row per skipped node, with status "skipped", no URIs and no duration
-	// (they never ran), so the release shows each of them while the rest of the leg
-	// still runs.
-	for _, d := range skipped {
-		if err := emitPerNodeResult(ctx, outboxRepo, d); err != nil {
+	// Nodes this failure skipped never run through SettleNodeTerminal on their own,
+	// so they would otherwise never project a per-node result. Emit one per skipped
+	// node with status "skipped", no URIs and no duration (they never ran), under
+	// the settled node's tenant, which every node of the leg shares.
+	// Release-controller records each result as it arrives and, once the terminal
+	// (kind=complete) row shows up, decides from aggregate_status (a skipped node
+	// has status != "ok", so it counts as failing).
+	for _, skippedID := range skipped {
+		if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
+			perNodeResultPayload(check.ReleaseID, skippedID, "skipped", "", "", "", 0, "")); err != nil {
 			return err
 		}
 	}
 	return emitAggregateIfComplete(ctx, depRepo, outboxRepo, aggRepo, cfg, check, now)
 }
 
-// emitPerNodeResult writes the row of one settled node, d's, to the shared
-// validation.result:v1 stream, stored under d's tenant (outbox.WrapTenant):
-// the node's entry (nodeEntry), "kind":"node", which distinguishes it from the
-// terminal "kind":"complete" row the same stream also carries, its release and
-// its stage, release-controller's name of the leg in its read model. The row
-// gets its own distinct AggregateID (uuid.New()) rather than sharing the terminal
+// emitPerNodeResult writes one "kind":"node" row to the shared
+// validation.result:v1 stream from an already-built payload, stored under
+// tenantID, the tenant of the leg (outbox.WrapTenant). It gets its own
+// distinct AggregateID (uuid.New()) rather than sharing the terminal
 // "kind":"complete" row's deterministic id. The outbox publishes the rows of
 // one (aggregate_type, aggregate_id) lane in creation order, and a row that
 // fails to publish holds back every younger row of its lane until it publishes
 // on a retry or is dead-lettered; a distinct id per emit keeps one per-node row
 // waiting out a retry from delaying the other per-node rows or the terminal.
+// Strict ordering ahead of the terminal is not required because (a)
+// release-controller's promote/reject decision reads only aggregate_status,
+// which is order-independent, and (b) in the normal case the per-node rows and
+// the terminal are all still pending together and flush in one
+// created_at-ordered outbox batch anyway. The projection itself is an
+// idempotent last-write upsert keyed by node_id, so out-of-order per-node
+// delivery is harmless on its own.
 //
-// So a per-node row can reach release-controller after the terminal, or not at
-// all. It shows the node's result while the leg runs, and nothing else rests on
-// it: the terminal tells every node's result again (aggregatePayload).
-// Release-controller keeps one result per node_id and drops a row that comes
-// after its check ended, so the same result told twice, in either order, leaves
-// the same read model.
-func emitPerNodeResult(ctx context.Context, outboxRepo outbox.Repository, d *model.Deployment) error {
-	row := nodeEntry(d)
-	row["kind"], row["stage"], row["release_id"] = "node", string(model.ModeValidation), d.ReleaseID()
-	body, err := json.Marshal(row)
+// Residual: only a transient XADD failure of one per-node row that happens to
+// race a rejection could omit that node from the reject audit trail — the
+// promote/reject decision itself is still correct since it derives from
+// aggregate_status, not from the per-node stream. Acceptable.
+func emitPerNodeResult(ctx context.Context, outboxRepo outbox.Repository, tenantID string, payload map[string]any) error {
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal per-node projection: %w", err)
 	}
-	stored, err := outbox.WrapTenant(d.TenantID(), body)
+	stored, err := outbox.WrapTenant(tenantID, body)
 	if err != nil {
 		return fmt.Errorf("store per-node projection under its tenant: %w", err)
 	}
@@ -147,7 +168,7 @@ func SettleSeedBuildNodeTerminal(
 	}
 	// No-op over flat seed roots, but kept for symmetry and to defend against a
 	// future seed dependency edge: it only ever transitions blocked rows. Seeds
-	// project no per-node stream, so any skipped nodes it returns are ignored.
+	// project no per-node stream, so any skipped IDs it returns are ignored.
 	if _, err := propagateGating(ctx, depRepo, seedBuildEmit.mode, check, completedNodeID, outcome, now); err != nil {
 		return fmt.Errorf("propagate seed-build gating: %w", err)
 	}
@@ -171,7 +192,7 @@ func SettleCompileNodeTerminal(
 		return fmt.Errorf("lock release for compile settle: %w", err)
 	}
 	// Compile is a single root — no gating to propagate, but kept for symmetry.
-	// It projects no per-node stream, so any skipped nodes it returns are ignored.
+	// It projects no per-node stream, so any skipped IDs it returns are ignored.
 	if _, err := propagateGating(ctx, depRepo, compileEmit.mode, check, completedNodeID, outcome, now); err != nil {
 		return fmt.Errorf("propagate compile gating: %w", err)
 	}
@@ -185,11 +206,11 @@ func SettleCompileNodeTerminal(
 // validated. Readiness/reachability is computed in Go over the release's rows;
 // transitions go through the guarded aggregate methods, one Save per change.
 //
-// It returns the nodes it actually transitioned to skipped (the failure
+// It returns the node IDs it actually transitioned to skipped (the failure
 // branch only; the success branch skips nothing). These nodes never run through
 // SettleNodeTerminal on their own, so the validation-leg caller is responsible
 // for emitting their per-node projection rows.
-func propagateGating(ctx context.Context, repo repository.DeploymentRepository, mode model.Mode, check model.ReleaseCheckKey, completedNode, outcome string, now time.Time) (skipped []*model.Deployment, err error) {
+func propagateGating(ctx context.Context, repo repository.DeploymentRepository, mode model.Mode, check model.ReleaseCheckKey, completedNode, outcome string, now time.Time) (skipped []string, err error) {
 	rows, err := repo.ListValidationByRelease(ctx, check, mode)
 	if err != nil {
 		return nil, fmt.Errorf("list validation by release: %w", err)
@@ -210,7 +231,7 @@ func propagateGating(ctx context.Context, repo repository.DeploymentRepository, 
 				if err := repo.Save(ctx, d); err != nil {
 					return nil, fmt.Errorf("save skipped %s: %w", victim, err)
 				}
-				skipped = append(skipped, d)
+				skipped = append(skipped, victim)
 			}
 		}
 		return skipped, nil

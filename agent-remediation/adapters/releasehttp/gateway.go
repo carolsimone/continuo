@@ -17,14 +17,9 @@ import (
 )
 
 // maxReleaseBodyBytes bounds how much of a release-controller response this
-// gateway reads. A release holds the result of every node its release check
-// validated, with the node's failure message and its release check warnings, so
-// the answer grows with the project: a node with the longest message and the most
-// warnings takes about 10 KiB of it, and the cap leaves room for 3,000 of those, or
-// for 25,000 nodes with three warnings each. Reading an answer takes about four times
-// its size in memory, and two can be read at once, which the cap keeps well inside
-// the 512 MiB the chart gives the pod. An answer over the cap is an error (getJSON).
-const maxReleaseBodyBytes = 32 << 20 // 32 MiB
+// gateway reads, matching the defensive cap other HTTP adapters in this
+// component apply to third-party responses.
+const maxReleaseBodyBytes = 1 << 20 // 1 MiB
 
 // Gateway implements ports.ReleaseChecks and ports.ReleaseReader
 // against a release-controller HTTP endpoint.
@@ -391,11 +386,7 @@ func (g *Gateway) getJSON(ctx context.Context, path string, out any) error {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("get %s: status %d: %s", path, resp.StatusCode, errBody)
 	}
-	body := &io.LimitedReader{R: resp.Body, N: maxReleaseBodyBytes}
-	if err := json.NewDecoder(body).Decode(out); err != nil {
-		if body.N == 0 {
-			return fmt.Errorf("get %s: the answer is over the %d MiB this gateway reads", path, maxReleaseBodyBytes>>20)
-		}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxReleaseBodyBytes)).Decode(out); err != nil {
 		return fmt.Errorf("get %s: decode: %w", path, err)
 	}
 	return nil

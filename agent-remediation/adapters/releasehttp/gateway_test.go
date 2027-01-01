@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -429,52 +428,4 @@ func TestContractBundle_AFailedReadIsAnError(t *testing.T) {
 	defer srv.Close()
 	_, _, err := NewGateway(srv.URL, &fakeEvidence{}, nil).ContractBundle(context.Background(), "rel-1")
 	require.Error(t, err)
-}
-
-// A release and a fix's release check hold the result of every node, each with its
-// release check warnings, so the answer for a large project is several MiB. The gateway
-// reads all of it: a part of it would be no JSON, and the release would get no fix.
-func TestGateway_ReadsTheAnswerOfALargeProject(t *testing.T) {
-	const nodes, warningsEach = 5000, 3
-	var perNode, warnings []map[string]any
-	for i := range nodes {
-		id := "analytics.model_" + strconv.Itoa(i)
-		var own []string
-		for c := range warningsEach {
-			own = append(own, id+".column_"+strconv.Itoa(c)+": the SQL gives a number with no size, the contract allows decimal(12,2). Write decimal(38,2) in the contract.")
-			warnings = append(warnings, map[string]any{"node_id": id, "message": own[c]})
-		}
-		perNode = append(perNode, map[string]any{"stage": "validation", "node_id": id, "status": "ok", "warnings": own})
-	}
-	const last = "analytics.the_last_one"
-	perNode = append(perNode, map[string]any{"stage": "validation", "node_id": last, "status": "failed", "run_results_uri": "s3://r/last.json"})
-	body, err := json.Marshal(map[string]any{"status": "failed", "failing_nodes": []string{last}, "per_node_results": perNode, "warnings": warnings})
-	require.NoError(t, err)
-	require.Greater(t, len(body), 4<<20)
-	ev := &fakeEvidence{byURI: map[string]string{"s3://r/last.json": `{"status":"error","message":"column x does not exist"}`}}
-	want := map[string]string{last: "column x does not exist"}
-
-	t.Run("a release", func(t *testing.T) {
-		srv := releaseServer(t, "/releases/rel-1", http.StatusOK, string(body))
-		defer srv.Close()
-		got, err := NewGateway(srv.URL, ev, nil).FailingNodes(context.Background(), "rel-1")
-		require.NoError(t, err)
-		assert.Equal(t, want, got)
-	})
-	t.Run("a fix's release check", func(t *testing.T) {
-		srv := releaseServer(t, "/release-checks/verify-x", http.StatusOK, string(body))
-		defer srv.Close()
-		got, err := NewGateway(srv.URL, ev, nil).Status(context.Background(), "verify-x")
-		require.NoError(t, err)
-		assert.Equal(t, want, got.NodeErrors)
-	})
-}
-
-// An answer over the cap is refused with an error that names the cap, not with the
-// decoder's word for a JSON document that stops in the middle.
-func TestGateway_AnAnswerOverTheCapIsAnErrorThatSaysSo(t *testing.T) {
-	srv := releaseServer(t, "/releases/rel-1", http.StatusOK, `{"reject_detail":"`+strings.Repeat("a", maxReleaseBodyBytes)+`"}`)
-	defer srv.Close()
-	_, err := NewGateway(srv.URL, &fakeEvidence{}, nil).FailingNodes(context.Background(), "rel-1")
-	assert.ErrorContains(t, err, "get /releases/rel-1: the answer is over the 32 MiB this gateway reads")
 }

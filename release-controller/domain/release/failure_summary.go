@@ -31,7 +31,7 @@ type FailedNode struct {
 // failure without reading any log: which nodes failed, in which project, how
 // many more were skipped because of them, and which changed nodes sit upstream
 // of them. It says where to look, not why a node failed; the why lives in the
-// node's result (its detail) and its log, which only the log's owner interprets.
+// node's log, which only the log's owner interprets.
 //
 // total is the number of nodes the stage validated and nodes the ones that did
 // not pass, in any order. upstream holds the changed ancestors of the failed

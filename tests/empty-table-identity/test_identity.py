@@ -23,16 +23,13 @@ from warehouse import warehouse_of
 ENGINE = os.environ["ENGINE"]
 KNOWN = yaml.safe_load((Path(__file__).parent / "known_differences.yaml").read_text())[ENGINE]
 
-# The models whose enforced dbt contract gives a number another size than their
-# SQL. dbt-duckdb refuses them itself, in production and in the check.
-OTHER_SIZES = {"c_too_small", "c_size_unknown", "c_view"}
-# The models that this engine does not create.
-REFUSED = {"t_semicolon", "c_other_type"} | (OTHER_SIZES if ENGINE == "duckdb" else set())
 DBT_TABLES = {
     "v_orders", "t_plain", "t_expr", "t_agg", "t_union", "t_contract", "v_contract", "i_plain", "i_key", "i_contract",
     "i_located", "mv_agg", "snap", "countries", "r_snap", "r_seed", "r_contract", "pivot", "r_pivot",
-    "t_own_text", "t_by_table", "t_header", "v_semicolon", "c_sum_largest",
-} | (OTHER_SIZES - REFUSED)
+    "t_own_text", "t_by_table", "v_semicolon",
+}
+# The models that no engine creates.
+REFUSED = {"t_semicolon"}
 PYTHON_TABLES = {
     "python_node_replace", "python_node_append", "python_node_upsert",
     "python_api_replace", "python_api_append", "python_api_upsert", "python_csv_replace",
@@ -85,50 +82,8 @@ def test_the_empty_tables_are_productions_but_for_the_known_differences(warehous
                                  *(f"the check could not build {table}: {why}" for table, why in check.failed.items())])
 
 
-def test_the_check_rejects_no_node_that_production_can_always_build(check):
-    assert {table: why for table, why in check.failed.items() if table not in REFUSED | {"c_too_small"}} == {}
-
-
-def test_a_dbt_contract_that_is_smaller_than_the_sql_is_rejected(check):
-    price = "c_too_small.price: the SQL gives decimal(10,2), the contract allows decimal(8,2). Make the contract decimal(10,2)."
-    said = check.failed["c_too_small"]
-    if ENGINE == "duckdb":
-        # dbt-duckdb also refuses a size that is large enough.
-        assert said.startswith(
-            "c_too_small.discount: the SQL gives decimal(5,2), the contract allows decimal(12,2). "
-            f"dbt takes only the same size on DuckDB. Cast the column in the SQL to decimal(12,2).\n{price}\n\n"
-            "Compilation Error in model c_too_small")
-        return
-    # Iceberg keeps no text sizes.
-    city = ["c_too_small.city: the SQL gives varchar(20), the contract allows varchar(10). Make the size in the contract 20, "
-            "or remove the size. Do not cast: a cast cuts long values without an error."] if ENGINE == "postgres" else []
-    assert said == "\n".join([*city, price])
-
-
-def test_a_size_that_the_engine_does_not_know_only_warns(check):
-    total = ("c_size_unknown.total: the SQL gives a number with no size, the contract allows decimal(7,2). "
-             "Write decimal(38,2) in the contract.")
-    if ENGINE == "duckdb":
-        assert check.failed["c_size_unknown"].startswith(f"{total}\n\nCompilation Error in model c_size_unknown")
-        return
-    code = ["c_size_unknown.code: the SQL gives text with no size, the contract allows varchar(10). Make the size in the contract "
-            "bigger, or remove the size. Do not cast: a cast cuts long values without an error."] if ENGINE == "postgres" else []
-    assert check.warnings["c_size_unknown"] == [*code, total]
-
-
-def test_the_check_warns_of_no_other_model(check):
-    """Not of a dbt contract that fits (t_contract, i_contract, c_sum_largest), of a
-    view, whatever its dbt contract (c_view), of a model with none, or of one
-    whose SQL only dbt's own session can read (t_header)."""
-    models = DBT_TABLES - {"countries", "c_too_small", "c_size_unknown"}
-    assert {table: check.warnings[table] for table in models} == dict.fromkeys(models, [])
-
-
-def test_a_dbt_contract_with_another_type_is_refused_by_dbt_alone(production, check):
-    with pytest.raises(CommandFailed, match="data type mismatch"):
-        production.run_model("c_other_type")
-    assert check.failed["c_other_type"].startswith("Compilation Error in model c_other_type")
-    assert "data type mismatch" in check.failed["c_other_type"]
+def test_the_check_builds_every_table_that_production_creates(check):
+    assert {table: why for table, why in check.failed.items() if table not in REFUSED} == {}
 
 
 def test_a_table_whose_sql_ends_in_a_semicolon_fails_in_production_and_in_the_check(production, check):

@@ -87,28 +87,18 @@ export function LogView({ href }: { href: string }) {
   );
 }
 
-// logHref is where a node's log opens: continuo's copy of it (dbt_log_uri), or
-// the log its attempt wrote to the customer's bucket (attempt_id), a succeeded
-// one's, which the worker reads from there. Undefined for a node with neither,
-// such as a parse failure, which happens before any Job runs.
-function logHref(n: NodeValidationResult): string | undefined {
-  if (n.dbt_log_uri) return `/api/logs?key=${encodeURIComponent(n.dbt_log_uri)}`;
-  if (n.attempt_id) return attemptLogByIDHref(n.attempt_id);
-  return undefined;
-}
-
-// logCell renders a node's Log column: what the leg said of the node, word for
-// word, since that text names what to change, and the fetch-on-open viewer of
-// the node's log.
+// logCell renders a node's Log column. A node with continuo's copy of its log
+// (dbt_log_uri) gets the fetch-on-open viewer of that copy; a node whose
+// attempt wrote its log to the customer's bucket (attempt_id), a succeeded
+// one, gets the viewer of the log the worker reads from there; a node with
+// neither — the parse leg, which rejects before any Job runs — shows its own
+// diagnostic verbatim instead, since that error text, with the line and
+// column it names, is the only evidence that failure produces.
 function logCell(n: NodeValidationResult) {
-  const href = logHref(n);
-  if (!n.detail && !href) return '—';
-  return (
-    <>
-      {n.detail && <pre className="node-detail-block">{n.detail}</pre>}
-      {href && <LogView href={href} />}
-    </>
-  );
+  if (n.dbt_log_uri) return <LogView href={`/api/logs?key=${encodeURIComponent(n.dbt_log_uri)}`} />;
+  if (n.attempt_id) return <LogView href={attemptLogByIDHref(n.attempt_id)} />;
+  if (n.detail) return <pre className="node-detail-block">{n.detail}</pre>;
+  return '—';
 }
 
 // NodeResultsTable renders a release check's per-node results grouped by

@@ -358,25 +358,22 @@ func TestMaybeEmit_EmitsAggregateOk_WhenAllOutcomesOk(t *testing.T) {
 	assert.Equal(t, "validation_completed", e.EventType)
 	assert.Equal(t, streams.ValidationResultV1, e.StreamName)
 
-	// The terminal validation.result:v1 (kind=complete) row carries the decision
-	// and every node's result, its log included.
+	// The terminal validation.result:v1 (kind=complete) row carries only the
+	// decision. Per-node content (including dbt_log_uri) reaches
+	// release-controller through the same stream's separate kind=node projection
+	// rows, so it must not appear on this event.
 	var payload struct {
 		ReleaseID       string `json:"release_id"`
 		AggregateStatus string `json:"aggregate_status"`
-		PerNode         []struct {
-			NodeID    string `json:"node_id"`
-			Status    string `json:"status"`
-			DBTLogURI string `json:"dbt_log_uri"`
-		} `json:"per_node"`
 	}
 	require.NoError(t, json.Unmarshal(legRowBody(t, e), &payload))
 	assert.Equal(t, "rel_1", payload.ReleaseID)
 	assert.Equal(t, "ok", payload.AggregateStatus)
-	require.Len(t, payload.PerNode, 2)
-	assert.Equal(t, "node_a", payload.PerNode[0].NodeID)
-	assert.Equal(t, "ok", payload.PerNode[0].Status)
-	assert.Equal(t, "s3://logs/a", payload.PerNode[0].DBTLogURI)
-	assert.Equal(t, "node_b", payload.PerNode[1].NodeID)
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(legRowBody(t, e), &raw))
+	_, present := raw["per_node_results"]
+	assert.False(t, present, "terminal event must not re-carry per-node content")
 }
 
 func TestMaybeEmit_EmitsAggregateFailed_WhenAnyOutcomeFailed(t *testing.T) {

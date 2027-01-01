@@ -41,8 +41,8 @@ At every start, before the remediation worker runs and the consumer reads, it fa
 **Runtime**: Go component.
 HTTP `/healthz` on port 8092. gRPC `RemediationFixes` server on port 50054.
 Depends on Postgres (`continuo_agent_remediation`), Redis, S3, catalog gRPC endpoint (five narrow read RPCs — `GetNodeLocation`, `GetUpstreamChanges`, `GetNodeVersions`, `GetPrecedents`, `GetNodeDataContract` — behind one `GraphClient`, port 50052), release-controller's HTTP API (submitting the release checks of fixes and polling their phase), and GitHub, exclusively via read-only GETs against the Contents API (source file/directory reads), the repository tarball endpoint (whole-tree fetch for the python types), and the Pulls API (PR status polling for the outcome reconciler, and by-branch PR lookup for its opening sweep).
-The component image also carries the `continuo-runtime` CLI, from the `continuo-python-runtime` 0.29.0 PyPI package, which the packaging adapter runs as a subprocess (`continuo-runtime pack --project <project>`) to pack a corrected ODCS contract directory into an `odcs-bundle.json`.
-Both Dockerfiles pin that version, and `scripts/check-agent-remediation-runtime-pin.sh` holds it equal to the version of the validation image (`v0.29.0`), so the packager checks contracts as topology-controller does and writes the bundle, with its `project` field, and the hash parts the release check reads.
+The component image also carries the `continuo-runtime` CLI, from the `continuo-python-runtime` 0.28.0 PyPI package, which the packaging adapter runs as a subprocess (`continuo-runtime pack --project <project>`) to pack a corrected ODCS contract directory into an `odcs-bundle.json`.
+Both Dockerfiles pin that version, and `scripts/check-agent-remediation-runtime-pin.sh` holds it equal to the version of the validation image (`v0.28.0`), so the packager checks contracts as topology-controller does and writes the bundle, with its `project` field, and the hash parts the release check reads.
 The image also carries `remediation-check`, which checks an install's flow, type and fixture files and lists the steps they may name (see "Conformance"); both Dockerfiles build it from `cmd/remediation-check`.
 
 ## Owned Storage
@@ -245,7 +245,6 @@ This is the only GitHub write-adjacent surface agent-remediation reads from besi
 
 The `ReleaseGateway` port (`adapters/releasehttp`), which implements `ports.ReleaseChecks` and `ports.ReleaseReader` (whose `ContractBundleReader` part reads a release's `contract_bundle_uri` and `contract_bundle_sha256`), is the gate's client of release-controller's cluster-internal HTTP API (which carries no authentication of its own).
 It is the only place in this component that issues a non-GET request to another component, and everything it can create is the release check of a fix, which never promotes.
-It reads at most 32 MiB of an answer (`maxReleaseBodyBytes`), and a larger one is an error that says so: a release holds the result of every node its release check validated, with the node's failure message and its release check warnings, so the answer grows with the project.
 Submitting and polling belong to the gate and the gate poller; a context step only ever *reads* a verdict through `ports.ReleaseReader` (the `failing_siblings` step, to check whether a sibling node it would package alongside its own also failed).
 On a cluster whose CNI enforces NetworkPolicy the chart's default-deny would block this edge, so the `allow-release-controller-http` policy admits `agent-remediation → release-controller:8088` explicitly.
 

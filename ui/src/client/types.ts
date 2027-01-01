@@ -482,17 +482,9 @@ export interface NodeValidationResult {
   // ok/failed. Absent on results predating the field, which read as a model.
   node_type?: string;
   // detail is the leg's own diagnostic for this node, shown in the Log column
-  // above the node's log. The parse leg fills it with the parser's error text,
-  // line and column included, since no Job ran; a failed validation node, or a
-  // project's failed table check, has what its Job said of the failure.
+  // when there is no log to fetch. The parse leg fills it with the parser's
+  // error text, line and column included, since no Job ran.
   detail?: string;
-}
-
-// One release check warning: what may fail a later run of a node. It never
-// stops a release.
-export interface ReleaseWarning {
-  node_id: string;
-  message: string;
 }
 
 export interface ReleaseTransition {
@@ -578,9 +570,6 @@ export interface ReleaseDetail {
   // The seed reloads the release's seed changes cause. Absent on a release
   // recorded before notices existed.
   notices?: ReleaseNotice[];
-  // The release check warnings of its nodes, in node-id order. Absent on the
-  // answer of a release-controller that knows none.
-  warnings?: ReleaseWarning[];
 }
 
 // One node of the live release, with the stats of its recent runs. A node
@@ -824,8 +813,6 @@ export interface ReleaseCheckDetail {
   parse_ms?: number;
   contracts_ms?: number;
   contracts_by_family?: Record<string, number>;
-  // The release check warnings of its nodes, as on a release.
-  warnings?: ReleaseWarning[];
 }
 
 // One row of a release's release-check list, newest first.

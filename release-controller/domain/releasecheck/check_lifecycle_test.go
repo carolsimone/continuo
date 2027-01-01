@@ -58,22 +58,6 @@ func TestCheck_CannotSkipStates(t *testing.T) {
 	assert.Error(t, r.Promote(time.Unix(1, 0)))
 }
 
-// A check that ended keeps the result it holds of a node, and still takes the result of a
-// node it holds none of.
-func TestUpsertStageResult_AnEndedCheckKeepsTheResultItHolds(t *testing.T) {
-	r := releasecheck.NewCandidate("rel-1", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0).UTC())
-	require.NoError(t, r.TransitionToParsing(time.Unix(1, 0).UTC()))
-	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, []string{"a", "b"}, time.Unix(2, 0).UTC()))
-	require.True(t, r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "a", Status: "ok"}))
-	require.NoError(t, r.Promote(time.Unix(3, 0).UTC()))
-
-	assert.False(t, r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "a", Status: "ok", DBTLogURI: "s3://late"}))
-	assert.True(t, r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "b", Status: "ok"}))
-	assert.Equal(t, []releasecheck.NodeValidationResult{
-		{Stage: "validation", NodeID: "a", Status: "ok"}, {Stage: "validation", NodeID: "b", Status: "ok"},
-	}, r.PerNodeResults())
-}
-
 func TestCheck_CannotDoublePromote(t *testing.T) {
 	r := releasecheck.NewCandidate("sha-abc", "svc", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	require.NoError(t, r.TransitionToParsing(time.Unix(1, 0)))
@@ -129,7 +113,7 @@ func TestUpsertStageResult_AddsThenReplacesByStageAndNode(t *testing.T) {
 	r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "a", Status: "ok"})
 	r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "b", Status: "failed"})
 	// Replace a's outcome; b and stage untouched.
-	assert.True(t, r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "a", Status: "failed", DBTLogURI: "s3://l"}))
+	r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "a", Status: "failed", DBTLogURI: "s3://l"})
 
 	got := r.PerNodeResults()
 	require.Len(t, got, 2)

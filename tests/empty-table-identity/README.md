@@ -38,9 +38,8 @@ the three engines at the same time, in the `empty-table-identity` job of
    validation-op` writes the SQL that returns no row and, for a snapshot, copies
    production's table with no rows; `continuo-dbt --empty-run` runs the team's
    `dbt run` or `dbt snapshot` on it; and `continuo-runtime validation-op` reads the
-   new table's columns, and compares a model's with the ones its SQL gives. It then
-   builds every table from its production shape too, as a check does for the other
-   tables its nodes read.
+   new table's columns. It then builds every table from its production shape too, as a
+   check does for the other tables its nodes read.
 3. `comparison.py` compares every column's name, type, size and whether it is
    required, and words each difference:
 
@@ -58,35 +57,17 @@ build on it too.
 
 - `dbt-project/`: a view, a materialized view (on Postgres), tables, incremental
   models with and without a key and one whose rows are in a folder the project
-  names (on Trino), a snapshot, a seed, an enforced dbt contract on a table, a view and an incremental
+  names (on Trino), a snapshot, a seed, an enforced contract on a table, a view and an incremental
   model, a pivot, and models that read the seed, the snapshot, the pivot and the
-  table with a dbt contract. Five models hold the check to the team's own SQL:
+  table with a contract. Four models hold the check to the team's own SQL:
   - `t_own_text`: columns whose name or type changes when a parser prints the SQL
     again, and a comment at its end.
   - `t_by_table`: columns written with their table, beside a relation with the name
     of its schema.
-  - `t_header`: SQL that reads a table which its `sql_header` makes, so only dbt's
-    own session can read it (on Postgres and DuckDB).
   - `v_semicolon`: a view whose SQL ends in a `;` on Trino, where dbt builds it.
   - `t_semicolon`: a table whose SQL ends in a `;`. No engine creates it, so
     `production.py` leaves it out, and a test of its own holds that it fails in
     production and in the check.
-  Five models hold the check to what it says of an enforced dbt contract whose sizes
-  are not the SQL's, in the words a team reads:
-
-  | Model | The SQL gives, and the dbt contract allows | Postgres | Trino | DuckDB |
-  |---|---|---|---|---|
-  | `c_too_small` | `varchar(20)` in `varchar(10)` | rejected | passes: Iceberg keeps no text size | passes: DuckLake keeps none |
-  | `c_too_small` | `decimal(10,2)` in `decimal(8,2)` | rejected | rejected | dbt refuses it |
-  | `c_too_small` | `decimal(5,2)` in `decimal(12,2)` | passes | passes | dbt refuses it |
-  | `c_size_unknown` | `upper(code)` in `varchar(10)` | warning | passes | passes |
-  | `c_size_unknown` | a `sum()` in `decimal(7,2)` | warning | warning | dbt refuses it |
-  | `c_sum_largest` | a `sum()` in `decimal(38,2)` | passes | passes | passes |
-  | `c_view` | a view: `decimal(10,2)` in `decimal(8,2)` | passes | passes | dbt refuses it |
-  | `c_other_type` | `varchar` in `integer` | dbt refuses it | dbt refuses it | dbt refuses it |
-
-  What dbt refuses, it also refuses in production. There the test holds the
-  sentence that `continuo-dbt` puts in front of dbt's own message.
 - `python_project.py`: `python-node` and `python-api` in the modes `replace`,
   `append` and `upsert`, and `python-csv`, with a column of every type a contract
   may name.

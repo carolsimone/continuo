@@ -30,10 +30,9 @@ def dbt(command: Sequence[str], folder: Path, env: Mapping[str, str] | None = No
                    "NAMED_PLACE": _NAMED_PLACE, **(env or {})}, DBT_PROJECT)
 
 
-def runtime(command: Sequence[str], env: Mapping[str, str]) -> dict:
-    """Run a command of the runtime image and return its result block, {} when it
-    prints none."""
-    return _block(_run(["continuo-runtime", *command], env, Path("/app")))
+def runtime(command: Sequence[str], env: Mapping[str, str]) -> None:
+    """Run a command of the runtime image."""
+    _run(["continuo-runtime", *command], env, Path("/app"))
 
 
 def runtime_python(script: Path, *arguments: str) -> str:
@@ -45,13 +44,12 @@ def _run(command: Sequence[str], env: Mapping[str, str], folder: Path) -> str:
     done = subprocess.run(command, cwd=folder, env={**os.environ, **env}, capture_output=True, text=True, check=False)
     if done.returncode:
         logger.info("%s exited %d:\n%s%s", " ".join(command), done.returncode, done.stdout, done.stderr)
-        raise CommandFailed(_block(done.stdout).get("message") or (done.stdout + done.stderr)[-2000:])
+        raise CommandFailed(_message(done.stdout) or (done.stdout + done.stderr)[-2000:])
     return done.stdout
 
 
-def _block(output: str) -> dict:
-    """The result block the runtime or continuo-dbt printed in output, {} when it
-    holds none."""
+def _message(output: str) -> str:
+    """The message of the runtime's result block, if output holds one."""
     if _RESULT_BEGIN not in output:
-        return {}
-    return json.loads(output.split(_RESULT_BEGIN)[1].split(_RESULT_END)[0])
+        return ""
+    return json.loads(output.split(_RESULT_BEGIN)[1].split(_RESULT_END)[0])["message"]

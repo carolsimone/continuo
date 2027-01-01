@@ -1443,11 +1443,8 @@ The seed-build Job creates each seed's candidate table with no rows, and the
 validation request that follows names each built seed with `validation_op`
 `check_seed`.
 
-**`validation.result:v1`** — the results of the validation leg, from
-execution-controller to release-controller.
 A validation result's `kind=node` row (`{kind, release_id, stage, node_id,
-status, dbt_log_uri?, run_results_uri?, attempt_id?, duration_ms?, detail?,
-warnings?}`) of a node that
+status, dbt_log_uri?, run_results_uri?, attempt_id?, duration_ms?, detail?}`) of a node that
 failed carries `detail`, what the node's Job said of the failure (its result
 block's message, else its last lines, else what Kubernetes or the worker said),
 such as a seed check's refusal naming one CSV value, its column and its line;
@@ -1455,22 +1452,10 @@ the `detail` of a node stopped at its deadline starts with
 `stopped at its deadline`, and that of one killed at its memory limit with the
 worker's sentence; release-controller keeps it as the node's per-node
 result's `detail`.
-`warnings` holds the node's release check warnings, one sentence each, of a node
-that passed or failed (see "The sizes of an enforced dbt contract" in
-`components/execution-controller.md`); release-controller keeps them as the
-node's per-node result's `warnings`, and no decision reads them.
-Its `kind=complete` row (`{kind, release_id, aggregate_status, per_node,
-candidate_schema}`, with the marks and the `error_detail` described below when
-they apply) is written last and tells in `per_node` every node's result again, by
-node id, with the fields of the node's own row but `kind`, `release_id` and
-`stage`.
-Each `kind=node` row is in an outbox lane of its own, so one that waits out a
-retry can arrive after the `kind=complete` row: release-controller shows the
-nodes' own rows while the leg runs, and ends the release check from the
-`kind=complete` row alone.
 A node of any leg's result whose attempt wrote its full log to the customer's
 bucket carries `attempt_id`, the attempt's id in execution-controller (a
-`kind=node` row, and each `per_node` entry of a leg's result); release-controller
+`kind=node` row, and each `per_node` entry of `seed.build.completed:v1`,
+`compile.completed:v1` and `table.check.completed:v1`); release-controller
 keeps it as the node's per-node result's `attempt_id`, and the ui reads that
 log through the worker by it (execution-controller's `ReadLog`).
 

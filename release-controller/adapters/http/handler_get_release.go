@@ -29,7 +29,6 @@ func getReleaseResponse(rel *releasecheck.Check) map[string]any {
 		"commit_sha":          rel.CommitSHA(),
 		"round":               rel.Round(),
 		"notices":             serialization.NoticesFromDomain(rel.Notices()),
-		"warnings":            serialization.WarningsFromDomain(rel.Warnings()),
 		// continuo_contracts is the version of the continuo-contracts library that
 		// read the release's contracts, empty until the parse ends. The contract
 		// bundle is empty until a parse that ended ok names one.

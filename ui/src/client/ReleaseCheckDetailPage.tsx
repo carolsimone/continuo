@@ -6,7 +6,6 @@ import { reasonLabel, releasePillClass, releaseCheckPhase, tryLabel } from './re
 import { NodeResultsTable } from './node-results';
 import ProjectTiles from './ProjectTiles';
 import ReleaseCheckTimeline from './ReleaseCheckTimeline';
-import ReleaseWarnings from './ReleaseWarnings';
 
 const POLL_INTERVAL_MS = 5000;
 const TERMINAL = new Set(['passed', 'failed']);
@@ -87,7 +86,6 @@ export default function ReleaseCheckDetailPage() {
           {reasonLabel(check.fail_reason)}{check.fail_detail ? ` — ${check.fail_detail}` : ''}
         </div>
       )}
-      <ReleaseWarnings warnings={check.warnings} />
       {pollError && (
         <div className="info-strip info-strip--warning">
           <span className="info-strip__icon">⚠</span>Live updates temporarily unavailable — retrying…

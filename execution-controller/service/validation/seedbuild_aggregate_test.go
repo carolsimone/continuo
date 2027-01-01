@@ -196,7 +196,7 @@ func TestSeedBuildAggregate_ScopedToMode(t *testing.T) {
 	assert.Contains(t, string(outbox2.last.Payload), `"aggregate_status":"failed"`,
 		"validation aggregate must ignore the ok ModeSeedBuild row")
 	assert.NotContains(t, string(outbox2.last.Payload), "seed.a",
-		"seed node must not leak into validation per_node")
+		"seed node must not leak into validation per_node_results")
 }
 
 func validationDepForMode(t *testing.T, releaseID, nodeID, outcome string) *model.Deployment {

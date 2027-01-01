@@ -235,7 +235,7 @@ use a fresh id for a new release.
 **Release read.** The answer carries `release_id`, `project`, `status`,
 `terminal` (`true` once the status is `promoted`, `rejected` or `superseded`),
 `bootstrap`, `rebaseline`, `repo`, `commit_sha`, `reject_reason`, `reject_detail`, `ui_url`,
-the release's page in the dashboard, `continuo_contracts`, `notices` and `warnings`.
+the release's page in the dashboard, `continuo_contracts` and `notices`.
 `continuo_contracts` is the version of the `continuo-contracts` library that
 read the release's contracts: the version topology-controller runs, or `""`
 until the parse ends. `notices` is an array with
@@ -244,14 +244,7 @@ has none): `kind`, `node_id`, `project`, `change`, `load` (the operation of the
 seed's own load), `columns` (`added`, `removed` and `retyped` column names),
 `rebuilds` (the views the run rebuilds after the load, each with `node_id` and
 `operation`) and `stops_on` (the warehouse objects outside continuo that stop
-the load, empty unless the load is predicted to stop). `warnings` is an array with
-one entry for each release check warning (`[]` when the release has none), in node
-id order: `node_id` and `message`, one sentence that says what may fail a later run
-of that node and what to change, such as an
-[enforced dbt contract that can be too small for its SQL](../docs/contracts.md#the-sizes-of-an-enforced-dbt-contract).
-The last entry of a node with many such columns only names the others.
-A warning never stops a release, so a `promoted` release can have some, and a
-release that is still checked has those of the nodes checked so far. A CI token can read only releases of the
+the load, empty unless the load is predicted to stop). A CI token can read only releases of the
 projects its bindings grant; a release of any other project answers `404`
 `not_found`, exactly as a release that does not exist. A pipeline polling for
 `terminal` stays well inside the read limit (300 a minute per principal) with
