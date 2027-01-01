@@ -154,9 +154,9 @@ spans:
     starts: the node's code starts
     ends: the node's runtime exits
     meaning: >-
-      dbt turns the node's template into SQL, and builds or tests the node. The
-      queries of both are under this span, and the rest of it is dbt's own work in
-      the pod.
+      dbt compiles the node, and builds or tests it. The queries of both are under
+      this span, such as the ones a model's template sends, and the rest of it is
+      dbt's own work in the pod.
     missing: On a Python node, and when the code start is missing.
 
   - name: Python work
@@ -593,8 +593,8 @@ events:
   - name: continuo.node.code_start
     meaning: >-
       The moment the node's code starts: dbt takes its first node, just before it
-      turns the node's template into SQL, or the Python runtime runs the node's
-      script. The event's time is that moment.
+      compiles it, or the Python runtime runs the node's script. The event's time is
+      that moment.
     missing: >-
       Until that moment. A last send without it says that the code start is
       missing.

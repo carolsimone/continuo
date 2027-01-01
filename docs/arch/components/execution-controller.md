@@ -827,8 +827,8 @@ The process reads a file to its end and then goes on with the one dbt started af
 
 A query that still waits counts as warehouse time so far, and when the command ends it failed at that moment.
 dbt names no table for a query, so no query of dbt has one.
-dbt writes `NodeStart` before it turns the node's template into SQL, since the template is the node's code.
-So a query the template sends, for example with `run_query`, comes after the code start, the time dbt works on the template is runtime work, and a node that fails there has started.
+dbt writes `NodeStart` before it compiles the node, and a model's template, which it then turns into SQL, is the node's code.
+So a query the template sends, for example with `run_query`, comes after the code start, the time in which dbt compiles the node is runtime work, and a node that fails there has started.
 A dbt that ends before it takes a node, for example because it cannot read the project, has no code start.
 
 **Override of a seed's full refresh setting.**

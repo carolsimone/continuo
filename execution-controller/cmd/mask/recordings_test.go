@@ -89,9 +89,10 @@ func (r recording) check(t *testing.T, told []string) string {
 // lockedPackage is a package of dbt in a uv.lock.
 var lockedPackage = regexp.MustCompile(`name = "(dbt-[^"]+)"\nversion = "([^"]+)"`)
 
-// Each recorded log is of a real dbt that built dbt-logs/project: first a table whose
-// template sends a query, and then a seed of 3 rows, two tables of it, a test, and a
-// table that fails. dbt writes it here once more, each line at its time.
+// Each recorded log is of a real dbt that built dbt-logs/project in two commands: first
+// a table whose template sends a query, and then a seed of 3 rows, two tables of it, a
+// test, and a table that fails. So all the second command does comes after the code
+// start. dbt writes the log here once more, each line at its time.
 func TestTheLastSendTellsWhatARecordedLogOfDbtHolds(t *testing.T) {
 	t.Parallel()
 	for _, recorded := range []recording{
@@ -119,7 +120,9 @@ func TestTheLastSendTellsWhatARecordedLogOfDbtHolds(t *testing.T) {
 			assert.Regexp(t, `^\d+ CREATE at \S+ for \S+, failed$`, having(queries, ", failed")[0])
 			ofTemplate := slices.IndexFunc(sent, func(e dbtEvent) bool { return strings.Contains(fmt.Sprint(e.data["sql"]), "of_the_template") })
 			require.NotEqual(t, -1, ofTemplate)
-			assert.Less(t, sent[ofTemplate].at, eventsOf(events, "NodeExecuting")[0].at, "dbt sends the query of a template before it executes the node")
+			executing := eventsOf(events, "NodeExecuting")
+			require.NotEmpty(t, executing)
+			assert.Less(t, sent[ofTemplate].at, executing[0].at, "dbt sends the query of a template before it executes the node")
 			assert.NotContains(t, queries[ofTemplate], "before the code start", "the query of a template is the model's")
 			dbt.port.gotOnly(namesOfTheSpanList)
 		})
