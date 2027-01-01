@@ -28,10 +28,6 @@ type NodeValidationResultInput struct {
 	// result block, such as a seed check's refusal naming the column, the CSV
 	// line and the value. Absent for a node that passed or was skipped.
 	Detail string `json:"detail,omitempty"`
-	// Warnings lists what the node's Job found that may fail a later run and
-	// does not stop the release (releasecheck.Warning), for a node that passed
-	// and for one that failed. Absent for a node with none.
-	Warnings []string `json:"warnings,omitempty"`
 }
 
 // result is in as the release read model keeps it, for a node of the kind
@@ -46,7 +42,6 @@ func (in NodeValidationResultInput) result(nodeType string) releasecheck.NodeVal
 		DurationMS:    in.DurationMS,
 		NodeType:      nodeType,
 		Detail:        in.Detail,
-		Warnings:      in.Warnings,
 	}
 }
 

@@ -230,8 +230,8 @@ func permutations(n int) [][]int {
 // TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing delivers the messages
 // of a leg, each node's own one and the terminal one, in every order. The moment the
 // terminal message is handled the release check has ended, with the same status, texts,
-// failing nodes, results and warnings and the same event in each order, and an own
-// message that comes later changes none of it.
+// failing nodes and results and the same event in each order, and an own message that
+// comes later changes none of it.
 func TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing(t *testing.T) {
 	topo := release.Topology{
 		{UniqueID: "a", ProjectName: "svc-a", NodeType: "dbt-model", UpstreamUniqueIDs: []string{}},
@@ -242,18 +242,18 @@ func TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing(t *testing.T
 	stored := func(id, status, nodeType string) releasecheck.NodeValidationResult {
 		return releasecheck.NodeValidationResult{Stage: "validation", NodeID: id, Status: status, NodeType: nodeType}
 	}
-	const noSize, tooSmall = "c.total: the SQL gives a number with no size", "a.code: the SQL gives varchar(50), the contract allows varchar(10)"
-	warned := handlers.NodeValidationResultInput{NodeID: "c", Status: "ok", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", DurationMS: 2000, Warnings: []string{noSize}}
-	storedWarned := stored("c", "ok", "dbt-model")
-	storedWarned.AttemptID, storedWarned.DurationMS, storedWarned.Warnings = warned.AttemptID, warned.DurationMS, warned.Warnings
+	const noColumn = "column price does not exist"
+	logged := handlers.NodeValidationResultInput{NodeID: "c", Status: "ok", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", DurationMS: 2000}
+	storedLogged := stored("c", "ok", "dbt-model")
+	storedLogged.AttemptID, storedLogged.DurationMS = logged.AttemptID, logged.DurationMS
 	storedFailed := stored("a", "failed", "dbt-model")
-	storedFailed.DBTLogURI, storedFailed.RunResultsURI, storedFailed.Detail = "s3://logs/a", "run-results/a.json", tooSmall
+	storedFailed.DBTLogURI, storedFailed.RunResultsURI, storedFailed.Detail = "s3://logs/a", "run-results/a.json", noColumn
 
 	passing := handlers.HandleValidationResultInput{AggregateStatus: "ok", PerNode: []handlers.NodeValidationResultInput{
-		{NodeID: "a", Status: "ok"}, {NodeID: "b", Status: "ok"}, warned, {NodeID: "d", Status: "ok"}}}
+		{NodeID: "a", Status: "ok"}, {NodeID: "b", Status: "ok"}, logged, {NodeID: "d", Status: "ok"}}}
 	failing := handlers.HandleValidationResultInput{AggregateStatus: "failed", PerNode: []handlers.NodeValidationResultInput{
-		{NodeID: "a", Status: "failed", DBTLogURI: "s3://logs/a", RunResultsURI: "run-results/a.json", Detail: tooSmall},
-		{NodeID: "b", Status: "skipped"}, warned, {NodeID: "d", Status: "failed"}}}
+		{NodeID: "a", Status: "failed", DBTLogURI: "s3://logs/a", RunResultsURI: "run-results/a.json", Detail: noColumn},
+		{NodeID: "b", Status: "skipped"}, logged, {NodeID: "d", Status: "failed"}}}
 	noSchema := handlers.HandleValidationResultInput{AggregateStatus: "failed", CandidateSchemaNotCreated: true, ErrorDetail: "permission denied",
 		PerNode: []handlers.NodeValidationResultInput{{NodeID: "a", Status: "skipped"}, {NodeID: "b", Status: "skipped"}, {NodeID: "c", Status: "skipped"}, {NodeID: "d", Status: "skipped"}}}
 
@@ -262,16 +262,14 @@ func TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing(t *testing.T
 		reason, detail string
 		failing        []string
 		results        []releasecheck.NodeValidationResult
-		warnings       []releasecheck.Warning
 	}
-	warning := []releasecheck.Warning{{NodeID: "c", Message: noSize}}
 	passed := ending{results: []releasecheck.NodeValidationResult{
-		stored("a", "ok", "dbt-model"), stored("b", "ok", "dbt-model"), storedWarned, stored("d", "ok", "dbt-test")}, warnings: warning}
+		stored("a", "ok", "dbt-model"), stored("b", "ok", "dbt-model"), storedLogged, stored("d", "ok", "dbt-test")}}
 	failed := ending{reason: "validation_failed",
 		detail:  "2 of 4 nodes failed validation: a (svc-a) and d (svc-a); 1 was skipped because an upstream failed; changed upstream of the failing nodes: c (svc-a)",
 		failing: []string{"a", "b", "d"},
 		results: []releasecheck.NodeValidationResult{
-			storedFailed, stored("b", "skipped", "dbt-model"), storedWarned, stored("d", "failed", "dbt-test")}, warnings: warning}
+			storedFailed, stored("b", "skipped", "dbt-model"), storedLogged, stored("d", "failed", "dbt-test")}}
 	withStatus := func(status releasecheck.Status, e ending) ending {
 		e.status = status
 		return e
@@ -313,7 +311,7 @@ func TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing(t *testing.T
 					}
 					r, err := store.GetRelease("rA")
 					require.NoError(t, err)
-					require.Equal(t, tc.want, ending{r.Status(), r.FailReason(), r.FailDetail(), r.FailingNodes(), r.PerNodeResults(), r.Warnings()},
+					require.Equal(t, tc.want, ending{r.Status(), r.FailReason(), r.FailDetail(), r.FailingNodes(), r.PerNodeResults()},
 						"in the order %v, after message %d", order, i)
 				}
 				told := string(findEntry(t, store, tc.event).Payload)
@@ -333,12 +331,12 @@ func TestHandleValidationResult_TheOrderOfTheMessagesChangesNothing(t *testing.T
 func TestHandleValidationResultInput_DecodesEveryNodesResult(t *testing.T) {
 	var in handlers.HandleValidationResultInput
 	require.NoError(t, json.Unmarshal([]byte(`{"kind":"complete","release_id":"rA","aggregate_status":"failed","candidate_schema":"_candidate_rA","per_node":[`+
-		`{"node_id":"a","status":"ok","duration_ms":2000,"warnings":["a.total: no size"]},`+
-		`{"node_id":"b","status":"failed","dbt_log_uri":"s3://logs/b","run_results_uri":"run-results/b.json","attempt_id":"8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21","detail":"b.code: too small"},`+
+		`{"node_id":"a","status":"ok","duration_ms":2000},`+
+		`{"node_id":"b","status":"failed","dbt_log_uri":"s3://logs/b","run_results_uri":"run-results/b.json","attempt_id":"8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21","detail":"column price does not exist"},`+
 		`{"node_id":"c","status":"skipped"}]}`), &in))
 	assert.Equal(t, []handlers.NodeValidationResultInput{
-		{NodeID: "a", Status: "ok", DurationMS: 2000, Warnings: []string{"a.total: no size"}},
-		{NodeID: "b", Status: "failed", DBTLogURI: "s3://logs/b", RunResultsURI: "run-results/b.json", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", Detail: "b.code: too small"},
+		{NodeID: "a", Status: "ok", DurationMS: 2000},
+		{NodeID: "b", Status: "failed", DBTLogURI: "s3://logs/b", RunResultsURI: "run-results/b.json", AttemptID: "8b0e6f7c-2f3a-4d6e-9b1a-0c5d7e3f4a21", Detail: "column price does not exist"},
 		{NodeID: "c", Status: "skipped"},
 	}, in.PerNode)
 
@@ -400,32 +398,6 @@ func TestHandleValidationResult_AllOK_Promotes(t *testing.T) {
 	assert.Equal(t, "rA", pointer.ReleaseID())
 	assert.Equal(t, "s3://continuo/tenants/default/projects/svc-a/rA/manifest.json", pointer.ManifestS3Key())
 	assert.Equal(t, release.Image{Tag: "sha-a", Digest: testImageDigest}, pointer.Image())
-}
-
-// TestHandleValidationResult_AWarningNeverStopsARelease verifies a release whose every
-// node passed is promoted, also when each of them has a warning, and that the promoted
-// release still holds them.
-func TestHandleValidationResult_AWarningNeverStopsARelease(t *testing.T) {
-	deps, store := seedToValidating(t, "rA")
-	for _, id := range []string{"b", "a"} {
-		require.NoError(t, handlers.HandleNodeValidationResult(context.Background(), deps, handlers.NodeValidationResultInput{
-			ReleaseID: "rA", Stage: "validation", NodeID: id, Status: "ok", Warnings: []string{id + ".total: the SQL gives a number with no size"},
-		}))
-	}
-
-	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
-		ReleaseID: "rA", AggregateStatus: "ok",
-	}))
-
-	r, err := store.GetRelease("rA")
-	require.NoError(t, err)
-	assert.Equal(t, releasecheck.StatusPromoted, r.Status())
-	assert.Empty(t, r.FailingNodes())
-	assert.Equal(t, []releasecheck.Warning{
-		{NodeID: "a", Message: "a.total: the SQL gives a number with no size"},
-		{NodeID: "b", Message: "b.total: the SQL gives a number with no size"},
-	}, r.Warnings())
-	assert.Equal(t, "rA", store.GetLiveRelease().ReleaseID())
 }
 
 // seedToValidatingFix mirrors seedToValidating but seeds a

@@ -16,17 +16,16 @@ import (
 // as it is stored in the release_checks.per_node_results JSONB column and
 // returned in the GET /releases and GET /release-checks response bodies.
 type NodeValidationResultDTO struct {
-	Stage         string   `json:"stage,omitempty"`
-	NodeID        string   `json:"node_id"`
-	Status        string   `json:"status"`
-	DBTLogURI     string   `json:"dbt_log_uri,omitempty"`
-	RunResultsURI string   `json:"run_results_uri,omitempty"`
-	AttemptID     string   `json:"attempt_id,omitempty"`
-	DurationMS    int64    `json:"duration_ms,omitempty"`
-	FilePath      string   `json:"file_path,omitempty"`
-	NodeType      string   `json:"node_type,omitempty"`
-	Detail        string   `json:"detail,omitempty"`
-	Warnings      []string `json:"warnings,omitempty"`
+	Stage         string `json:"stage,omitempty"`
+	NodeID        string `json:"node_id"`
+	Status        string `json:"status"`
+	DBTLogURI     string `json:"dbt_log_uri,omitempty"`
+	RunResultsURI string `json:"run_results_uri,omitempty"`
+	AttemptID     string `json:"attempt_id,omitempty"`
+	DurationMS    int64  `json:"duration_ms,omitempty"`
+	FilePath      string `json:"file_path,omitempty"`
+	NodeType      string `json:"node_type,omitempty"`
+	Detail        string `json:"detail,omitempty"`
 }
 
 // NodeValidationResultsFromDomain maps a slice of domain results to DTOs. A nil
@@ -50,7 +49,6 @@ func NodeValidationResultsFromDomain(in []releasecheck.NodeValidationResult) []N
 			FilePath:      n.FilePath,
 			NodeType:      n.NodeType,
 			Detail:        n.Detail,
-			Warnings:      n.Warnings,
 		}
 	}
 	return out
@@ -75,7 +73,6 @@ func NodeValidationResultsToDomain(in []NodeValidationResultDTO) []releasecheck.
 			FilePath:      d.FilePath,
 			NodeType:      d.NodeType,
 			Detail:        d.Detail,
-			Warnings:      d.Warnings,
 		}
 	}
 	return out

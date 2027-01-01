@@ -9,14 +9,14 @@ import (
 )
 
 // maxReleaseRecvMsgSize is the largest answer the client takes from
-// release-controller. A release has up to ten release check warnings per node, so
-// the list of a large one is over the 4 MiB a gRPC client takes by default.
+// release-controller. A release has one notice per seed it loads again, and each
+// names every view the run rebuilds and every node that refreshes later, so the
+// notices of a large release can be over the 4 MiB a gRPC client takes by default.
 const maxReleaseRecvMsgSize = 32 * 1024 * 1024
 
 // ReleaseClient is the narrow interface the release commands depend on.
 type ReleaseClient interface {
 	GetReleaseNotices(ctx context.Context, releaseID string) (*releasev1.GetReleaseNoticesResponse, error)
-	GetReleaseWarnings(ctx context.Context, releaseID string) (*releasev1.GetReleaseWarningsResponse, error)
 	Close() error
 }
 
@@ -39,10 +39,6 @@ type releaseGRPCClient struct {
 
 func (c *releaseGRPCClient) GetReleaseNotices(ctx context.Context, releaseID string) (*releasev1.GetReleaseNoticesResponse, error) {
 	return c.api.GetReleaseNotices(ctx, &releasev1.GetReleaseNoticesRequest{ReleaseId: releaseID})
-}
-
-func (c *releaseGRPCClient) GetReleaseWarnings(ctx context.Context, releaseID string) (*releasev1.GetReleaseWarningsResponse, error) {
-	return c.api.GetReleaseWarnings(ctx, &releasev1.GetReleaseWarningsRequest{ReleaseId: releaseID})
 }
 
 func (c *releaseGRPCClient) Close() error { return c.conn.Close() }

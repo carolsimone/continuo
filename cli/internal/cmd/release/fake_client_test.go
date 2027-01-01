@@ -21,33 +21,23 @@ import (
 // module, so the contract test below holds the fake to the real client only;
 // release-controller's suite tests what that server answers.
 type fakeReleaseClient struct {
-	notices  []*releasev1.GetReleaseNoticesResponse
-	warnings []*releasev1.GetReleaseWarningsResponse
-	err      error
+	notices []*releasev1.GetReleaseNoticesResponse
+	err     error
 }
 
 func (f *fakeReleaseClient) GetReleaseNotices(_ context.Context, releaseID string) (*releasev1.GetReleaseNoticesResponse, error) {
-	return answerFor(releaseID, f.notices, f.err)
-}
-
-func (f *fakeReleaseClient) GetReleaseWarnings(_ context.Context, releaseID string) (*releasev1.GetReleaseWarningsResponse, error) {
-	return answerFor(releaseID, f.warnings, f.err)
+	if f.err != nil {
+		return nil, f.err
+	}
+	for _, held := range f.notices {
+		if held.GetReleaseId() == releaseID {
+			return held, nil
+		}
+	}
+	return nil, status.Errorf(codes.NotFound, "no candidate release %q", releaseID)
 }
 
 func (f *fakeReleaseClient) Close() error { return nil }
-
-func answerFor[T interface{ GetReleaseId() string }](releaseID string, held []T, err error) (T, error) {
-	var none T
-	if err != nil {
-		return none, err
-	}
-	for _, answer := range held {
-		if answer.GetReleaseId() == releaseID {
-			return answer, nil
-		}
-	}
-	return none, status.Errorf(codes.NotFound, "no candidate release %q", releaseID)
-}
 
 // releaseQueryServer serves the releases a fake holds over gRPC.
 type releaseQueryServer struct {
@@ -57,10 +47,6 @@ type releaseQueryServer struct {
 
 func (s releaseQueryServer) GetReleaseNotices(ctx context.Context, req *releasev1.GetReleaseNoticesRequest) (*releasev1.GetReleaseNoticesResponse, error) {
 	return s.releases.GetReleaseNotices(ctx, req.GetReleaseId())
-}
-
-func (s releaseQueryServer) GetReleaseWarnings(ctx context.Context, req *releasev1.GetReleaseWarningsRequest) (*releasev1.GetReleaseWarningsResponse, error) {
-	return s.releases.GetReleaseWarnings(ctx, req.GetReleaseId())
 }
 
 // dialReleases is the client the CLI dials release-controller with, connected to a
@@ -79,34 +65,28 @@ func dialReleases(t *testing.T, fake *fakeReleaseClient) client.ReleaseClient {
 	return dialled
 }
 
-// TestReleaseClient_ReadsTheWarningsOfALargeRelease reads 30,000 warnings, an answer
+// TestReleaseClient_ReadsTheNoticesOfALargeRelease reads 30,000 notices, an answer
 // larger than the 4 MiB a gRPC client takes by default.
-func TestReleaseClient_ReadsTheWarningsOfALargeRelease(t *testing.T) {
-	large := &releasev1.GetReleaseWarningsResponse{ReleaseId: "rel-large", Status: "promoted"}
+func TestReleaseClient_ReadsTheNoticesOfALargeRelease(t *testing.T) {
+	large := &releasev1.GetReleaseNoticesResponse{ReleaseId: "rel-large", Status: "promoted"}
 	for range 30000 {
-		large.Warnings = append(large.Warnings, &releasev1.ReleaseWarning{NodeId: "sales.by_country", Message: totalHasNoSize})
+		large.Notices = append(large.Notices, designNotice())
 	}
 	require.Greater(t, proto.Size(large), 4<<20)
 
-	got, err := dialReleases(t, &fakeReleaseClient{warnings: []*releasev1.GetReleaseWarningsResponse{large}}).GetReleaseWarnings(t.Context(), "rel-large")
+	got, err := dialReleases(t, &fakeReleaseClient{notices: []*releasev1.GetReleaseNoticesResponse{large}}).GetReleaseNotices(t.Context(), "rel-large")
 	require.NoError(t, err)
-	assert.Len(t, got.GetWarnings(), 30000)
+	assert.Len(t, got.GetNotices(), 30000)
 }
 
 // TestReleaseClient_TheFakeAnswersAsTheRealClient makes the same reads through
 // the fake of the command tests and through the client the CLI dials
 // release-controller with, which reads the same releases from a gRPC server.
 func TestReleaseClient_TheFakeAnswersAsTheRealClient(t *testing.T) {
-	fake := &fakeReleaseClient{
-		notices: []*releasev1.GetReleaseNoticesResponse{
-			{ReleaseId: "rel-a", Status: "validating"},
-			{ReleaseId: "rel-b", Status: "seed_building", Notices: []*releasev1.ReleaseNotice{designNotice()}},
-		},
-		warnings: []*releasev1.GetReleaseWarningsResponse{
-			{ReleaseId: "rel-a", Status: "validating"},
-			{ReleaseId: "rel-b", Status: "promoted", Warnings: []*releasev1.ReleaseWarning{{NodeId: "sales.by_country", Message: totalHasNoSize}}},
-		},
-	}
+	fake := &fakeReleaseClient{notices: []*releasev1.GetReleaseNoticesResponse{
+		{ReleaseId: "rel-a", Status: "validating"},
+		{ReleaseId: "rel-b", Status: "seed_building", Notices: []*releasev1.ReleaseNotice{designNotice()}},
+	}}
 	for name, c := range map[string]client.ReleaseClient{"fake": fake, "real": dialReleases(t, fake)} {
 		t.Run(name, func(t *testing.T) {
 			notices, err := c.GetReleaseNotices(t.Context(), "rel-b")
@@ -115,16 +95,7 @@ func TestReleaseClient_TheFakeAnswersAsTheRealClient(t *testing.T) {
 			require.Len(t, notices.GetNotices(), 1)
 			assert.Equal(t, "finance.analytics.fx_rates", notices.GetNotices()[0].GetNodeId())
 
-			warnings, err := c.GetReleaseWarnings(t.Context(), "rel-b")
-			require.NoError(t, err)
-			assert.Equal(t, "promoted", warnings.GetStatus())
-			require.Len(t, warnings.GetWarnings(), 1)
-			assert.Equal(t, "sales.by_country", warnings.GetWarnings()[0].GetNodeId())
-			assert.Equal(t, totalHasNoSize, warnings.GetWarnings()[0].GetMessage())
-
 			_, err = c.GetReleaseNotices(t.Context(), "rel-x")
-			assert.Equal(t, codes.NotFound, status.Code(err))
-			_, err = c.GetReleaseWarnings(t.Context(), "rel-x")
 			assert.Equal(t, codes.NotFound, status.Code(err))
 		})
 	}

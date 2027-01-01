@@ -37,7 +37,7 @@ Only the `erase` commands call agent-remediation and execution-controller's inte
 | `--endpoint` | `CONTINUO_RUN_CONTROLLER_ADDR` | `localhost:20051` | run-controller: schedules, runs, nodes and failed-log erasures |
 | `--catalog-endpoint` | `CONTINUO_CATALOG_ADDR` | `localhost:20052` | catalog: code versions, failure precedents and failed-log erasures |
 | `--dead-letter-endpoint` | `CONTINUO_DEAD_LETTER_ADDR` | `localhost:20055` | dead-letter-controller: dead letters |
-| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | `localhost:20056` | release-controller: seed reload notices and release check warnings of a candidate release, and failed-log erasures |
+| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | `localhost:20056` | release-controller: seed reload notices of a candidate release, and failed-log erasures |
 | `--agent-remediation-endpoint` | `CONTINUO_AGENT_REMEDIATION_ADDR` | `localhost:20054` | agent-remediation: failed-log erasures |
 | `--execution-endpoint` | `CONTINUO_EXECUTION_CONTROLLER_ADDR` | `localhost:20058` | execution-controller's internal port: failed-log erasures |
 | `--timeout` | `CONTINUO_TIMEOUT` | `10s` | Time limit for each call. A value that does not parse is ignored |
@@ -142,7 +142,6 @@ A node is one model, seed or python script. Node commands take it as `<project> 
 | Command | What it does | Changes state |
 |---|---|:--:|
 | `release notices <release-id>` | Lists the seeds whose load a candidate release changes: what each load does, the views it rebuilds (a dormant one included), what refreshes on its schedule (a dormant node, whose `schedule` is empty, only when run by hand), what the warehouse holds outside continuo, and whether the load is predicted to go ahead or stop. A notice predicts, the run's dependents check decides. | |
-| `release warnings <release-id>` | Lists what the check of a candidate release found that may fail a later run and did not stop the release: for each one the node and a sentence that names the column, the type its SQL gives, the type its enforced dbt contract allows and what to change. The last sentence of a node with many such columns only names the others. | |
 
 ### Failures and dead letters
 

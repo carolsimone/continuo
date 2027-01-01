@@ -62,9 +62,9 @@ describe('NodeResultsTable', () => {
   it('shows what a failed node said and its log when a row carries both', () => {
     render(<NodeResultsTable perNode={[node({
       dbt_log_uri: 's3://b/x.log',
-      detail: 'orders.code: the SQL gives varchar(50), the contract allows varchar(10). Make the size in the contract 50, or remove the size.',
+      detail: 'Database Error in model orders: column "price" does not exist',
     })]} />);
-    expect(screen.getByText(/the SQL gives varchar\(50\), the contract allows varchar\(10\)/)).toBeInTheDocument();
+    expect(screen.getByText('Database Error in model orders: column "price" does not exist')).toBeInTheDocument();
     expect(screen.getByText('view')).toBeInTheDocument();
   });
 

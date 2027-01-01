@@ -314,34 +314,6 @@ func TestSettleNodeTerminal_PerNodeRowNamesTheAttemptWhoseLogTheBucketHolds(t *t
 	assert.NotContains(t, p, "dbt_log_uri", "continuo keeps no copy of a succeeded node's log")
 }
 
-// A settled node's per-node row carries what its Job warned about, of a node
-// that passed and of one that failed; a node with no warning has no list.
-func TestSettleNodeTerminal_PerNodeRowCarriesTheNodesWarnings(t *testing.T) {
-	warnings := []string{"node.a.total: the SQL gives a number with no size, the contract allows decimal(7,2). Write decimal(38,2) in the contract."}
-	for _, outcome := range []string{"ok", "failed"} {
-		t.Run(outcome, func(t *testing.T) {
-			a := validationNode(t, "rel-1", "node.a", model.StatusRunning)
-			a.Observe(model.AttemptFacts{Warnings: warnings})
-			require.NoError(t, a.RecordOutcome(outcome, "", "", "", time.Now()))
-			b := validationNode(t, "rel-1", "node.b", model.StatusRunning)
-			markOk(t, b)
-			repo, outboxRepo := newChainDepRepo(&callLog{}, a, b, validationNode(t, "rel-1", "node.z", model.StatusPending)), &captureOutbox{}
-			agg := &orderedAggRepo{won: true, log: &callLog{}}
-
-			row := func(node, outcome string) map[string]any {
-				require.NoError(t, validation.SettleNodeTerminal(context.Background(), repo, outboxRepo, agg,
-					validation.DedupNamespace, legCheck("rel-1"), node, outcome, time.Now()))
-				var p map[string]any
-				require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.last), &p))
-				require.Equal(t, node, p["node_id"])
-				return p
-			}
-			assert.Equal(t, []any{warnings[0]}, row("node.a", outcome)["warnings"])
-			assert.NotContains(t, row("node.b", "ok"), "warnings")
-		})
-	}
-}
-
 // A settled node's per-node row carries the time its Job ran, from creation to
 // the recorded outcome, in whole milliseconds.
 func TestSettleNodeTerminal_PerNodeRowCarriesTheRunDuration(t *testing.T) {
@@ -600,20 +572,18 @@ func TestSettleNodeTerminal_ANodeThatFailedBeforeItsRuntimeCarriesTheWorkersMess
 // complete row before one of the nodes' rows misses nothing. The nodes are listed by
 // their id, whatever order they ended in.
 func TestSettleNodeTerminal_TheCompleteRowTellsEveryNodesResultAgain(t *testing.T) {
-	warned := validationNode(t, "rel", "node.warned", model.StatusRunning)
-	warned.Observe(model.AttemptFacts{Warnings: []string{"node.warned.total: the SQL gives a number with no size"},
-		CustomerLog: "s3://acme-logs/continuo-logs/val-warned/a/dbt-job.log", CustomerLogComplete: true})
-	require.NoError(t, warned.RecordOutcome("ok", "", "", "", warned.DeployedAt().Add(2*time.Second)))
+	logged := validationNode(t, "rel", "node.logged", model.StatusRunning)
+	logged.Observe(model.AttemptFacts{CustomerLog: "s3://acme-logs/continuo-logs/val-logged/a/dbt-job.log", CustomerLogComplete: true})
+	require.NoError(t, logged.RecordOutcome("ok", "", "", "", logged.DeployedAt().Add(2*time.Second)))
 	failed := validationNode(t, "rel", "node.failed", model.StatusRunning)
-	failed.Observe(model.AttemptFacts{LogMessage: "node.failed.code: the SQL gives varchar(50), the contract allows varchar(10)",
-		Warnings: []string{"node.failed.total: the SQL gives a number with no size"}})
+	failed.Observe(model.AttemptFacts{LogMessage: "column price does not exist"})
 	require.NoError(t, failed.RecordOutcome("failed", "s3://logs/failed", "run-results/failed.json", "", failed.DeployedAt().Add(3*time.Second)))
 	passed := validationNode(t, "rel", "node.passed", model.StatusRunning)
 	require.NoError(t, passed.RecordOutcome("ok", "s3://logs/passed", "", "", passed.DeployedAt().Add(time.Second)))
-	repo := newChainDepRepo(&callLog{}, warned, failed, passed, validationNode(t, "rel", "node.below", model.StatusBlocked, "node.failed"))
+	repo := newChainDepRepo(&callLog{}, logged, failed, passed, validationNode(t, "rel", "node.below", model.StatusBlocked, "node.failed"))
 	outboxRepo := &captureOutbox{}
 
-	for _, d := range []*model.Deployment{warned, failed, passed} {
+	for _, d := range []*model.Deployment{logged, failed, passed} {
 		require.NoError(t, validation.SettleNodeTerminal(context.Background(), repo, outboxRepo, &orderedAggRepo{won: true, log: &callLog{}},
 			validation.DedupNamespace, legCheck("rel"), d.NodeID(), d.Outcome(), time.Now()))
 	}
@@ -634,5 +604,5 @@ func TestSettleNodeTerminal_TheCompleteRowTellsEveryNodesResultAgain(t *testing.
 	}
 	require.Len(t, own, 4)
 	assert.Equal(t, map[string]any{"node_id": "node.below", "status": "skipped"}, own["node.below"])
-	assert.Equal(t, []any{own["node.below"], own["node.failed"], own["node.passed"], own["node.warned"]}, complete["per_node"])
+	assert.Equal(t, []any{own["node.below"], own["node.failed"], own["node.logged"], own["node.passed"]}, complete["per_node"])
 }

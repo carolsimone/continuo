@@ -42,29 +42,6 @@ func TestHandleGetReleaseCheck_ReceivedShapeHasEmptyActivatedAt(t *testing.T) {
 	}
 }
 
-// GET /release-checks/{id} lists the warnings of a fix's check, as a release does.
-func TestHandleGetReleaseCheck_ReturnsTheWarnings(t *testing.T) {
-	now := time.Unix(100, 0).UTC()
-	deps, releases := newRetryRemediationDeps(now)
-	fix := releasecheck.NewFix("verify-1", "core", release.Image{Tag: "img:1"}, "rel-1", 1, 1, "s3://b/o.tar.gz", release.ManifestKindDbt, now)
-	releases.releases["verify-1"] = fix
-
-	get := func() any {
-		rec := httptest.NewRecorder()
-		newTestServer(deps).Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/release-checks/verify-1", nil))
-		require.Equal(t, http.StatusOK, rec.Code)
-		var body map[string]any
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-		return body["warnings"]
-	}
-
-	assert.Equal(t, []any{}, get())
-	fix.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "shop.sales.by_country", Status: "ok", Warnings: []string{"by_country.total: the SQL gives a number with no size"}})
-	assert.Equal(t, []any{
-		map[string]any{"node_id": "shop.sales.by_country", "message": "by_country.total: the SQL gives a number with no size"},
-	}, get())
-}
-
 func TestHandleGetReleaseCheck_CandidateIDAnswers404(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, releases := newRetryRemediationDeps(now)

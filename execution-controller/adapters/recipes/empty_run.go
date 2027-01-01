@@ -23,9 +23,9 @@ const (
 	dbtEmptyRunContainer    = "dbt-empty-run"
 )
 
-// The empty-run scratch folder holds the one file the empty SQL step writes and
-// the project's dbt and the read of the columns read: the node's SQL, on the
-// tables of the candidate schema, that returns no row.
+// The empty-run scratch folder holds the one file the empty SQL step writes
+// and the project's dbt reads: the node's SQL, on the tables of the candidate
+// schema, that returns no row.
 const (
 	emptyRunScratch = "empty-run"
 	emptyRunDir     = "/empty-run"
@@ -62,12 +62,7 @@ func (p legParams) runsTeamsDbt() bool {
 //     in the place of the node's own, and no hook and no grant runs
 //     (execution-controller/cmd/continuo-dbt).
 //  4. The main container, dbt-job: the validation runtime reads the columns of
-//     the table dbt built and prints them in its result block. For a model it
-//     also reads the columns the SQL of step 1 gives, and compares the two: dbt
-//     creates the table of a model with an enforced dbt contract with the types
-//     it declares, so a column can be too small for its own SQL. A known larger
-//     size fails the Job, and one that is not known gives a warning in the block.
-//     A snapshot has no dbt contract: its table starts as a copy of production's.
+//     the table dbt built and prints them in its result block.
 //
 // Steps 2 to 4 carry one login (loginRole), so the warehouse shows one owner of
 // the table, and only step 3 runs the team's code. The dbt container writes
@@ -141,10 +136,6 @@ func emptyRunPod(p legParams, command []string, partialParsePath string) (legPla
 	plan.pod.main = recipe.Container{
 		Name: "dbt-job", Image: runtime, Command: recipe.ValidationCommand(),
 		Env: runtimeEnv(readColumnsOp, p), Roles: login, Profile: recipe.ProfileNonroot,
-	}
-	if p.NodeType == pkg_model.NodeTypeDbtModel {
-		plan.pod.main.Env = append(plan.pod.main.Env, recipe.EnvVar{Name: "EMPTY_SQL_PATH", Value: emptyRunSQL})
-		plan.pod.main.Mounts = []recipe.Mount{{Scratch: emptyRunScratch, Path: emptyRunDir, ReadOnly: true}}
 	}
 	finishPod(&plan.pod)
 	return plan, nil

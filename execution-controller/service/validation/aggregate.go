@@ -412,11 +412,6 @@ func nodeEntry(d *model.Deployment) map[string]any {
 		if message := reports.FailureMessage(d.Facts(), 0); d.Outcome() == "failed" && message != "" {
 			node["detail"] = message
 		}
-		// The warnings are of a node that passed or failed, one sentence each
-		// (model.AttemptFacts.Warnings).
-		if warnings := d.Facts().Warnings; len(warnings) > 0 {
-			node["warnings"] = warnings
-		}
 	}
 	return node
 }
