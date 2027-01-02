@@ -1,0 +1,6 @@
+# The table no project builds: the test loads it, as an ingestion tool would.
+sources:
+  - name: raw
+    schema: e2e_raw
+    tables:
+      - name: fix_contract_orders

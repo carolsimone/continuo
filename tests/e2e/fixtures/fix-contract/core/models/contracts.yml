@@ -1,0 +1,55 @@
+# The dbt contracts as the team wrote them before upstream-column-changes, when
+# they said what the tables had. None is enforced.
+models:
+  - name: fc_level_1
+    columns:
+      # Right, in another spelling than the warehouse's: int is integer, and text
+      # holds what character varying holds. Trino has no text.
+      - {name: id, data_type: int}
+      - {name: country, data_type: "{{ 'text' if target.type == 'postgres' else 'varchar' }}"}
+      - {name: bigger_number, data_type: "decimal(3,0)"}
+      - {name: longer_text, data_type: varchar(5)}
+      - {name: more_decimals, data_type: "decimal(6,2)"}
+      - {name: integer_to_bigint, data_type: integer}
+      - {name: number_to_text, data_type: integer}
+      - {name: date_to_timestamp, data_type: date}
+      - {name: smaller_number, data_type: "decimal(10,0)"}
+  - name: fc_level_2
+    columns:
+      - {name: id, data_type: integer}
+      - {name: country, data_type: varchar}
+      - {name: bigger_number, data_type: "decimal(3,0)"}
+      - {name: longer_text, data_type: varchar(5)}
+      - {name: more_decimals, data_type: "decimal(6,2)"}
+      - {name: integer_to_bigint, data_type: integer}
+      - {name: number_to_text, data_type: integer}
+      - {name: date_to_timestamp, data_type: date}
+      - {name: smaller_number, data_type: "decimal(10,0)"}
+  - name: fc_own_rows
+    columns:
+      - {name: id, data_type: integer}
+      - {name: largest_so_far, data_type: "decimal(10,0)"}
+  - name: fc_calculation
+    columns:
+      - {name: id, data_type: integer}
+      - {name: multiplied, data_type: "decimal(9,2)"}
+      - {name: added, data_type: "decimal(7,2)"}
+      - {name: joined, data_type: varchar(6)}
+  - name: fc_sum
+    columns:
+      - {name: country, data_type: varchar}
+      - {name: total, data_type: "decimal(10,0)"}
+      - {name: total_decimals, data_type: "decimal(12,2)"}
+      - {name: orders, data_type: bigint}
+  # Its YAML names the columns and no type.
+  - name: fc_view
+    columns:
+      - {name: id, description: The order.}
+      - {name: bigger_number, description: What the order costs.}
+      - {name: longer_text, description: The code of the order.}
+snapshots:
+  - name: fc_snapshot
+    columns:
+      - {name: id, data_type: integer}
+      - {name: bigger_number, data_type: "decimal(3,0)"}
+      - {name: longer_text, data_type: varchar(5)}

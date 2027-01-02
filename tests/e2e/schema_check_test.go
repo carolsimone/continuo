@@ -44,22 +44,52 @@ const (
 	schemaCheckScheduleWait = 5 * time.Minute
 )
 
-// schemaCheckProject is one of the two projects the test releases. kind is the
-// kind its release declares, "" for a dbt project, which declares none, and
-// repositoryID and repository are what the token of its CI says.
+// schemaCheckProject is one of the projects a test releases. kind is the kind its
+// release declares, "" for a dbt project, which declares none, and repositoryID and
+// repository are what the token of its CI says.
 type schemaCheckProject struct {
 	name, kind, repositoryID, repository string
 }
 
-// schemaCheckProjects holds the two projects by the folder of their files.
-var schemaCheckProjects = map[string]schemaCheckProject{
-	"dbt":    {schemaCheckDbtProject, "", e2eDbtRepositoryID, "carolsimone/continuo-demo"},
-	"python": {schemaCheckPythonProject, "python", e2ePyRepositoryID, "carolsimone/continuo-py-demo"},
+// schemaCheckFixture is what a test releases on a schemaCheckStack.
+type schemaCheckFixture struct {
+	// files holds the test's files under folder, which is also their place on disk:
+	// one folder for each project, and releases/<name>/<project> for the files of
+	// a release. A dbt project's tables are in models/tables and snapshots, its
+	// views in models/views.
+	files  embed.FS
+	folder string
+	// projects holds the projects by the folder of their files.
+	projects map[string]schemaCheckProject
+	// schedule is the schedule the test runs.
+	schedule string
+	// rawTables names the tables of e2e_raw the projects read and none of them
+	// builds, and load makes and fills them.
+	rawTables, load []string
 }
 
 //go:embed fixtures/schema-check/Dockerfile fixtures/schema-check/warehouse.py
 //go:embed fixtures/schema-check/dbt fixtures/schema-check/python fixtures/schema-check/releases
 var schemaCheckRepo embed.FS
+
+// schemaCheckProjects is the fixture of the schema check test.
+var schemaCheckProjects = schemaCheckFixture{
+	files:  schemaCheckRepo,
+	folder: schemaCheckFixtures,
+	projects: map[string]schemaCheckProject{
+		"dbt":    {schemaCheckDbtProject, "", e2eDbtRepositoryID, "carolsimone/continuo-demo"},
+		"python": {schemaCheckPythonProject, "python", e2ePyRepositoryID, "carolsimone/continuo-py-demo"},
+	},
+	schedule:  schemaCheckSchedule,
+	rawTables: []string{"schema_check_orders", "schema_check_hook_calls", "schema_check_rates"},
+	load: []string{
+		`CREATE TABLE e2e_raw.schema_check_orders (id integer, country varchar(10), code varchar(10), amount decimal(12,2))`,
+		`INSERT INTO e2e_raw.schema_check_orders VALUES (1, 'DE', 'ab', 60000.00), (2, 'DE', 'cd', 60000.00), (3, 'TEST', 'ef', 1.00)`,
+		`CREATE TABLE e2e_raw.schema_check_hook_calls (hook varchar(20))`,
+		`CREATE TABLE e2e_raw.schema_check_rates (id integer, rate decimal(12,2), currency varchar(3))`,
+		`INSERT INTO e2e_raw.schema_check_rates VALUES (1, 1.25, 'EUR')`,
+	},
+}
 
 // schemaCheckCase is one release. Its files are the live ones with those of
 // releases/<name> on top.
@@ -178,8 +208,11 @@ func TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand(t *testing.T) {
 	verifyK8sAvailable(t, ctx)
 	requireReleaseControllerHealthy(t, clients)
 
-	s := newSchemaCheckStack(t, ctx, clients)
+	s := newSchemaCheckStack(t, ctx, clients, schemaCheckProjects)
 	defer s.restore(t)
+	if s.engine == "postgres" {
+		s.load(t, ctx, `GRANT INSERT ON e2e_raw.schema_check_hook_calls TO `+warehouseLoginOf(schemaCheckDbtProject))
+	}
 
 	for _, part := range []string{"dbt", "python"} {
 		ended := s.release(t, ctx, "first", part, s.live)
@@ -198,11 +231,12 @@ func TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand(t *testing.T) {
 // runCase releases c and checks how the release ends.
 func (s *schemaCheckStack) runCase(t *testing.T, ctx context.Context, c schemaCheckCase) {
 	t.Helper()
-	files, part := s.filesOf(t, c.name)
+	files, parts := s.filesOf(t, c.name)
+	require.Len(t, parts, 1, "the case %s changes one project", c.name)
 	if c.before != nil {
 		c.before(t, ctx, s)
 	}
-	ended := s.release(t, ctx, c.name, part, files)
+	ended := s.release(t, ctx, c.name, parts[0], files)
 	if len(c.rejectedFor) > 0 {
 		require.Equal(t, "rejected", ended.status, "how the release ends")
 		for _, text := range c.rejectedFor {
@@ -220,51 +254,46 @@ func (s *schemaCheckStack) runCase(t *testing.T, ctx context.Context, c schemaCh
 	}
 }
 
-// schemaCheckStack is the stack the test runs on, and what it has live there.
+// schemaCheckStack is the stack a test releases its fixture on, and what it has
+// live there.
 type schemaCheckStack struct {
 	clients *testClients
+	fixture schemaCheckFixture
 	engine  string
-	// base is the image both projects build on, whose dbt environment also
+	// base is the image every project builds on, whose dbt environment also
 	// runs the test's SQL, and env what opens the warehouse there, each
 	// KEY=value.
 	base string
 	env  []string
-	// live holds the files of the two live projects, under dbt/ and python/, and
+	// live holds the files of the live projects, each under its folder, and
 	// releaseID names the last release that went live.
 	live      fstest.MapFS
 	releaseID string
 }
 
-// newSchemaCheckStack builds the image both projects build on, empties the
+// newSchemaCheckStack builds the image every project builds on, empties the
 // live release and the production pointers, and loads the tables no project
 // builds, which the projects read.
-func newSchemaCheckStack(t *testing.T, ctx context.Context, clients *testClients) *schemaCheckStack {
+func newSchemaCheckStack(t *testing.T, ctx context.Context, clients *testClients, fixture schemaCheckFixture) *schemaCheckStack {
 	t.Helper()
 	engine := warehouseEngine()
-	s := &schemaCheckStack{clients: clients, engine: engine, base: "continuo-e2e-schema-check-base:" + engine, live: fstest.MapFS{}}
-	s.overlay(t, s.live, "dbt", "dbt")
-	s.overlay(t, s.live, "python", "python")
+	s := &schemaCheckStack{clients: clients, fixture: fixture, engine: engine,
+		base: "continuo-e2e-schema-check-base:" + engine, live: fstest.MapFS{}}
+	for part := range fixture.projects {
+		s.overlay(t, s.live, part, part)
+	}
 
 	dockerBuild(t, ctx, nil, "--build-arg", "ENGINE="+engine, "-t", s.base, schemaCheckBaseContext)
 	s.env = schemaCheckWarehouseEnv(t, ctx, engine)
 
-	cleanupTestData(t, ctx, clients, schemaCheckSchedule)
+	cleanupTestData(t, ctx, clients, fixture.schedule)
 	resetReleaseControllerQueue(t, ctx, clients)
 	_, err := clients.releaseDB.ExecContext(ctx, "DELETE FROM production_pointers")
 	require.NoError(t, err, "clear production_pointers")
 	seedLiveRelease(t, ctx, clients, nil)
 
 	s.dropTables(t, ctx)
-	s.load(t, ctx,
-		`CREATE TABLE e2e_raw.schema_check_orders (id integer, country varchar(10), code varchar(10), amount decimal(12,2))`,
-		`INSERT INTO e2e_raw.schema_check_orders VALUES (1, 'DE', 'ab', 60000.00), (2, 'DE', 'cd', 60000.00), (3, 'TEST', 'ef', 1.00)`,
-		`CREATE TABLE e2e_raw.schema_check_hook_calls (hook varchar(20))`,
-		`CREATE TABLE e2e_raw.schema_check_rates (id integer, rate decimal(12,2), currency varchar(3))`,
-		`INSERT INTO e2e_raw.schema_check_rates VALUES (1, 1.25, 'EUR')`,
-	)
-	if engine == "postgres" {
-		s.load(t, ctx, `GRANT INSERT ON e2e_raw.schema_check_hook_calls TO `+warehouseLoginOf(schemaCheckDbtProject))
-	}
+	s.load(t, ctx, fixture.load...)
 	return s
 }
 
@@ -277,9 +306,10 @@ func (s *schemaCheckStack) restore(t *testing.T) {
 	if s.releaseID != "" {
 		waitForReleaseRunsToEnd(t, ctx, s.clients, s.releaseID, 2*time.Minute)
 	}
-	if _, err := s.clients.releaseDB.ExecContext(ctx, `DELETE FROM production_pointers WHERE project_name IN ($1, $2)`,
-		schemaCheckDbtProject, schemaCheckPythonProject); err != nil {
-		t.Errorf("cleanup: delete the production pointers of the two projects: %v", err)
+	for _, project := range s.fixture.projects {
+		if _, err := s.clients.releaseDB.ExecContext(ctx, `DELETE FROM production_pointers WHERE project_name = $1`, project.name); err != nil {
+			t.Errorf("cleanup: delete the production pointer of %s: %v", project.name, err)
+		}
 	}
 	s.dropTables(t, ctx)
 	if s.engine == "postgres" {
@@ -291,52 +321,55 @@ func (s *schemaCheckStack) restore(t *testing.T) {
 // the folder part.
 func (s *schemaCheckStack) overlay(t *testing.T, files fstest.MapFS, folder, part string) {
 	t.Helper()
-	root := path.Join(schemaCheckFixtures, folder)
-	require.NoError(t, fs.WalkDir(schemaCheckRepo, root, func(p string, entry fs.DirEntry, err error) error {
+	root := path.Join(s.fixture.folder, folder)
+	require.NoError(t, fs.WalkDir(s.fixture.files, root, func(p string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
-		body, err := schemaCheckRepo.ReadFile(p)
+		body, err := s.fixture.files.ReadFile(p)
 		files[path.Join(part, strings.TrimPrefix(p, root+"/"))] = &fstest.MapFile{Data: body}
 		return err
 	}), "read %s", root)
 }
 
-// filesOf returns the live files with those of the case on top, and the one
-// project the case changes: dbt or python.
-func (s *schemaCheckStack) filesOf(t *testing.T, name string) (fstest.MapFS, string) {
+// filesOf returns the live files with those of releases/<name> on top, and the
+// folders of the projects they change.
+func (s *schemaCheckStack) filesOf(t *testing.T, name string) (fstest.MapFS, []string) {
 	t.Helper()
 	folder := path.Join("releases", name)
-	parts, err := schemaCheckRepo.ReadDir(path.Join(schemaCheckFixtures, folder))
-	require.NoError(t, err, "the files of the case %s", name)
-	require.Len(t, parts, 1, "the case %s changes one project", name)
-	part := parts[0].Name()
+	entries, err := s.fixture.files.ReadDir(path.Join(s.fixture.folder, folder))
+	require.NoError(t, err, "the files of the release %s", name)
 	files := maps.Clone(s.live)
-	s.overlay(t, files, path.Join(folder, part), part)
-	return files, part
+	var parts []string
+	for _, entry := range entries {
+		parts = append(parts, entry.Name())
+		s.overlay(t, files, path.Join(folder, entry.Name()), entry.Name())
+	}
+	return files, parts
 }
 
 // schemaCheckRelations lists the tables and the views the nodes of files build,
-// each sorted. The ephemeral models, in dbt/models/inlined/, build neither.
-func schemaCheckRelations(files fstest.MapFS) (tables, views []string) {
-	for name := range files {
+// each sorted and named once. The ephemeral models, in models/inlined/, build
+// neither.
+func schemaCheckRelations(t *testing.T, files fs.FS) (tables, views []string) {
+	t.Helper()
+	require.NoError(t, fs.WalkDir(files, ".", func(name string, _ fs.DirEntry, err error) error {
 		folder, file := path.Split(name)
-		switch folder {
-		case "dbt/models/tables/", "dbt/snapshots/":
-			if table, isSQL := strings.CutSuffix(file, ".sql"); isSQL {
-				tables = append(tables, table)
-			}
-		case "dbt/models/views/":
-			if view, isSQL := strings.CutSuffix(file, ".sql"); isSQL {
-				views = append(views, view)
-			}
-		case "python/contracts/":
-			tables = append(tables, strings.TrimSuffix(file, ".odcs.yaml"))
+		model, isSQL := strings.CutSuffix(file, ".sql")
+		contract, isContract := strings.CutSuffix(file, ".odcs.yaml")
+		switch {
+		case isSQL && (strings.HasSuffix(folder, "/models/tables/") || strings.HasSuffix(folder, "/snapshots/")):
+			tables = append(tables, model)
+		case isSQL && strings.HasSuffix(folder, "/models/views/"):
+			views = append(views, model)
+		case isContract:
+			tables = append(tables, contract)
 		}
-	}
+		return err
+	}), "list the nodes of the files")
 	slices.Sort(tables)
 	slices.Sort(views)
-	return tables, views
+	return slices.Compact(tables), slices.Compact(views)
 }
 
 // schemaCheckRelease is how one release ended. message says why it was
@@ -345,17 +378,22 @@ type schemaCheckRelease struct {
 	status, message string
 }
 
-// release builds the image of part, dbt or python, from files, sends the
+// release builds the image of the project in the folder part from files, sends the
 // release as the CI of its team does, and waits until it ends.
 func (s *schemaCheckStack) release(t *testing.T, ctx context.Context, name, part string, files fstest.MapFS) schemaCheckRelease {
 	t.Helper()
 	started := time.Now()
-	project := schemaCheckProjects[part]
+	project := s.fixture.projects[part]
 	tag := name + "-" + uuid.NewString()[:8]
 	releaseID := "e2e-sc-" + tag
 	image := "localhost:5001/" + project.name + ":" + tag
 
-	dockerBuild(t, ctx, schemaCheckContext(t, files), "--build-arg", "BASE="+s.base, "--target", part, "-t", image, "-")
+	target := "dbt"
+	if project.kind != "" {
+		target = project.kind
+	}
+	dockerBuild(t, ctx, schemaCheckContext(t, files), "--build-arg", "BASE="+s.base, "--build-arg", "PROJECT="+part,
+		"--target", target, "-t", image, "-")
 	digest := pushToLocalRegistry(t, ctx, project.name, tag)
 
 	body := map[string]any{"project": project.name, "release_id": releaseID, "image_tag": tag, "image_digest": digest}
@@ -401,19 +439,19 @@ func rejectionOf(detail map[string]any) string {
 // startSchedule starts a run of the whole schedule.
 func (s *schemaCheckStack) startSchedule(t *testing.T) uuid.UUID {
 	t.Helper()
-	runID, err := uuid.Parse(startManualRunHTTP(t, s.clients.uiBase, schemaCheckSchedule))
+	runID, err := uuid.Parse(startManualRunHTTP(t, s.clients.uiBase, s.fixture.schedule))
 	require.NoError(t, err)
 	return runID
 }
 
 // waitForGreenRun waits until every task of the run succeeded and the run has
 // ended, since continuo starts no second run of a schedule while one is active.
-// It requires that the run has one task for each node of the live projects: the
-// tables are on its schedule, and every view is below a Python table the run
-// builds new, so the run builds the view again.
+// It requires that the run has one task for each node of the live projects: a node
+// is on its schedule, or it is a view below a Python table the run builds new, so
+// the run builds the view again.
 func (s *schemaCheckStack) waitForGreenRun(t *testing.T, ctx context.Context, runID uuid.UUID) {
 	t.Helper()
-	tables, views := schemaCheckRelations(s.live)
+	tables, views := schemaCheckRelations(t, s.live)
 	nodes := slices.Concat(tables, views)
 	waitForTasksToSucceed(t, ctx, s.clients, runID, nodes, schemaCheckScheduleWait)
 	var ran []string
@@ -432,7 +470,7 @@ func (s *schemaCheckStack) waitForGreenRun(t *testing.T, ctx context.Context, ru
 // every node is green.
 func (s *schemaCheckStack) runSchedule(t *testing.T, ctx context.Context) {
 	t.Helper()
-	waitForRunControllerToApply(t, ctx, s.clients, s.releaseID, schemaCheckSchedule, 2*time.Minute)
+	waitForRunControllerToApply(t, ctx, s.clients, s.releaseID, s.fixture.schedule, 2*time.Minute)
 	started := time.Now()
 	s.waitForGreenRun(t, ctx, s.startSchedule(t))
 	t.Logf("the whole schedule ran green in %s", time.Since(started).Round(time.Second))
@@ -487,25 +525,21 @@ func (s *schemaCheckStack) sql(t *testing.T, ctx context.Context, role string, s
 // view while another one reads it, it takes the views above it along.
 func (s *schemaCheckStack) dropTables(t *testing.T, ctx context.Context) {
 	t.Helper()
-	all := maps.Clone(s.live)
-	for _, c := range schemaCheckCases() {
-		files, _ := s.filesOf(t, c.name)
-		maps.Copy(all, files)
-	}
-	tables, views := schemaCheckRelations(all)
+	tables, views := schemaCheckRelations(t, s.fixture.files)
+	liveTables, liveViews := schemaCheckRelations(t, s.live)
 	cascade := ""
 	if s.engine == "postgres" {
 		cascade = " CASCADE"
 	}
 	var statements []string
-	for _, view := range views {
+	for _, view := range slices.Concat(views, liveViews) {
 		statements = append(statements, `DROP VIEW IF EXISTS e2e_schema.`+view+cascade)
 	}
-	for _, table := range tables {
+	for _, table := range slices.Concat(tables, liveTables) {
 		statements = append(statements, `DROP TABLE IF EXISTS e2e_schema.`+table)
 	}
-	for _, table := range []string{"orders", "hook_calls", "rates"} {
-		statements = append(statements, `DROP TABLE IF EXISTS e2e_raw.schema_check_`+table)
+	for _, table := range s.fixture.rawTables {
+		statements = append(statements, `DROP TABLE IF EXISTS e2e_raw.`+table)
 	}
 	s.sql(t, ctx, "", statements...)
 }

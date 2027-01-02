@@ -1,10 +1,11 @@
 name: warehouse-e2e
 
-# Runs the schema check test (tests/e2e/schema_check_test.go) on the warehouse
-# engines other than Postgres: Trino over Iceberg and DuckDB over DuckLake.
+# Runs the schema check test (tests/e2e/schema_check_test.go) and the fix contract
+# test (tests/e2e/fix_contract_test.go) on the warehouse engines other than
+# Postgres: Trino over Iceberg and DuckDB over DuckLake.
 # Each engine has its own runner and its own whole e2e stack, which
 # scripts/setup.sh builds and starts for the engine WAREHOUSE_ENGINE names.
-# On Postgres the test is one of the e2e suite, which ci-sharded runs on every
+# On Postgres the tests are part of the e2e suite, which ci-sharded runs on every
 # pull request. A new engine is added to the matrix
 # (TestEveryWarehouseEngineRunsTheSchemaCheckTest in pkg/deploycheck).
 #
@@ -12,7 +13,7 @@ name: warehouse-e2e
 #   - every night, on main;
 #   - before a release of continuo: release.yml calls it, and publishes no
 #     chart when it fails;
-#   - on a pull request that changes the test, its projects, their base image or
+#   - on a pull request that changes a test, its projects, their base image or
 #     a script that only prepares the warehouse, so a case is turned on for every
 #     engine at once;
 #   - by hand.
@@ -29,6 +30,8 @@ on:
       - scripts/lib/warehouse-engine.sh
       - tests/e2e/schema_check_test.go
       - tests/e2e/fixtures/schema-check/**
+      - tests/e2e/fix_contract_test.go
+      - tests/e2e/fixtures/fix-contract/**
       - tests/e2e/warehouse-logins.sh
       - tests/empty-table-identity/Dockerfile
       - tests/empty-table-identity/pyproject.toml
@@ -100,8 +103,8 @@ jobs:
           wait_for_http_host "http://localhost:8090/api/schedules"
           bash tests/e2e/deploy-worker.sh
 
-      - name: Schema check test on ${{ matrix.engine }}
-        run: docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_SchemaCheck_' /app/tests/e2e/...
+      - name: Schema check and fix contract tests on ${{ matrix.engine }}
+        run: docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_(SchemaCheck|FixContract)_' /app/tests/e2e/...
 
       - name: Diagnostics on failure
         if: failure()

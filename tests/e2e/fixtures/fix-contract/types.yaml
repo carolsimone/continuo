@@ -1,0 +1,94 @@
+# The type and the size each column has in a table that is built new from its SQL
+# file, after the release upstream-column-changes. So this is what "Fix contract"
+# writes into the contracts.
+#
+# Written by hand from the rules of each engine, not copied from a run. The test
+# compares it with production's tables. Each type is in the words its warehouse
+# uses for it.
+
+# A plain `select` of a column keeps its type and its size, so the three levels
+# have the same columns.
+fc_level_1: &the_three_levels
+  id:                {postgres: integer, trino: integer, duckdb: INTEGER}
+  country:           {postgres: character varying, trino: varchar, duckdb: VARCHAR}
+  bigger_number:     {postgres: "numeric(10,0)", trino: "decimal(10,0)", duckdb: "DECIMAL(10,0)"}
+  # A text has a size only on Postgres. Iceberg and DuckDB keep none.
+  longer_text:       {postgres: character varying(50), trino: varchar, duckdb: VARCHAR}
+  more_decimals:     {postgres: "numeric(10,4)", trino: "decimal(10,4)", duckdb: "DECIMAL(10,4)"}
+  integer_to_bigint: {postgres: bigint, trino: bigint, duckdb: BIGINT}
+  number_to_text:    {postgres: character varying(20), trino: varchar, duckdb: VARCHAR}
+  # DuckDB's TIMESTAMP is the one with 6 digits.
+  date_to_timestamp: {postgres: timestamp(6) without time zone, trino: timestamp(6), duckdb: TIMESTAMP}
+  smaller_number:    {postgres: "numeric(5,0)", trino: "decimal(5,0)", duckdb: "DECIMAL(5,0)"}
+fc_level_2: *the_three_levels
+fc_level_3: *the_three_levels
+
+# The SQL of a first run copies the column. The SQL of a later run also reads the
+# table's old rows, which would give it decimal(10,0) back.
+fc_own_rows:
+  id:             {postgres: integer, trino: integer, duckdb: INTEGER}
+  largest_so_far: {postgres: "numeric(5,0)", trino: "decimal(5,0)", duckdb: "DECIMAL(5,0)"}
+
+fc_view:
+  id:            {postgres: integer, trino: integer, duckdb: INTEGER}
+  bigger_number: {postgres: "numeric(10,0)", trino: "decimal(10,0)", duckdb: "DECIMAL(10,0)"}
+  longer_text:   {postgres: character varying(50), trino: varchar, duckdb: VARCHAR}
+
+fc_snapshot:
+  id:            {postgres: integer, trino: integer, duckdb: INTEGER}
+  bigger_number: {postgres: "numeric(10,0)", trino: "decimal(10,0)", duckdb: "DECIMAL(10,0)"}
+  longer_text:   {postgres: character varying(50), trino: varchar, duckdb: VARCHAR}
+  # dbt adds the next four: a hash, and the time of the run as each dbt adapter
+  # takes it. Trino's is a time with a zone.
+  dbt_scd_id:     {postgres: text, trino: varchar, duckdb: VARCHAR}
+  dbt_updated_at: &time_of_the_run {postgres: timestamp without time zone, trino: timestamp(6) with time zone, duckdb: TIMESTAMP}
+  dbt_valid_from: *time_of_the_run
+  dbt_valid_to:   *time_of_the_run
+
+# On decimal(10,0) and decimal(10,4). Postgres gives a calculated number no size,
+# so it has no limit there.
+fc_calculation:
+  id:         {postgres: integer, trino: integer, duckdb: INTEGER}
+  # Trino adds up the digits: 10 + 10. DuckDB does too, but stops at 18, the most a
+  # 64-bit number holds, as long as both sides have 18 or less.
+  multiplied: {postgres: numeric, trino: "decimal(20,4)", duckdb: "DECIMAL(18,4)"}
+  # 10 digits before the point, 4 behind it, and 1 more for the carry.
+  added:      {postgres: numeric, trino: "decimal(15,4)", duckdb: "DECIMAL(15,4)"}
+  # On Postgres two texts joined are a text, which has no size.
+  joined:     {postgres: text, trino: varchar, duckdb: VARCHAR}
+
+# A sum has 38 digits on Trino and DuckDB, the most they have, and no size on
+# Postgres. A count is a bigint.
+fc_sum:
+  country:        {postgres: character varying, trino: varchar, duckdb: VARCHAR}
+  total:          {postgres: numeric, trino: "decimal(38,0)", duckdb: "DECIMAL(38,0)"}
+  total_decimals: {postgres: numeric, trino: "decimal(38,4)", duckdb: "DECIMAL(38,4)"}
+  orders:         {postgres: bigint, trino: bigint, duckdb: BIGINT}
+
+# Each column holds both sides. decimal(10,0) has 10 digits before the point and
+# decimal(10,4) has 4 behind it, so together 14. Postgres keeps a size only when
+# both sides have the same one.
+fc_union:
+  id:     {postgres: integer, trino: integer, duckdb: INTEGER}
+  amount: {postgres: numeric, trino: "decimal(14,4)", duckdb: "DECIMAL(14,4)"}
+  label:  {postgres: character varying, trino: varchar, duckdb: VARCHAR}
+
+# A Python node's table has the types of its data contract, and these are the
+# types the script gives. pyarrow multiplies like this on every engine: the digits
+# of both sides and 1 more, 10 + 10 + 1, and the decimals of both, 0 + 4.
+fc_arrow_script:
+  id:            {postgres: integer, trino: integer, duckdb: INTEGER}
+  bigger_number: {postgres: "numeric(10,0)", trino: "decimal(10,0)", duckdb: "DECIMAL(10,0)"}
+  multiplied:    {postgres: "numeric(21,4)", trino: "decimal(21,4)", duckdb: "DECIMAL(21,4)"}
+
+# The script does not say its type: with no rows its sum is the integer 0, with one
+# row a decimal. This is the type of the team's contract, which stays until a
+# person has checked it.
+fc_plain_script:
+  total: {postgres: "numeric(20,0)", trino: "decimal(20,0)", duckdb: "DECIMAL(20,0)"}
+
+# dbt, downstream of the Python node.
+fc_reads_script:
+  id:            {postgres: integer, trino: integer, duckdb: INTEGER}
+  bigger_number: {postgres: "numeric(10,0)", trino: "decimal(10,0)", duckdb: "DECIMAL(10,0)"}
+  multiplied:    {postgres: "numeric(21,4)", trino: "decimal(21,4)", duckdb: "DECIMAL(21,4)"}
