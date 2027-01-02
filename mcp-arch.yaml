@@ -13,8 +13,13 @@
 #
 #   enola --generate mcp-arch.yaml
 #
-# Entries in `repos:` resolve relative to this file, and each store is written
-# to <service>/.enola (gitignored).
+# Entries in `repos:` resolve relative to this file. enola writes the linked graph
+# to `~/.enola/graphs/<folder>-cluster-<hash>`, and keeps only its extractor cache
+# in <service>/.enola (gitignored).
+#
+# `repos:` lists every component (a top-level folder with an `AGENTS.md`), and the
+# other folders that hold code of their own. `TestEnolaConfigListsEveryComponent`
+# in `pkg/deploycheck` fails when a component is missing or a listed folder is gone.
 ignore:
   - "**/vendor/**"
   - "**/*_test.go"
@@ -70,3 +75,4 @@ repos:
   - s3-sidecar
   - topology-controller
   - ui
+  - worker
