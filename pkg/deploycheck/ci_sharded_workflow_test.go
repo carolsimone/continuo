@@ -27,10 +27,13 @@ func (n *jobNeeds) UnmarshalYAML(node *yaml.Node) error {
 	return node.Decode((*[]string)(n))
 }
 
-// ciWorkflow is the part of a workflow these tests read: its permissions and
-// env, and each job's runner, needs, condition, permissions, outputs,
-// environment, strategy and steps.
+// ciWorkflow is the part of a workflow these tests read: its concurrency group,
+// permissions and env, and each job's runner, needs, condition, permissions,
+// outputs, environment, strategy and steps.
 type ciWorkflow struct {
+	Concurrency struct {
+		Group string `yaml:"group"`
+	} `yaml:"concurrency"`
 	Permissions map[string]string `yaml:"permissions"`
 	Env         map[string]string `yaml:"env"`
 	Jobs        map[string]struct {

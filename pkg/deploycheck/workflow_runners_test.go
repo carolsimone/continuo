@@ -31,14 +31,51 @@ const localWorkflowPrefix = "./.github/workflows/"
 var callerRunner = regexp.MustCompile(`^\$\{\{ inputs\.runner \|\| '([^']*)' \}\}$`)
 
 // runnerWorkflow is the part of a workflow jobsOffGitHubHostedRunners reads:
-// each job's runs-on and, for a job that calls a reusable workflow, its uses
-// and the inputs it passes.
+// the events that start it, and each job's runs-on and, for a job that calls a
+// reusable workflow, its uses and the inputs it passes.
 type runnerWorkflow struct {
+	On   yaml.Node `yaml:"on"`
 	Jobs map[string]struct {
 		RunsOn yaml.Node         `yaml:"runs-on"`
 		Uses   string            `yaml:"uses"`
 		With   map[string]string `yaml:"with"`
 	} `yaml:"jobs"`
+}
+
+// runnerInputs is the part of a workflow's events that declares inputs: each
+// input's default, for a run a workflow calls and for one started by hand.
+type runnerInputs struct {
+	Call     inputDefaults `yaml:"workflow_call"`
+	Dispatch inputDefaults `yaml:"workflow_dispatch"`
+}
+
+type inputDefaults struct {
+	Inputs map[string]struct {
+		Default string `yaml:"default"`
+	} `yaml:"inputs"`
+}
+
+// openRunnerInputs returns one line per way a run can get an input runner that
+// is not a GitHub-hosted label, other than from a job that calls the workflow:
+// the default of workflow_call, and a run started by hand, which takes any
+// text.
+func openRunnerInputs(file string, on yaml.Node) ([]string, error) {
+	// Events written as one name or a list of names declare no input.
+	if on.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	var inputs runnerInputs
+	if err := on.Decode(&inputs); err != nil {
+		return nil, fmt.Errorf("read the inputs of %s: %w", file, err)
+	}
+	var open []string
+	if label := inputs.Call.Inputs["runner"].Default; label != "" && !slices.Contains(githubHostedLabels, label) {
+		open = append(open, fmt.Sprintf("%s: the input runner of workflow_call defaults to %q, which is not one GitHub-hosted runner label (%s)", file, label, strings.Join(githubHostedLabels, ", ")))
+	}
+	if _, declared := inputs.Dispatch.Inputs["runner"]; declared {
+		open = append(open, fmt.Sprintf("%s: workflow_dispatch has an input runner, so a run started by hand can name any runner", file))
+	}
+	return open, nil
 }
 
 // namesAGitHubHostedLabel reports whether a runs-on is one GitHub-hosted label,
@@ -61,15 +98,18 @@ func offLabelLine(file, job, runsOn string) string {
 }
 
 // jobsOffGitHubHostedRunners returns one line per job of the workflow file that
-// may run on a runner other than a GitHub-hosted one, in job-name order.
+// may run on a runner other than a GitHub-hosted one, in job-name order, after
+// the lines of openRunnerInputs.
 // scanned names the workflow files under .github/workflows that the caller
 // checks too.
 //
 // A runs-on counts when it is a label list, an expression, a runner group or
 // any single label but a GitHub-hosted one: with each of them GitHub may pick,
 // or only picks, a self-hosted runner. One expression passes, the input runner
-// with a GitHub-hosted label to fall back on, since a job that calls a workflow
-// of this checkout counts when the runner it passes is not such a label.
+// with a GitHub-hosted label to fall back on, since every source of that input
+// is checked: openRunnerInputs reads the workflow's own, and a job that calls a
+// workflow of this checkout counts when the runner it passes is not such a
+// label.
 //
 // A job that calls a reusable workflow has no runs-on of its own. A call to a
 // scanned workflow of this checkout passes, since GitHub runs that file at the
@@ -82,7 +122,10 @@ func jobsOffGitHubHostedRunners(file string, content []byte, scanned []string) (
 	if err := yaml.Unmarshal(content, &wf); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", file, err)
 	}
-	var off []string
+	off, err := openRunnerInputs(file, wf.On)
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range slices.Sorted(maps.Keys(wf.Jobs)) {
 		job := wf.Jobs[name]
 		runsOn := job.RunsOn
@@ -248,6 +291,45 @@ func TestJobsOffGitHubHostedRunnersChecksTheRunnerACallerPasses(t *testing.T) {
 			}
 			if !tc.off && len(off) != 0 {
 				t.Errorf("runner %s: got %q, want none", tc.runner, off)
+			}
+		})
+	}
+}
+
+func TestJobsOffGitHubHostedRunnersChecksTheInputRunner(t *testing.T) {
+	cases := []struct {
+		name string
+		on   string
+		want string
+	}{
+		{name: "no input", on: "{pull_request: null, workflow_dispatch: null}"},
+		{name: "one event", on: "push"},
+		{name: "a list of events", on: "[push, pull_request]"},
+		{name: "a caller's input with no default", on: "{workflow_call: {inputs: {runner: {type: string}}}}"},
+		{name: "a caller's input with a GitHub-hosted default", on: "{workflow_call: {inputs: {runner: {type: string, default: ubuntu-24.04}}}}"},
+		{
+			name: "a caller's input with a self-hosted default",
+			on:   "{workflow_call: {inputs: {runner: {type: string, default: self-hosted}}}}",
+			want: `w.yml: the input runner of workflow_call defaults to "self-hosted", which is not one GitHub-hosted runner label`,
+		},
+		{
+			name: "an input of a run started by hand",
+			on:   "{workflow_dispatch: {inputs: {runner: {type: string, default: ubuntu-24.04}}}}",
+			want: "w.yml: workflow_dispatch has an input runner, so a run started by hand can name any runner",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := fmt.Sprintf("on: %s\njobs:\n  build:\n    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}\n", tc.on)
+			off, err := jobsOffGitHubHostedRunners("w.yml", []byte(wf), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" && len(off) != 0 {
+				t.Errorf("on %s: got %q, want none", tc.on, off)
+			}
+			if tc.want != "" && (len(off) != 1 || !strings.HasPrefix(off[0], tc.want)) {
+				t.Errorf("on %s: got %q, want one line that starts with %q", tc.on, off, tc.want)
 			}
 		})
 	}

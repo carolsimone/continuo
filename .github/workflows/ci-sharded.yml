@@ -62,9 +62,10 @@ on:
         type: string
 
 # A new push to a pull request, or to main, cancels the run still going for the
-# commit it replaces.
+# commit it replaces. A release's run has a group of its own, so a run started by
+# hand on the release's tag does not cancel it.
 concurrency:
-  group: ci-sharded-${{ github.ref }}
+  group: ci-sharded-${{ inputs.runner || 'x86' }}-${{ github.ref }}
   cancel-in-progress: true
 
 # pull-requests: read lets dorny/paths-filter list a pull request's changed

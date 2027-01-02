@@ -71,8 +71,14 @@ func TestAReleaseWaitsForCIOnArm64(t *testing.T) {
 		t.Errorf("the job publish-chart of release.yml needs %q, want ci-arm64 among them", needs)
 	}
 
-	rank := map[string]int{"": 0, "none": 0, "read": 1, "write": 2}
 	ci := readCIShardedWorkflow(t)
+	// A newer run of a group cancels the older one, and a run started by hand
+	// on the tag has the release's ref.
+	if group := ci.Concurrency.Group; !strings.Contains(group, "github.ref") || !strings.Contains(group, "inputs.runner") {
+		t.Errorf("the concurrency group of ci-sharded.yml is %q, want it to name github.ref and inputs.runner: a run started by hand on the tag would cancel the release's", group)
+	}
+
+	rank := map[string]int{"": 0, "none": 0, "read": 1, "write": 2}
 	asked := map[string]map[string]string{"the workflow": ci.Permissions}
 	for name, job := range ci.Jobs {
 		asked["the job "+name] = job.Permissions
