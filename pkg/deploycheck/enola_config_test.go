@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -101,57 +102,151 @@ func TestEnolaRepoFaultsNamesEachFault(t *testing.T) {
 	}
 }
 
-// enolaIgnoresGRPCCode returns the `ignore` patterns of enola's config that
-// name the files protoc-gen-go-grpc writes. A pattern that ends in `**` names a
-// folder.
-func enolaIgnoresGRPCCode(config []byte) ([]string, error) {
+// grpcClientSuffix ends the name of each file protoc-gen-go-grpc writes. The
+// file holds the client of a service.
+const grpcClientSuffix = "_grpc.pb.go"
+
+// enolaPattern compiles a pattern of enola's `ignore` list, which is matched
+// against a whole path: `**` stands for any number of folders, `*` and `?` stay
+// within one path segment. It matches every path enola's own matcher does, and
+// some more: enola applies only a few forms of `**`, and a pattern such as
+// `**/catalog/v1/**` hides less than it says.
+func enolaPattern(pattern string) (*regexp.Regexp, error) {
+	var re strings.Builder
+	for rest := pattern; rest != ""; {
+		switch {
+		case strings.HasPrefix(rest, "**/"):
+			re.WriteString("(?:.*/)?")
+			rest = rest[len("**/"):]
+		case rest == "/**":
+			re.WriteString("(?:/.*)?")
+			rest = ""
+		case strings.HasPrefix(rest, "**"):
+			re.WriteString(".*")
+			rest = rest[len("**"):]
+		case rest[0] == '*':
+			re.WriteString("[^/]*")
+			rest = rest[1:]
+		case rest[0] == '?':
+			re.WriteString("[^/]")
+			rest = rest[1:]
+		case rest[0] == '[' && strings.Contains(rest, "]"):
+			end := strings.Index(rest, "]") + 1
+			re.WriteString(rest[:end])
+			rest = rest[end:]
+		default:
+			re.WriteString(regexp.QuoteMeta(rest[:1]))
+			rest = rest[1:]
+		}
+	}
+	return regexp.Compile("^(?:" + re.String() + ")$")
+}
+
+// enolaHiddenGRPCClients names each `ignore` pattern of enola's config that
+// hides a generated gRPC client of files, with the first client it hides. enola
+// matches a pattern against a path from the repository root in the graph of the
+// whole repository, and from the service's folder in the linked graph. A folder
+// that matches hides all it holds.
+func enolaHiddenGRPCClients(config []byte, files []string) ([]string, error) {
 	var enola struct {
 		Ignore []string `yaml:"ignore"`
 	}
 	if err := yaml.Unmarshal(config, &enola); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", enolaConfigFile, err)
 	}
-	var found []string
-	for _, pattern := range enola.Ignore {
-		file := path.Base(pattern)
-		if file == "**" {
-			continue
+	var clients []string
+	for _, f := range files {
+		if strings.HasSuffix(f, grpcClientSuffix) {
+			clients = append(clients, f)
 		}
-		matches, err := path.Match(file, "catalog_grpc.pb.go")
+	}
+	if len(clients) == 0 {
+		return nil, fmt.Errorf("no generated gRPC client: no file ends with %s", grpcClientSuffix)
+	}
+
+	var faults []string
+	for _, pattern := range enola.Ignore {
+		re, err := enolaPattern(pattern)
 		if err != nil {
 			return nil, fmt.Errorf("ignore pattern %q: %w", pattern, err)
 		}
-		if matches {
-			found = append(found, pattern)
+		hides := func(client string) bool {
+			_, inService, _ := strings.Cut(client, "/")
+			for _, entry := range []string{client, inService} {
+				for ; entry != "." && entry != ""; entry = path.Dir(entry) {
+					if re.MatchString(entry) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		if i := slices.IndexFunc(clients, hides); i >= 0 {
+			faults = append(faults, fmt.Sprintf("ignore pattern %q hides the generated gRPC client %s", pattern, clients[i]))
 		}
 	}
-	return found, nil
+	return faults, nil
 }
 
 // enola reads the path of a Go gRPC call from the generated client. Without
 // that code it finds no Go gRPC call between the services, with no error to
 // say so.
 func TestEnolaConfigKeepsGeneratedGRPCCode(t *testing.T) {
-	config, err := os.ReadFile(filepath.Join(repoRoot(t), enolaConfigFile)) //nolint:gosec // G304: a fixed file under the repository root
+	root := repoRoot(t)
+	config, err := os.ReadFile(filepath.Join(root, enolaConfigFile)) //nolint:gosec // G304: a fixed file under the repository root
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := enolaIgnoresGRPCCode(config)
+	files, err := trackedFiles(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pattern := range found {
-		t.Errorf("%s: ignore lists %q, which hides the generated gRPC clients", enolaConfigFile, pattern)
+	faults, err := enolaHiddenGRPCClients(config, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range faults {
+		t.Errorf("%s: %s", enolaConfigFile, f)
 	}
 }
 
-func TestEnolaIgnoresGRPCCodeNamesEachPattern(t *testing.T) {
-	config := `ignore: ["**/vendor/**", "**/*_test.go", "**/*.pb.go", "**/*_grpc.pb.go"]`
-	got, err := enolaIgnoresGRPCCode([]byte(config))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"**/*.pb.go", "**/*_grpc.pb.go"}; !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
+func TestEnolaHiddenGRPCClientsNamesEachPattern(t *testing.T) {
+	const catalog, run = "catalog/api/catalog/v1/catalog_grpc.pb.go", "run-controller/proto/run/v1/run_grpc.pb.go"
+	files := []string{"catalog/main.go", catalog, "catalog/api/catalog/v1/catalog.pb.go", run}
+	for _, tc := range []struct {
+		pattern string
+		hides   string // the first client the pattern hides, "" for none
+	}{
+		{"**/*.pb.go", catalog},
+		{"**/*_grpc.pb.go", catalog},
+		{"**/run_grpc.pb.go", run},
+		{"**/api/**", catalog},
+		{"**/api", catalog},
+		{"run-controller/**", run},
+		{"proto/**", run},
+		{"**/proto/**/*.go", run},
+		{"**/run/v?/**", run},
+		{"**/[a-d]atalog/**", catalog},
+		{"**/vendor/**", ""},
+		{"**/vendor/*.pb.go", ""},
+		{"**/*_test.go", ""},
+		{"*.pb.go", ""},
+		{"api", catalog},
+		{"v1/**", ""},
+		{"catalog/api/catalog/v1/catalog.pb.go", ""},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			got, err := enolaHiddenGRPCClients(fmt.Appendf(nil, "ignore: [%q]", tc.pattern), files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.hides != "" {
+				want = []string{fmt.Sprintf("ignore pattern %q hides the generated gRPC client %s", tc.pattern, tc.hides)}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
 	}
 }
