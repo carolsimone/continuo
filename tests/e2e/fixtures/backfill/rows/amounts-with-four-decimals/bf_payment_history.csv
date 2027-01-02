@@ -1,0 +1,7 @@
+id,amount,dbt_valid_to is null
+1,10.0000,True
+2,20.0000,False
+2,25.0000,True
+3,30.0000,True
+4,40.0000,False
+4,40.0012,True

@@ -1,0 +1,25 @@
+name: backfill_shop
+version: '1.0.0'
+config-version: 2
+# The profile and the schema macro are those of fixtures/schema-check/dbt. The
+# test puts them into the project's image.
+profile: schema_check
+
+flags:
+  # A Job has no way to the internet.
+  send_anonymous_usage_stats: false
+
+models:
+  backfill_shop:
+    +meta: {owner: "test", criticality: "CORE"}
+    +tags: ["backfill-shop"]
+    views:
+      +materialized: view
+seeds:
+  backfill_shop:
+    +meta: {owner: "test", criticality: "CORE"}
+    +tags: ["backfill-shop"]
+snapshots:
+  backfill_shop:
+    +meta: {owner: "test", criticality: "CORE"}
+    +tags: ["backfill-shop"]

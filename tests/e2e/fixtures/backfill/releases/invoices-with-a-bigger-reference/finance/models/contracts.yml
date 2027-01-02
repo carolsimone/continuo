@@ -1,0 +1,7 @@
+models:
+  - name: bf_invoices
+    config:
+      contract: {enforced: true}
+    columns:
+      - {name: id, data_type: integer}
+      - {name: reference, data_type: bigint}

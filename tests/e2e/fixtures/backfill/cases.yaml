@@ -1,0 +1,501 @@
+# What must happen in each case, written by hand. README.md shows each case with its
+# rows.
+#
+# loads     what the ingestion tool, or a person, does in the warehouse: words, and the
+#           SQL they stand for.
+# cases     every case starts from the same production: the three projects as their
+#           folders hold them, and the rows of rows/start.
+#   waitsFor  the issue that builds what the case needs. The case is skipped until
+#             then. A case without it runs today.
+#   steps     what happens, in this order.
+#
+# A step starts with at most one of these:
+#   release   a folder of releases/, whose files one project releases.
+#   backfill  the tables a person starts a backfill of.
+#   press     another button a person presses, and the `table` they press it for.
+# Then come the loads that `load` names. Then both schedules run once, the shop's
+# first, and every node is green. After a rejected release nothing runs.
+#
+#   meanwhile  what happens while the backfill runs: a list of steps, each `at` a moment.
+#                in a slice          while one slice is filled
+#                between the slices  2024 and 2025 are filled, 2026 has not started
+#                after the slices    all are filled, the last catch-up has not started
+#                in the swap         while the tables get their new names
+#                all the time        both schedules run again and again
+#              `fault` says in words what goes wrong then.
+#   way        how the contract of a Python node says that its history is loaded.
+#
+# What must be true after the step:
+#   ends       how the release or the backfill ends: live, rejected, swapped, waiting,
+#              failed or cancelled. A backfill that waits has filled its table and does
+#              not swap it until somebody acts.
+#   says       parts of the message the user reads.
+#   rows       folders of rows/. A file holds all rows of one table. The file of a later
+#              folder wins, and a table with no file has its rows of rows/start. A step
+#              with no `rows` leaves the rows as the step before it did.
+#   types      the type of a column, on each engine.
+#   attempts   how many attempts each slice needed.
+#   neverEmpty tables that somebody reads all the time and never finds empty.
+#   oldImage   nodes that still run with the image they had before the release. Every
+#              other node of the project runs with the new one.
+#   red        nodes that are red in the run of this step. Each keeps its rows.
+#   gone       tables and views that exist no more, on each engine. The log names a view
+#              that a person made.
+#   stale      views that fail until a person creates them again, on each engine.
+
+loads:
+  payment 1 is corrected: >-
+    UPDATE e2e_raw.backfill_payments SET amount = 99, changed_at = cast(current_timestamp as timestamp(6)) WHERE id = 1
+  payment 5 arrives: >-
+    INSERT INTO e2e_raw.backfill_payments VALUES
+    (5, 50, 'IT', 1005, cast(current_timestamp as timestamp(6)), cast(current_timestamp as timestamp(6)))
+  payment 5 arrives with a date of 2026: >-
+    INSERT INTO e2e_raw.backfill_payments VALUES
+    (5, 50, 'IT', 1005, timestamp '2026-06-01 09:00:00', cast(current_timestamp as timestamp(6)))
+  payment 5 arrives with a bigger reference: >-
+    INSERT INTO e2e_raw.backfill_payments VALUES
+    (5, 50, 'IT', 3000000005, cast(current_timestamp as timestamp(6)), cast(current_timestamp as timestamp(6)))
+  payment 5 of October arrives: >-
+    INSERT INTO e2e_raw.backfill_payments VALUES
+    (5, 50, 'IT', 1005, timestamp '2026-10-01 09:00:00', timestamp '2026-10-01 09:00:00')
+  event 5 arrives with a date of 2024: >-
+    INSERT INTO e2e_raw.backfill_events VALUES
+    (5, 'refund', '15', timestamp '2024-08-01 09:00:00', cast(current_timestamp as timestamp(6)))
+  event 5 arrives with a code that is no number: >-
+    INSERT INTO e2e_raw.backfill_events VALUES
+    (5, 'refund', 'A-15', timestamp '2025-08-01 09:00:00', timestamp '2026-08-01 09:00:00')
+  visit 4 arrives with a date of 2026: >-
+    INSERT INTO e2e_raw.backfill_visits VALUES (4, 'ES', timestamp '2026-08-01 09:00:00')
+  click 4 arrives with a date of 2024: >-
+    INSERT INTO e2e_raw.backfill_new_clicks VALUES (4, 'cart', 21);
+    INSERT INTO e2e_raw.backfill_clicks VALUES
+    (4, 'cart', 21, timestamp '2024-10-01 09:00:00', cast(current_timestamp as timestamp(6)))
+  account 1 gets another name: >-
+    UPDATE e2e_raw.backfill_accounts SET name = 'Anna' WHERE id = 1
+  a person makes a view of the fees: >-
+    CREATE VIEW e2e_schema.bf_by_hand AS SELECT id, fee FROM e2e_schema.bf_payments
+  a person makes a view of the codes: >-
+    CREATE VIEW e2e_schema.bf_codes_by_hand AS SELECT id, code FROM e2e_schema.bf_events
+
+cases:
+  # ---- These run today.
+
+  # bf_fees is a view of the other project. It reads the fee, which the release removes.
+  - case: a-view-no-longer-works
+    steps:
+      - release: payments-without-the-fee
+        ends: rejected
+        says: [e2e_schema.bf_fees, fee]
+
+  # No backfill starts, and nothing tells anybody to start one.
+  - case: only-the-backfill-lines
+    steps:
+      - release: ledger-with-backfill-lines
+        ends: live
+
+  - case: a-smaller-size
+    steps:
+      - release: a-smaller-amount
+        ends: live
+        load: [payment 5 arrives]
+        rows: [payment-5-arrives]
+        types:
+          bf_payments: {amount: {postgres: "numeric(9,2)", trino: "decimal(9,2)", duckdb: "DECIMAL(9,2)"}}
+
+  # ---- A person starts the backfill of a dbt model.
+
+  # Both views return the new fees. bf_payment_list is of the same project. bf_fees is of
+  # the other one, so another login owns it.
+  - case: only-a-formula-changed
+    waitsFor: "#1443"
+    steps:
+      - release: twice-the-fee
+        ends: live
+      - backfill: [bf_payments]
+        ends: swapped
+        rows: [twice-the-fee]
+        neverEmpty: [bf_payments]
+
+  # Only the last catch-up can bring these two.
+  - case: rows-added-and-corrected-meanwhile
+    waitsFor: "#1443"
+    steps:
+      - release: twice-the-fee
+        ends: live
+      - backfill: [bf_payments]
+        meanwhile:
+          - at: after the slices
+            load: [payment 1 is corrected, payment 5 arrives]
+        ends: swapped
+        rows: [rows-added-and-corrected]
+
+  # The slice of 2026 must not bring payment 5. Its changed_at is newer than the one of
+  # payment 1, so the catch-up would then look only for even newer rows.
+  - case: corrected-between-two-slices
+    waitsFor: "#1443"
+    steps:
+      - release: twice-the-fee
+        ends: live
+      - backfill: [bf_payments]
+        meanwhile:
+          - at: between the slices
+            load: [payment 1 is corrected]
+          - at: between the slices
+            load: [payment 5 arrives with a date of 2026]
+        ends: swapped
+        rows: [rows-added-and-corrected]
+
+  # The slice of event 5 is filled already, so the catch-up brings it. Visit 4 comes
+  # with its own slice, and the catch-up loads that year again.
+  - case: late-rows
+    waitsFor: "#1443"
+    steps:
+      - backfill: [bf_events, bf_visits]
+        meanwhile:
+          - at: between the slices
+            load: [event 5 arrives with a date of 2024, visit 4 arrives with a date of 2026]
+        ends: swapped
+        rows: [late-rows]
+
+  - case: a-job-dies
+    waitsFor: "#1443"
+    steps:
+      - backfill: [bf_events]
+        meanwhile:
+          - at: in a slice
+            fault: The Job of 2025 dies after it wrote its rows. Another Job fills the slice.
+        ends: swapped
+
+  - case: a-job-that-looked-dead-writes-again
+    waitsFor: "#1443"
+    steps:
+      - backfill: [bf_events]
+        meanwhile:
+          - at: after the slices
+            fault: >-
+              The Job of 2024 looked dead, and another one filled the slice. Now the first
+              one wakes up and writes its rows again.
+        ends: swapped
+
+  - case: a-slice-fails-once
+    waitsFor: "#1443"
+    steps:
+      - backfill: [bf_payments]
+        meanwhile:
+          - at: in a slice
+            fault: The Job of 2025 fails once.
+        ends: swapped
+        attempts: {2024: 1, 2025: 2, 2026: 1}
+
+  # Afterwards all is old or all is new, and the swap goes on by itself.
+  - case: a-restart-during-the-swap
+    waitsFor: "#1443"
+    steps:
+      - release: twice-the-fee
+        ends: live
+      - backfill: [bf_payments]
+        meanwhile:
+          - at: in the swap
+            fault: run-controller, execution-controller and the worker restart.
+        ends: swapped
+        rows: [twice-the-fee]
+
+  # There is no swap and no button for one. Production goes on with its table.
+  - case: a-double-row
+    waitsFor: "#1443"
+    steps:
+      - release: twice-the-fee
+        ends: live
+      - backfill: [bf_payments]
+        meanwhile:
+          - at: after the slices
+            fault: The new table holds payment 1 twice.
+        ends: failed
+        says: [e2e_schema.bf_payments, id 1]
+        load: [payment 5 arrives]
+        rows: [payment-5-arrives, twice-the-fee-in-the-new-row]
+
+  - case: a-view-made-by-hand
+    waitsFor: "#1443"
+    steps:
+      - load: [a person makes a view of the fees]
+      - release: twice-the-fee
+        ends: live
+      - backfill: [bf_payments]
+        ends: swapped
+        rows: [twice-the-fee, a-view-made-by-hand]
+        gone: {postgres: [bf_by_hand]}
+
+  # The release goes live at once, although a backfill of the same project runs.
+  - case: another-change-of-the-project-meanwhile
+    waitsFor: "#1443"
+    steps:
+      - release: twice-the-fee
+        ends: live
+      - backfill: [bf_payments]
+        meanwhile:
+          - at: between the slices
+            release: visits-with-the-country-code
+            ends: live
+            rows: [visits-with-the-country-code]
+        ends: swapped
+        rows: [twice-the-fee, visits-with-the-country-code]
+
+  - case: the-schedules-run-meanwhile
+    waitsFor: "#1443"
+    steps:
+      - release: twice-the-fee
+        ends: live
+      - backfill: [bf_payments]
+        meanwhile:
+          - at: all the time
+        ends: swapped
+        rows: [twice-the-fee]
+
+  # ---- A person stops a backfill, or lets one go on that waits.
+
+  - case: a-cancelled-backfill
+    waitsFor: "#1444"
+    steps:
+      - release: twice-the-fee
+        ends: live
+      - backfill: [bf_payments]
+        meanwhile:
+          - at: between the slices
+            press: Cancel backfill
+            table: bf_payments
+        ends: cancelled
+        load: [payment 5 arrives]
+        rows: [payment-5-arrives, twice-the-fee-in-the-new-row]
+
+  # The release gives bf_payments a new column too, which does not reach production's
+  # table without a backfill. Once a release starts its backfills itself (#1442), the
+  # release waits here and the second step goes.
+  - case: a-new-filter-drops-a-row
+    waitsFor: "#1444"
+    steps:
+      - release: payments-with-a-country-and-a-new-filter
+        ends: live
+      - backfill: [bf_payments]
+        ends: waiting
+        says: [1 missing row, id 1]
+      - press: Go live anyway
+        table: bf_payments
+        ends: swapped
+        rows: [without-payment-1]
+
+  # ---- A release starts the backfills it needs.
+
+  - case: a-new-column
+    waitsFor: "#1442"
+    steps:
+      - release: payments-with-a-country
+        ends: swapped
+        rows: [payments-with-a-country]
+
+  - case: a-waiting-node-keeps-its-image
+    waitsFor: "#1442"
+    steps:
+      - release: payments-with-a-country
+        meanwhile:
+          - at: all the time
+            oldImage: [bf_payments]
+        ends: swapped
+        rows: [payments-with-a-country]
+
+  - case: a-new-node-needs-the-new-column
+    waitsFor: "#1442"
+    steps:
+      - release: payments-with-a-country-and-a-new-node
+        ends: swapped
+        rows: [payments-with-a-country, totals-per-country]
+
+  - case: another-type-all-values-fit
+    waitsFor: "#1442"
+    steps:
+      - release: codes-as-numbers
+        ends: swapped
+        types:
+          bf_events: {code: {postgres: integer, trino: integer, duckdb: INTEGER}}
+
+  - case: another-type-one-value-does-not-fit
+    waitsFor: "#1442"
+    steps:
+      - load: [event 5 arrives with a code that is no number]
+        rows: [a-code-that-is-no-number]
+      - release: codes-as-numbers
+        ends: failed
+        says: [A-15]
+
+  - case: a-removed-column
+    waitsFor: "#1442"
+    steps:
+      - release: events-without-the-code
+        ends: swapped
+        rows: [events-without-the-code]
+      - press: Delete old table
+        table: bf_events
+        gone: {postgres: [bf_events__old], trino: [bf_events__old], duckdb: [bf_events__old]}
+
+  - case: a-view-made-by-hand-reads-another-type
+    waitsFor: "#1442"
+    steps:
+      - load: [a person makes a view of the codes]
+      - release: codes-as-numbers
+        ends: swapped
+        rows: [a-view-of-the-codes-made-by-hand]
+        gone: {postgres: [bf_codes_by_hand]}
+        stale: {trino: [bf_codes_by_hand]}
+
+  # bf_invoices has an enforced contract that says integer, so it refuses the new table.
+  - case: a-reader-breaks-until-its-fix
+    waitsFor: "#1442"
+    steps:
+      - release: a-bigger-reference
+        ends: waiting
+        says: &what_breaks [e2e_schema.bf_invoices, reference, bigint]
+      - release: invoices-with-a-bigger-reference
+        ends: swapped
+        types:
+          bf_payments: {reference: &a_bigint {postgres: bigint, trino: bigint, duckdb: BIGINT}}
+          bf_invoices: {reference: *a_bigint}
+
+  - case: go-live-anyway-although-a-reader-breaks
+    waitsFor: "#1442"
+    steps:
+      - release: a-bigger-reference
+        ends: waiting
+        says: *what_breaks
+      - press: Go live anyway
+        table: bf_payments
+        ends: swapped
+        load: [payment 5 arrives with a bigger reference]
+        red: [bf_invoices]
+        rows: [payment-5-arrives, a-bigger-reference-arrives]
+      - release: invoices-with-a-bigger-reference
+        ends: live
+        rows: [payment-5-arrives, a-bigger-reference-arrives, invoices-with-a-bigger-reference]
+
+  # bf_ledger gets a new column, and has no right way for a backfill. The message holds
+  # the line to write.
+  - case: no-backfill-lines
+    waitsFor: "#1442"
+    steps:
+      - release: ledger-with-a-fee-and-no-backfill-lines
+        ends: rejected
+        says: [e2e_schema.bf_ledger, "incremental_strategy='microbatch' if backfill else 'delete+insert'"]
+
+  - case: the-time-is-not-used
+    waitsFor: "#1442"
+    steps:
+      - release: ledger-with-a-fee-that-does-not-use-the-time
+        ends: rejected
+        says: [e2e_schema.bf_ledger, "where changed_at <= cast('{{ backfill }}' as timestamp)"]
+
+  - case: the-normal-filter-stays-on
+    waitsFor: "#1442"
+    steps:
+      - release: ledger-with-a-fee-whose-normal-filter-stays-on
+        ends: rejected
+        says: [e2e_schema.bf_ledger, "{% if is_incremental() and not backfill %}"]
+
+  - case: a-filter-by-the-clock
+    waitsFor: "#1442"
+    steps:
+      - release: ledger-with-a-fee-and-a-filter-by-the-clock
+        ends: rejected
+        says: [e2e_schema.bf_ledger, "where changed_at > (select max(changed_at) from {{ this }})"]
+
+  - case: the-right-backfill-lines
+    waitsFor: "#1442"
+    steps:
+      - release: ledger-with-a-fee
+        ends: swapped
+        rows: [ledger-with-a-fee]
+
+  # bf_payments renames changed_at, which bf_ledger reads. The old bf_ledger breaks on the
+  # new bf_payments, and the new bf_ledger on the old one. So the two swap together, and
+  # the backfill of bf_ledger reads the backfill table of bf_payments.
+  - case: two-projects-swap-together
+    waitsFor: "#1442"
+    steps:
+      - release: payments-with-updated-at
+        ends: waiting
+        says: [e2e_schema.bf_ledger, changed_at]
+      - release: ledger-with-updated-at
+        ends: swapped
+        rows: [with-updated-at]
+      - load: [payment 5 of October arrives]
+        rows: [payment-5-arrives, with-updated-at-and-payment-5]
+
+  # ---- A Python node.
+
+  - case: a-python-node-that-appends-gets-a-column
+    waitsFor: "#1445"
+    steps:
+      - release: clicks-with-seconds
+        way: {bf_clicks: "one slice for each year of created_at, from e2e_raw.backfill_clicks"}
+        meanwhile:
+          - at: between the slices
+            load: [click 4 arrives with a date of 2024]
+        ends: swapped
+        rows: [a-late-click-with-seconds]
+
+  - case: a-python-node-that-upserts-gets-a-column
+    waitsFor: "#1445"
+    steps:
+      - release: accounts-with-a-country
+        way: {bf_accounts: its normal script in one Job}
+        meanwhile:
+          - at: after the slices
+            load: [account 1 gets another name]
+        ends: swapped
+        rows: [accounts-with-a-country]
+
+  - case: only-a-python-formula-changed
+    waitsFor: "#1446"
+    steps:
+      - release: pages-in-capitals
+        way: {bf_clicks: "one slice for each year of created_at, from e2e_raw.backfill_clicks"}
+        ends: live
+      - backfill: [bf_clicks]
+        ends: swapped
+        rows: [pages-in-capitals]
+
+  - case: a-full-refresh-of-a-python-node
+    waitsFor: "#1446"
+    steps:
+      - press: Full refresh
+        table: bf_accounts
+        way: {bf_accounts: its normal script in one Job}
+        ends: swapped
+        neverEmpty: [bf_accounts]
+
+  # ---- A snapshot.
+
+  # Payment 4 really changes, from 40.0000 to 40.0012, and gets one new history row. No
+  # other payment gets one, and the second run adds none.
+  - case: a-snapshot-downstream-of-a-changed-type
+    waitsFor: "#1513"
+    steps:
+      - release: amounts-with-four-decimals
+        ends: swapped
+        rows: [amounts-with-four-decimals]
+        types:
+          bf_payments: {amount: &four_decimals {postgres: "numeric(12,4)", trino: "decimal(12,4)", duckdb: "DECIMAL(12,4)"}}
+          bf_payment_history: {amount: *four_decimals}
+      - load: []
+
+  # ---- The LLM.
+
+  # The LLM opens a pull request that names a way. The next release holds it.
+  - case: a-python-node-names-no-way
+    waitsFor: "#1447"
+    steps:
+      - release: clicks-with-seconds
+        ends: rejected
+        says: [e2e_schema.bf_clicks]
+      - release: clicks-with-seconds
+        way: {bf_clicks: the one that the pull request names}
+        ends: swapped
+        rows: [clicks-with-seconds]

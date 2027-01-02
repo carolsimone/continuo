@@ -1,0 +1,6 @@
+id,kind,code
+1,signup,11
+2,login,12
+3,login,13
+4,order,14
+5,refund,15

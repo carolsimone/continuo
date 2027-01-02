@@ -1,0 +1,25 @@
+# Every run loads all accounts and overwrites the rows whose id exists. So its
+# normal script, in one Job, can also fill a whole new table.
+apiVersion: v3.2.0
+kind: DataContract
+id: e2e_schema.bf_accounts
+name: bf_accounts
+version: "0"
+team: {name: test}
+customProperties:
+  - {vendor: continuo, property: kind, value: python-node}
+  - {vendor: continuo, property: script, value: scripts/copy_rows.py}
+  - {vendor: continuo, property: modeType, value: upsert}
+  - {vendor: continuo, property: schedule, value: backfill-finance}
+  - {vendor: continuo, property: criticality, value: CORE}
+  - vendor: continuo
+    property: readQueries
+    value:
+      rows: select id, name, country from e2e_raw.backfill_accounts
+schema:
+  - name: bf_accounts
+    physicalType: table
+    properties:
+      - {name: id, physicalType: INTEGER, required: true, primaryKey: true, primaryKeyPosition: 1}
+      - {name: name, physicalType: VARCHAR(20)}
+      - {name: country, physicalType: VARCHAR(2)}

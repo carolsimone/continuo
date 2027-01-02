@@ -1,0 +1,9 @@
+# The tables no project builds: the test loads them, as an ingestion tool would.
+# event_time lets dbt read one year of a table for each slice of a backfill.
+sources:
+  - name: raw
+    schema: e2e_raw
+    tables:
+      - {name: backfill_payments, config: {event_time: created_at}}
+      - {name: backfill_events, config: {event_time: created_at}}
+      - {name: backfill_visits, config: {event_time: created_at}}

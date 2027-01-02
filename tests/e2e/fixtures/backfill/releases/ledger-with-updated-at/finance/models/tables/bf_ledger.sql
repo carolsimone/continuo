@@ -1,0 +1,16 @@
+{% set backfill = var('backfill', none) %}
+{{ config(
+    materialized='incremental',
+    incremental_strategy='microbatch' if backfill else 'delete+insert',
+    unique_key=none if backfill and target.type == 'duckdb' else 'id',
+    event_time='created_at',
+    batch_size='year',
+    begin='2024-01-01'
+) }}
+select id, cast(amount as decimal(9,2)) as amount, created_at, updated_at
+from {{ source('shop', 'bf_payments') }}
+{% if backfill %}
+where updated_at <= cast('{{ backfill }}' as timestamp)
+{% elif is_incremental() %}
+where updated_at > (select max(updated_at) from {{ this }})
+{% endif %}

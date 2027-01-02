@@ -1,0 +1,23 @@
+# Every run replaces all rows, so this node never needs a backfill.
+apiVersion: v3.2.0
+kind: DataContract
+id: e2e_schema.bf_rates
+name: bf_rates
+version: "0"
+team: {name: test}
+customProperties:
+  - {vendor: continuo, property: kind, value: python-node}
+  - {vendor: continuo, property: script, value: scripts/copy_rows.py}
+  - {vendor: continuo, property: modeType, value: replace}
+  - {vendor: continuo, property: schedule, value: backfill-finance}
+  - {vendor: continuo, property: criticality, value: CORE}
+  - vendor: continuo
+    property: readQueries
+    value:
+      rows: select currency, rate from e2e_raw.backfill_rates
+schema:
+  - name: bf_rates
+    physicalType: table
+    properties:
+      - {name: currency, physicalType: VARCHAR(3)}
+      - {name: rate, physicalType: "DECIMAL(5,2)"}

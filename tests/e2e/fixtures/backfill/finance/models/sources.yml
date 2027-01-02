@@ -1,0 +1,6 @@
+# The table of the shop project, which another login owns.
+sources:
+  - name: shop
+    schema: e2e_schema
+    tables:
+      - {name: bf_payments, config: {event_time: created_at}}
