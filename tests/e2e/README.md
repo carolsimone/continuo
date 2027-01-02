@@ -70,7 +70,7 @@ The stack's warehouse is Postgres. `WAREHOUSE_ENGINE=trino bash scripts/setup.sh
 
 - only the projects marked `every-engine` in `tests/e2e/k8s/warehouse-projects` get warehouse Secrets, because the SQL of the others is Postgres's;
 - `setup.sh` loads no dbt seeds and makes no `e2e_raw.external_probe`;
-- run only the schema check test (`-run '^TestE2E_SchemaCheck_'`), whose [README](fixtures/schema-check/README.md) says how.
+- run only the schema check test and the fix contract test (`-run '^TestE2E_(SchemaCheck|FixContract)_'`), whose READMEs say how ([schema check](fixtures/schema-check/README.md), [fix contract](fixtures/fix-contract/README.md)).
 
 ## Subsequent Runs
 
@@ -249,13 +249,14 @@ Each shard's `e2e` job runs:
 8. `bash tests/e2e/cleanup-worker.sh`
 
 `.github/workflows/warehouse-e2e.yml` runs the schema check test
-(`schema_check_test.go`) on Trino and on DuckDB, each on a runner and a stack of
-its own that builds its own images: every night, before a release of continuo
-(`release.yml` publishes no chart when it fails), and on a pull request that
-changes the test, its projects, their base image or a script that only prepares
-the warehouse (its `paths`).
+(`schema_check_test.go`) and the fix contract test (`fix_contract_test.go`) on
+Trino and on DuckDB, each engine on a runner and a stack of its own that builds
+its own images: every night, before a release of continuo (`release.yml`
+publishes no chart when it fails), and on a pull request that changes a test, its
+projects, their base image or a script that only prepares the warehouse (its
+`paths`).
 `TestEveryWarehouseEngineRunsTheSchemaCheckTest` in `pkg/deploycheck` fails when
-an engine of `pkg/warehouse` has no run of it.
+an engine of `pkg/warehouse` has no run of both.
 
 A pull request whose every changed file is documentation (`docs/**`, any
 `README.md` or `AGENTS.md`, `CONTRIBUTING.md`: the files of the `area/docs`
@@ -458,6 +459,7 @@ Tests in one shard run one after another on one stack, so each cleans up what it
 | `machines_test.go` | `TestE2E_Machines_ACordonOfSomebodyElseStays` — the suite undoes only its own cordon: a machine cordoned before the tests (a Node object with no kubelet) stays cordoned when a test uncordons the machines and when `machines.sh` does. It runs no task and may not run in parallel with another test. A killed run leaves the Node `e2e-cordoned-by-hand`, which the next run of the test deletes |
 | `node_timeout_test.go` | `TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry` — `ftable_deadline` (schedule `e2e-deadline`) declares `timeout_minutes: 1` and sleeps for ten minutes; the announced topology gives it 60 s. The test cordons every machine before the run and uncordons them 20 seconds after the attempt's Job was created, so its pod waits for a machine first. It asserts that the pod carries `activeDeadlineSeconds` = the start timeout + 60 and its Job the machine timeout on top, that the attempt fails `timeout:deadline_exceeded` about at the pod's deadline, counted from the moment the pod got its machine, that Kubernetes itself ended the pod (`status.reason` is `DeadlineExceeded`), that the attempt has a message that says it was stopped at its deadline and names its timeout, and is the only attempt, `ftable_deadline_down` is skipped and never deployed, and the run fails. While the attempt ran, its reports on `task.status.updated:v1` told when its main container and the node's code started, and its final report carries the CPU time and the memory peak its pod told before the deadline, and when its main container started and ended, how long it ran and its exit code. The release check timeout-only test in this file is described under [Release check tests](#release-check-tests) |
 | `schema_check_test.go` | `TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand` — sends one release after another of a dbt project and a Python project through continuo, as a team's CI does, and checks how each ends against a result written by hand; after each release that goes live the whole schedule runs green. It runs on Postgres, Trino and DuckDB. The cases are in its [README](fixtures/schema-check/README.md) |
+| `fix_contract_test.go` | `TestE2E_FixContract_EveryCaseEndsAsWrittenByHand` — releases two dbt projects and a Python project in which an upstream column changes, runs them with rows, and checks that every table production has built new has the types and sizes written by hand in `fixtures/fix-contract/types.yaml`. It runs on Postgres, Trino and DuckDB. Each case of `cases.yaml` is the expected result of a step of "Fix contract" that is not built: it is skipped and names its issue. The cases are in its [README](fixtures/fix-contract/README.md) |
 | `release_check_candidate_build_test.go` | The release check test that pins which tables a check builds, described under [Release check tests](#release-check-tests) |
 | `node_lease_test.go` | `TestE2E_NodeLease_ASingleNodeRunWaitsForTheScheduledWriter` — starts a run of `e2e-schedule` (`StartRun`; the run's kind is `manual`) and, once the schedule run's `table_a` is `running` (it has held the node's write lease since its dispatch), a single-node run of `table_a`. Read right after the start, `ListTasks` and `GetRunGraph` show the single-node task `pending` with `wait_reason` `node_lease`, `waiting_on_run_id` the schedule run, and a `waiting_since`. Once the schedule run's `table_a` succeeds, the lease waker dispatches the single-node task, whose wait fields are then empty, and the single-node run succeeds. The test asserts the two Jobs did not overlap: the single-node run's pod started (`status.startTime`) no earlier than the schedule run's pod finished (its latest container `finishedAt`; both are truncated to the second, so an equal second is not an overlap). It then waits for the schedule run to succeed and asserts `node_leases` holds no lease of `table_a`. The single-node run is created while the schedule run's `table_a` container runs, which takes several seconds against a few milliseconds for the start and the two reads; a failure whose message says the schedule run's `table_a` had already ended missed that window, not the lease |
 | `run_service_test.go` | `TestE2E_RunService_ARetriedStartRunReturnsTheSameRun` — `StartRun` of `e2e-schedule` twice with one `request_id` returns the same `run_id`, leaves one run of the schedule and one `command_requests` row; the same `request_id` with `operation` `build` is `ALREADY_EXISTS`; a fresh `request_id` while the run is active is `FAILED_PRECONDITION` and stores no record |

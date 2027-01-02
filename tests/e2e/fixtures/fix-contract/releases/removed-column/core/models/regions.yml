@@ -1,0 +1,10 @@
+models:
+  - name: fc_regions
+    columns:
+      - {name: id, data_type: integer}
+      - {name: name, data_type: varchar}
+      - {name: manager, data_type: varchar}
+  - name: fc_region_names
+    columns:
+      - {name: id, data_type: integer}
+      - {name: name, data_type: varchar}

@@ -1,0 +1,5 @@
+sources:
+  - name: core_stock
+    schema: e2e_schema
+    tables:
+      - name: fc_stock

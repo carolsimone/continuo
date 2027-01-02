@@ -13,6 +13,9 @@
     "ontology-e2e": [{ "repositoryId": "100000002", "allowBootstrap": true }],
     "schema-check-dbt": [{ "repositoryId": "100000001" }],
     "schema-check-python": [{ "repositoryId": "100000002" }],
+    "fix-contract-core": [{ "repositoryId": "100000001" }],
+    "fix-contract-finance": [{ "repositoryId": "100000001" }],
+    "fix-contract-python": [{ "repositoryId": "100000002" }],
     "e2e-ci-no-bootstrap": [{ "repositoryId": "100000003" }]
   }
 }

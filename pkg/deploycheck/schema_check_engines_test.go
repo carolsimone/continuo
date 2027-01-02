@@ -9,12 +9,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// schemaCheckRun is the start of the command that runs the schema check test
-// (tests/e2e/schema_check_test.go) on a stack.
-const schemaCheckRun = "docker exec e2e-runner go test"
+// schemaCheckRun is the command that runs the schema check test
+// (tests/e2e/schema_check_test.go) and the fix contract test
+// (tests/e2e/fix_contract_test.go) on a stack.
+const schemaCheckRun = "docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_(SchemaCheck|FixContract)_' /app/tests/e2e/..."
 
-// ci-sharded runs the schema check test on Postgres, with the rest of the e2e
-// suite. warehouse-e2e.yml runs it on every other engine, so an engine added to
+// ci-sharded runs both tests on Postgres, with the rest of the e2e suite.
+// warehouse-e2e.yml runs them on every other engine, so an engine added to
 // pkg/warehouse gets a run there, on a stack that starts with it.
 func TestEveryWarehouseEngineRunsTheSchemaCheckTest(t *testing.T) {
 	var workflow ciWorkflow
@@ -28,7 +29,7 @@ func TestEveryWarehouseEngineRunsTheSchemaCheckTest(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("the job schema-check of warehouse-e2e.yml runs on %q, want every engine of pkg/warehouse but postgres: %q", got, want)
 	}
-	if !slices.ContainsFunc(job.Steps, func(step ciStep) bool { return step.If == "" && strings.HasPrefix(step.Run, schemaCheckRun) }) {
+	if !slices.ContainsFunc(job.Steps, func(step ciStep) bool { return step.If == "" && strings.TrimSpace(step.Run) == schemaCheckRun }) {
 		t.Errorf("the job schema-check of warehouse-e2e.yml has no step that runs %q", schemaCheckRun)
 	}
 }

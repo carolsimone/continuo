@@ -1,0 +1,165 @@
+# What "Fix contract" answers in each case, written by hand. types.yaml holds the
+# type it writes for a column that is to fix.
+#
+# waitsFor       the issue that builds the step the case needs. The case is skipped
+#                until then.
+# production     behind: the projects ran once before the first release of the case,
+#                so every incremental table and the snapshot still have the old types.
+#                new: every table was built after the releases.
+# releases       the folders of releases/ that are live, in this order, on top of the
+#                three projects.
+# before, after  what an ingestion tool runs in the warehouse before and after the
+#                releases.
+# columns        the state of each column: right, to fix, please check or waiting. One
+#                state holds on every engine, a map names the state on each.
+# waiting        why a node waits, and the nodes the page names.
+# cannotBeBuilt  a part of dbt's own message on each engine.
+# noAnswer       the nodes downstream of one that cannot be built.
+# types          the types of the nodes only this case has, as in types.yaml.
+# pullRequests   the projects that get one.
+
+- case: an-upstream-column-changes
+  waitsFor: "#1510"
+  production: behind
+  releases: [upstream-column-changes]
+  columns:
+    fc_level_1: &the_changed_columns
+      bigger_number: to fix
+      # varchar(5) makes a column with no size on Trino and DuckDB, the same as the
+      # SQL file does. So the contract is right there as it is.
+      longer_text: &a_size_only_on_postgres {postgres: to fix, trino: right, duckdb: right}
+      more_decimals: to fix
+      integer_to_bigint: to fix
+      number_to_text: to fix
+      date_to_timestamp: to fix
+      smaller_number: to fix
+    fc_level_2: {id: right, country: right, <<: *the_changed_columns}
+    fc_level_3: {id: right, country: right, <<: *the_changed_columns}
+    fc_own_rows: {id: right, largest_so_far: to fix}
+    fc_snapshot: {id: right, bigger_number: to fix, longer_text: *a_size_only_on_postgres}
+    fc_calculation: {id: right, multiplied: to fix, added: to fix, joined: *a_size_only_on_postgres}
+    fc_union: {id: right, amount: to fix, label: *a_size_only_on_postgres}
+    fc_reads_script: {id: right, bigger_number: to fix, multiplied: to fix}
+
+- case: a-sum
+  waitsFor: "#1510"
+  production: behind
+  releases: [upstream-column-changes]
+  columns:
+    fc_sum: {country: right, total: to fix, total_decimals: to fix, orders: right}
+
+# The types are added, and the model gets no `enforced`.
+- case: no-types-in-the-yaml
+  waitsFor: "#1510"
+  production: behind
+  releases: [upstream-column-changes]
+  columns:
+    fc_view: {id: to fix, bigger_number: to fix, longer_text: to fix}
+
+# The contract says int and, on Postgres, text. The table has integer and
+# character varying. Nobody changes the contract.
+- case: right-in-another-spelling
+  waitsFor: "#1510"
+  production: behind
+  releases: [upstream-column-changes]
+  columns:
+    fc_level_1: {id: right, country: right}
+
+- case: a-script-that-says-its-type
+  waitsFor: "#1510"
+  production: behind
+  releases: [upstream-column-changes]
+  columns:
+    fc_arrow_script: {id: right, bigger_number: to fix, multiplied: to fix}
+
+- case: a-script-that-does-not
+  waitsFor: "#1510"
+  production: behind
+  releases: [upstream-column-changes]
+  columns:
+    fc_plain_script: {total: please check}
+
+- case: reads-a-removed-column
+  waitsFor: "#1510"
+  production: new
+  before:
+    - CREATE TABLE e2e_raw.fix_contract_regions (id integer, name varchar, manager varchar)
+  releases: [removed-column]
+  after:
+    - ALTER TABLE e2e_raw.fix_contract_regions DROP COLUMN manager
+  cannotBeBuilt:
+    fc_regions:
+      postgres: column "manager" does not exist
+      trino: Column 'manager' cannot be resolved
+      duckdb: Referenced column "manager" not found
+  noAnswer: [fc_region_names]
+  pullRequests: []
+
+# The contract of fc_enforced is out of date, but the right one comes too early:
+# production's fc_level_1 still has decimal(3,0), so the next run of fc_enforced
+# would be red on DuckDB.
+- case: waits-for-a-table-that-is-behind
+  waitsFor: "#1510"
+  production: behind
+  releases: [upstream-column-changes, enforced-downstream]
+  columns:
+    fc_enforced: {id: right, bigger_number: waiting}
+  waiting:
+    fc_enforced: {reason: must be altered first, nodes: [fc_level_1]}
+  types:
+    fc_enforced:
+      id:            {postgres: integer, trino: integer, duckdb: INTEGER}
+      bigger_number: {postgres: "numeric(10,0)", trino: "decimal(10,0)", duckdb: "DECIMAL(10,0)"}
+  pullRequests: []
+
+# Both contracts are enforced and say integer. Each project's release would be
+# rejected alone: core's for the contract in finance, and finance's for the table
+# of core.
+- case: two-projects-must-change-together
+  waitsFor: "#1510"
+  production: new
+  before: &pieces_is_an_integer
+    - CREATE TABLE e2e_raw.fix_contract_stock (id integer, pieces integer)
+    - INSERT INTO e2e_raw.fix_contract_stock VALUES (1, 7)
+  releases: [two-projects]
+  after: &pieces_becomes_a_bigint
+    - DROP TABLE e2e_raw.fix_contract_stock
+    - CREATE TABLE e2e_raw.fix_contract_stock (id integer, pieces bigint)
+    - INSERT INTO e2e_raw.fix_contract_stock VALUES (1, 3000000000)
+  columns:
+    fc_stock: {id: right, pieces: waiting}
+    fc_stock_report: {id: right, pieces: waiting}
+  waiting:
+    fc_stock: {reason: must change together, nodes: [fc_stock, fc_stock_report]}
+    fc_stock_report: {reason: must change together, nodes: [fc_stock, fc_stock_report]}
+  types: &pieces_as_a_bigint
+    fc_stock: &a_bigint
+      id:     {postgres: integer, trino: integer, duckdb: INTEGER}
+      pieces: {postgres: bigint, trino: bigint, duckdb: BIGINT}
+    fc_stock_report: *a_bigint
+  pullRequests: []
+
+# The state after the merge: the release of each project passes, the next run is
+# green with a number that fits only the new types, and a second press finds
+# nothing to fix. Production is new, because "Fix contract" alters no table: a
+# table that is behind refuses the number, whatever the contracts say.
+- case: the-pull-request-is-merged
+  waitsFor: "#1511"
+  production: new
+  releases: [upstream-column-changes]
+  after:
+    - INSERT INTO e2e_raw.fix_contract_orders VALUES (5, 'IT', 9999999998, 'another text that only the new size has room for', 1, 1, 'e', timestamp '2026-05-05 10:00:00', 1)
+  pullRequests: [core, finance, python]
+
+# Both releases go live at once, and the next run is green with 3000000000 pieces.
+- case: two-projects-go-live-together
+  waitsFor: "#1506"
+  production: new
+  before: *pieces_is_an_integer
+  releases: [two-projects]
+  after: *pieces_becomes_a_bigint
+  columns:
+    fc_stock: {id: right, pieces: to fix}
+    fc_stock_report: {id: right, pieces: to fix}
+  types: *pieces_as_a_bigint
+  pullRequests: [core, finance]

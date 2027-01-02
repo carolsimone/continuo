@@ -1,0 +1,23 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: e2e_schema.fc_arrow_script
+name: fc_arrow_script
+version: "0"
+team: {name: test}
+customProperties:
+  - {vendor: continuo, property: kind, value: python-node}
+  - {vendor: continuo, property: script, value: scripts/arrow_script.py}
+  - {vendor: continuo, property: modeType, value: replace}
+  - {vendor: continuo, property: schedule, value: fix-contract}
+  - {vendor: continuo, property: criticality, value: CORE}
+  - vendor: continuo
+    property: readQueries
+    value:
+      orders: select id, bigger_number, more_decimals from e2e_schema.fc_level_1
+schema:
+  - name: fc_arrow_script
+    physicalType: table
+    properties:
+      - {name: id, physicalType: INTEGER}
+      - {name: bigger_number, physicalType: "DECIMAL(10,0)"}
+      - {name: multiplied, physicalType: "DECIMAL(21,4)"}
