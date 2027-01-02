@@ -194,8 +194,11 @@ covered by ui unit tests.
 ### How CI runs it
 
 `.github/workflows/ci-sharded.yml`, the one CI, runs the suite in six shards,
-each on a GitHub-hosted arm64 runner of its own that brings up its own stack
-from a blank state.
+each on a GitHub-hosted runner of its own that brings up its own stack from a
+blank state. The runners are x86 on a pull request and on `main`. A release runs
+the workflow on arm64 too: `release.yml` calls it for the tagged commit (the job
+`ci-arm64`), with the Go tests, the images, the shards and the installs on
+arm64, and publishes no chart when a job fails.
 
 The stack's images are built once per run, by the `images` job: every image of
 the `e2e` group of `docker-bake.hcl` (the build services of
@@ -209,9 +212,10 @@ to `ghcr.io/<owner>/continuo-ci-images:<target>-run-<run id>` and keeps the
 build cache in `ghcr.io/<owner>/continuo-ci-cache:<target>`, so a run reuses
 the layers of the runs before it (a cache the registry refuses is an error line
 of the log and fails nothing); it writes nothing to the GitHub Actions
-cache. The `expire-images` job then deletes the images older than three days, and the
-cache versions a newer push left untagged three days ago or more
-(`scripts/ci-expire-images.sh`); no shard waits for it. A shard or an
+cache. The cache holds x86 layers, so a run on arm64 neither reads nor writes it
+and builds every image in full. The `expire-images` job then deletes the images
+older than three days, and the cache versions a newer push left untagged three
+days ago or more (`scripts/ci-expire-images.sh`); no shard waits for it. A shard or an
 `install` job re-run more than three days after its run finds no images and
 needs every job of the run re-run. A pull request
 from a fork, and any run Dependabot starts, gets a read-only token and pushes

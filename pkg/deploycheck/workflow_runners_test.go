@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -25,13 +26,32 @@ var githubHostedLabels = []string{
 // checkout. GitHub runs that file at the caller's commit.
 const localWorkflowPrefix = "./.github/workflows/"
 
+// callerRunner matches a runs-on that takes the label its caller passes as the
+// input runner, and a label of its own when no caller passes one.
+var callerRunner = regexp.MustCompile(`^\$\{\{ inputs\.runner \|\| '([^']*)' \}\}$`)
+
 // runnerWorkflow is the part of a workflow jobsOffGitHubHostedRunners reads:
-// each job's runs-on and, for a job that calls a reusable workflow, its uses.
+// each job's runs-on and, for a job that calls a reusable workflow, its uses
+// and the inputs it passes.
 type runnerWorkflow struct {
 	Jobs map[string]struct {
-		RunsOn yaml.Node `yaml:"runs-on"`
-		Uses   string    `yaml:"uses"`
+		RunsOn yaml.Node         `yaml:"runs-on"`
+		Uses   string            `yaml:"uses"`
+		With   map[string]string `yaml:"with"`
 	} `yaml:"jobs"`
+}
+
+// namesAGitHubHostedLabel reports whether a runs-on is one GitHub-hosted label,
+// or the input runner with a GitHub-hosted label to fall back on.
+func namesAGitHubHostedLabel(runsOn yaml.Node) bool {
+	if runsOn.Kind != yaml.ScalarNode {
+		return false
+	}
+	label := runsOn.Value
+	if m := callerRunner.FindStringSubmatch(label); m != nil {
+		label = m[1]
+	}
+	return slices.Contains(githubHostedLabels, label)
 }
 
 // offLabelLine is the line jobsOffGitHubHostedRunners returns for a job whose
@@ -47,7 +67,9 @@ func offLabelLine(file, job, runsOn string) string {
 //
 // A runs-on counts when it is a label list, an expression, a runner group or
 // any single label but a GitHub-hosted one: with each of them GitHub may pick,
-// or only picks, a self-hosted runner.
+// or only picks, a self-hosted runner. One expression passes, the input runner
+// with a GitHub-hosted label to fall back on, since a job that calls a workflow
+// of this checkout counts when the runner it passes is not such a label.
 //
 // A job that calls a reusable workflow has no runs-on of its own. A call to a
 // scanned workflow of this checkout passes, since GitHub runs that file at the
@@ -73,9 +95,12 @@ func jobsOffGitHubHostedRunners(file string, content []byte, scanned []string) (
 			case !slices.Contains(scanned, callee):
 				off = append(off, fmt.Sprintf("%s: job %q calls %s, which is not a workflow file directly under .github/workflows", file, name, job.Uses))
 			}
+			if runner, passed := job.With["runner"]; passed && !slices.Contains(githubHostedLabels, runner) {
+				off = append(off, fmt.Sprintf("%s: job %q passes %s the runner %q, which is not one GitHub-hosted runner label (%s)", file, name, job.Uses, runner, strings.Join(githubHostedLabels, ", ")))
+			}
 		case runsOn.Kind == 0:
 			off = append(off, fmt.Sprintf("%s: job %q names no runs-on", file, name))
-		case runsOn.Kind != yaml.ScalarNode || strings.Contains(runsOn.Value, "${{") || !slices.Contains(githubHostedLabels, runsOn.Value):
+		case !namesAGitHubHostedLabel(runsOn):
 			raw, err := yaml.Marshal(&runsOn)
 			if err != nil {
 				return nil, fmt.Errorf("render runs-on of job %q in %s: %w", name, file, err)
@@ -86,8 +111,8 @@ func jobsOffGitHubHostedRunners(file string, content []byte, scanned []string) (
 	return off, nil
 }
 
-// Every workflow job runs on one GitHub-hosted runner label, or calls a
-// workflow of this checkout whose jobs do. continuo keeps no self-hosted
+// Every workflow job runs on one GitHub-hosted runner label, its own or the one
+// its caller passes, or calls a workflow of this checkout whose jobs do. continuo keeps no self-hosted
 // runner, so a job routed to one would wait for a runner that never comes
 // instead of failing.
 func TestEveryWorkflowJobRunsOnAGitHubHostedRunner(t *testing.T) {
@@ -129,6 +154,10 @@ func TestJobsOffGitHubHostedRunnersNamesEveryOtherRunsOn(t *testing.T) {
 		{name: "a label list", runsOn: "[self-hosted, kind]", off: true},
 		{name: "a list holding one GitHub-hosted label", runsOn: "[ubuntu-latest]", off: true},
 		{name: "an expression", runsOn: "${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'self-hosted' }}", off: true},
+		{name: "the caller's runner, a GitHub-hosted label without one", runsOn: "${{ inputs.runner || 'ubuntu-24.04' }}"},
+		{name: "the caller's runner, self-hosted without one", runsOn: "${{ inputs.runner || 'self-hosted' }}", off: true},
+		{name: "the caller's runner, nothing without one", runsOn: "${{ inputs.runner }}", off: true},
+		{name: "another input", runsOn: "${{ inputs.machine || 'ubuntu-24.04' }}", off: true},
 		{name: "a custom label that looks GitHub-hosted", runsOn: "ubuntu-build", off: true},
 		{name: "a single custom label", runsOn: "kind", off: true},
 		{name: "a runner group", runsOn: "{group: builders}", off: true},
@@ -192,6 +221,33 @@ func TestJobsOffGitHubHostedRunnersChecksEveryReusableWorkflowCall(t *testing.T)
 			}
 			if !slices.Equal(off, want) {
 				t.Errorf("uses %s: got %q, want %q", tc.uses, off, want)
+			}
+		})
+	}
+}
+
+func TestJobsOffGitHubHostedRunnersChecksTheRunnerACallerPasses(t *testing.T) {
+	cases := []struct {
+		name   string
+		runner string
+		off    bool
+	}{
+		{name: "a GitHub-hosted label", runner: "ubuntu-24.04-arm"},
+		{name: "self-hosted", runner: "self-hosted", off: true},
+		{name: "an expression", runner: "${{ vars.RUNNER }}", off: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := fmt.Sprintf("jobs:\n  gate:\n    uses: ./.github/workflows/ci.yml\n    with:\n      runner: %s\n", tc.runner)
+			off, err := jobsOffGitHubHostedRunners("w.yml", []byte(wf), []string{"ci.yml"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.off && (len(off) != 1 || !strings.HasPrefix(off[0], `w.yml: job "gate" passes ./.github/workflows/ci.yml the runner `)) {
+				t.Errorf("runner %s: got %q, want one line naming job gate", tc.runner, off)
+			}
+			if !tc.off && len(off) != 0 {
+				t.Errorf("runner %s: got %q, want none", tc.runner, off)
 			}
 		})
 	}
