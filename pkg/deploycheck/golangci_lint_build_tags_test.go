@@ -59,11 +59,11 @@ func constraintTags(expr constraint.Expr) []string {
 // lintReads reports whether golangci-lint, loading the packages with tags set,
 // reads the file at path, which holds content: whether the go command builds
 // it on the lint gate of CI, the checks job of ci-sharded.yml, which runs on
-// linux/arm64 with cgo on. go/build reads the //go:build or // +build lines
+// linux/amd64 with cgo on. go/build reads the //go:build or // +build lines
 // and the file name's GOOS and GOARCH suffix, as the go command does.
 func lintReads(path, content string, tags []string) (bool, error) {
 	ctxt := build.Default
-	ctxt.GOOS, ctxt.GOARCH, ctxt.CgoEnabled = "linux", "arm64", true
+	ctxt.GOOS, ctxt.GOARCH, ctxt.CgoEnabled = "linux", "amd64", true
 	ctxt.BuildTags = tags
 	ctxt.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }
 	dir, name := filepath.Split(path)
@@ -125,7 +125,7 @@ func golangciBuildTags(t *testing.T) []string {
 }
 
 // The cases ask whether the go command builds each file with the tags the lint
-// sets, on the linux/arm64 runner of CI's lint gate.
+// sets, on the linux/amd64 runner of CI's lint gate.
 func TestFilesTheLintDoesNotRead(t *testing.T) {
 	file := func(line string) string { return line + "\n\npackage a\n" }
 	for name, tc := range map[string]struct {
@@ -239,10 +239,10 @@ func TestGolangciLintReadsEveryTaggedFile(t *testing.T) {
 	if !named["integration"] {
 		t.Fatal("no tracked Go file names the integration tag: the reading of //go:build lines is broken")
 	}
-	// lintReads decides on linux/arm64, the platform of the job that runs
+	// lintReads decides on linux/amd64, the platform of the job that runs
 	// scripts/lint-go.sh --ci.
-	if runner := readCIShardedWorkflow(t).Jobs["checks"].RunsOn.Value; !strings.HasPrefix(runner, "ubuntu-") || !strings.HasSuffix(runner, "-arm") {
-		t.Errorf("the checks job of ci-sharded.yml, which runs scripts/lint-go.sh --ci, runs on %q, not on a linux/arm64 runner; set the platform lintReads decides on to the runner's", runner)
+	if runner := readCIShardedWorkflow(t).Jobs["checks"].RunsOn.Value; !strings.HasPrefix(runner, "ubuntu-") || strings.HasSuffix(runner, "-arm") {
+		t.Errorf("the checks job of ci-sharded.yml, which runs scripts/lint-go.sh --ci, runs on %q, not on a linux/amd64 runner; set the platform lintReads decides on to the runner's", runner)
 	}
 	lintTags := golangciBuildTags(t)
 	unread, err := filesTheLintDoesNotRead(files, lintTags)
@@ -254,7 +254,7 @@ func TestGolangciLintReadsEveryTaggedFile(t *testing.T) {
 		if line == noBuildLine {
 			which = "that have no //go:build line, kept out by their file name or a // +build line"
 		}
-		t.Errorf("golangci-lint never reads the %d tracked Go files %s, such as %s, with the run.build-tags of .golangci.yml, %q, on linux/arm64; set the tags they need there, or add a tag the lint must not set to tagsTheLintSkips with the reason",
+		t.Errorf("golangci-lint never reads the %d tracked Go files %s, such as %s, with the run.build-tags of .golangci.yml, %q, on linux/amd64; set the tags they need there, or add a tag the lint must not set to tagsTheLintSkips with the reason",
 			len(paths), which, paths[0], lintTags)
 	}
 	for tag := range tagsTheLintSkips {

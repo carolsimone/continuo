@@ -140,6 +140,9 @@ func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 			t.Errorf("the bake step does not set %s", v)
 		}
 	}
+	if cache := bake.Env["STACK_CACHE"]; !strings.Contains(cache, "runner.arch == 'X64' && ") || !strings.HasSuffix(cache, " || '' }}") {
+		t.Errorf("the bake step's STACK_CACHE is %q, want it empty but on x86: the cache holds one machine type's layers, and a release's run on arm64 would replace the ones pull requests reuse", cache)
+	}
 
 	for name, job := range wf.Jobs {
 		for _, s := range job.Steps {

@@ -32,7 +32,10 @@ name: ci-sharded
 #
 # It runs on every pull request to main, on every push to main (so the
 # README's badge, which shows the latest run on the default branch, has a run
-# to show) and by hand. No job runs on a self-hosted runner.
+# to show) and by hand, every job on an x86 runner. release.yml calls it too,
+# on the tagged commit: the jobs that test continuo's own code and images
+# (go-tests, images, e2e and install) then run on arm64, and no chart is
+# published when a job fails. No job runs on a self-hosted runner.
 #
 # No job writes the GitHub Actions cache (TestCIShardedWritesNoActionsCache):
 # it holds 10 GB per repository, and the images' layers would push out the
@@ -51,11 +54,18 @@ on:
         description: "How many e2e shards to run"
         required: false
         default: "6"
+  workflow_call:
+    inputs:
+      runner:
+        description: "The GitHub-hosted runner of go-tests, images, e2e and install (x86 when empty)"
+        required: false
+        type: string
 
 # A new push to a pull request, or to main, cancels the run still going for the
-# commit it replaces.
+# commit it replaces. A release's run has a group of its own, so a run started by
+# hand on the release's tag does not cancel it.
 concurrency:
-  group: ci-sharded-${{ github.ref }}
+  group: ci-sharded-${{ inputs.runner || 'x86' }}-${{ github.ref }}
   cancel-in-progress: true
 
 # pull-requests: read lets dorny/paths-filter list a pull request's changed
@@ -98,7 +108,7 @@ jobs:
     # verdict is about the commit this run tests, and sees every changed file;
     # through the API it would read the live pull request, and at most 3,000
     # files. A push to main and a run started by hand run every job.
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       docs-only: ${{ github.event_name == 'pull_request' && steps.filter.outputs.code == 'false' }}
@@ -121,7 +131,7 @@ jobs:
               - '!CONTRIBUTING.md'
 
   checks:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -164,7 +174,7 @@ jobs:
     # Skipped on a docs-only pull request, which skips go-tests and e2e too.
     needs: changes
     if: needs.changes.outputs.docs-only != 'true'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       go-groups: ${{ steps.go-groups.outputs.matrix }}
@@ -208,7 +218,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.go-groups) }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -231,7 +241,7 @@ jobs:
     # hand. It is skipped on a docs-only pull request.
     needs: changes
     if: needs.changes.outputs.docs-only != 'true'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -364,6 +374,10 @@ jobs:
     # tests, and each install job pulls the images the chart names. The builder
     # runs at most four build steps at once, one per CPU of the runner.
     #
+    # The images are for the runner's own machine type, so the e2e and install
+    # jobs run on the same one. The build cache holds x86 layers: a run on
+    # arm64 neither reads nor writes it, and builds every image in full.
+    #
     # A pull request from a fork, and any run Dependabot starts, gets a
     # read-only token and cannot push: this job then pushes nothing and leaves
     # its outputs empty, and each shard and each install job builds its own
@@ -371,7 +385,7 @@ jobs:
     # Skipped on a docs-only pull request.
     needs: changes
     if: needs.changes.outputs.docs-only != 'true'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -428,7 +442,7 @@ jobs:
         env:
           STACK_REGISTRY: ${{ steps.refs.outputs.registry }}
           STACK_TAG: ${{ steps.refs.outputs.tag }}
-          STACK_CACHE: ${{ steps.refs.outputs.cache }}
+          STACK_CACHE: ${{ runner.arch == 'X64' && steps.refs.outputs.cache || '' }}
           BUILDER: ${{ steps.buildx.outputs.name }}
         run: >-
           bash scripts/ci-push-images.sh bake --builder "$BUILDER" --allow 'fs=*'
@@ -471,7 +485,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: 150
     permissions:
       contents: read
@@ -615,8 +629,8 @@ jobs:
       fail-fast: false
       matrix:
         mode: [bundled, byo-inline, byo-secret]
-    # arm64, as the images job's images are.
-    runs-on: ubuntu-24.04-arm
+    # The machine type the images job's images are built for.
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: 40
     permissions:
       contents: read

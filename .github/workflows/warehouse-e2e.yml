@@ -52,7 +52,7 @@ env:
 jobs:
   schema-check:
     name: schema check (${{ matrix.engine }})
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 170
     strategy:
       fail-fast: false

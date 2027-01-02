@@ -16,6 +16,10 @@ name: release
 #                      on Trino over Iceberg and on DuckDB over DuckLake, with
 #                      images built from the tagged commit. A failing one
 #                      blocks the chart publish too.
+#      ci-arm64       — beside the jobs above, ci-sharded.yml on the tagged
+#                      commit, with the Go tests, the e2e suite and the
+#                      installs on arm64. Pull requests and main run them on
+#                      x86. A failing one blocks the chart publish too.
 #   4. publish-chart — for each chart, continuo and continuo-worker (the
 #                      worker alone, for a customer's cluster): record the
 #                      digest of every continuo image in it
@@ -164,6 +168,20 @@ jobs:
     if: github.event_name == 'push'
     uses: ./.github/workflows/warehouse-e2e.yml
 
+  ci-arm64:
+    # Of the tagged commit, so push-only: see the workflow_dispatch comment
+    # above. It builds its own images, so it starts at once.
+    if: github.event_name == 'push'
+    # What the called jobs ask for: GitHub starts no run whose called workflow
+    # asks for more than its caller grants.
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: write
+    uses: ./.github/workflows/ci-sharded.yml
+    with:
+      runner: ubuntu-24.04-arm
+
   publish-chart:
     # Tag-derived, so push-only: see the workflow_dispatch comment above.
     if: github.event_name == 'push'
@@ -171,6 +189,7 @@ jobs:
       - retag-images
       - install-test
       - warehouse-e2e
+      - ci-arm64
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

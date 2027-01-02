@@ -836,6 +836,9 @@ Pushing a `vX.Y.Z` git tag runs `release.yml`:
    head.
 3. The same three installs run against the published `:vX.Y.Z` images, on an
    x86 runner (`install-test.yml`, with the chart lint), and gate the publish.
+   Two more runs on the tagged commit gate it: all of CI, with its Go tests,
+   e2e suite and installs on arm64 (`ci-sharded.yml`), and the schema check test
+   on Trino and DuckDB (`warehouse-e2e.yml`).
 4. The chart, and the chart `continuo-worker`, are each packaged with
    `version: X.Y.Z` and `appVersion: vX.Y.Z` and pushed to
    `oci://ghcr.io/carolsimone/charts/continuo` and
