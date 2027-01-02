@@ -1,0 +1,25 @@
+name: fix_contract_core
+version: '1.0.0'
+config-version: 2
+# The profile and the schema macro are those of fixtures/schema-check/dbt. The
+# test puts them into the project's image.
+profile: schema_check
+
+flags:
+  # A Job has no way to the internet.
+  send_anonymous_usage_stats: false
+
+models:
+  fix_contract_core:
+    +meta: {owner: "test", criticality: "CORE"}
+    +tags: ["fix-contract"]
+    # dbt enforces the contract of an incremental model only with this or `fail`.
+    +on_schema_change: append_new_columns
+    tables:
+      +materialized: table
+    views:
+      +materialized: view
+snapshots:
+  fix_contract_core:
+    +meta: {owner: "test", criticality: "CORE"}
+    +tags: ["fix-contract"]

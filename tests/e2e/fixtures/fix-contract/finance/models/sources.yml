@@ -1,0 +1,10 @@
+# The tables of the other two projects, which other logins own.
+sources:
+  - name: core
+    schema: e2e_schema
+    tables:
+      - name: fc_level_2
+  - name: python
+    schema: e2e_schema
+    tables:
+      - name: fc_arrow_script

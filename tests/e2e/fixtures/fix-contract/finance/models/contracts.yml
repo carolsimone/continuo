@@ -1,0 +1,24 @@
+# The dbt contracts as the team wrote them before upstream-column-changes. None is
+# enforced.
+models:
+  - name: fc_level_3
+    columns:
+      - {name: id, data_type: integer}
+      - {name: country, data_type: varchar}
+      - {name: bigger_number, data_type: "decimal(3,0)"}
+      - {name: longer_text, data_type: varchar(5)}
+      - {name: more_decimals, data_type: "decimal(6,2)"}
+      - {name: integer_to_bigint, data_type: integer}
+      - {name: number_to_text, data_type: integer}
+      - {name: date_to_timestamp, data_type: date}
+      - {name: smaller_number, data_type: "decimal(10,0)"}
+  - name: fc_union
+    columns:
+      - {name: id, data_type: integer}
+      - {name: amount, data_type: "decimal(6,2)"}
+      - {name: label, data_type: varchar(10)}
+  - name: fc_reads_script
+    columns:
+      - {name: id, data_type: integer}
+      - {name: bigger_number, data_type: "decimal(3,0)"}
+      - {name: multiplied, data_type: "decimal(10,2)"}

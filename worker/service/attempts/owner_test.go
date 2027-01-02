@@ -830,13 +830,19 @@ func run(number uint64, att, name string) protocol.Intent {
 // mainOf is r's main container, its last.
 func mainOf(r *recipe.Recipe) *recipe.Container { return &r.Containers[len(r.Containers)-1] }
 
+// messageWait bounds the wait for the owner's next message, and only a failing test
+// takes that long. The owner of TestARestartedWorkerEndsSixLoudJobs reads 60 MB of
+// logs before its first message, about 4 s of one processor, and on a CI runner the
+// tests of other packages take processors too.
+const messageWait = 30 * time.Second
+
 // next returns the next message the owner hands the connector.
 func (r rig) next(t *testing.T) protocol.Outgoing {
 	t.Helper()
 	select {
 	case m := <-r.owner.Out():
 		return m
-	case <-time.After(5 * time.Second):
+	case <-time.After(messageWait):
 		t.Fatal("the owner sent nothing")
 		return protocol.Outgoing{}
 	}

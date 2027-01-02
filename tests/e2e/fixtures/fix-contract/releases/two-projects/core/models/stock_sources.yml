@@ -1,0 +1,5 @@
+sources:
+  - name: stock
+    schema: e2e_raw
+    tables:
+      - name: fix_contract_stock

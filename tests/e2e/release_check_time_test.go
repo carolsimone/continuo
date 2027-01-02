@@ -33,7 +33,7 @@ func TestReleaseCheckTime(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Minute)
 	defer cancel()
-	s := newSchemaCheckStack(t, ctx, setupClients(t, ctx))
+	s := newSchemaCheckStack(t, ctx, setupClients(t, ctx), schemaCheckProjects)
 	defer s.restore(t)
 
 	model := func(files fstest.MapFS, n, version int) {

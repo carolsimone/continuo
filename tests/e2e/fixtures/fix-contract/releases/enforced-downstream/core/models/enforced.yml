@@ -1,0 +1,10 @@
+# The contract says what production's fc_level_1 still has, so this release goes
+# live: the check takes an upstream table the release does not change from
+# production.
+models:
+  - name: fc_enforced
+    config:
+      contract: {enforced: true}
+    columns:
+      - {name: id, data_type: integer}
+      - {name: bigger_number, data_type: "decimal(3,0)"}

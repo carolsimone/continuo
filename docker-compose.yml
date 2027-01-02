@@ -992,13 +992,14 @@ services:
       - AWS_SECRET_ACCESS_KEY=minioadmin
       - AWS_DEFAULT_REGION=us-east-1
       - KUBECONFIG=/app/kubeconfig/kubeconfig.yaml
-      # The stack's warehouse engine, whose dialect the schema check test's
-      # SQL and its two projects' images take (tests/e2e/schema_check_test.go).
+      # The stack's warehouse engine, whose dialect the SQL and the projects'
+      # images of the schema check and fix contract tests take
+      # (tests/e2e/schema_check_test.go, tests/e2e/fix_contract_test.go).
       - WAREHOUSE_ENGINE=${WAREHOUSE_ENGINE:-postgres}
     volumes:
       - ./go.work:/app/go.work
       - ./tests/e2e:/app/tests/e2e
-      # The image the schema check test's two projects build on.
+      # The image the projects of those two tests build on.
       - ./tests/empty-table-identity:/app/tests/empty-table-identity:ro
       - ./pkg:/app/pkg
       - ./agent-remediation:/app/agent-remediation
