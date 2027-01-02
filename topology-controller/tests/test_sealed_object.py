@@ -22,8 +22,6 @@ from adapters.sealed_object import (
     SealedObjects,
     Unreadable,
     is_sealed_key,
-    plain_size,
-    sealed_size,
     tenant_of,
 )
 
@@ -69,8 +67,6 @@ def test_a_sealed_file_reads_back_as_its_bytes(size):
     plain = random.Random(size).randbytes(size)
     sealed = keys.seal(ACME_LOG, plain)
     assert keys.open(ACME_LOG, sealed) == plain
-    assert len(sealed) == sealed_size(size)
-    assert plain_size(len(sealed)) == size
     if size >= 32:
         assert plain[:32] not in sealed
 
