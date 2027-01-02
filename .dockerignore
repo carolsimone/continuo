@@ -15,6 +15,10 @@ docs/superpowers/
 .git/
 .gitignore
 
+# Tests of the repository's own files. No image runs them, and without this line
+# a change to one compiles every Go component again.
+pkg/deploycheck/
+
 # Node artifacts. ui installs deps inside the build.
 ui/node_modules/
 **/node_modules/
