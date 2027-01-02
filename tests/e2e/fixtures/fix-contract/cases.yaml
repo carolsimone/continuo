@@ -3,14 +3,17 @@
 #
 # waitsFor       the issue that builds the step the case needs. The case is skipped
 #                until then.
-# production     behind: the projects ran once before the first release of the case, on
-#                the orders 1 and 2, which the old types hold. So every incremental
-#                table and the snapshot still have the old types.
-#                new: every table was built after the releases, on the orders 1 to 4.
+# production     behind: the projects ran once before the first release of the case, so
+#                every incremental table and the snapshot still have the old types.
+#                new: every table was built after the releases.
+#                Both are built from the orders 1 and 2, which fit the old and the new
+#                types.
 # releases       the folders of releases/ that are live, in this order, on top of the
 #                three projects.
 # before, after  what an ingestion tool runs in the warehouse before and after the
 #                releases.
+# pressedOn      what the button is pressed on: the schedule, a project or a node. The
+#                answer holds its nodes and everything upstream of them.
 # columns        the state of each column: right, to fix, please check or waiting. One
 #                state holds on every engine, a map names the state on each.
 # waiting        why a node waits, and the nodes the page names.
@@ -23,6 +26,7 @@
   waitsFor: "#1510"
   production: behind
   releases: [upstream-column-changes]
+  pressedOn: fix-contract
   columns:
     fc_level_1: &the_changed_columns
       bigger_number: to fix
@@ -46,6 +50,7 @@
   waitsFor: "#1510"
   production: behind
   releases: [upstream-column-changes]
+  pressedOn: fix-contract
   columns:
     fc_sum: {country: right, total: to fix, total_decimals: to fix, orders: right}
 
@@ -54,6 +59,7 @@
   waitsFor: "#1510"
   production: behind
   releases: [upstream-column-changes]
+  pressedOn: fix-contract
   columns:
     fc_view: {id: to fix, bigger_number: to fix, longer_text: to fix}
 
@@ -63,6 +69,7 @@
   waitsFor: "#1510"
   production: behind
   releases: [upstream-column-changes]
+  pressedOn: fix-contract
   columns:
     fc_level_1: {id: right, country: right}
 
@@ -70,6 +77,7 @@
   waitsFor: "#1510"
   production: behind
   releases: [upstream-column-changes]
+  pressedOn: fix-contract
   columns:
     fc_arrow_script: {id: right, bigger_number: to fix, multiplied: to fix}
 
@@ -77,6 +85,7 @@
   waitsFor: "#1510"
   production: behind
   releases: [upstream-column-changes]
+  pressedOn: fix-contract
   columns:
     fc_plain_script: {total: please check}
 
@@ -88,6 +97,7 @@
   releases: [removed-column]
   after:
     - ALTER TABLE e2e_raw.fix_contract_regions DROP COLUMN manager
+  pressedOn: fc_region_names
   cannotBeBuilt:
     fc_regions:
       postgres: column "manager" does not exist
@@ -98,11 +108,13 @@
 
 # The contract of fc_enforced is out of date, but the right one comes too early:
 # production's fc_level_1 still has decimal(3,0), so the next run of fc_enforced
-# would be red on DuckDB.
+# would be red on DuckDB. The contract of fc_level_1 is out of date too, but a press on
+# one node writes only that node's contract in its project.
 - case: waits-for-a-table-that-is-behind
   waitsFor: "#1510"
   production: behind
   releases: [upstream-column-changes, enforced-downstream]
+  pressedOn: fc_enforced
   columns:
     fc_enforced: {id: right, bigger_number: waiting}
   waiting:
@@ -127,6 +139,7 @@
     - DROP TABLE e2e_raw.fix_contract_stock
     - CREATE TABLE e2e_raw.fix_contract_stock (id integer, pieces bigint)
     - INSERT INTO e2e_raw.fix_contract_stock VALUES (1, 3000000000)
+  pressedOn: fc_stock_report
   columns:
     fc_stock: {id: right, pieces: waiting}
     fc_stock_report: {id: right, pieces: waiting}
@@ -144,12 +157,17 @@
 # green with a number that fits only the new types, and a second press finds
 # nothing to fix. Production is new, because "Fix contract" alters no table: a
 # table that is behind refuses the number, whatever the contracts say.
+#
+# dbt compares only an enforced contract with the SQL, so a green run alone does not
+# prove the types. So one more release of core and of finance enforces the contract of
+# every model, and it and its run are green too.
 - case: the-pull-request-is-merged
   waitsFor: "#1511"
   production: new
   releases: [upstream-column-changes]
   after:
     - INSERT INTO e2e_raw.fix_contract_orders VALUES (5, 'IT', 9999999998, 'another text that only the new size has room for', 1, 1, 'e', timestamp '2026-05-05 10:00:00', 1)
+  pressedOn: fix-contract
   pullRequests: [core, finance, python]
 
 # Both releases go live at once, and the next run is green with 3000000000 pieces.
@@ -159,6 +177,7 @@
   before: *pieces_is_an_integer
   releases: [two-projects]
   after: *pieces_becomes_a_bigint
+  pressedOn: fc_stock_report
   columns:
     fc_stock: {id: right, pieces: to fix}
     fc_stock_report: {id: right, pieces: to fix}

@@ -1,5 +1,6 @@
-# The dbt contracts as the team wrote them before upstream-column-changes, when
-# they said what the tables had. None is enforced.
+# The dbt contracts as the team wrote them before upstream-column-changes. None is
+# enforced, so dbt compares none with a table: the size of each sum, for example, was
+# wrong before the change too.
 models:
   - name: fc_level_1
     columns:

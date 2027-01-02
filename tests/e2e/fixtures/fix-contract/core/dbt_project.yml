@@ -13,6 +13,8 @@ models:
   fix_contract_core:
     +meta: {owner: "test", criticality: "CORE"}
     +tags: ["fix-contract"]
+    # dbt enforces the contract of an incremental model only with this or `fail`.
+    +on_schema_change: append_new_columns
     tables:
       +materialized: table
     views:

@@ -90,6 +90,7 @@ type fixContractCase struct {
 	Releases   []string                                `yaml:"releases"`
 	Before     []string                                `yaml:"before"`
 	After      []string                                `yaml:"after"`
+	PressedOn  string                                  `yaml:"pressedOn"`
 	Columns    map[string]map[string]fixContractStates `yaml:"columns"`
 	Waiting    map[string]struct {
 		Reason string   `yaml:"reason"`
@@ -180,7 +181,7 @@ func (s *schemaCheckStack) addFixContractProfiles(t *testing.T) {
 // readFixContractExpectations reads types.yaml and cases.yaml, and requires that
 // they fit the projects and each other, so the data of a skipped case cannot go
 // stale: every node a case names is a node of the projects or of one of the
-// case's releases, and every column has a type on every engine.
+// case's releases, and every type and every message is there for every engine.
 func readFixContractExpectations(t *testing.T) (fixContractTypes, []fixContractCase) {
 	t.Helper()
 	read := func(name string, into any) {
@@ -202,6 +203,7 @@ func readFixContractExpectations(t *testing.T) (fixContractTypes, []fixContractC
 	tables, views := schemaCheckRelations(t, projects.live)
 	require.ElementsMatch(t, slices.Concat(tables, views), slices.Collect(maps.Keys(types)), "the nodes of types.yaml")
 	requireATypeOnEveryEngine(t, types, "types.yaml")
+	folders := slices.Collect(maps.Keys(projects.fixture.projects))
 	for _, c := range cases {
 		require.Contains(t, fixContractSteps, c.WaitsFor, "the case %s waits for an issue", c.Case)
 		require.Contains(t, []string{"behind", "new"}, c.Production, "production of the case %s", c.Case)
@@ -210,14 +212,20 @@ func readFixContractExpectations(t *testing.T) (fixContractTypes, []fixContractC
 			files.live, _ = files.filesOf(t, name)
 		}
 		tables, views := schemaCheckRelations(t, files.live)
-		nodes := slices.Concat(c.NoAnswer, slices.Collect(maps.Keys(c.Columns)), slices.Collect(maps.Keys(c.CannotBeBuilt)),
+		nodes := slices.Concat(tables, views)
+		named := slices.Concat(c.NoAnswer, slices.Collect(maps.Keys(c.Columns)), slices.Collect(maps.Keys(c.CannotBeBuilt)),
 			slices.Collect(maps.Keys(c.Types)))
 		for node, waits := range c.Waiting {
-			nodes = append(append(nodes, node), waits.Nodes...)
+			named = append(append(named, node), waits.Nodes...)
 		}
-		require.Subset(t, slices.Concat(tables, views), nodes, "the nodes of the case %s", c.Case)
-		require.Subset(t, slices.Collect(maps.Keys(projects.fixture.projects)), c.PullRequests, "the projects of the case %s", c.Case)
+		require.Subset(t, nodes, named, "the nodes of the case %s", c.Case)
+		require.Subset(t, folders, c.PullRequests, "the projects of the case %s", c.Case)
+		require.Contains(t, slices.Concat([]string{projects.fixture.schedule}, folders, nodes), c.PressedOn,
+			"what the button is pressed on in the case %s", c.Case)
 		requireATypeOnEveryEngine(t, c.Types, "the case "+c.Case)
+		for node, message := range c.CannotBeBuilt {
+			requireEveryEngine(t, message, "the message of "+node+" in the case "+c.Case)
+		}
 		right := maps.Clone(types)
 		maps.Copy(right, c.Types)
 		for node, columns := range c.Columns {
@@ -233,15 +241,22 @@ func readFixContractExpectations(t *testing.T) (fixContractTypes, []fixContractC
 	return types, cases
 }
 
-// requireATypeOnEveryEngine requires that every column of types has a type on every
-// engine, and on no other. where names the place of the types.
+// requireATypeOnEveryEngine requires that every node of types has columns, each with
+// a type on every engine. where names the place of the types.
 func requireATypeOnEveryEngine(t *testing.T, types fixContractTypes, where string) {
 	t.Helper()
 	for node, columns := range types {
 		require.NotEmpty(t, columns, "the columns of %s in %s", node, where)
 		for column, on := range columns {
-			require.ElementsMatch(t, warehouse.Engines(), slices.Collect(maps.Keys(on)), "the engines of %s.%s in %s", node, column, where)
-			require.NotContains(t, slices.Collect(maps.Values(on)), "", "the types of %s.%s in %s", node, column, where)
+			requireEveryEngine(t, on, "the type of "+node+"."+column+" in "+where)
 		}
 	}
+}
+
+// requireEveryEngine requires that on holds a text for every engine and for no
+// other. what names the texts.
+func requireEveryEngine(t *testing.T, on map[string]string, what string) {
+	t.Helper()
+	require.ElementsMatch(t, warehouse.Engines(), slices.Collect(maps.Keys(on)), "the engines of %s", what)
+	require.NotContains(t, slices.Collect(maps.Values(on)), "", "%s", what)
 }

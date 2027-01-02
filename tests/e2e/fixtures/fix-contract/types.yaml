@@ -1,6 +1,6 @@
 # The type and the size each column has in a table that is built new from its SQL
 # file, after the release upstream-column-changes. So this is what "Fix contract"
-# writes into the contracts.
+# writes into a contract that says something else.
 #
 # Written by hand from the rules of each engine, not copied from a run. The test
 # compares it with production's tables. Each type is in the words its warehouse
@@ -38,8 +38,8 @@ fc_snapshot:
   id:            {postgres: integer, trino: integer, duckdb: INTEGER}
   bigger_number: {postgres: "numeric(10,0)", trino: "decimal(10,0)", duckdb: "DECIMAL(10,0)"}
   longer_text:   {postgres: character varying(50), trino: varchar, duckdb: VARCHAR}
-  # dbt adds the next four: a hash, and the time of the run as each dbt adapter
-  # takes it. Trino's is a time with a zone.
+  # dbt adds the next four, so no contract names them: a hash, and the time of the run
+  # as each dbt adapter takes it. Trino's is a time with a zone.
   dbt_scd_id:     {postgres: text, trino: varchar, duckdb: VARCHAR}
   dbt_updated_at: &time_of_the_run {postgres: timestamp without time zone, trino: timestamp(6) with time zone, duckdb: TIMESTAMP}
   dbt_valid_from: *time_of_the_run
