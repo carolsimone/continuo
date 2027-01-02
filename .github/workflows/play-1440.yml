@@ -1,0 +1,55 @@
+name: play-1440
+
+# Throwaway: plays the cases of the backfill example by hand on each engine.
+on:
+  push:
+    branches: [test/issue-1440-play]
+
+permissions:
+  contents: read
+
+jobs:
+  play:
+    name: play (${{ matrix.engine }} ${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [postgres, trino, duckdb]
+        shard: [0, 1]
+    env:
+      ENGINE: ${{ matrix.engine }}
+      PG_PORT: "32909"
+      LAKE_PORT: "32910"
+      TRINO_PORT: "32908"
+      PROTO_HOME: ${{ github.workspace }}/play
+      EXAMPLE: ${{ github.workspace }}/tests/e2e/fixtures/backfill
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Engines
+        run: |
+          docker run -d --name pg -p 127.0.0.1:$PG_PORT:5432 -e POSTGRES_PASSWORD=x postgres:16.4 &
+          if [ "$ENGINE" = duckdb ]; then docker run -d --name lake -p 127.0.0.1:$LAKE_PORT:5432 -e POSTGRES_PASSWORD=x postgres:18 & fi
+          if [ "$ENGINE" = trino ]; then TRINO_HOST_PORT=$TRINO_PORT docker compose --profile trino-seed-load up -d --wait seed-load-trino & fi
+          UV_PROJECT_ENVIRONMENT=$PROTO_HOME/venv-$ENGINE uv sync --frozen --no-cache --project tests/empty-table-identity --group $ENGINE &
+          (uv venv --python 3.14 $PROTO_HOME/rt-$ENGINE && uv pip install --python $PROTO_HOME/rt-$ENGINE/bin/python "continuo-python-runtime==0.28.0" continuo-$ENGINE-adapter) &
+          wait
+          mkdir -p $PROTO_HOME/lake $PROTO_HOME/duckdb-ext
+          if [ "$ENGINE" = duckdb ]; then
+            $PROTO_HOME/venv-duckdb/bin/python -c "import duckdb; c = duckdb.connect(config={'extension_directory': '$PROTO_HOME/duckdb-ext'}); [c.execute(f'install {x}') for x in ('ducklake', 'postgres_scanner', 'httpfs')]"
+          fi
+      - name: Play
+        run: |
+          $PROTO_HOME/venv-$ENGINE/bin/python -c "
+          import yaml
+          cases = [c['case'] for c in yaml.safe_load(open('$EXAMPLE/cases.yaml'))['cases']]
+          print('\n'.join('$ENGINE ' + c for c in cases[${{ matrix.shard }}::2]))" | xargs -P 3 -L 1 play/play.sh
+          ! grep -l "| WRONG\|| BROKE" play/said/*.txt
+          test "$(grep -l '| RIGHT' play/said/*.txt | wc -l)" = 19
+      - name: What each play said
+        if: always()
+        run: cat play/said/*.txt
