@@ -25,11 +25,12 @@ INSERT INTO e2e_raw.backfill_rates VALUES ('EUR', 1.00), ('USD', 1.25);
 -- All clicks, and the new ones alone.
 CREATE TABLE e2e_raw.backfill_clicks
     (id integer, page varchar(20), seconds integer, created_at timestamp(6), loaded_at timestamp(6));
-CREATE TABLE e2e_raw.backfill_new_clicks (id integer, page varchar(20), seconds integer);
 INSERT INTO e2e_raw.backfill_clicks VALUES
     (1, 'home', 5, timestamp '2024-09-01 09:00:00', timestamp '2024-09-01 09:00:00'),
     (2, 'cart', 8, timestamp '2025-09-01 09:00:00', timestamp '2025-09-01 09:00:00');
-INSERT INTO e2e_raw.backfill_new_clicks VALUES (1, 'home', 5), (2, 'cart', 8);
+CREATE TABLE e2e_raw.backfill_new_clicks
+    (id integer, page varchar(20), seconds integer, created_at timestamp(6), loaded_at timestamp(6));
+INSERT INTO e2e_raw.backfill_new_clicks SELECT id, page, seconds, created_at, loaded_at FROM e2e_raw.backfill_clicks;
 
 CREATE TABLE e2e_raw.backfill_accounts (id integer, name varchar(20), country varchar(2));
 INSERT INTO e2e_raw.backfill_accounts VALUES (1, 'Ann', 'IT'), (2, 'Bob', 'DE');

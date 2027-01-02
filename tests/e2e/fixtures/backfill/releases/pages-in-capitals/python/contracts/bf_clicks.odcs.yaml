@@ -1,5 +1,5 @@
 # Every run appends the clicks that are new. The ingestion tool keeps those in a
-# table of their own, which it empties before it loads the next ones.
+# table of their own, which it empties after each run.
 apiVersion: v3.2.0
 kind: DataContract
 id: e2e_schema.bf_clicks
@@ -15,10 +15,12 @@ customProperties:
   - vendor: continuo
     property: readQueries
     value:
-      rows: select id, upper(page) as page from e2e_raw.backfill_new_clicks
+      rows: select id, upper(page) as page, created_at, loaded_at from e2e_raw.backfill_new_clicks
 schema:
   - name: bf_clicks
     physicalType: table
     properties:
       - {name: id, physicalType: INTEGER, required: true}
       - {name: page, physicalType: VARCHAR(20)}
+      - {name: created_at, physicalType: TIMESTAMP}
+      - {name: loaded_at, physicalType: TIMESTAMP}

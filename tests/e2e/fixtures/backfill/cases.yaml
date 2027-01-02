@@ -67,8 +67,9 @@ loads:
   visit 4 arrives with a date of 2026: >-
     INSERT INTO e2e_raw.backfill_visits VALUES (4, 'ES', timestamp '2026-08-01 09:00:00')
   click 4 arrives with a date of 2024: >-
-    INSERT INTO e2e_raw.backfill_new_clicks VALUES (4, 'cart', 21);
     INSERT INTO e2e_raw.backfill_clicks VALUES
+    (4, 'cart', 21, timestamp '2024-10-01 09:00:00', cast(current_timestamp as timestamp(6)));
+    INSERT INTO e2e_raw.backfill_new_clicks VALUES
     (4, 'cart', 21, timestamp '2024-10-01 09:00:00', cast(current_timestamp as timestamp(6)))
   account 1 gets another name: >-
     UPDATE e2e_raw.backfill_accounts SET name = 'Anna' WHERE id = 1
@@ -274,7 +275,7 @@ cases:
   - case: a-new-filter-drops-a-row
     waitsFor: "#1444"
     steps:
-      - release: payments-with-a-country-and-a-new-filter
+      - release: a-country-and-a-new-filter
         ends: live
       - backfill: [bf_payments]
         ends: waiting
@@ -306,7 +307,7 @@ cases:
   - case: a-new-node-needs-the-new-column
     waitsFor: "#1442"
     steps:
-      - release: payments-with-a-country-and-a-new-node
+      - release: a-country-and-a-new-node
         ends: swapped
         rows: [payments-with-a-country, totals-per-country]
 
@@ -381,28 +382,28 @@ cases:
   - case: no-backfill-lines
     waitsFor: "#1442"
     steps:
-      - release: ledger-with-a-fee-and-no-backfill-lines
+      - release: a-fee-and-no-backfill-lines
         ends: rejected
         says: [e2e_schema.bf_ledger, "incremental_strategy='microbatch' if backfill else 'delete+insert'"]
 
   - case: the-time-is-not-used
     waitsFor: "#1442"
     steps:
-      - release: ledger-with-a-fee-that-does-not-use-the-time
+      - release: a-fee-and-an-unused-time
         ends: rejected
         says: [e2e_schema.bf_ledger, "where changed_at <= cast('{{ backfill }}' as timestamp)"]
 
   - case: the-normal-filter-stays-on
     waitsFor: "#1442"
     steps:
-      - release: ledger-with-a-fee-whose-normal-filter-stays-on
+      - release: a-fee-and-the-normal-filter
         ends: rejected
         says: [e2e_schema.bf_ledger, "{% if is_incremental() and not backfill %}"]
 
   - case: a-filter-by-the-clock
     waitsFor: "#1442"
     steps:
-      - release: ledger-with-a-fee-and-a-filter-by-the-clock
+      - release: a-fee-and-a-filter-by-the-clock
         ends: rejected
         says: [e2e_schema.bf_ledger, "where changed_at > (select max(changed_at) from {{ this }})"]
 

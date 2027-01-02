@@ -14,9 +14,9 @@ INSERT INTO e2e_raw.backfill_visits VALUES (3, 'DE', cast(current_timestamp as t
 
 UPDATE e2e_raw.backfill_rates SET rate = 1.50 WHERE currency = 'USD';
 
-DELETE FROM e2e_raw.backfill_new_clicks;
-INSERT INTO e2e_raw.backfill_new_clicks VALUES (3, 'home', 13);
 INSERT INTO e2e_raw.backfill_clicks VALUES
+    (3, 'home', 13, timestamp '2026-09-01 09:00:00', timestamp '2026-09-01 09:00:00');
+INSERT INTO e2e_raw.backfill_new_clicks VALUES
     (3, 'home', 13, timestamp '2026-09-01 09:00:00', timestamp '2026-09-01 09:00:00');
 
 UPDATE e2e_raw.backfill_accounts SET name = 'Bobby' WHERE id = 2;
