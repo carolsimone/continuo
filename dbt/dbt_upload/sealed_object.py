@@ -76,23 +76,6 @@ def is_sealed_key(key: str) -> bool:
     return bool(sep) and bool(rest) and folder in SEALED_FOLDERS
 
 
-def sealed_size(plain: int) -> int:
-    """The stored size of a file of plain bytes."""
-    segments = max(1, -(-plain // SEGMENT_PLAIN_BYTES))
-    return HEADER_BYTES + plain + TAG_BYTES * segments
-
-
-def plain_size(size: int) -> int:
-    """The plaintext size of a sealed object stored as size bytes."""
-    body = size - HEADER_BYTES
-    if body < TAG_BYTES:
-        raise Unreadable(f"{size} bytes hold no segment")
-    segments = -(-body // SEGMENT_BYTES)
-    if body - (segments - 1) * SEGMENT_BYTES < TAG_BYTES:
-        raise Unreadable(f"{size} bytes end in a segment shorter than its tag")
-    return body - TAG_BYTES * segments
-
-
 def _nonce(prefix: bytes, index: int, last: bool) -> bytes:
     return prefix + struct.pack(">I", index) + (b"\x01" if last else b"\x00")
 
