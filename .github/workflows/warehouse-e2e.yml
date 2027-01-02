@@ -63,8 +63,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/free-disk-space
-
       - name: Configure Docker for the stack
         run: bash scripts/ci-configure-docker.sh
 
