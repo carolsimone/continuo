@@ -1,17 +1,23 @@
 # enola's config for this repository.
 #
-# A run pointed at the repository root (`enola --generate .`, `enola baseline pin`,
-# `enola check`, the MCP `generate_snapshot` tool) reads this file's `ignore`,
-# `extractors` and `renderers`, because enola looks for `mcp-arch.yaml` in the
-# directory it is given. Without it enola uses built-in defaults, which index the
-# git worktrees under `.worktrees/` and the local `.superpowers/` scratch (about
-# 90% of the facts of a root snapshot). A root run collapses every service into
-# one node.
+# A command run at the repository root (`enola --generate .`, `enola baseline pin`,
+# `enola check`) reads this file's `ignore`, `extractors` and `renderers`, because
+# enola looks for `mcp-arch.yaml` in the directory it is given. Without it enola
+# uses built-in defaults, which index the git worktrees under `.worktrees/` and the
+# local `.superpowers/` scratch (about 90% of the facts of a root snapshot). The MCP
+# `generate_snapshot` tool takes these settings from the config its server was
+# started with, so a config of your own needs the same `ignore`.
 #
-# For one `service` node per service directory (so impact, find_path and the
-# crossrepo edges work across services), pass this file itself:
+# A root run indexes the repository as one graph. Use it to ask what a change breaks:
+# it holds the Go imports and calls between the services, and their Go gRPC calls.
+# Passing this file itself gives one `service` node per folder under `repos:`:
 #
 #   enola --generate mcp-arch.yaml
+#
+# That linked graph holds fewer links: enola takes the copies of the `.proto` files
+# in `cli/proto` and `ui/proto` for services of `cli` and `ui`, and finds no gRPC
+# call whose generated client is in another service's folder. Neither graph holds the
+# Redis streams, or the gRPC calls of `ui`, which loads its `.proto` files at run time.
 #
 # Entries in `repos:` resolve relative to this file. enola writes the linked graph
 # to `~/.enola/graphs/<folder>-cluster-<hash>`, and keeps only its extractor cache
@@ -20,10 +26,13 @@
 # `repos:` lists every component (a top-level folder with an `AGENTS.md`), and the
 # other folders that hold code of their own. `TestEnolaConfigListsEveryComponent`
 # in `pkg/deploycheck` fails when a component is missing or a listed folder is gone.
+#
+# `ignore:` leaves the generated gRPC code (`*_grpc.pb.go`) in: enola reads the path
+# of each Go gRPC call from it, and finds no Go gRPC call without it.
+# `TestEnolaConfigKeepsGeneratedGRPCCode` fails when a pattern ignores it.
 ignore:
   - "**/vendor/**"
   - "**/*_test.go"
-  - "**/*.pb.go"
   - "**/mocks/**"
   - "**/.venv/**"
   - "**/venv/**"

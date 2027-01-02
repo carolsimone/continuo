@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -97,5 +98,60 @@ func TestEnolaRepoFaultsNamesEachFault(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// enolaIgnoresGRPCCode returns the `ignore` patterns of enola's config that
+// name the files protoc-gen-go-grpc writes. A pattern that ends in `**` names a
+// folder.
+func enolaIgnoresGRPCCode(config []byte) ([]string, error) {
+	var enola struct {
+		Ignore []string `yaml:"ignore"`
+	}
+	if err := yaml.Unmarshal(config, &enola); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", enolaConfigFile, err)
+	}
+	var found []string
+	for _, pattern := range enola.Ignore {
+		file := path.Base(pattern)
+		if file == "**" {
+			continue
+		}
+		matches, err := path.Match(file, "catalog_grpc.pb.go")
+		if err != nil {
+			return nil, fmt.Errorf("ignore pattern %q: %w", pattern, err)
+		}
+		if matches {
+			found = append(found, pattern)
+		}
+	}
+	return found, nil
+}
+
+// enola reads the path of a Go gRPC call from the generated client. Without
+// that code it finds no Go gRPC call between the services, with no error to
+// say so.
+func TestEnolaConfigKeepsGeneratedGRPCCode(t *testing.T) {
+	config, err := os.ReadFile(filepath.Join(repoRoot(t), enolaConfigFile)) //nolint:gosec // G304: a fixed file under the repository root
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := enolaIgnoresGRPCCode(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range found {
+		t.Errorf("%s: ignore lists %q, which hides the generated gRPC clients", enolaConfigFile, pattern)
+	}
+}
+
+func TestEnolaIgnoresGRPCCodeNamesEachPattern(t *testing.T) {
+	config := `ignore: ["**/vendor/**", "**/*_test.go", "**/*.pb.go", "**/*_grpc.pb.go"]`
+	got, err := enolaIgnoresGRPCCode([]byte(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"**/*.pb.go", "**/*_grpc.pb.go"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
