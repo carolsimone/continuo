@@ -51,18 +51,25 @@ type schemaCheckProject struct {
 	name, kind, repositoryID, repository string
 }
 
+// fixtureSchedule is a schedule a test runs, and the folders of the projects whose
+// nodes are on it.
+type fixtureSchedule struct {
+	name  string
+	parts []string
+}
+
 // schemaCheckFixture is what a test releases on a schemaCheckStack.
 type schemaCheckFixture struct {
 	// files holds the test's files under folder, which is also their place on disk:
 	// one folder for each project, and releases/<name>/<project> for the files of
-	// a release. A dbt project's tables are in models/tables and snapshots, its
-	// views in models/views.
+	// a release. A dbt project's tables are in models/tables, snapshots and seeds,
+	// its views in models/views.
 	files  embed.FS
 	folder string
 	// projects holds the projects by the folder of their files.
 	projects map[string]schemaCheckProject
-	// schedule is the schedule the test runs.
-	schedule string
+	// schedules holds the schedules the test runs, in this order.
+	schedules []fixtureSchedule
 	// rawTables names the tables of e2e_raw the projects read and none of them
 	// builds, and load makes and fills them.
 	rawTables, load []string
@@ -80,7 +87,7 @@ var schemaCheckProjects = schemaCheckFixture{
 		"dbt":    {schemaCheckDbtProject, "", e2eDbtRepositoryID, "carolsimone/continuo-demo"},
 		"python": {schemaCheckPythonProject, "python", e2ePyRepositoryID, "carolsimone/continuo-py-demo"},
 	},
-	schedule:  schemaCheckSchedule,
+	schedules: []fixtureSchedule{{schemaCheckSchedule, []string{"dbt", "python"}}},
 	rawTables: []string{"schema_check_orders", "schema_check_hook_calls", "schema_check_rates"},
 	load: []string{
 		`CREATE TABLE e2e_raw.schema_check_orders (id integer, country varchar(10), code varchar(10), amount decimal(12,2))`,
@@ -145,7 +152,7 @@ func schemaCheckCases() []schemaCheckCase {
 			afterRun: func(t *testing.T, ctx context.Context, s *schemaCheckStack) {
 				s.requireRows(t, ctx, `SELECT id, rate FROM e2e_schema.sc_rate_values`, []string{"1", "1.25"})
 				s.load(t, ctx, `INSERT INTO e2e_raw.schema_check_rates VALUES (3, 3.75, 'CHF')`)
-				s.runSchedule(t, ctx)
+				s.runSchedules(t, ctx)
 				for _, view := range []string{"sc_rate_list", "sc_rate_values"} {
 					s.requireRows(t, ctx, `SELECT id, rate FROM e2e_schema.`+view, []string{"1", "1.25"}, []string{"3", "3.75"})
 				}
@@ -218,7 +225,7 @@ func TestE2E_SchemaCheck_EndsEveryReleaseAsWrittenByHand(t *testing.T) {
 		ended := s.release(t, ctx, "first", part, s.live)
 		require.Equal(t, "promoted", ended.status, "the first release of the %s project: %s", part, ended.message)
 	}
-	s.runSchedule(t, ctx)
+	s.runSchedules(t, ctx)
 
 	for _, c := range schemaCheckCases() {
 		passed := t.Run(c.name, func(t *testing.T) { s.runCase(t, ctx, c) })
@@ -248,7 +255,7 @@ func (s *schemaCheckStack) runCase(t *testing.T, ctx context.Context, c schemaCh
 	if c.whenLive != nil {
 		c.whenLive(t, ctx, s)
 	}
-	s.runSchedule(t, ctx)
+	s.runSchedules(t, ctx)
 	if c.afterRun != nil {
 		c.afterRun(t, ctx, s)
 	}
@@ -286,7 +293,9 @@ func newSchemaCheckStack(t *testing.T, ctx context.Context, clients *testClients
 	dockerBuild(t, ctx, nil, "--build-arg", "ENGINE="+engine, "-t", s.base, schemaCheckBaseContext)
 	s.env = schemaCheckWarehouseEnv(t, ctx, engine)
 
-	cleanupTestData(t, ctx, clients, fixture.schedule)
+	for _, schedule := range fixture.schedules {
+		cleanupTestData(t, ctx, clients, schedule.name)
+	}
 	resetReleaseControllerQueue(t, ctx, clients)
 	_, err := clients.releaseDB.ExecContext(ctx, "DELETE FROM production_pointers")
 	require.NoError(t, err, "clear production_pointers")
@@ -332,6 +341,19 @@ func (s *schemaCheckStack) overlay(t *testing.T, files fstest.MapFS, folder, par
 	}), "read %s", root)
 }
 
+// addDbtProfiles gives the dbt projects in the folders parts the dbt profile and the
+// schema macro of the schema check's dbt project, since all reach the same warehouse.
+func (s *schemaCheckStack) addDbtProfiles(t *testing.T, parts ...string) {
+	t.Helper()
+	for _, name := range []string{"profiles.yml", "macros/generate_schema_name.sql"} {
+		body, err := schemaCheckRepo.ReadFile(path.Join(schemaCheckFixtures, "dbt", name))
+		require.NoError(t, err)
+		for _, part := range parts {
+			s.live[path.Join(part, name)] = &fstest.MapFile{Data: body}
+		}
+	}
+}
+
 // filesOf returns the live files with those of releases/<name> on top, and the
 // folders of the projects they change.
 func (s *schemaCheckStack) filesOf(t *testing.T, name string) (fstest.MapFS, []string) {
@@ -356,12 +378,15 @@ func schemaCheckRelations(t *testing.T, files fs.FS) (tables, views []string) {
 	require.NoError(t, fs.WalkDir(files, ".", func(name string, _ fs.DirEntry, err error) error {
 		folder, file := path.Split(name)
 		model, isSQL := strings.CutSuffix(file, ".sql")
+		seed, isCSV := strings.CutSuffix(file, ".csv")
 		contract, isContract := strings.CutSuffix(file, ".odcs.yaml")
 		switch {
 		case isSQL && (strings.HasSuffix(folder, "/models/tables/") || strings.HasSuffix(folder, "/snapshots/")):
 			tables = append(tables, model)
 		case isSQL && strings.HasSuffix(folder, "/models/views/"):
 			views = append(views, model)
+		case isCSV && strings.HasSuffix(folder, "/seeds/"):
+			tables = append(tables, seed)
 		case isContract:
 			tables = append(tables, contract)
 		}
@@ -436,22 +461,27 @@ func rejectionOf(detail map[string]any) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-// startSchedule starts a run of the whole schedule.
-func (s *schemaCheckStack) startSchedule(t *testing.T) uuid.UUID {
+// startSchedule starts a run of a whole schedule.
+func (s *schemaCheckStack) startSchedule(t *testing.T, schedule string) uuid.UUID {
 	t.Helper()
-	runID, err := uuid.Parse(startManualRunHTTP(t, s.clients.uiBase, s.fixture.schedule))
+	runID, err := uuid.Parse(startManualRunHTTP(t, s.clients.uiBase, schedule))
 	require.NoError(t, err)
 	return runID
 }
 
 // waitForGreenRun waits until every task of the run succeeded and the run has
 // ended, since continuo starts no second run of a schedule while one is active.
-// It requires that the run has one task for each node of the live projects: a node
-// is on its schedule, or it is a view below a Python table the run builds new, so
-// the run builds the view again.
-func (s *schemaCheckStack) waitForGreenRun(t *testing.T, ctx context.Context, runID uuid.UUID) {
+// It requires that the run has one task for each live node of the schedule's projects:
+// a node is on the schedule, or it is a view below a Python table the run builds new,
+// so the run builds the view again.
+func (s *schemaCheckStack) waitForGreenRun(t *testing.T, ctx context.Context, schedule fixtureSchedule, runID uuid.UUID) {
 	t.Helper()
-	tables, views := schemaCheckRelations(t, s.live)
+	files := maps.Clone(s.live)
+	maps.DeleteFunc(files, func(name string, _ *fstest.MapFile) bool {
+		part, _, _ := strings.Cut(name, "/")
+		return !slices.Contains(schedule.parts, part)
+	})
+	tables, views := schemaCheckRelations(t, files)
 	nodes := slices.Concat(tables, views)
 	waitForTasksToSucceed(t, ctx, s.clients, runID, nodes, schemaCheckScheduleWait)
 	var ran []string
@@ -466,14 +496,16 @@ func (s *schemaCheckStack) waitForGreenRun(t *testing.T, ctx context.Context, ru
 	})
 }
 
-// runSchedule runs the whole schedule on the live release and requires that
-// every node is green.
-func (s *schemaCheckStack) runSchedule(t *testing.T, ctx context.Context) {
+// runSchedules runs every schedule of the fixture, one after the other, on the live
+// release and requires that every node is green.
+func (s *schemaCheckStack) runSchedules(t *testing.T, ctx context.Context) {
 	t.Helper()
-	waitForRunControllerToApply(t, ctx, s.clients, s.releaseID, s.fixture.schedule, 2*time.Minute)
-	started := time.Now()
-	s.waitForGreenRun(t, ctx, s.startSchedule(t))
-	t.Logf("the whole schedule ran green in %s", time.Since(started).Round(time.Second))
+	for _, schedule := range s.fixture.schedules {
+		waitForRunControllerToApply(t, ctx, s.clients, s.releaseID, schedule.name, 2*time.Minute)
+		started := time.Now()
+		s.waitForGreenRun(t, ctx, schedule, s.startSchedule(t, schedule.name))
+		t.Logf("the whole schedule %s ran green in %s", schedule.name, time.Since(started).Round(time.Second))
+	}
 }
 
 // load runs statements in the warehouse as the owner of the tables no project

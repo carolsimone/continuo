@@ -34,3 +34,6 @@ schema-check-python python schema:e2e_raw every-engine
 fix-contract-core dbt schema:e2e_raw every-engine
 fix-contract-python python fix-contract-core every-engine
 fix-contract-finance dbt fix-contract-core,fix-contract-python every-engine
+backfill-shop dbt schema:e2e_raw every-engine
+backfill-python python schema:e2e_raw every-engine
+backfill-finance dbt backfill-shop every-engine

@@ -9,12 +9,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// schemaCheckRun is the command that runs the schema check test
-// (tests/e2e/schema_check_test.go) and the fix contract test
-// (tests/e2e/fix_contract_test.go) on a stack.
-const schemaCheckRun = "docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_(SchemaCheck|FixContract)_' /app/tests/e2e/..."
+// schemaCheckRun is the command that runs the e2e tests of every warehouse engine on a
+// stack: the schema check test, the fix contract test and the backfill test
+// (schema_check_test.go, fix_contract_test.go and backfill_test.go in tests/e2e).
+const schemaCheckRun = "docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_(SchemaCheck|FixContract|Backfill)_' /app/tests/e2e/..."
 
-// ci-sharded runs both tests on Postgres, with the rest of the e2e suite.
+// ci-sharded runs these tests on Postgres, with the rest of the e2e suite.
 // warehouse-e2e.yml runs them on every other engine, so an engine added to
 // pkg/warehouse gets a run there, on a stack that starts with it.
 func TestEveryWarehouseEngineRunsTheSchemaCheckTest(t *testing.T) {

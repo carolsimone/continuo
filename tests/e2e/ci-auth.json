@@ -16,6 +16,9 @@
     "fix-contract-core": [{ "repositoryId": "100000001" }],
     "fix-contract-finance": [{ "repositoryId": "100000001" }],
     "fix-contract-python": [{ "repositoryId": "100000002" }],
+    "backfill-shop": [{ "repositoryId": "100000001" }],
+    "backfill-finance": [{ "repositoryId": "100000001" }],
+    "backfill-python": [{ "repositoryId": "100000002" }],
     "e2e-ci-no-bootstrap": [{ "repositoryId": "100000003" }]
   }
 }

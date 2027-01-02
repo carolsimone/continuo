@@ -51,7 +51,7 @@ func TestReleaseCheckTime(t *testing.T) {
 	}
 	first := s.release(t, ctx, "time-first", "dbt", project)
 	require.Equal(t, "promoted", first.status, first.message)
-	s.runSchedule(t, ctx)
+	s.runSchedules(t, ctx)
 
 	version := 0
 	for _, size := range []struct{ changed, times int }{{1, 10}, {releaseCheckTimeModels, 5}} {

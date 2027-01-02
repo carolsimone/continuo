@@ -56,9 +56,9 @@ docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_SchemaCh
 
 `setup.sh` writes the engine into `.env`, so the later commands use it too, and
 so does the next `setup.sh` that names none. Name `postgres` to go back. On Trino
-and DuckDB run only this test and the
-[fix contract test](../fix-contract/README.md): the SQL of every other test's
-project is Postgres's.
+and DuckDB run only the
+[tests of every warehouse engine](../../README.md#another-warehouse-engine), of which
+this is one: the SQL of every other test's project is Postgres's.
 
 | Engine | The stack's warehouse | How a Job reaches it |
 |---|---|---|
@@ -83,8 +83,9 @@ the warehouse (`paths` in that file). A change of the rest of the stack, such as
 - `Dockerfile`: the image of one release, one target per kind of project.
 - `warehouse.py`: runs the test's own SQL on any of the three engines.
 
-The fix contract test uses `Dockerfile`, `warehouse.py`, and the profile and the
-macro of `dbt/` too.
+The [fix contract test](../fix-contract/README.md) and the
+[backfill test](../backfill/README.md) use `Dockerfile`, `warehouse.py`, and the
+profile and the macro of `dbt/` too.
 
 ## Add a case
 

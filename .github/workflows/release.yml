@@ -12,8 +12,8 @@ name: release
 #   3. install-test  — the reusable kind install gate, run against the
 #                      freshly tagged images. A failing install blocks the
 #                      chart publish.
-#      warehouse-e2e  — beside the jobs above, the reusable schema check and
-#                      fix contract tests, on Trino over Iceberg and on DuckDB
+#      warehouse-e2e  — beside the jobs above, the reusable e2e tests of every
+#                      warehouse engine, on Trino over Iceberg and on DuckDB
 #                      over DuckLake, with images built from the tagged commit.
 #                      A failing one blocks the chart publish too.
 #      ci-arm64       — beside the jobs above, ci-sharded.yml on the tagged

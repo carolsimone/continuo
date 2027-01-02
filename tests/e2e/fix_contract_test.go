@@ -36,7 +36,7 @@ var fixContractProjects = schemaCheckFixture{
 		"finance": {"fix-contract-finance", "", e2eDbtRepositoryID, "carolsimone/continuo-demo"},
 		"python":  {"fix-contract-python", "python", e2ePyRepositoryID, "carolsimone/continuo-py-demo"},
 	},
-	schedule:  "fix-contract",
+	schedules: []fixtureSchedule{{"fix-contract", []string{"core", "finance", "python"}}},
 	rawTables: []string{"fix_contract_orders", "fix_contract_regions", "fix_contract_stock"},
 	load: []string{
 		`CREATE TABLE e2e_raw.fix_contract_orders (id integer, country varchar, bigger_number decimal(18,4), longer_text varchar,
@@ -121,7 +121,7 @@ func TestE2E_FixContract_EveryCaseEndsAsWrittenByHand(t *testing.T) {
 
 	s := newSchemaCheckStack(t, ctx, clients, fixContractProjects)
 	defer s.restore(t)
-	s.addFixContractProfiles(t)
+	s.addDbtProfiles(t, "core", "finance")
 
 	t.Run("production-built-new-has-the-types-written-by-hand", func(t *testing.T) {
 		for _, name := range []string{"upstream-column-changes", "script-type-in-the-contract"} {
@@ -132,7 +132,7 @@ func TestE2E_FixContract_EveryCaseEndsAsWrittenByHand(t *testing.T) {
 			ended := s.release(t, ctx, part, part, s.live)
 			require.Equal(t, "promoted", ended.status, "the release of the %s project: %s", part, ended.message)
 		}
-		s.runSchedule(t, ctx)
+		s.runSchedules(t, ctx)
 
 		nodes := slices.Sorted(maps.Keys(types))
 		queries := make([]string, len(nodes))
@@ -155,19 +155,6 @@ func TestE2E_FixContract_EveryCaseEndsAsWrittenByHand(t *testing.T) {
 		t.Run(c.Case, func(t *testing.T) {
 			t.Skipf("this case waits for %s, which builds %s", c.WaitsFor, fixContractSteps[c.WaitsFor])
 		})
-	}
-}
-
-// addFixContractProfiles adds the dbt profile and the schema macro of the schema
-// check's dbt project to both dbt projects, which reach the same warehouse.
-func (s *schemaCheckStack) addFixContractProfiles(t *testing.T) {
-	t.Helper()
-	for _, name := range []string{"profiles.yml", "macros/generate_schema_name.sql"} {
-		body, err := schemaCheckRepo.ReadFile(path.Join(schemaCheckFixtures, "dbt", name))
-		require.NoError(t, err)
-		for _, part := range []string{"core", "finance"} {
-			s.live[path.Join(part, name)] = &fstest.MapFile{Data: body}
-		}
 	}
 }
 

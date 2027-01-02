@@ -1,8 +1,9 @@
 name: warehouse-e2e
 
-# Runs the schema check test (tests/e2e/schema_check_test.go) and the fix contract
-# test (tests/e2e/fix_contract_test.go) on the warehouse engines other than
-# Postgres: Trino over Iceberg and DuckDB over DuckLake.
+# Runs the e2e tests of every warehouse engine on the engines other than Postgres:
+# Trino over Iceberg and DuckDB over DuckLake. They are the schema check test, the
+# fix contract test and the backfill test (schema_check_test.go,
+# fix_contract_test.go and backfill_test.go in tests/e2e).
 # Each engine has its own runner and its own whole e2e stack, which
 # scripts/setup.sh builds and starts for the engine WAREHOUSE_ENGINE names.
 # On Postgres the tests are part of the e2e suite, which ci-sharded runs on every
@@ -32,6 +33,9 @@ on:
       - tests/e2e/fixtures/schema-check/**
       - tests/e2e/fix_contract_test.go
       - tests/e2e/fixtures/fix-contract/**
+      - tests/e2e/backfill_test.go
+      - tests/e2e/rows.go
+      - tests/e2e/fixtures/backfill/**
       - tests/e2e/warehouse-logins.sh
       - tests/empty-table-identity/Dockerfile
       - tests/empty-table-identity/pyproject.toml
@@ -101,8 +105,8 @@ jobs:
           wait_for_http_host "http://localhost:8090/api/schedules"
           bash tests/e2e/deploy-worker.sh
 
-      - name: Schema check and fix contract tests on ${{ matrix.engine }}
-        run: docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_(SchemaCheck|FixContract)_' /app/tests/e2e/...
+      - name: Tests of every engine on ${{ matrix.engine }}
+        run: docker exec e2e-runner go test -v -count=1 -timeout 100m -run '^TestE2E_(SchemaCheck|FixContract|Backfill)_' /app/tests/e2e/...
 
       - name: Diagnostics on failure
         if: failure()
