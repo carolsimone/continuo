@@ -25,9 +25,9 @@ const fixContractFixtures = "fixtures/fix-contract"
 //go:embed fixtures/fix-contract
 var fixContractRepo embed.FS
 
-// fixContractProjects is the fixture of the fix contract test. Its third and fourth
-// orders hold values that fit only the types of the release
-// upstream-column-changes, such as a number of ten digits.
+// fixContractProjects is the fixture of the fix contract test. Its two orders fit the
+// types before and after the release upstream-column-changes, so the projects run
+// green on them with either.
 var fixContractProjects = schemaCheckFixture{
 	files:  fixContractRepo,
 	folder: fixContractFixtures,
@@ -43,11 +43,16 @@ var fixContractProjects = schemaCheckFixture{
 			more_decimals decimal(18,4), integer_to_bigint bigint, number_to_text varchar, date_to_timestamp timestamp(6), smaller_number decimal(18,4))`,
 		`INSERT INTO e2e_raw.fix_contract_orders VALUES
 			(1, 'DE', 7, 'ab', 1.25, 1, '10', timestamp '2026-05-01 10:00:00', 5),
-			(2, 'DE', 123, 'cde', 9999.99, 2, '20', timestamp '2026-05-02 10:00:00', 50),
-			(3, 'FR', 9999999999, 'a text that only the new size has room for', 1.2345, 3000000000, 'A-30', timestamp '2026-05-03 10:00:00', 99999),
-			(4, 'FR', 7, 'ef', 999999.9999, 4, 'B-40', timestamp '2026-05-04 10:00:00', 4)`,
+			(2, 'DE', 123, 'cde', 9999.99, 2, '20', timestamp '2026-05-02 10:00:00', 50)`,
 	},
 }
+
+// fixContractNewOrders adds the two orders that fit only the types after the release
+// upstream-column-changes, such as a number of ten digits. They arrive once that
+// release is live: the SQL files before it refuse them.
+const fixContractNewOrders = `INSERT INTO e2e_raw.fix_contract_orders VALUES
+	(3, 'FR', 9999999999, 'a text that only the new size has room for', 1.2345, 3000000000, 'A-30', timestamp '2026-05-03 10:00:00', 99999),
+	(4, 'FR', 7, 'ef', 999999.9999, 4, 'B-40', timestamp '2026-05-04 10:00:00', 4)`
 
 // fixContractSteps says what each issue builds that a case waits for.
 var fixContractSteps = map[string]string{
@@ -132,6 +137,7 @@ func TestE2E_FixContract_EveryCaseEndsAsWrittenByHand(t *testing.T) {
 			ended := s.release(t, ctx, part, part, s.live)
 			require.Equal(t, "promoted", ended.status, "the release of the %s project: %s", part, ended.message)
 		}
+		s.load(t, ctx, fixContractNewOrders)
 		s.runSchedule(t, ctx)
 
 		nodes := slices.Sorted(maps.Keys(types))
@@ -174,7 +180,7 @@ func (s *schemaCheckStack) addFixContractProfiles(t *testing.T) {
 // readFixContractExpectations reads types.yaml and cases.yaml, and requires that
 // they fit the projects and each other, so the data of a skipped case cannot go
 // stale: every node a case names is a node of the projects or of one of the
-// case's releases, and every column that is to fix has a type on every engine.
+// case's releases, and every column has a type on every engine.
 func readFixContractExpectations(t *testing.T) (fixContractTypes, []fixContractCase) {
 	t.Helper()
 	read := func(name string, into any) {
@@ -195,6 +201,7 @@ func readFixContractExpectations(t *testing.T) (fixContractTypes, []fixContractC
 	}
 	tables, views := schemaCheckRelations(t, projects.live)
 	require.ElementsMatch(t, slices.Concat(tables, views), slices.Collect(maps.Keys(types)), "the nodes of types.yaml")
+	requireATypeOnEveryEngine(t, types, "types.yaml")
 	for _, c := range cases {
 		require.Contains(t, fixContractSteps, c.WaitsFor, "the case %s waits for an issue", c.Case)
 		require.Contains(t, []string{"behind", "new"}, c.Production, "production of the case %s", c.Case)
@@ -203,12 +210,14 @@ func readFixContractExpectations(t *testing.T) (fixContractTypes, []fixContractC
 			files.live, _ = files.filesOf(t, name)
 		}
 		tables, views := schemaCheckRelations(t, files.live)
-		nodes := slices.Concat(c.NoAnswer, slices.Collect(maps.Keys(c.Columns)), slices.Collect(maps.Keys(c.CannotBeBuilt)))
+		nodes := slices.Concat(c.NoAnswer, slices.Collect(maps.Keys(c.Columns)), slices.Collect(maps.Keys(c.CannotBeBuilt)),
+			slices.Collect(maps.Keys(c.Types)))
 		for node, waits := range c.Waiting {
 			nodes = append(append(nodes, node), waits.Nodes...)
 		}
 		require.Subset(t, slices.Concat(tables, views), nodes, "the nodes of the case %s", c.Case)
 		require.Subset(t, slices.Collect(maps.Keys(projects.fixture.projects)), c.PullRequests, "the projects of the case %s", c.Case)
+		requireATypeOnEveryEngine(t, c.Types, "the case "+c.Case)
 		right := maps.Clone(types)
 		maps.Copy(right, c.Types)
 		for node, columns := range c.Columns {
@@ -216,10 +225,23 @@ func readFixContractExpectations(t *testing.T) (fixContractTypes, []fixContractC
 				for _, engine := range warehouse.Engines() {
 					require.Contains(t, []string{"right", "to fix", "please check", "waiting"}, states[engine],
 						"the state of %s.%s on %s in the case %s", node, column, engine, c.Case)
-					require.NotEmpty(t, right[node][column][engine], "the type of %s.%s on %s", node, column, engine)
+					require.Contains(t, right[node], column, "the columns of %s, which the case %s names", node, c.Case)
 				}
 			}
 		}
 	}
 	return types, cases
+}
+
+// requireATypeOnEveryEngine requires that every column of types has a type on every
+// engine, and on no other. where names the place of the types.
+func requireATypeOnEveryEngine(t *testing.T, types fixContractTypes, where string) {
+	t.Helper()
+	for node, columns := range types {
+		require.NotEmpty(t, columns, "the columns of %s in %s", node, where)
+		for column, on := range columns {
+			require.ElementsMatch(t, warehouse.Engines(), slices.Collect(maps.Keys(on)), "the engines of %s.%s in %s", node, column, where)
+			require.NotContains(t, slices.Collect(maps.Values(on)), "", "the types of %s.%s in %s", node, column, where)
+		}
+	}
 }

@@ -52,8 +52,9 @@ engine, with the reason where it is not obvious.
 
 `production-built-new-has-the-types-written-by-hand` proves `types.yaml`. The
 warehouse holds none of the tables. The test releases `core`, `python` and
-`finance` with the change in place, runs the schedule once, and compares every
-column of production with `types.yaml`. Each release goes through a release check.
+`finance` with the change in place, adds the orders 3 and 4, runs the schedule once,
+and compares every column of production with `types.yaml`. Each release goes through
+a release check.
 
 Two of the four rows:
 
@@ -62,7 +63,9 @@ Two of the four rows:
 | 1 | 7 | `ab` | 1.25 | `10` |
 | 3 | 9999999999 | `a text that only the new size has room for` | 1.2345 | `A-30` |
 
-Row 3 fits only the new types, so a run that is green proves that they hold it. The
+The orders 1 and 2 fit the old and the new types, so the projects also run green on
+them before the change: a case whose production is behind starts there. The orders 3
+and 4 fit only the new types, so a run that is green proves that these hold them. The
 old contracts do not stop it, because none of them is enforced: dbt then only reads
 them. A Python node's table always has the types of its data contract. So here the
 release `script-type-in-the-contract` gives `fc_arrow_script` the types its script

@@ -3,9 +3,10 @@
 #
 # waitsFor       the issue that builds the step the case needs. The case is skipped
 #                until then.
-# production     behind: the projects ran once before the first release of the case,
-#                so every incremental table and the snapshot still have the old types.
-#                new: every table was built after the releases.
+# production     behind: the projects ran once before the first release of the case, on
+#                the orders 1 and 2, which the old types hold. So every incremental
+#                table and the snapshot still have the old types.
+#                new: every table was built after the releases, on the orders 1 to 4.
 # releases       the folders of releases/ that are live, in this order, on top of the
 #                three projects.
 # before, after  what an ingestion tool runs in the warehouse before and after the
